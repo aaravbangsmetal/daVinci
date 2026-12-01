@@ -43,7 +43,7 @@ Every feature must pass all five before it gets a task:
 4. The app stays inside its budgets with it.
 5. People would miss it if removed.
 
-**User model:** windows hold tabs; tabs hold panes; a pane is a terminal or a browser. Nothing else to learn. No prefix key, no attach ritual, no required config.
+**User model:** windows hold tabs; tabs hold panes; a pane is a terminal or a browser. A window can be on another Mac. Nothing else to learn. No prefix key, no attach ritual, no required config.
 
 | Action | Result |
 |---|---|
@@ -53,7 +53,7 @@ Every feature must pass all five before it gets a task:
 | Red button | Hide the window; its programs keep running and it is listed in the Window menu |
 | ⌘Q | Quit the app; programs keep running |
 | Stop Everything | The only command that ends all sessions; named and confirmed |
-| ⌘K | Find any pane, tab, or command by typing |
+| ⌘K | Find any pane, tab, machine or command by typing |
 
 ## Milestones
 
@@ -62,7 +62,7 @@ Every feature must pass all five before it gets a task:
 | **A: It survives** | Start a build from the CLI, kill the CLI, reattach: exact screen and history | 0–6 |
 | **B: The magic moment** | Start a build, kill the app, reopen: as if nothing happened | 7 |
 | **C: Daily driver** | A developer uses it all day for two weeks without another terminal app | 8–11 |
-| **D: Complete** | Browser panes, settings, installable and updatable | 12–14 |
+| **D: Complete** | Browser panes, settings, install and update, remote machines | 12–14, 17 |
 | **E: Public** | Hardened, measured, signed, released | 15–16 |
 
 Do not start polish for a later milestone while an earlier one is unproven.
@@ -74,7 +74,7 @@ P0 ─┬─ P1 PTY ───────┐
     └─ P4 model ─────┘                                      ├─ P9 input
                                                             ├─ P10 tabs/splits ─ P12 browser
                                                             └─ P11 shell integration
-P8–P12 ─ P13 settings ─ P14 install/update ─ P15 harden ─ P16 release ─ P17 later
+P8–P12 ─ P13 settings ─ P14 install/update ─ P17 remote ─ P15 harden ─ P16 release ─ P18 later
 ```
 
 P1–P4 are fully parallel. P8, P9, P10 and P11 are parallel after P7.
@@ -100,6 +100,8 @@ One place for every bound. Constants live in `src/protocol/limits.zig`; change t
 | Handshake / partial-frame deadline | 2 s / 10 s |
 | Undo-close grace / hangup-to-kill delay | 30 s / 5 s |
 | Saved history per pane | 2 MiB text |
+| Remote output window | adaptive 64 KiB–4 MiB |
+| Machines connected at once | 64 (unproven; P17.10) |
 | Resync backoff | 250 ms doubling to 2 s |
 
 macOS allows 511 PTYs system-wide here, so 256 panes is a ceiling that also leaves room for other software.
@@ -138,6 +140,10 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
 - [ ] **P0.7 Signed-agent spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
   - Register a LaunchAgent through `SMAppService` from a properly signed build in a clean account. Record privacy prompts for shells it spawns, environment, SSH agent, Keychain, notifications, clipboard, and what happens after updating the binary.
   - Done when: findings are written down and D5 is confirmed or replaced. **Run this early: it can change P14.**
+
+- [ ] **P0.8 Remote-session spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
+  - Two Macs or a Mac and a macOS VM. Start a per-user daemon over SSH and from launchd; record survival across SSH disconnect, GUI logout, nobody logged in, and sleep; Keychain, privacy prompts, clipboard and GUI tools.
+  - Done when: one startup method works for local and remote use, or the difference is documented in a decision. **Run this early: it can change P5.8 and P14.**
 
 ## P1 — PTY and process
 
@@ -229,6 +235,11 @@ Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](pr
   - Version range, engine build ID, limits, client kind. Mismatched engines get control and plain text, never snapshots.
   - Done when: older, newer, wrong-engine, slow and silent peers are tested.
 
+- [ ] **P3.5 Flow control.** Needs: P3.2.
+  - `OUTPUT_ACK` (38): `u64 highest sequence applied, u64 total output bytes consumed`. Subscription options: initial window, `screen_only`, history on demand. `SNAPSHOT_BEGIN` flags mark prefix-only. Local attach uses the same path with a large window.
+  - Keep transport-neutral: no descriptor passing, no shared memory, no reliance on `getpeereid` inside the protocol.
+  - Done when: the codec runs unchanged over a pipe with 200 ms delay and arbitrary splits.
+
 ## P4 — Model and persistence
 
 Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt it.
@@ -283,10 +294,18 @@ Goal: the small, boring process that never dies.
   - Structured logs without content, rotation, `status`, clean stop (save → terminate → exit), crash marker, SIGTERM handling, sleep/wake clock changes.
   - Done when: stop during flood, full disk and pending undo all finish within 10 s.
 
+- [ ] **P5.9 Bridge.** Needs: P5.2.
+  - `davincid bridge`: connect stdin/stdout to the local socket, starting the daemon if needed. Half-close, backpressure and exit codes correct; nothing else on stdout.
+  - Done when: the full protocol suite passes through it.
+- [ ] **P5.10 Catch-up.** Needs: P3.5, P5.5.
+  - Produce a READY-only prefix from the engine's streaming encoder, locating READY through the public API or a verified decode. Use it when a windowed client falls behind. In probes it was 8–113 KB versus up to 1.9 MB.
+  - Done when: a client limited to 1 MB/s during a flood shows a current screen at least 4 times a second and recovers full history afterward.
+
 ## P6 — Client core and CLI
 
 - [ ] **P6.1 Connection.** Needs: P3.4, P5.4. Paths: `src/client/`.
   - One I/O thread per app; reconnect with backoff; gap → reattach; mirrors rebuilt, never patched. Incomplete input is reported, never resent.
+  - Transport is an interface (Unix socket or pipe pair). Multiple connections at once; every ID is scoped by machine.
   - Done when: killing the daemon or socket at any frame boundary leaves the client consistent.
 - [ ] **P6.2 C ABI.** Needs: P6.1. Paths: `include/davinci_client.h`.
   - Opaque handles; `size` as first struct field; explicit free; a single wake callback. Core calls: connect, request, attach, detach, send_key/mouse/paste/text, set_view_size, acquire_frame, release_frame, selection, search, scroll.
@@ -418,6 +437,24 @@ Scope: localhost and docs beside your terminal, and little else.
 
 ---
 
+## P17 — Remote machines
+
+Part of the first public release; built in Milestone D despite its number. Design: [remote](remote.md).
+
+- [ ] **P17.1 SSH transport.** Needs: P0.8, P5.9, P6.1. Paths: `src/client/ssh*`. Spawn `/usr/bin/ssh` with an argument vector and user config; one connection per machine; askpass and host-key UI; stderr never parsed as protocol. Done when: keys, agent, password, jump host, changed host key, and hostile host strings are tested.
+- [ ] **P17.2 Install there.** Needs: P17.1, P14.3. With consent, copy the matching signed universal daemon into that account's Application Support by version, verify hash and architecture, start it as P0.8 decided, uninstall cleanly. Done when: no admin rights, no silent change, and a failed copy leaves nothing running.
+- [ ] **P17.3 Machines in the app.** Needs: P17.1, P10.5. Connect from ⌘K; one machine per window; machine in title; reconnect states; hidden windows grouped by machine. `davinci --on <host>` for every CLI command. Done when: app quit, network loss and sleep all return to the exact remote screen.
+- [ ] **P17.4 Slow links.** Needs: P17.1, P5.5. Adaptive window, READY-only catch-up, history on demand, compression. Done when: at 80 ms and 5 Mbit/s with a flooding pane, Ctrl-C and another pane's echo stay under 80 ms + 100 ms p99, and a link drop at any byte never repeats input.
+- [ ] **P17.5 Remote browser and files.** Needs: P17.3, P12.4. `ssh -L` on use, port conflict handling, per-machine data store; file upload on drop. Done when: a remote dev server opens in one click and no forward outlives its pane.
+- [ ] **P17.6 Version bridge.** Needs: P17.1, P14.5. Test cross-version snapshots; otherwise ship the previous mirror engine in isolation. Done when: updating the app does not strand sessions on a machine still running the previous release.
+- [ ] **P17.7 Remote security.** Needs: P17.3–P17.5. Hostile-daemon fuzzing of every client decoder and effect; threat-model review. Done when: a malicious remote cannot trigger any local action outside `docs/remote.md`.
+- [ ] **P17.8 Remote proof.** Needs: P17.4. Done when: from one Mac, start a build on a second Mac under a guest account, close the laptop, reopen on another network, and continue; plus 1,000 automated random disconnects.
+- [ ] **P17.9 Remote files.** Needs: P17.3. Download and upload files and folders over the system SFTP, with progress, cancel, and no overwrite without asking; a simple folder list to choose from, not a file manager. Received names cannot escape the chosen folder; nothing opens automatically. Done when: interrupted transfers leave no partial file under the final name and a hostile server cannot write elsewhere.
+- [ ] **P17.10 Many machines.** Needs: P17.3, P17.4. 64 connected machines with staggered reconnect, idle heartbeats bounded, one failed machine never delaying another. Done when: 64 simulated daemons with 4 panes each meet recorded CPU, memory and wakeup budgets, and network return causes no reconnect storm.
+- [ ] **P17.11 Run on many.** Needs: P6.5, P17.3. `davinci run --on a,b,c -- <command>`: shows targets, per-machine output and exit codes, bounded concurrency, cancel. Explicit targets only; no default-all. Done when: partial failure is clear, nothing is retried automatically, and the overall exit code reflects any failure.
+
+---
+
 # Milestone E: Public
 
 ## P15 — Harden
@@ -425,7 +462,7 @@ Scope: localhost and docs beside your terminal, and little else.
 - [ ] **P15.1 Budgets.** Needs: P8.4, P12.7. Turn [testing](testing.md) targets into gates from recorded baselines. Done when: CI or the release checklist blocks regressions.
 - [ ] **P15.2 Fault injection.** Needs: P5.8. Allocation, I/O, disk-full, descriptor exhaustion, socket kill at every step. Done when: no data loss outside documented limits.
 - [ ] **P15.3 Endurance.** Needs: P10.3. 72 hours, 100 panes, floods, sleep/wake, display changes. Done when: footprint is flat and descriptors return to baseline.
-- [ ] **P15.4 Security review.** Needs: P12.3, P14.2. Independent review against `SECURITY.md`; fuzz corpus published without private data. Done when: no high-severity issue is open.
+- [ ] **P15.4 Security review.** Needs: P12.3, P14.2, P17.7, P17.9. Independent review against `SECURITY.md`; fuzz corpus published without private data. Done when: no high-severity issue is open.
 - [ ] **P15.5 Compatibility.** Needs: P9.2. Editors, pagers, prompts, TUIs, agents, SSH, container shells and terminal conformance suites; supported macOS versions; arm64 and x86_64. Done when: a public matrix lists known gaps.
 - [ ] **P15.6 Power.** Needs: P8.4. Idle wakeups and energy against recorded baselines, on battery. Done when: an idle day is not visible in battery use.
 
@@ -433,24 +470,27 @@ Scope: localhost and docs beside your terminal, and little else.
 
 - [ ] **P16.1 Docs.** Needs: P13.5. One-page guide, CLI reference generated from code, troubleshooting, privacy statement. Done when: a new user succeeds without asking.
 - [ ] **P16.2 Name and brand.** Needs: none. Trademark check, original icon and site. Done when: the maintainer records a decision.
-- [ ] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
-- [ ] **P16.4 1.0.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
+- [ ] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5, P17.6–P17.11. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
+- [ ] **P16.4 First public release.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
 
-## P17 — After 1.0, only if the product bar passes
+## P18 — After the first public release, only if the product bar passes
 
-- [ ] **P17.1** SSH to another Mac: run the daemon remotely and carry the same protocol over `ssh`; no listener.
-- [ ] **P17.2** Extensions as separate processes over the same API.
-- [ ] **P17.3** Local programmatic browser control with explicit consent.
+- [ ] **P18.0** iOS client, not planned. Keep `src/client/` and the protocol free of macOS-only code outside a platform layer; iOS would need an in-process SSH transport.
+- [ ] **P18.1** Extensions as separate processes over the same API.
+- [ ] **P18.2** Local programmatic browser control with explicit consent.
+- [ ] **P18.3** Typed-character prediction for slow links, only if P17.4 measurements justify it.
 
 ## Never
 
-Other desktop platforms, accounts, cloud sync, telemetry, ads, paid tiers, a built-in AI provider, in-process plugins, a custom browser engine, an inbox.
+Other desktop platforms, accounts, remote desktop, cloud sync, telemetry, ads, paid tiers, a built-in AI provider, in-process plugins, a custom browser engine, an inbox.
 
 ## Biggest risks
 
 | Risk | Retired by | If it fails |
 |---|---|---|
 | macOS privacy identity for a background agent | P0.7 | Change how the daemon starts before building on it |
+| Daemon behavior outside a GUI login | P0.8 | Separate startup methods, documented limits |
+| Remote sessions stranded by updates | P17.6 | Keep the previous engine bundled |
 | Mirror divergence | P2.4, P5.4 | Resync on detected gap; fix before any UI work |
 | Text input and accessibility quality | P7.2, P9.7 | Block Milestone C |
 | Rendering correctness | P8.1–P8.3 | Keep the CoreText path shipping |

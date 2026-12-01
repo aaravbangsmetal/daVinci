@@ -26,6 +26,7 @@ The complexity belongs in the daemon. New features must pass the product bar in 
 - Multiple windows viewing the same session.
 - A CLI for creating, listing, attaching to and controlling sessions.
 - Browser panes beside terminals, in the same tabs and splits.
+- Remote machines: control terminals and transfer files on many other Macs over SSH. See [remote](remote.md).
 
 ## Browser panes
 
@@ -48,13 +49,14 @@ Normal panes share a persistent daVinci website profile; a private pane uses a n
 | App quits with a browser pane | URL and layout restore; the live page ends |
 | Browser page crashes | Only that pane shows an error and Reload |
 | Daemon stops | App says sessions ended, then restores layout with new shells |
+| Network drops on a remote window | Last screen stays, marked Reconnecting; programs continue there; typed keys are never replayed |
 | Version mismatch | Clear update choice; never a corrupt screen or silent session kill |
 
 ## Scope
 
-**V1:** local macOS sessions, tabs, splits, scrollback, search, selection, undo close, shell integration, IME, themes, shortcuts, CLI, saved layouts, browser panes.
+**V1:** local macOS sessions, tabs, splits, scrollback, search, selection, undo close, shell integration, remote Macs over SSH, IME, themes, shortcuts, CLI, saved layouts, browser panes.
 
-**Later:** SSH to another Mac, daemon live-upgrade, extensions as separate processes.
+**Later:** daemon live-upgrade, extensions as separate processes.
 
 **Not planned:** other desktop platforms, a custom browser engine or web-rendered terminal, built-in model provider, cloud account, telemetry by default, or a general IDE.
 

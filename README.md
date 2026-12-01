@@ -16,6 +16,7 @@ davinci CLI ──┘                      └── PTY ── build
 
 - `davincid` (Zig) owns PTYs, sessions and the authoritative terminal state.
 - `daVinci.app` (Swift, AppKit, Metal) keeps a synchronized copy of each visible terminal and draws it. It also hosts browser panes using WebKit.
+- Windows can live on another Mac, over SSH.
 - `davinci` (Zig) exposes the same API to people and scripts.
 
 Terminal emulation is provided by [libghostty-vt](https://lib.ghostty.org/), an MIT-licensed library.
@@ -37,6 +38,7 @@ Browser panes restore their URL; live page state ends with the app. These are de
 | [Product](docs/product.md) | Scope, users and what we will not build |
 | [Architecture](docs/architecture.md) | Components, ownership, invariants |
 | [Protocol](docs/protocol.md) | Daemon/client contract |
+| [Remote](docs/remote.md) | Using another Mac over SSH |
 | [macOS](docs/macos.md) | App, rendering, lifecycle, permissions |
 | [Testing](docs/testing.md) | Required tests and performance budgets |
 | [Evidence](docs/evidence.md) | What we measured, and what is unproven |

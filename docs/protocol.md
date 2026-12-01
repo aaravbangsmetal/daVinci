@@ -1,6 +1,6 @@
 # Local protocol v0
 
-Draft contract. It becomes v1 when two independently tested endpoints implement it. Transport is one user-only `AF_UNIX` stream at `~/Library/Application Support/daVinci/run/davincid.sock`. Reject a path that does not fit macOS's 104-byte address field.
+Draft contract. It becomes v1 when two independently tested endpoints implement it. The protocol runs over any reliable byte stream; remote use carries it through SSH. Locally it is one user-only `AF_UNIX` stream at `~/Library/Application Support/daVinci/run/davincid.sock`. Reject a path that does not fit macOS's 104-byte address field.
 
 ## Frame
 
@@ -39,6 +39,8 @@ Default maximum payload is 1 MiB. Decode field by field; never cast a packed str
 | 33–37 | `KEY`, `MOUSE`, `PASTE`, `FOCUS`, `VIEW_SIZE` | C→D | see P3.2 in [phases](phases.md) |
 
 Integers inside binary payloads follow the same explicit little-endian rules. Payload tables are in P3.2 of [phases](phases.md).
+
+`OUTPUT_ACK` (38, C→D) reports applied sequence and consumed bytes; see P3.5 in [phases](phases.md).
 
 ## Attach
 

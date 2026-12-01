@@ -1,0 +1,69 @@
+# Remote machines
+
+Use the daVinci app on your Mac to run terminals on another Mac: your own, or a friend's who gave you an account. Design only; nothing is built.
+
+```text
+your Mac                                   other Mac
+daVinci.app ─ client core ─ /usr/bin/ssh ══ sshd ─ davincid bridge ─ Unix socket ─ davincid ─ PTYs
+```
+
+The other Mac runs the same per-user daemon. Programs live there, so they continue when your Mac sleeps, loses its network or quits the app.
+
+## Decisions
+
+- **SSH is the only transport.** We add no listener, account, relay or password store. The system `ssh` supplies keys, agent, host checks, jump hosts and `~/.ssh/config`.
+- **Same protocol.** `davincid bridge` copies bytes between SSH's stdin/stdout and the local socket. It parses nothing and prints nothing else to stdout.
+- **A window belongs to one machine.** Its tabs, splits and new shells are there. The title shows the machine. Layout is stored by that machine's daemon.
+- **Mac to Mac only** for now.
+- Reachability is outside daVinci: same network, public SSH host, or a private network the users already run. We do not traverse NAT.
+
+## User flow
+
+1. ⌘K → **Connect to a machine…** → pick an SSH host or type `user@host`.
+2. First time: SSH shows the host fingerprint; daVinci offers to install its daemon for that account, naming the path and version. Nothing installs silently.
+3. A window opens with a shell there. Next time it restores with everything still running.
+
+The other Mac needs Remote Login enabled and an account. For a friend's Mac, recommend a **separate standard account** made for the guest: SSH access is full access to whichever account it uses.
+
+## Slow and broken networks
+
+Remote output can exceed the connection for long periods; local attach rarely does.
+
+- **Windowed output.** The client sends `OUTPUT_ACK`. The daemon keeps at most the subscription window in flight, so a keystroke's echo does not sit behind megabytes in SSH buffers. The window adapts between 64 KiB and 4 MiB.
+- **Catch up, don't replay.** When a remote client falls behind, drop queued output and send a screen-only snapshot: the prefix through READY. In probes that was 8–113 KB, 5–20 KB gzip-compressed with full history behind it, versus 1.9 MB for everything.
+- **History on demand.** Full snapshot pages load only when the user scrolls or searches.
+- Compress snapshot bytes; the codec is a P17 decision. Do not compress twice.
+- Reconnect with backoff and on network change or wake. The window keeps the last screen, dimmed, marked **Reconnecting**. Keys typed while disconnected are not sent and never replayed.
+- Prediction of typed characters is not in scope. Measure typing at 20, 80 and 200 ms round trip first.
+
+## Versions
+
+Attachment needs the same engine on both sides. Remote sessions outlive app updates, so this must not strand them: ship the previous supported mirror engine as a separate library, loaded in isolation, or prove cross-version snapshots. P17.6 decides. Until then, mismatched machines offer control, plain text and a named update choice.
+
+## macOS behavior to prove
+
+An SSH session is not the logged-in GUI session. Keychain, privacy prompts, clipboard, GUI tools, and whether the daemon survives SSH disconnect, GUI logout and nobody-logged-in are unproven. P0.8 tests them before daemon lifecycle is built. A sleeping Mac is unreachable and its programs pause; keeping it awake is an explicit setting on that Mac.
+
+## Browser panes
+
+A loopback link in a remote window means the remote machine. Open it through an `ssh -L` forward bound to `127.0.0.1`, created on use and closed with the pane. Prefer the same port; otherwise pick another and show it. WebKit's SOCKS proxy setting did not route `localhost` or `127.0.0.1` in our probe, so it cannot replace a forward. Each machine gets its own website data store so cookies on `localhost` do not mix.
+
+## Files
+
+Dropping a file on a remote terminal offers to upload it and then inserts the remote path. Never insert a local path that does not exist there. Downloads use SFTP into a folder the user chooses; names from the remote are sanitized and nothing opens automatically.
+
+## Many machines
+
+One Mac can be the control panel for many: up to 64 connected, listed in ⌘K. Connections are independent and reconnects are staggered. `davinci run --on a,b,c -- <command>` runs a command on named machines and reports each result. daVinci controls terminals and files, not screens.
+
+## Trust
+
+A remote daemon is **untrusted input** to your Mac.
+
+- Remote data may draw text and request bounded effects; it cannot open URLs or files, run local commands, read the clipboard, or reach another machine's daemon.
+- Clipboard writes need the window active, are size-limited, and can be turned off per machine.
+- Titles, notifications and paths are labeled with the machine.
+- SSH agent forwarding is off unless the user's SSH config enables it.
+- Host names and arguments are passed as an argument vector; a host beginning with `-` is rejected.
+- A changed host key stops the connection. No bypass button.
+- Anyone with that account, or an administrator of that Mac, can see or control sessions on it.

@@ -29,7 +29,8 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 9. Never log terminal contents, input, environment values or tokens.
 10. Do not copy code, assets, text or distinctive UI from other terminal or multiplexer projects. See [CONTRIBUTING](CONTRIBUTING.md#originality).
 11. The daemon encodes keys, mouse, paste and focus. Clients send events.
-12. On attach: apply size, snapshot, subscribe, in one loop turn.
+12. A remote daemon is untrusted and SSH is its only transport. Keep the protocol transport-neutral.
+13. On attach: apply size, snapshot, subscribe, in one loop turn.
 
 ## Working rules
 
