@@ -18,15 +18,16 @@ Fuzz protocol decode, persistence decode and event/snapshot sequences. Use gener
 
 ## Pre-release budgets
 
-Targets on an 8 GB M2, release build, 120×40 panes. W1 must publish the harness before these become gates.
+Targets on an 8 GB M2, release build, 120×40 panes. P0.6 must publish the harness before these become gates.
 
 | Measure | Target |
 |---|---:|
-| Daemon input queue to PTY, p99 under normal load | < 2 ms |
+| Daemon input queue to PTY, p99 under normal load | < 1 ms |
 | PTY output receipt to client queue, p99 | < 5 ms |
 | Local attach to first frame, 10 MB history, p95 | < 100 ms |
+| Key to mirror update with nine flooding panes, p99 | < 5 ms |
+| Cold app launch to first frame, p95 | < 400 ms |
 | Visible output at 60 Hz, p99 frame work | < 8 ms |
-| One flooding + nine interactive panes: input p99 | < 25 ms |
 | Ten idle panes, app + daemon CPU | < 0.5% average of one core |
 | Hidden app GPU work | no recurring frames |
 | Slow client | memory stays below configured limit; other panes pass budgets |

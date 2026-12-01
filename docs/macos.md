@@ -2,7 +2,7 @@
 
 ## Development build
 
-Planned for W1: `scripts/dev` builds both languages, assembles and locally signs `daVinci Dev.app`, opens it, streams logs and rebuilds on save.
+Planned for P0.4: `scripts/dev` builds both languages, assembles and locally signs `daVinci Dev.app`, opens it, streams logs and rebuilds on save.
 
 - The dev app has its own bundle ID, socket and state directory. It must never touch installed-app sessions.
 - App-only changes relaunch the app and leave the dev daemon running. Daemon changes restart it, ending dev sessions.
@@ -32,7 +32,7 @@ Build order: correct CoreText view, then Metal. Keep the CoreText path as a test
 
 ## Input
 
-Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win, then terminal encoding. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.
+Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win; other keys go to the daemon as events and are encoded there. Use `@preconcurrency NSTextInputClient` in Swift 6 mode. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.
 
 ## Browser panes
 
@@ -40,7 +40,7 @@ Use `WKWebView` for the page and AppKit for controls. Create it lazily; releasin
 
 - Use a dedicated `WKWebsiteDataStore`; private panes use a nonpersistent store.
 - No native script bridge to the page. Pages cannot access the daemon socket, terminal or filesystem API.
-- Accept HTTP(S) navigation. Confirm external schemes and permissions; block arbitrary local-file navigation.
+- Accept HTTP(S) navigation, with plain HTTP allowed for web content only and labeled “Not secure”. Confirm external schemes and permissions; block arbitrary local-file navigation.
 - Downloads need a visible destination. Camera, microphone and location need site-specific consent and matching usage descriptions.
 - Handle popups, HTTP authentication, invalid certificates and web-process termination. Never silently bypass certificate errors.
 - The focused web page receives text input; reserved app shortcuts remain available.
@@ -60,7 +60,7 @@ App quit closes its socket only. “Stop all sessions” calls `server.stop` aft
 
 ## Privacy and identity
 
-macOS's responsible-process lookup is not documented well enough to assume behavior. Before W8, test a signed, installed build in a clean VM or account: Files and Folders, Automation, Local Network, notifications, clipboard, Keychain and SSH agent. Record the prompting identity and behavior after update. Do not request Full Disk Access at launch.
+macOS's responsible-process lookup is not documented well enough to assume behavior. In P0.7, test a signed, installed build in a clean VM or account: Files and Folders, Automation, Local Network, notifications, clipboard, Keychain and SSH agent. Record the prompting identity and behavior after update. Do not request Full Disk Access at launch.
 
 ## Updates
 

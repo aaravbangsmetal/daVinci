@@ -5,7 +5,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 ## Before editing
 
 1. Read [architecture](docs/architecture.md), then the doc for your area.
-2. Take one work package from the [roadmap](docs/roadmap.md) and follow [coordination](docs/coordination.md).
+2. Take one task from [phases](docs/phases.md) and follow [coordination](docs/coordination.md).
 3. Load the matching skill:
 
 | Task | Skill |
@@ -28,10 +28,12 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 8. Terminal output, web pages, snapshots and socket input are untrusted.
 9. Never log terminal contents, input, environment values or tokens.
 10. Do not copy code, assets, text or distinctive UI from other terminal or multiplexer projects. See [CONTRIBUTING](CONTRIBUTING.md#originality).
+11. The daemon encodes keys, mouse, paste and focus. Clients send events.
+12. On attach: apply size, snapshot, subscribe, in one loop turn.
 
 ## Working rules
 
-- One work package per branch. Stay inside its owned paths.
+- One task per branch. Stay inside its owned paths. Title the PR `<ID>: <summary>`; flip only that task's checkbox, only when its **Done when** passes.
 - `docs/protocol.md`, `include/` and build files are shared contracts. Change them in a separate PR first.
 - Don't add a dependency without a decision entry and a license notice.
 - A comment explains why. Names explain what.
@@ -40,7 +42,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 
 ## Commands
 
-None exist yet. W1 adds `zig build`, `zig build test`, `scripts/dev` and formatting checks, and must update this section. Do not invent commands.
+None exist yet. P0 adds `zig build`, `zig build test`, `scripts/dev` and formatting checks, and must update this section. Do not invent commands.
 
 ## Style
 

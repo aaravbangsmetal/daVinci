@@ -6,7 +6,7 @@
  daVinci.app (Swift)                            davincid (Zig)
 ┌───────────────────────────┐             ┌──────────────────────────────┐
 │ AppKit UI                 │  Unix       │ protocol server               │
-│ CoreText+Metal / WebKit   │  socket     │ workspace tree + persistence  │
+│ CoreText+Metal / WebKit   │  socket     │ window tree + persistence     │
 │ DavinciClient (Zig C ABI) ├────────────▶│ pane: PTY + authoritative VT  │
 │ └─ mirror VT per view     │◀────────────┤ kqueue event loop             │
 └───────────────────────────┘ snapshot +  └──────────────────────────────┘
@@ -21,7 +21,7 @@ The daemon sends a snapshot at sequence **N**, followed by every event after **N
 |---|---|
 | Child process, PTY, size, exit status | daemon |
 | Authoritative grid, modes, scrollback | daemon |
-| Workspace/tab/split tree, labels, browser URL/profile reference | daemon |
+| Window/tab/split tree, labels, browser URL/profile reference | daemon |
 | Mirror terminal | client core, rebuilt at any time |
 | Live web page, cookies, navigation history, downloads | app/WebKit |
 | Viewport, selection, find state, fonts | app view |
@@ -30,7 +30,7 @@ The daemon sends a snapshot at sequence **N**, followed by every event after **N
 IDs are random 128-bit values and never reused. UI position and PID are not IDs.
 
 ```text
-workspace → tab → split tree → pane
+window → tab → split tree → pane
 pane → terminal(PTY) | browser(URL, profile reference)
 ```
 
@@ -39,7 +39,7 @@ pane → terminal(PTY) | browser(URL, profile reference)
 ```text
 src/daemon/          process entry, event loop, client queues
 src/pty/             PTY and child lifecycle
-src/model/           workspace tree and actions
+src/model/           window tree and actions
 src/persist/         versioned atomic storage
 src/terminal/        only Zig wrapper around libghostty-vt
 src/protocol/        encode, decode and limits
@@ -83,27 +83,27 @@ On `NOTE_EXIT`, drain the PTY to EOF or no-data, then reap and publish `EXIT` af
 - A resize enters that sequence at the point applied to the authoritative terminal. Update the kernel PTY size in the same loop turn. Resizes cannot retroactively reorder bytes already queued in the kernel.
 - Enable parser continuation tracking before the first byte on both sides. Retain it when restoring.
 - Snapshot and subscription start in one loop turn. No event may fall between them.
-- The app may draw at snapshot `READY`, then restore history while applying live events. If history is skipped, request a fresh snapshot or show that it is incomplete.
+- The app may draw at snapshot `READY`, then restore history while applying live events. A resize before history finishes loses history: keep drawing, then request a fresh snapshot when resizing settles. On attach, apply the view's size before taking the snapshot.
 - Mirrors have no PTY-reply callback and ignore clipboard, notification and other effects.
 - Image file, temporary-file and shared-memory media stay disabled because replicas could read different data. Direct image data remains subject to limits.
 - Snapshot bytes are not canonical. Compare state only after decode and re-encode; do not hash raw snapshots.
-- Client-local theme affects drawing only. The size owner's declared colors drive query replies.
+- Client-local theme affects drawing only. The active view's declared colors drive query replies.
 
 ## Size and input
 
-Many clients may view a pane. One `size_owner` sets columns, rows and pixel dimensions. Ownership changes only by an explicit action or when the owner disconnects. Other views letterbox or scale without resizing the PTY. Input from authorized clients is ordered by daemon arrival.
+Many clients may view a pane. The view that last sent a key, click or paste sets its size; focus alone does not. Other views letterbox. Live resizes coalesce, and the last always applies. Input is ordered by daemon arrival. The daemon encodes keys, mouse, paste and focus with authoritative modes, so a lagging mirror cannot send a wrong sequence. Limits are in [phases](phases.md#fixed-limits).
 
 ## Persistence
 
-State lives in `~/Library/Application Support/daVinci/`. Store versioned layout, directory, labels, browser URLs and bounded history. Never store private-pane URLs, cookies or page content. Write a temporary file, sync it, rename it and sync the directory. Corrupt state is moved aside and reported. Snapshot payloads are disposable if their engine version cannot be read; plain-text history is the recovery fallback.
+State lives in `~/Library/Application Support/daVinci/`. Store versioned layout, directory, labels, browser URLs and bounded history. Never store private-pane URLs, cookies or page content. Write a temporary file, sync it, rename it and sync the directory. Corrupt state is moved aside and reported. History is saved as styled text without modes and replayed into a fresh terminal, so old modes never reach a new program.
 
-Default authoritative scrollback: 10 MB per pane, configurable, with a global budget. Evict oldest history before affecting live screens. Saved history can contain secrets and can be disabled globally or per workspace.
+Default authoritative scrollback: 10 MB per pane, configurable, with a global budget. Evict oldest history before affecting live screens. Saved history can contain secrets and can be disabled globally or per window.
 
 ## Failure boundaries
 
 | Failure | Response |
 |---|---|
-| App/client exits | Remove subscriptions and release size ownership |
+| App/client exits | Remove subscriptions; size stays until another view becomes active |
 | Bad client frame | Close that connection |
 | Sequence gap | Client discards mirror and reattaches |
 | One pane fails to spawn | Return a structured pane error |
