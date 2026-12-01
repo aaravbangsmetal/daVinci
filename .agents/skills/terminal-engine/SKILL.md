@@ -12,7 +12,7 @@ Use the headers from the exact pinned release; similarly named APIs changed betw
 3. Daemon terminal: install reply/effect callbacks. Copy borrowed data and enqueue it; do not re-enter or block.
 4. Mirror terminal: leave reply/effect callbacks unset.
 5. Disable image file, temporary-file and shared-memory media. Bound direct images and scrollback.
-6. Couple snapshot sequence N to subscription starting at N+1.
+6. On attach: apply the view's size, snapshot, subscribe, in one turn. A resize before history FINISH loses history: request a fresh snapshot once resizing settles. Couple snapshot sequence N to subscription starting at N+1.
 7. Treat snapshots as untrusted and engine-build-specific. Never compare raw snapshots.
 8. Serialize terminal mutation; render from copied state.
 

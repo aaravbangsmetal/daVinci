@@ -1,0 +1,458 @@
+# Phases
+
+The build plan for daVinci: what to build, in what order, how, and when it counts as done. Read [product](product.md) for why and [architecture](architecture.md) for the system design. Measurements cited here are in [evidence](evidence.md).
+
+> **Your work is always there, and the tool is never in your way.**
+
+## How to use this file
+
+### Status is the checkbox
+
+| State | How to tell |
+|---|---|
+| Done | `[x]` on `main`, followed by its PR, e.g. `[x] (#12)` |
+| In progress | an open PR whose title starts with the task ID, e.g. `P1.2: Resize PTYs` |
+| Ready | `[ ]`, no open PR, and every task in **Needs** is done |
+| Blocked | `[ ]`, and something in **Needs** is not done |
+
+A merged PR is not proof by itself; the task's **Done when** line is. A PR may flip only its own checkbox, and only when every condition passes. Partial work leaves it unchecked.
+
+### What to do when told "continue"
+
+1. Update from `main`. Read this file, `AGENTS.md`, and the area doc.
+2. List work in flight: `gh pr list --state open --limit 100 --json number,title,headRefName,isDraft`.
+3. Confirm claims against code: for a checked task, its named paths must exist. Report any mismatch before building on it.
+4. Pick the lowest-numbered ready task in the earliest open milestone, unless told otherwise.
+5. Branch from fresh `main`; open a draft PR titled `<ID>: <imperative summary>` early. That is the claim.
+6. Build only that task. Run its checks. Flip its checkbox with the PR number in the same PR. Squash merge after review.
+7. Never reuse a merged branch. A task too large for one review gets split here first (`P5.3a`, `P5.3b`).
+
+If a task is wrong or impossible, fix the plan in its own PR with a decision entry. Do not quietly build something else.
+
+### Task format
+
+**Needs** = prerequisite IDs. **Paths** = owned files. **Done when** = acceptance conditions.
+
+## Product bar
+
+Every feature must pass all five before it gets a task:
+
+1. Developers hit the problem every week.
+2. It is usable without reading docs.
+3. It behaves like the rest of the app.
+4. The app stays inside its budgets with it.
+5. People would miss it if removed.
+
+**User model:** windows hold tabs; tabs hold panes; a pane is a terminal or a browser. Nothing else to learn. No prefix key, no attach ritual, no required config.
+
+| Action | Result |
+|---|---|
+| Launch | A ready shell, or exactly the windows you left |
+| ⌘T / ⌘D / ⇧⌘D | New tab / split right / split down, in the current directory |
+| ⌘W | Close the pane instantly; ⌘Z within 30 s restores it, still running |
+| Red button | Hide the window; its programs keep running and it is listed in the Window menu |
+| ⌘Q | Quit the app; programs keep running |
+| Stop Everything | The only command that ends all sessions; named and confirmed |
+| ⌘K | Find any pane, tab, or command by typing |
+
+## Milestones
+
+| | Proof | Phases |
+|---|---|---|
+| **A: It survives** | Start a build from the CLI, kill the CLI, reattach: exact screen and history | 0–6 |
+| **B: The magic moment** | Start a build, kill the app, reopen: as if nothing happened | 7 |
+| **C: Daily driver** | A developer uses it all day for two weeks without another terminal app | 8–11 |
+| **D: Complete** | Browser panes, settings, installable and updatable | 12–14 |
+| **E: Public** | Hardened, measured, signed, released | 15–16 |
+
+Do not start polish for a later milestone while an earlier one is unproven.
+
+```text
+P0 ─┬─ P1 PTY ───────┐
+    ├─ P2 engine ────┤
+    ├─ P3 protocol ──┼─ P5 daemon ─ P6 client+CLI ─ P7 app ─┬─ P8 renderer
+    └─ P4 model ─────┘                                      ├─ P9 input
+                                                            ├─ P10 tabs/splits ─ P12 browser
+                                                            └─ P11 shell integration
+P8–P12 ─ P13 settings ─ P14 install/update ─ P15 harden ─ P16 release ─ P17 later
+```
+
+P1–P4 are fully parallel. P8, P9, P10 and P11 are parallel after P7.
+
+## Fixed limits
+
+One place for every bound. Constants live in `src/protocol/limits.zig`; change them only with a measurement.
+
+| Limit | Value |
+|---|---:|
+| PTY read budget per pane per loop turn | 64 KiB |
+| Frame payload / snapshot chunk | 1 MiB / 64 KiB |
+| Control JSON size / nesting | 256 KiB / 16 |
+| Live queue per subscription / per client | 4 MiB / 16 MiB |
+| Pending user input / terminal replies per pane | 16 MiB / 1 MiB |
+| Parser continuation | 1 MiB |
+| Scrollback per pane / all panes | 10 MiB / 512 MiB before compression and eviction |
+| Direct image data per pane | 64 MiB |
+| Clients / windows / tabs / panes | 64 / 64 / 512 / 256 |
+| Split depth | 32 |
+| Title / path / URL | 1 KiB / 4 KiB / 8 KiB |
+| Columns × rows | 2–2,000 × 1–1,000 |
+| Handshake / partial-frame deadline | 2 s / 10 s |
+| Undo-close grace / hangup-to-kill delay | 30 s / 5 s |
+| Saved history per pane | 2 MiB text |
+| Resync backoff | 250 ms doubling to 2 s |
+
+macOS allows 511 PTYs system-wide here, so 256 panes is a ceiling that also leaves room for other software.
+
+---
+
+# Milestone A: It survives
+
+## P0 — Foundation
+
+Goal: one command builds, tests and opens something real on a Mac without Xcode.
+
+- [ ] **P0.1 Zig build.** Needs: none. Paths: `build.zig`, `build.zig.zon`, `.zig-version`, `src/*/` roots.
+  - Pin Zig 0.17.1 and minimum macOS 14. `zig build` produces `davincid`, `davinci` and `libdavinci_client.a`; `zig build test` runs all unit tests.
+  - Module graph matches `docs/architecture.md`; a forbidden import must fail to build because the module is not provided.
+  - Note for agents: Zig 0.17 removed `@cImport`; use `b.addTranslateC`. Use libc/kqueue directly for I/O, not `std.Io` evented backends.
+  - Done when: clean clone builds with only Zig and Command Line Tools on arm64; x86_64 cross-build is attempted and its result recorded.
+- [ ] **P0.2 Engine dependency.** Needs: P0.1. Paths: `build.zig.zon`, `third_party/`, `THIRD_PARTY_NOTICES.md`.
+  - Fetch the official libghostty-vt 1.0.2 XCFramework (`sha256 15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6`). Verify the hash in the build; verify the publisher signature when updating.
+  - Use only the macOS static library and headers. Include license texts for the engine and everything compiled into it, from the source release's manifest; the binary archive does not contain them.
+  - Done when: a wrong hash fails the build, a test calls the engine, and notices are complete.
+- [ ] **P0.3 App shell.** Needs: P0.1. Paths: `macos/`.
+  - SwiftPM package, Swift 6 mode, AppKit entry point, empty native window, standard menu bar. Link `libdavinci_client.a` through a `CDavinci` target.
+  - A `swift` test executable replaces XCTest for now.
+  - Done when: the app opens, calls one Zig function, and quits cleanly.
+- [ ] **P0.4 Dev loop.** Needs: P0.3. Paths: `scripts/dev`, `scripts/bundle`.
+  - Build both, assemble `daVinci Dev.app`, ad hoc sign, launch, stream logs, rebuild on save. Separate bundle ID, socket and state directory (`DAVINCI_PROFILE=dev`).
+  - App-only change relaunches only the app.
+  - Done when: an edit shows up in the running app with one save, and dev never touches a release profile.
+- [ ] **P0.5 Checks and CI.** Needs: P0.1. Paths: `.github/workflows/`, `scripts/check`.
+  - `scripts/check` = format, build, test, link check, forbidden-symbol check (daemon must not link AppKit/WebKit). CI runs the same script on arm64.
+  - Done when: each check has been seen failing once on purpose.
+- [ ] **P0.6 Benchmark harness.** Needs: P0.2. Paths: `tests/bench/`.
+  - Reports p50/p95/p99, hardware, OS, power state, build mode as JSON. No pass/fail gate until three stable baselines exist.
+  - Done when: parse, snapshot and socket baselines are committed to `docs/evidence.md`.
+- [ ] **P0.7 Signed-agent spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
+  - Register a LaunchAgent through `SMAppService` from a properly signed build in a clean account. Record privacy prompts for shells it spawns, environment, SSH agent, Keychain, notifications, clipboard, and what happens after updating the binary.
+  - Done when: findings are written down and D5 is confirmed or replaced. **Run this early: it can change P14.**
+
+## P1 — PTY and process
+
+Goal: perfect process behavior, independent of terminals and sockets.
+
+- [ ] **P1.1 Open and spawn.** Needs: P0.1. Paths: `src/pty/`.
+  - `posix_openpt` + `grantpt` + `unlockpt`; set size before spawn; master nonblocking and close-on-exec.
+  - `posix_spawn` with `SETSID | CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK`; open the slave by path as fd 0, dup to 1 and 2, then `addchdir`. The session leader's open acquires the controlling terminal. Our probe confirmed `/dev/tty`, Ctrl-C and SIGWINCH.
+  - Avoid `fork` in the multithread-capable daemon. Raise `RLIMIT_NOFILE` at start: launchd's default soft limit is 256, which allowed only 253 PTYs.
+  - Done when: controlling TTY, size, cwd, signal defaults and "no leaked descriptors" are tested; spawn errors name the failing step.
+- [ ] **P1.2 Read, write, resize.** Needs: P1.1.
+  - Reads drain to `EAGAIN` or budget; macOS hands over at most 1,024 bytes per read, so coalesce into one buffer.
+  - Writes keep a FIFO with partial-write offsets and kqueue write interest only while nonempty. A raw-mode child that does not read accepts about 1 KiB, so every paste will hit this path.
+  - Done when: a 10 MiB paste into a slow reader arrives byte-exact, is cancellable, and memory stays bounded.
+- [ ] **P1.3 Exit.** Needs: P1.2.
+  - `EVFILT_PROC NOTE_EXIT` → drain → `waitpid` → publish. Unread output disappeared between 400 and 700 ms after exit in our probe, so draining can never wait for anything.
+  - Handle EOF before exit, exit before EOF, a background child holding the slave, and PID reuse.
+  - Done when: 10,000 immediate-exit children lose no output and leave no zombies or descriptors.
+- [ ] **P1.4 Termination.** Needs: P1.3.
+  - Close = SIGHUP to the session's process groups, SIGCONT for stopped jobs, then SIGKILL after 5 s; finally close the master.
+  - Done when: stopped, signal-ignoring and background jobs are covered.
+- [ ] **P1.5 Shell environment.** Needs: P1.1.
+  - Read the login shell from user records; start it as a login shell (`-zsh`). Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET`, and a UTF-8 `LANG` only when absent. Inherit `SSH_AUTH_SOCK`. Strip launchd and app-internal variables.
+  - A login shell started with an empty environment rebuilt PATH in our probe; bash left LANG unset.
+  - Done when: zsh, bash and fish start with usable PATH and locale from a minimal launchd-like environment.
+- [ ] **P1.6 Process facts.** Needs: P1.1.
+  - Foreground process group (`tcgetpgrp`), its name, and its cwd (`proc_pidinfo`) as fallbacks when the shell reports nothing. Poll only on demand, never on a timer.
+  - Done when: permission failures and races return "unknown", not errors.
+
+## P2 — Terminal engine
+
+Goal: one safe wrapper whose mirror is provably identical.
+
+- [ ] **P2.1 Wrapper.** Needs: P0.2. Paths: `src/terminal/`.
+  - Own every engine call. Typed errors; no engine type escapes. Two constructors: `Authority` (reply and effect callbacks) and `Mirror` (none).
+  - Continuation tracking on before the first byte; scrollback and image limits set; image file, temp-file and shared-memory media off.
+  - Done when: allocation-failure tests pass at every call site and a compile-time test prevents a `Mirror` from having a reply callback.
+- [ ] **P2.2 Effects.** Needs: P2.1.
+  - Replies, title, cwd, bell, notification, progress, clipboard write, semantic prompt, render hold. Copy borrowed strings; enqueue; never re-enter the engine from a callback.
+  - Clipboard reads denied. Clipboard writes are bounded and reported as an event for the active view only.
+  - Done when: each effect has exactly one test for "fires once" and one for limits.
+- [ ] **P2.3 Snapshots.** Needs: P2.1.
+  - Encode to 64 KiB chunks; decode incrementally: READY, then one history page per step, history compressed on restore.
+  - Never compare raw snapshot bytes. Canonical form = decode then re-encode.
+  - Done when: truncated, corrupted and oversized input fails cleanly under fuzzing.
+- [ ] **P2.4 Differential suite.** Needs: P2.3. Paths: `tests/fuzz/mirror/`.
+  - Random streams cut at every boundary class: mid-UTF-8, mid-CSI, mid-OSC, mid-image, inside synchronized output. Random resizes, alternate screen, regions, wide text, hyperlinks, keyboard modes.
+  - Done when: 100,000 seeded cases agree, a deliberate one-byte or resize-order fault is caught, and failing seeds are saved as regressions.
+- [ ] **P2.5 Restore during live output.** Needs: P2.3.
+  - Live output between history pages is safe: 100/100 probe cases matched. **A resize before history finished lost history in 100/100 cases.**
+  - Rule: if a resize arrives before FINISH, keep drawing, drop the decoder, and request a new snapshot after 200 ms without a resize.
+  - Done when: a test proves history is complete after a resize storm during attach.
+- [ ] **P2.6 Memory policy.** Needs: P2.1.
+  - Compress idle scrollback (3.3 ms and 10→5 MB in one probe). Global budget: compress hidden panes first, then evict oldest history; live screens are never evicted.
+  - Done when: 100 full panes stay inside the global budget.
+- [ ] **P2.7 Plain text.** Needs: P2.1.
+  - Formatter for `read`, copy and saved history: plain, plain-unwrapped, and styled VT without modes.
+  - Done when: wrapped lines, wide cells and trailing blanks have golden tests.
+
+## P3 — Protocol
+
+Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](protocol.md).
+
+- [ ] **P3.1 Frame codec.** Needs: P0.1. Paths: `src/protocol/`, `docs/protocol.md`.
+  - 24-byte header, field-by-field little-endian, incremental decode from arbitrary splits, limits checked before allocation.
+  - Done when: golden vectors exist for every type and an hour of fuzzing finds no crash, leak or over-allocation.
+- [ ] **P3.2 Binary payloads.** Needs: P3.1. Encode exactly:
+
+  | Type | Payload |
+  |---|---|
+  | `SNAPSHOT_BEGIN` | `u32 epoch, u16 cols, u16 rows, u16 cell_w, u16 cell_h, u64 length` |
+  | `RESIZE` | `u16 cols, u16 rows, u16 cell_w, u16 cell_h` |
+  | `RESET`, `RESYNC` | `u32 reason` |
+  | `EXIT` | `u8 kind (0 exit, 1 signal), u8[3] zero, i32 code` |
+  | `INPUT_ACK` (25) | `u64 last accepted client input number` |
+  | `KEY` (33) | `u8 action, u8 flags, u16 mods, u16 consumed_mods, u16 zero, u32 key, u32 unshifted, u16 text_len, u16 zero, text` |
+  | `MOUSE` (34) | `u8 action, u8 button, u16 mods, f32 x, f32 y` in cell-pixel space |
+  | `PASTE` (35) | `u32 paste_id, u8 last, u8[3] zero, bytes` |
+  | `FOCUS` (36) | `u8 focused, u8[3] zero` |
+  | `VIEW_SIZE` (37) | same as `RESIZE` |
+
+  - `INPUT`, `KEY`, `MOUSE`, `PASTE`, `FOCUS` carry a client counter in the sequence field. Reject NaN, infinity and nonzero padding.
+  - Keys, mouse, paste and focus are encoded **by the daemon** against authoritative modes, so a stale mirror cannot send the wrong escape sequence.
+  - Done when: vectors cover min, max and malformed cases.
+- [ ] **P3.3 Control schema.** Needs: P3.1.
+  - Versioned JSON: duplicate keys and excess depth rejected; unknown optional fields ignored. Stable error codes. Destructive calls carry the expected model revision.
+  - Done when: each method has request, response and error fixtures used by both sides.
+- [ ] **P3.4 Handshake.** Needs: P3.3.
+  - Version range, engine build ID, limits, client kind. Mismatched engines get control and plain text, never snapshots.
+  - Done when: older, newer, wrong-engine, slow and silent peers are tested.
+
+## P4 — Model and persistence
+
+Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt it.
+
+- [ ] **P4.1 Tree.** Needs: P0.1. Paths: `src/model/`.
+  - `Window → [Tab] → Split tree → Pane`. Binary splits with axis and ratio in 0.05–0.95. Random 128-bit IDs. Pane is `terminal | browser`.
+  - Pure reducer: `(state, action) → (state, events)`. One revision per applied action.
+  - Done when: property tests over 1,000,000 random actions keep one parent per node, no empty tab, and valid focus.
+- [ ] **P4.2 Layout geometry.** Needs: P4.1.
+  - Split, close with sibling expansion, resize, equalize, zoom, move, swap, directional focus. Geometry is computed by the client from the shared tree.
+  - Done when: directional focus has fixtures for uneven grids.
+- [ ] **P4.3 Undo close.** Needs: P4.1.
+  - Closing moves a pane, tab or window to a closing list with its place; the program keeps running 30 s. Undo restores the exact position or the nearest valid one. Expiry terminates via P1.4.
+  - Done when: nested closes undo in order and daemon stop cleans up everything.
+- [ ] **P4.4 Saved state.** Needs: P4.1. Paths: `src/persist/`.
+  - `state.json` v1: layout, names, cwd, browser URLs. Debounce 500 ms; temp file → `fsync` → rename → directory `fsync`. Files `0600`.
+  - A corrupt file is renamed aside and reported. Migrations are forward-only and tested from fixtures.
+  - Done when: killing the process at every write step yields old or new state, never neither.
+- [ ] **P4.5 Saved history.** Needs: P2.7, P4.4.
+  - Save styled text without modes, at most 2 MiB per pane, every 30 s if changed and on clean stop. After restart, feed it to a **fresh** terminal, then start a new shell. Never restore old modes into a new program.
+  - Off switch globally and per window; a private window never saves. Private browser panes never save URLs.
+  - Done when: a pane killed inside a full-screen program restores readable history and a sane prompt.
+
+## P5 — Daemon
+
+Goal: the small, boring process that never dies.
+
+- [ ] **P5.1 Event loop.** Needs: P1.2, P3.1. Paths: `src/daemon/`.
+  - One kqueue, one state-owning thread. Generation-tagged registrations so a stale event cannot reach a reused slot. Fair rotation between panes; control work first.
+  - Probe baseline on M2: nine flooding panes at ~210 MB/s total, key→PTY→daemon→mirror p99 0.23 ms. Keep the same design unless a benchmark says otherwise.
+  - Done when: fairness test reproduces the probe shape and stale events are harmless.
+- [ ] **P5.2 Socket and peers.** Needs: P3.4.
+  - Create runtime directory `0700` and socket `0600`; reject symlinks and foreign owners; `getpeereid` must match. Lock file prevents two daemons; a stale socket is removed only while holding the lock. Set socket buffers explicitly (default here is 8 KiB). Ignore SIGPIPE.
+  - Done when: two simultaneous starts produce one daemon.
+- [ ] **P5.3 Panes.** Needs: P1.5, P2.2, P4.1, P5.1.
+  - Wire PTY → authority → replies → sequenced event. Reply FIFO shares the input queue's order.
+  - Done when: a query flood gets each reply exactly once with 0, 1 and 5 clients attached.
+- [ ] **P5.4 Attach.** Needs: P2.5, P5.2, P5.3.
+  - **Order matters: apply the attaching view's size first, then snapshot, then subscribe, all in one loop turn.** This avoids the resize-during-restore loss.
+  - Chunked snapshot and live events interleave; sequence starts at N+1.
+  - Done when: attach during a flood has no gap, duplicate or lost history in 10,000 trials.
+- [ ] **P5.5 Slow clients.** Needs: P5.4.
+  - Over the queue limit: drop that subscription's queue, send `RESYNC`, back off 250 ms–2 s, then snapshot again. Never pause PTY draining.
+  - Done when: a stopped client costs at most its limit and other panes keep their budgets.
+- [ ] **P5.6 Active size.** Needs: P5.4.
+  - The view that last sent a key, click or paste sets the size. Focus alone does not. No user-visible ownership concept. Coalesce live resizes to one per 16 ms with a guaranteed final one. Other views letterbox.
+  - Done when: two windows of different sizes never oscillate and the last resize always wins.
+- [ ] **P5.7 Input.** Needs: P3.2, P5.3.
+  - Encode key, mouse, paste and focus with engine encoders using authoritative modes; enqueue in arrival order; send `INPUT_ACK`. Paste chunks from one paste stay contiguous; limit overflow fails the whole operation visibly.
+  - Done when: mode changes racing with keys are correct in the daemon's order and no input is replayed on reconnect.
+- [ ] **P5.8 Lifecycle.** Needs: P4.5, P5.3.
+  - Structured logs without content, rotation, `status`, clean stop (save → terminate → exit), crash marker, SIGTERM handling, sleep/wake clock changes.
+  - Done when: stop during flood, full disk and pending undo all finish within 10 s.
+
+## P6 — Client core and CLI
+
+- [ ] **P6.1 Connection.** Needs: P3.4, P5.4. Paths: `src/client/`.
+  - One I/O thread per app; reconnect with backoff; gap → reattach; mirrors rebuilt, never patched. Incomplete input is reported, never resent.
+  - Done when: killing the daemon or socket at any frame boundary leaves the client consistent.
+- [ ] **P6.2 C ABI.** Needs: P6.1. Paths: `include/davinci_client.h`.
+  - Opaque handles; `size` as first struct field; explicit free; a single wake callback. Core calls: connect, request, attach, detach, send_key/mouse/paste/text, set_view_size, acquire_frame, release_frame, selection, search, scroll.
+  - Frame = immutable copy: size, cursor, colors, dirty rows with row IDs, 16-byte cells `{u32 text, u32 fg, u32 bg, u16 style, u8 width, u8 flags}`, side table for grapheme clusters and images. Lock only for the engine's begin-update phase; finish the copy unlocked.
+  - Done when: thread-sanitizer stress passes and the ABI layout is asserted in C, Zig and Swift.
+- [ ] **P6.3 CLI basics.** Needs: P6.1. Paths: `src/cli/`.
+  - `davinci`, `new`, `ls`, `attach`, `split`, `close`, `undo`, `open <url>`, `status`, `stop`. `--json` everywhere. Short unambiguous ID prefixes. Starts the daemon when needed. Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout.
+  - Done when: help is one screen and every command has success and failure tests.
+- [ ] **P6.4 CLI attach.** Needs: P6.2, P6.3.
+  - Draw from the mirror's render state as screen diffs. **Never pass program bytes to the outer terminal**: it would answer queries a second time. Detach with a documented chord; restore the outer terminal on every exit path.
+  - Done when: a full-screen editor works, and the outer terminal is clean after SIGKILL of the daemon.
+- [ ] **P6.5 Scripting.** Needs: P6.3.
+  - `send` (literal text, `--key`), `read` (screen, history), `wait` (`--exit`, `--text`, `--prompt`, `--timeout`). No sleep-and-poll.
+  - Done when: a script can start, drive, wait on and read a program deterministically.
+- [ ] **P6.6 Milestone A test.** Needs: P6.4.
+  - Done when: an automated test starts a build, kills the CLI at random times, reattaches, and matches screen and history; 1,000 runs.
+
+---
+
+# Milestone B: The magic moment
+
+## P7 — One-pane app
+
+- [ ] **P7.1 Terminal view.** Needs: P6.2, P0.4. Paths: `macos/Sources/TerminalView/`.
+  - CoreText reference renderer drawing `acquire_frame`. Simple and correct. A plain 120×40 page shaped and drew in ~0.85 ms, so this is good enough to ship the milestone and later serves as the test reference.
+  - Done when: styles, wide text, cursor shapes, alternate screen and scrollback match fixtures.
+- [ ] **P7.2 Text input.** Needs: P7.1. Paths: `macos/Sources/Input/`.
+  - `@preconcurrency NSTextInputClient` (plain conformance fails in Swift 6 mode with this SDK). Dead keys, marked text, candidate window position, Option-as-Alt per side, key repeat, physical key mapping.
+  - Done when: Japanese, Chinese, Korean, Vietnamese, US International and emoji picker all work.
+- [ ] **P7.3 Copy, paste, scroll.** Needs: P7.2.
+  - Minimum set: drag selection, ⌘C, ⌘V with bracketed paste, smooth scroll, jump to bottom on typing.
+  - Done when: selection stays on its text while output scrolls.
+- [ ] **P7.4 Restore.** Needs: P7.1, P5.6.
+  - Launch path: show the window frame, attach, draw at READY, fill history behind it. Daemon down → start it. Version mismatch → clear choice.
+  - Done when: reopening restores window frames, spaces where macOS allows, scroll-to-live and the exact screen.
+- [ ] **P7.5 Failure states.** Needs: P7.4.
+  - Exited program: final output stays, with status and **Return to restart**. Daemon lost: say sessions ended, offer layout restore. Never a blank pane.
+  - Done when: each state is reachable by a test hook and has VoiceOver text.
+- [ ] **P7.6 Milestone B test.** Needs: P7.4.
+  - Done when: `kill -9` the app during a build and during a full-screen editor; reopening shows the right live screen with first frame under 150 ms after the window appears on an 8 GB M2.
+
+---
+
+# Milestone C: Daily driver
+
+## P8 — Renderer
+
+- [ ] **P8.1 Fonts.** Needs: P7.1. Paths: `macos/Sources/Renderer/`.
+  - Metrics from CoreText; integer cell size; fallback cache; bold/italic with synthetic last; emoji; user fallback list.
+  - Draw box drawing, blocks, Braille and common Powerline shapes procedurally so they join perfectly.
+  - Done when: CJK, emoji ZWJ, combining marks, Arabic-shaped runs, Nerd Font symbols and box art have goldens at 1× and 2×.
+- [ ] **P8.2 Atlas.** Needs: P8.1.
+  - R8 and BGRA pages, shelf packing, 2048² growing to 4096², bounded with least-recently-used page eviction. Key: font, glyph, scale, style.
+  - Done when: a stress page of 20,000 distinct glyphs stays in budget and never shows a wrong glyph.
+- [ ] **P8.3 Draw.** Needs: P8.2.
+  - Instanced quads: background, glyph, decoration, cursor, selection, image. Rebuild dirty rows only, keyed by row ID. Spike: 4,800 instances took 0.03 ms CPU and 0.41 ms GPU offscreen.
+  - Ligatures break under the cursor. ASCII rows take a fast path.
+  - Done when: pixel comparison against the P7.1 reference passes within a stated tolerance.
+- [ ] **P8.4 Pacing.** Needs: P8.3.
+  - Display link paused when idle. An echo arriving while idle draws immediately instead of waiting for the next tick. Latest state wins; no frame queue. Compare 2 vs 3 drawables and transaction presentation by measurement; published results conflict.
+  - Done when: zero recurring frames when idle, occluded or asleep; input-to-present numbers recorded at 60 and 120 Hz.
+- [ ] **P8.5 Startup.** Needs: P8.3.
+  - Runtime shader and pipeline compilation took ~340 ms in one cold spike. Draw first frames with CoreText and swap when Metal is ready; cache pipelines or ship a compiled library in release.
+  - Done when: no visible flash and first frame does not wait for shaders.
+- [ ] **P8.6 Images and effects.** Needs: P8.3.
+  - Direct inline images, synchronized output, cursor styles, hyperlink underline. Images are evicted under memory pressure.
+  - Done when: animation in a hidden pane uses no GPU.
+
+## P9 — Interaction
+
+- [ ] **P9.1 Selection.** Needs: P7.3. Word, line, block, shift-extend, drag-scroll, select command output. Engine gestures provide the rules. Done when: correct across wraps, wide cells, scrollback and live output.
+- [ ] **P9.2 Mouse.** Needs: P7.2. All reporting modes via daemon; Shift bypasses to select; momentum scroll; alternate-screen scroll. Done when: a mouse-mode matrix passes.
+- [ ] **P9.3 Find.** Needs: P7.1. ⌘F, incremental over screen and history on a time slice, next/previous, count, highlights. Done when: 10 MiB history search never blocks typing.
+- [ ] **P9.4 Links.** Needs: P9.1. ⌘-hover shows target; ⌘-click opens. Explicit hyperlinks show the real URL. File paths open in the default editor. Approved schemes only. Done when: spoofed text/URL pairs display the true target.
+- [ ] **P9.5 Keyboard selection.** Needs: P9.1, P9.3. A select mode using arrows, word and line motions; one key enters, Escape leaves. Done when: every mouse selection can be done by keyboard.
+- [ ] **P9.6 Paste safety.** Needs: P7.3. Bracketed when the program supports it; a compact preview only for risky multiline or control-character paste into programs that do not. Done when: large paste shows progress and Escape cancels the unsent rest.
+- [ ] **P9.7 Accessibility.** Needs: P7.2. Text ranges, cursor, selection, announcements with rate limiting, pane roles and labels, reduced motion, increased contrast. Done when: a VoiceOver user can run a command, read output and move between panes.
+
+## P10 — Tabs, splits, windows
+
+- [ ] **P10.1 Splits.** Needs: P4.2, P7.4. Paths: `macos/Sources/Workspace/`. Split, drag divider, focus by direction, zoom, equalize, close. Focus ring only when there is more than one pane. Done when: 16 panes resize smoothly without resize storms reaching programs.
+- [ ] **P10.2 Tabs.** Needs: P10.1. New, close, reorder, rename, move between windows; titles from program or directory; unseen-output and bell marks. Our own visual design. Done when: 100 tabs remain usable and keyboard reachable.
+- [ ] **P10.3 Windows.** Needs: P10.2. Hide with the red button, Window-menu list of hidden ones, same tab in two windows, move pane to window, full screen, Stage Manager. Done when: no path silently ends or strands a program.
+- [ ] **P10.4 Undo everywhere.** Needs: P4.3, P10.2. ⌘Z after close restores pane, tab or window; quiet toast shows time left; text fields keep normal undo. Done when: closing a running build and undoing never interrupts it.
+- [ ] **P10.5 Finder (⌘K).** Needs: P10.2. One field over panes, tabs, hidden windows, recent directories and commands; fuzzy; shows shortcuts. Done when: results update under one frame with 256 panes.
+- [ ] **P10.6 Drag and drop.** Needs: P10.1. Panes between splits, tabs and windows; files drop as quoted paths. Done when: a cancelled drag changes nothing.
+
+## P11 — Shell integration
+
+- [ ] **P11.1 Zsh.** Needs: P1.5, P2.2. Paths: `shell/zsh/`. Original script: temporary `ZDOTDIR`, restore the user's, source their files in order, then add prompt, command and exit marks (OSC 133) and directory (OSC 7). Done when: common prompt frameworks keep working and failure leaves a normal shell.
+- [ ] **P11.2 Fish and bash.** Needs: P11.1. Fish through its vendor configuration directory. macOS bash is 3.2: support an explicit one-line source rather than fragile injection. Done when: nested shells and `exec` degrade cleanly.
+- [ ] **P11.3 Directory.** Needs: P11.1, P1.6. New tabs and splits open where you are. Accept OSC 7 only for this host. Done when: deleted directories fall back to the nearest parent.
+- [ ] **P11.4 Commands.** Needs: P11.1. Jump between prompts, select or copy one command's output, show failure and duration subtly. Done when: multi-line prompts and screen clears stay correct.
+- [ ] **P11.5 Finished notice.** Needs: P11.4. Notify only when a command over 10 s finishes while its pane is not visible, or a program explicitly asks. No inbox. Done when: notifications focus the exact pane and respect system settings.
+- [ ] **P11.6 Milestone C dogfood.** Needs: P8.4, P9.4, P9.7, P10.5, P11.5. Done when: five developers use it full time for two weeks; every "went back to another terminal" reason is an issue and all blockers are fixed.
+
+---
+
+# Milestone D: Complete
+
+## P12 — Browser panes
+
+Scope: localhost and docs beside your terminal, and little else.
+
+- [ ] **P12.1 Pane.** Needs: P10.1. Paths: `macos/Sources/BrowserPane/`. Lazy `WKWebView`, address field, back, forward, reload, find, zoom, inspector, open in default browser. Same split, move, zoom and undo behavior as terminals. Done when: a process crash shows Reload in that pane only.
+- [ ] **P12.2 Loading rules.** Needs: P12.1. Our probe: `localhost` and `127.0.0.1` HTTP worked without exceptions; remote HTTP failed until `NSAllowsArbitraryLoadsInWebContent`. Permit HTTP in web content only, show “Not secure”. No certificate bypass except explicit, per-host, session-only for loopback. Done when: the policy matrix passes.
+- [ ] **P12.3 Isolation.** Needs: P12.1. Separate data store; nonpersistent private panes; no native message handlers; block `file:`; confirm external schemes; per-site camera, microphone and location. Done when: a hostile test page reaches no native capability.
+- [ ] **P12.4 Open here.** Needs: P12.1, P9.4. `davinci open` and ⌘-click on loopback links open beside the terminal; other links use the default browser. Reuse a pane already on that origin. Done when: dev-server workflow takes one click.
+- [ ] **P12.5 Reload on restart.** Needs: P12.1. When a loopback page refuses connection, retry quietly with backoff while visible and load when the server returns. Done when: restarting a dev server needs no manual reload and hidden panes do not poll.
+- [ ] **P12.6 Downloads, popups, sign-in.** Needs: P12.3. Visible destination; popups become tabs after a user gesture; HTTP auth sheet. Passkeys in embedded views are limited: offer the default browser. Done when: limits are explained in the pane, not discovered.
+- [ ] **P12.7 Memory.** Needs: P12.1. Suspend long-hidden pages under pressure, restoring the URL; never discard a page with unsaved form input without showing it. Done when: ten pages plus ten terminals meet the recorded baseline budget.
+
+## P13 — Settings
+
+- [ ] **P13.1 Config.** Needs: P4.4. One commented text file, live reload, error names line and keeps last good values. Every setting needs a stated reason in its PR. Done when: deleting the file gives the perfect default.
+- [ ] **P13.2 Themes.** Needs: P8.3, P13.1. Original light and dark themes following the system; color scheme reports to programs; contrast checked. Done when: switching is one frame and programs are notified once.
+- [ ] **P13.3 Shortcuts.** Needs: P13.1, P10.5. Rebind any named action; conflicts explained; layout-independent defaults. Done when: programs can still receive every key not bound.
+- [ ] **P13.4 Settings window.** Needs: P13.1. Font, theme, shortcuts, history privacy. It edits the same file. Done when: external edits and UI edits never lose each other.
+- [ ] **P13.5 First run.** Needs: P10.1. No wizard. A shell, immediately. Done when: cold launch to usable prompt needs no decision.
+
+## P14 — Install and update
+
+- [ ] **P14.1 Launch agent.** Needs: P0.7, P5.8. `SMAppService`, `ProcessType=Interactive`, restart only on failure, environment rules from P1.5. Done when: logout/login, crash loop, app moved and app deleted are handled.
+- [ ] **P14.2 Privacy.** Needs: P14.1. Usage descriptions, correct identity in prompts, a `davinci doctor` check. No launch-time permission requests. Done when: a clean-account matrix is recorded.
+- [ ] **P14.3 Package.** Needs: P0.5. Reproducible universal bundle, hardened runtime, Developer ID, notarization, Homebrew cask, CLI on PATH. Done when: a clean Mac installs and uninstalls completely.
+- [ ] **P14.4 App updates.** Needs: P14.3. Signed feed, user-controlled; app updates never touch a running daemon. Adding an updater dependency needs a decision. Done when: updating mid-build leaves the build running.
+- [ ] **P14.5 Daemon updates.** Needs: P14.4. Default: new daemon starts when no sessions remain; until then the old one is kept. Old app + new daemon and the reverse are tested. Done when: no update path ends a session without a named choice.
+- [ ] **P14.6 Live handoff (experiment).** Needs: P14.5. In-place `exec` keeps PID, children and PTYs; state moves by snapshot. One-shell probe worked. Serialize to a verified file before `exec`; the new image must validate or continue safely. Done when: 1,000 handoffs under flood lose nothing; otherwise do not ship it.
+
+---
+
+# Milestone E: Public
+
+## P15 — Harden
+
+- [ ] **P15.1 Budgets.** Needs: P8.4, P12.7. Turn [testing](testing.md) targets into gates from recorded baselines. Done when: CI or the release checklist blocks regressions.
+- [ ] **P15.2 Fault injection.** Needs: P5.8. Allocation, I/O, disk-full, descriptor exhaustion, socket kill at every step. Done when: no data loss outside documented limits.
+- [ ] **P15.3 Endurance.** Needs: P10.3. 72 hours, 100 panes, floods, sleep/wake, display changes. Done when: footprint is flat and descriptors return to baseline.
+- [ ] **P15.4 Security review.** Needs: P12.3, P14.2. Independent review against `SECURITY.md`; fuzz corpus published without private data. Done when: no high-severity issue is open.
+- [ ] **P15.5 Compatibility.** Needs: P9.2. Editors, pagers, prompts, TUIs, agents, SSH, container shells and terminal conformance suites; supported macOS versions; arm64 and x86_64. Done when: a public matrix lists known gaps.
+- [ ] **P15.6 Power.** Needs: P8.4. Idle wakeups and energy against recorded baselines, on battery. Done when: an idle day is not visible in battery use.
+
+## P16 — Release
+
+- [ ] **P16.1 Docs.** Needs: P13.5. One-page guide, CLI reference generated from code, troubleshooting, privacy statement. Done when: a new user succeeds without asking.
+- [ ] **P16.2 Name and brand.** Needs: none. Trademark check, original icon and site. Done when: the maintainer records a decision.
+- [ ] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
+- [ ] **P16.4 1.0.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
+
+## P17 — After 1.0, only if the product bar passes
+
+- [ ] **P17.1** SSH to another Mac: run the daemon remotely and carry the same protocol over `ssh`; no listener.
+- [ ] **P17.2** Extensions as separate processes over the same API.
+- [ ] **P17.3** Local programmatic browser control with explicit consent.
+
+## Never
+
+Other desktop platforms, accounts, cloud sync, telemetry, ads, paid tiers, a built-in AI provider, in-process plugins, a custom browser engine, an inbox.
+
+## Biggest risks
+
+| Risk | Retired by | If it fails |
+|---|---|---|
+| macOS privacy identity for a background agent | P0.7 | Change how the daemon starts before building on it |
+| Mirror divergence | P2.4, P5.4 | Resync on detected gap; fix before any UI work |
+| Text input and accessibility quality | P7.2, P9.7 | Block Milestone C |
+| Rendering correctness | P8.1–P8.3 | Keep the CoreText path shipping |
+| Daemon crash ends all sessions | P15.2, P15.3 | Revisit one process per window |
+| Feature creep | Product bar | Remove the feature |

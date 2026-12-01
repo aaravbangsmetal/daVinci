@@ -9,7 +9,7 @@ Read `docs/macos.md` and `docs/product.md`.
 
 1. Keep AppKit on the main actor; keep sockets and file work off it.
 2. Cross the C boundary with opaque handles. State pointer lifetime; copy callback data before leaving it.
-3. Build correct text input before shortcuts: `NSTextInputClient`, marked text, dead keys, layouts and secure entry.
+3. Build correct text input before shortcuts: `@preconcurrency NSTextInputClient`, key events sent unencoded to the daemon, marked text, dead keys, layouts and secure entry.
 4. Request one latest frame after damage. Stop drawing occluded views. Bound glyph and image caches.
 5. Preserve native accessibility roles, names, selection and focus order.
 6. Quit detaches. Destructive actions use explicit target and confirmation.

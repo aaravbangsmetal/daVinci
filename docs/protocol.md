@@ -34,14 +34,16 @@ Default maximum payload is 1 MiB. Decode field by field; never cast a packed str
 | 21 | `RESET` | D→C | reset reason |
 | 22 | `EXIT` | D→C | normalized exit code or signal |
 | 23 | `RESYNC` | D→C | reason; current subscription ends |
-| 32 | `INPUT` | C→D | raw bytes |
+| 25 | `INPUT_ACK` | D→C | last accepted input number |
+| 32 | `INPUT` | C→D | committed text or raw bytes |
+| 33–37 | `KEY`, `MOUSE`, `PASTE`, `FOCUS`, `VIEW_SIZE` | C→D | see P3.2 in [phases](phases.md) |
 
-Integers inside binary payloads follow the same explicit little-endian rules. Exact payload tables and golden vectors are W2 deliverables.
+Integers inside binary payloads follow the same explicit little-endian rules. Payload tables are in P3.2 of [phases](phases.md).
 
 ## Attach
 
 ```text
-C → REQUEST pane.attach(pane_id)
+C → REQUEST pane.attach(pane_id, view_size)
 D → RESPONSE(stream_id, epoch)
 D → SNAPSHOT_BEGIN(sequence=N, epoch)
 D → SNAPSHOT_CHUNK... → SNAPSHOT_END
@@ -62,7 +64,7 @@ Control work has priority over snapshot chunks; chunks from panes rotate fairly.
 
 ## Initial methods
 
-`server.status`, `workspace.list/create/rename/delete`, `tab.create/close/move`, `pane.create/split/close/resize/claim-size/read/send/wait/attach/detach`, `browser.navigate` (updates the saved URL), `server.stop`.
+`server.status`, `window.list/create/rename/close`, `tab.create/close/move`, `pane.create/split/close/undo/resize/read/send/wait/attach/detach`, `browser.navigate` (updates the saved URL), `server.stop`.
 
 Destructive requests state their target IDs and a precondition revision. Errors contain a stable code, safe message and optional retryability; callers do not parse messages.
 

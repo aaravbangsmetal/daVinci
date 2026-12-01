@@ -3,15 +3,15 @@
 ## Start
 
 1. Read the [architecture](docs/architecture.md).
-2. Choose an unblocked package in the [roadmap](docs/roadmap.md).
+2. Choose a ready task in [phases](docs/phases.md).
 3. Find or open its issue and say you are taking it. For a new feature, agree on scope first.
 4. Branch from `main`, keep the change focused and open a draft PR early.
 
-Requirements: macOS on Apple silicon or Intel, Zig 0.17.x and Apple's Command Line Tools. Full Xcode is optional, for GPU profiling, Instruments and UI tests. W1 will pin exact versions and add build commands.
+Requirements: macOS on Apple silicon or Intel, Zig 0.17.x and Apple's Command Line Tools. Full Xcode is optional, for GPU profiling, Instruments and UI tests. P0 will pin exact versions and add build commands.
 
 ## A change is ready when
 
-- It meets the package's acceptance criteria.
+- It meets the task's **Done when** conditions and flips its checkbox.
 - Tests cover success, failure and boundary cases. Bug fixes include a regression test.
 - Relevant checks in [testing](docs/testing.md) pass.
 - Affected docs change in the same PR.
@@ -36,6 +36,10 @@ Studying published behavior and architecture is fine. Copying is not.
 - You are responsible for AI-generated code. Understand it, test it and confirm its origin is acceptable.
 
 Contributions are licensed under the repository's [MIT license](LICENSE).
+
+## Merging
+
+Commit freely on your branch. Keep PRs small, squash merge into `main`, and never reuse a merged branch.
 
 ## Review
 

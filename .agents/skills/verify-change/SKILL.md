@@ -5,7 +5,7 @@ description: Verify a daVinci change before review, handoff or release.
 
 # Verify
 
-1. Review the full diff against the package and `docs/architecture.md`; confirm paths and contracts are owned.
+1. Review the full diff against the task and `docs/architecture.md`; confirm paths and contracts are owned.
 2. Run documented format, build, unit and affected integration checks. If commands do not exist, say so.
 3. Exercise failure paths, not only success. For app work, launch the app.
 4. Run differential/fuzz tests for engine or protocol changes; budgets for hot paths; signed checks for lifecycle/privacy.

@@ -4,7 +4,7 @@ A native macOS terminal multiplexer with tabs, splits and built-in browser panes
 
 Your programs run in a background daemon, so they keep running when a window closes or the app quits. A native app shows them, and a CLI can control the same sessions.
 
-> **Status: design stage.** There is no usable build yet. See the [roadmap](docs/roadmap.md).
+> **Status: design stage.** There is no usable build yet. See the [phases](docs/phases.md).
 
 ## How it works
 
@@ -41,7 +41,7 @@ Browser panes restore their URL; live page state ends with the app. These are de
 | [Testing](docs/testing.md) | Required tests and performance budgets |
 | [Evidence](docs/evidence.md) | What we measured, and what is unproven |
 | [Decisions](docs/decisions.md) | Why the design is this way |
-| [Roadmap](docs/roadmap.md) | Work packages and dependencies |
+| [Phases](docs/phases.md) | What to build, in what order, and what is done |
 | [Coordination](docs/coordination.md) | Running many contributors or agents at once |
 
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents: [AGENTS.md](AGENTS.md). Security: [SECURITY.md](SECURITY.md).

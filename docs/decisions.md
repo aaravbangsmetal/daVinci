@@ -16,7 +16,7 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 
 ## D4 — One per-user daemon, one state-owning thread
 
-**Accepted for v1.** It simplifies ordering and the trust boundary. Measured parsing leaves headroom, but one crash affects all sessions. Keep third-party extension code out. Revisit process-per-workspace if fault injection or profiles justify its complexity.
+**Accepted for v1.** It simplifies ordering and the trust boundary. Measured parsing leaves headroom, but one crash affects all sessions. Keep third-party extension code out. Revisit one process per window if fault injection or profiles justify its complexity.
 
 ## D5 — launchd through SMAppService
 
@@ -45,3 +45,27 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 ## D11 — SwiftPM and Command Line Tools; Xcode optional
 
 **Accepted.** The app builds with SwiftPM and a script assembles the bundle, so there is no Xcode project to maintain. Metal shaders compile at run time, the icon is a plain `.icns`, and Swift tests use a small runner until a tested alternative exists. Xcode is needed only for tools it alone provides. Revisit if startup shader cost or a required SDK demands a full Xcode build.
+
+## D12 — Windows, tabs and panes only
+
+**Accepted.** Users see no workspace, session or ownership concept. Supersedes the workspace level in earlier documents. The active view sets size. Revisit only if daily use shows a real gap.
+
+## D13 — Daemon encodes input
+
+**Accepted.** Encoding needs authoritative terminal modes; client mirrors can lag. Costs a wider input protocol and makes CLI key input identical to the app's.
+
+## D14 — Undo instead of confirmation
+
+**Accepted.** Closing hides a live program for 30 seconds before terminating it. Costs a short-lived process and a closing state. Only Stop Everything and irreversible data loss confirm.
+
+## D15 — Size, snapshot, subscribe
+
+**Accepted.** Attach applies size before snapshot in one loop turn, because a resize during history restore lost history in every probe. Later resizes during restore trigger a new snapshot.
+
+## D16 — CLI attach draws from its mirror
+
+**Accepted.** Passing program bytes to an outer terminal would produce duplicate query replies. Costs a small screen-diff renderer.
+
+## D17 — History restores as text into a fresh terminal
+
+**Accepted.** Saved engine snapshots carry modes and have no cross-version promise. Costs exact visual state after a reboot, not after an app restart.

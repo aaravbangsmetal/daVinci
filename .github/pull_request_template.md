@@ -1,6 +1,6 @@
-## Package and purpose
+## Task ID and purpose
 
-Closes #
+Task (PX.Y):
 
 ## Changes and tradeoffs
 
@@ -10,7 +10,7 @@ Commands/results:
 
 Not run:
 
-- [ ] Within package ownership and architecture rules
+- [ ] Within task ownership and architecture rules
 - [ ] Tests cover failure or boundary behavior
 - [ ] Contracts, docs and notices updated if needed
 - [ ] No secrets, terminal contents or unapproved third-party material
