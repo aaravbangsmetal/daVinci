@@ -1,0 +1,117 @@
+# Architecture
+
+## Shape
+
+```text
+ daVinci.app (Swift)                            davincid (Zig)
+┌───────────────────────────┐             ┌──────────────────────────────┐
+│ AppKit UI                 │  Unix       │ protocol server               │
+│ CoreText+Metal / WebKit   │  socket     │ workspace tree + persistence  │
+│ DavinciClient (Zig C ABI) ├────────────▶│ pane: PTY + authoritative VT  │
+│ └─ mirror VT per view     │◀────────────┤ kqueue event loop             │
+└───────────────────────────┘ snapshot +  └──────────────────────────────┘
+ davinci CLI ───────────────── live events
+```
+
+The daemon sends a snapshot at sequence **N**, followed by every event after **N**. Both sides use the same libghostty-vt build and apply the same ordered events.
+
+## Ownership
+
+| State | Owner |
+|---|---|
+| Child process, PTY, size, exit status | daemon |
+| Authoritative grid, modes, scrollback | daemon |
+| Workspace/tab/split tree, labels, browser URL/profile reference | daemon |
+| Mirror terminal | client core, rebuilt at any time |
+| Live web page, cookies, navigation history, downloads | app/WebKit |
+| Viewport, selection, find state, fonts | app view |
+| Window position, app preferences | app |
+
+IDs are random 128-bit values and never reused. UI position and PID are not IDs.
+
+```text
+workspace → tab → split tree → pane
+pane → terminal(PTY) | browser(URL, profile reference)
+```
+
+## Planned source tree
+
+```text
+src/daemon/          process entry, event loop, client queues
+src/pty/             PTY and child lifecycle
+src/model/           workspace tree and actions
+src/persist/         versioned atomic storage
+src/terminal/        only Zig wrapper around libghostty-vt
+src/protocol/        encode, decode and limits
+src/client/          connection + mirror; exports include/davinci_client.h
+src/cli/             davinci command
+macos/Sources/       App, TerminalView, BrowserPane, Renderer, Input, Workspace
+tests/{unit,integration,fuzz,bench}/
+```
+
+Dependencies point inward: `daemon → pty/model/persist/terminal/protocol`; `client → terminal/protocol`; `cli → protocol`; app → C client ABI. `pty`, `model`, `terminal` and `protocol` do not import one another.
+
+## Daemon loop
+
+One thread owns pane and model state in v1. It uses `kqueue` for PTYs, sockets, process exits, signals and timers.
+
+Each PTY turn:
+
+1. Read nonblocking until `EAGAIN` or a 64 KiB fairness limit.
+2. Feed the authoritative terminal.
+3. Queue terminal replies to that PTY.
+4. Assign a sequence number and queue the event for attached clients.
+5. Apply bounded side-effect events such as title, bell and notification.
+
+Scheduling rotates panes. Blocking disk writes and expensive user-requested exports run on a worker using immutable copies. Do not add per-pane threads without a benchmark and decision entry.
+
+### Input
+
+PTY masters are nonblocking. Preserve partial writes, wait for writability and bound pending input. A paste is cancellable. Terminal query replies and user input go through one per-pane FIFO.
+
+### Slow clients
+
+PTY draining never depends on a client. Live queues have a byte limit. On overflow, discard that pane subscription's live queue, send `RESYNC`, then establish a new snapshot boundary. One broken client cannot grow daemon memory without limit.
+
+### Child exit
+
+On `NOTE_EXIT`, drain the PTY to EOF or no-data, then reap and publish `EXIT` after its last output. A descendant may keep the PTY open after the shell exits; keep the pane readable until PTY EOF or explicit close. macOS can discard undrained output shortly after exit; see [evidence](evidence.md).
+
+## Mirroring invariants
+
+- `OUTPUT`, `RESIZE`, `RESET` and `EXIT` share a contiguous per-pane `u64` sequence.
+- A resize enters that sequence at the point applied to the authoritative terminal. Update the kernel PTY size in the same loop turn. Resizes cannot retroactively reorder bytes already queued in the kernel.
+- Enable parser continuation tracking before the first byte on both sides. Retain it when restoring.
+- Snapshot and subscription start in one loop turn. No event may fall between them.
+- The app may draw at snapshot `READY`, then restore history while applying live events. If history is skipped, request a fresh snapshot or show that it is incomplete.
+- Mirrors have no PTY-reply callback and ignore clipboard, notification and other effects.
+- Image file, temporary-file and shared-memory media stay disabled because replicas could read different data. Direct image data remains subject to limits.
+- Snapshot bytes are not canonical. Compare state only after decode and re-encode; do not hash raw snapshots.
+- Client-local theme affects drawing only. The size owner's declared colors drive query replies.
+
+## Size and input
+
+Many clients may view a pane. One `size_owner` sets columns, rows and pixel dimensions. Ownership changes only by an explicit action or when the owner disconnects. Other views letterbox or scale without resizing the PTY. Input from authorized clients is ordered by daemon arrival.
+
+## Persistence
+
+State lives in `~/Library/Application Support/daVinci/`. Store versioned layout, directory, labels, browser URLs and bounded history. Never store private-pane URLs, cookies or page content. Write a temporary file, sync it, rename it and sync the directory. Corrupt state is moved aside and reported. Snapshot payloads are disposable if their engine version cannot be read; plain-text history is the recovery fallback.
+
+Default authoritative scrollback: 10 MB per pane, configurable, with a global budget. Evict oldest history before affecting live screens. Saved history can contain secrets and can be disabled globally or per workspace.
+
+## Failure boundaries
+
+| Failure | Response |
+|---|---|
+| App/client exits | Remove subscriptions and release size ownership |
+| Bad client frame | Close that connection |
+| Sequence gap | Client discards mirror and reattaches |
+| One pane fails to spawn | Return a structured pane error |
+| Disk full | Keep live sessions; show persistence failure |
+| Daemon crash | Children may hang up; next start restores layout with new shells |
+
+Keep the daemon small because it is the availability boundary. Extensions and SSH transport run as clients, never in-process.
+
+## Browser boundary
+
+Only the app links WebKit. The daemon never loads a page. A web view belongs to one window at a time; other windows show **Open here** to move it. Browser panes do not use the terminal snapshot or input stream.

@@ -1,0 +1,49 @@
+# Testing
+
+## Required layers
+
+| Layer | Must prove |
+|---|---|
+| Unit | Split tree, IDs, limits, queue accounting, protocol codec, migrations |
+| PTY integration | spawn, controlling TTY, resize, signals, partial I/O, descendants, exit/drain |
+| Engine differential | snapshot at every boundary class; live tail; ordered resize; history restore; images; modes |
+| Protocol | malformed/partial frames, reconnect, gap, slow client, mismatch, golden vectors |
+| Failure | kill app/client, disk full, permission failure, daemon termination, stale socket/lock |
+| Browser | navigation, permissions, popup/auth/TLS errors, crash, private data, downloads, two windows, restore |
+| App | keyboard layouts, IME, paste, selection, mouse, VoiceOver, display/scale changes |
+| Visual | Unicode width, ligatures, emoji, box drawing, theme, cursor, selection, light/dark |
+| Endurance | 24 hours, 100 panes, output flood, repeated attach, sleep/wake |
+
+Fuzz protocol decode, persistence decode and event/snapshot sequences. Use generated terminal data; never commit a real terminal recording containing private data. Expected mirror state is canonicalized by decode and re-encode.
+
+## Pre-release budgets
+
+Targets on an 8 GB M2, release build, 120×40 panes. W1 must publish the harness before these become gates.
+
+| Measure | Target |
+|---|---:|
+| Daemon input queue to PTY, p99 under normal load | < 2 ms |
+| PTY output receipt to client queue, p99 | < 5 ms |
+| Local attach to first frame, 10 MB history, p95 | < 100 ms |
+| Visible output at 60 Hz, p99 frame work | < 8 ms |
+| One flooding + nine interactive panes: input p99 | < 25 ms |
+| Ten idle panes, app + daemon CPU | < 0.5% average of one core |
+| Hidden app GPU work | no recurring frames |
+| Slow client | memory stays below configured limit; other panes pass budgets |
+
+Also report energy impact, wakeups, physical footprint and process count. Set a footprint budget after a real ten-pane baseline. Do not weaken a target in the same PR that misses it.
+
+## Protocol model
+
+Generate sequences of output, resize, input, attach, disconnect, slow-read, exit and reset. Check:
+
+- no output or terminal side effect appears twice;
+- no client advances across a sequence gap;
+- only one terminal answers a query;
+- every accepted input byte is written once in order or the operation is reported incomplete;
+- bounded queues stay bounded;
+- final output precedes exit.
+
+## Handoff
+
+Report toolchain, commands, pass/fail, unrun checks and platform. A build alone is not app verification; launch and exercise it.

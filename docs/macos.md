@@ -1,0 +1,69 @@
+# macOS client and lifecycle
+
+## Development build
+
+Planned for W1: `scripts/dev` builds both languages, assembles and locally signs `daVinci Dev.app`, opens it, streams logs and rebuilds on save.
+
+- The dev app has its own bundle ID, socket and state directory. It must never touch installed-app sessions.
+- App-only changes relaunch the app and leave the dev daemon running. Daemon changes restart it, ending dev sessions.
+- The dev app starts its daemon directly; launch-agent behavior is tested only with a signed installed build.
+
+## Client boundary
+
+Swift owns windows, commands, input translation, accessibility, CoreText, Metal and lifecycle. The Zig client library owns sockets, protocol validation, reconnect and mirror terminals. Its C ABI exposes opaque handles, versioned/sized structs and explicit free functions. No C callback runs AppKit work; callbacks signal the main actor, which requests one immutable frame.
+
+Use AppKit for windows and terminal views. SwiftUI is limited to settings and simple secondary views.
+
+## Rendering
+
+```text
+mirror VT → render state → shaped/cached rows → glyph atlas → Metal draw
+```
+
+- CoreText resolves and shapes text; glyphs enter bounded grayscale and color atlases.
+- Metal draws backgrounds, glyphs, decorations, cursor, selection and images.
+- Damage tracking rebuilds dirty rows. A resize, font, scale or theme change invalidates everything.
+- Draw only after visible damage, cursor animation or synchronized-output release. Occluded views do not draw.
+- Terminal mutation and frame acquisition are serialized; shaping and drawing use a copied frame.
+- Use a display-linked, latest-state renderer. Never queue every parsed update as a frame.
+- Enforce CPU glyph-cache and GPU-image budgets.
+
+Build order: correct CoreText view, then Metal. Keep the CoreText path as a test/debug reference, not a second production feature path.
+
+## Input
+
+Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win, then terminal encoding. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.
+
+## Browser panes
+
+Use `WKWebView` for the page and AppKit for controls. Create it lazily; releasing a background page must preserve its URL.
+
+- Use a dedicated `WKWebsiteDataStore`; private panes use a nonpersistent store.
+- No native script bridge to the page. Pages cannot access the daemon socket, terminal or filesystem API.
+- Accept HTTP(S) navigation. Confirm external schemes and permissions; block arbitrary local-file navigation.
+- Downloads need a visible destination. Camera, microphone and location need site-specific consent and matching usage descriptions.
+- Handle popups, HTTP authentication, invalid certificates and web-process termination. Never silently bypass certificate errors.
+- The focused web page receives text input; reserved app shortcuts remain available.
+- WebKit is the system engine. Compatibility with another engine, its extensions or its saved passwords is not promised. Some services may reject embedded sign-in; offer **Open in default browser**.
+
+## Daemon lifecycle
+
+Bundle `davincid` and register a per-user `LaunchAgent` through `SMAppService`.
+
+- `ProcessType=Interactive`; unset jobs can be resource-throttled, which would affect useful work.
+- `KeepAlive` restarts unexpected failure, not an intentional successful stop.
+- Discover a healthy socket first. Use a lock to prevent two daemons.
+- Start login shells with a deliberate environment. Never assume launchd supplied the user's terminal environment.
+- Do not persist the complete environment.
+
+App quit closes its socket only. “Stop all sessions” calls `server.stop` after confirmation.
+
+## Privacy and identity
+
+macOS's responsible-process lookup is not documented well enough to assume behavior. Before W8, test a signed, installed build in a clean VM or account: Files and Folders, Automation, Local Network, notifications, clipboard, Keychain and SSH agent. Record the prompting identity and behavior after update. Do not request Full Disk Access at launch.
+
+## Updates
+
+Start with a versioned control protocol and explicit “update after sessions end.” In-place `exec` is a later option: serialize state, keep only selected PTY descriptors, clear close-on-exec immediately before `exec`, rebuild `kqueue`, adopt known children and verify state. A minimal PTY/child handoff worked in our spike; a complete daemon upgrade is unproven.
+
+Release builds use Developer ID, hardened runtime and notarization. App Sandbox is not a v1 target because general shells need user-selected system access.
