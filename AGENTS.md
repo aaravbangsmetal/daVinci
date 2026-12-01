@@ -1,0 +1,51 @@
+# Agent guide
+
+daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the app is Swift, AppKit, Metal and WebKit for browser panes. This is not a Node project.
+
+## Before editing
+
+1. Read [architecture](docs/architecture.md), then the doc for your area.
+2. Take one work package from the [roadmap](docs/roadmap.md) and follow [coordination](docs/coordination.md).
+3. Load the matching skill:
+
+| Task | Skill |
+|---|---|
+| PTYs, event loop, sessions, persistence | `.agents/skills/daemon-core/SKILL.md` |
+| libghostty-vt, snapshots, mirroring | `.agents/skills/terminal-engine/SKILL.md` |
+| App, input, rendering, browser panes | `.agents/skills/macos-client/SKILL.md` |
+| Any wire or C ABI change | `.agents/skills/protocol-change/SKILL.md` |
+| Before handing work off | `.agents/skills/verify-change/SKILL.md` |
+
+## Rules that must not be broken
+
+1. Only `davincid` owns PTYs and child processes.
+2. Output, resize and reset share one ordered sequence per pane.
+3. Only the daemon's terminal replies to program queries. Mirrors never write replies or perform side effects.
+4. The daemon never waits for a client. Every queue is bounded; an overrun client resynchronizes.
+5. Keep draining a PTY even when nobody is attached. Drain it before treating child exit as final.
+6. Use libghostty-vt's public C API only. No `ghostty.h`, internal modules or forks.
+7. The daemon links no AppKit, WebKit, scripting runtime, plugin host or network listener.
+8. Terminal output, web pages, snapshots and socket input are untrusted.
+9. Never log terminal contents, input, environment values or tokens.
+10. Do not copy code, assets, text or distinctive UI from other terminal or multiplexer projects. See [CONTRIBUTING](CONTRIBUTING.md#originality).
+
+## Working rules
+
+- One work package per branch. Stay inside its owned paths.
+- `docs/protocol.md`, `include/` and build files are shared contracts. Change them in a separate PR first.
+- Don't add a dependency without a decision entry and a license notice.
+- A comment explains why. Names explain what.
+- Report what you ran and its result. Never claim an unrun test passed.
+- `docs/evidence.md` separates measurements from assumptions. Keep it that way.
+
+## Commands
+
+None exist yet. W1 adds `zig build`, `zig build test`, `scripts/dev` and formatting checks, and must update this section. Do not invent commands.
+
+## Style
+
+- Zig: `zig fmt`; explicit allocators; `errdefer` for partial setup; no `catch unreachable` on I/O or parsed data.
+- Swift: UI on `@MainActor`; no blocking I/O on the main thread; no force unwrap of external data.
+- Filenames: `kebab-case.zig`; Swift files match their main type.
+- Product name: `daVinci`. Binaries: `davincid`, `davinci`. Environment prefix: `DAVINCI_`.
+- Commits: short and imperative.
