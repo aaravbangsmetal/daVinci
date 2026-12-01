@@ -34,6 +34,10 @@ Build order: correct CoreText view, then Metal. Keep the CoreText path as a test
 
 Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win; other keys go to the daemon as events and are encoded there. Use `@preconcurrency NSTextInputClient` in Swift 6 mode. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.
 
+## Remote
+
+SSH runs as a child of the app's client, never of the daemon. See [remote](remote.md).
+
 ## Browser panes
 
 Use `WKWebView` for the page and AppKit for controls. Create it lazily; releasing a background page must preserve its URL.

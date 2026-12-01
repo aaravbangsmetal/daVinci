@@ -28,7 +28,7 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 
 ## D7 — No network listener in v1
 
-**Accepted.** Local peer checks and SSH are smaller security surfaces than inventing authentication. Revisit for a separately reviewed remote design.
+**Accepted.** Local peer checks and SSH are smaller security surfaces than inventing authentication. Extended by D18.
 
 ## D8 — MIT and original implementation
 
@@ -69,3 +69,11 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 ## D17 — History restores as text into a fresh terminal
 
 **Accepted.** Saved engine snapshots carry modes and have no cross-version promise. Costs exact visual state after a reboot, not after an app restart.
+
+## D18 — Remote Macs over SSH, in the first public release
+
+**Accepted.** Use system SSH and a byte bridge to a per-user daemon on the other Mac; no listener, account or relay. Users arrange reachability. The protocol is transport-neutral and windowed from the start. A remote daemon is untrusted. Costs P0.8, flow control and a version bridge. Revisit only for non-Mac hosts.
+
+## D19 — One machine per window
+
+**Accepted.** One daemon owns a whole layout, so reconnect and persistence stay simple and it is always clear where a command runs. Revisit if daily use needs mixed splits.

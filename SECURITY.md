@@ -12,6 +12,7 @@ If **Report a vulnerability** is available on the repository's Security tab, use
 |---|---|
 | Programs and their output | Untrusted |
 | Web pages, popups and downloads | Untrusted |
+| Remote daemons, including a friend's Mac | Untrusted |
 | Socket data and snapshots | Untrusted until validated |
 | Processes of the same macOS user | Can act as that user; not a sandbox boundary |
 | Other local users | Must be denied |
@@ -22,7 +23,7 @@ If **Report a vulnerability** is available on the repository's Security tab, use
 - Private browser URLs and data are never persisted.
 - Runtime and state directories are `0700`; sockets and files are `0600`.
 - Verify every peer's user ID with `getpeereid`. Reject symlinked or foreign-owned runtime paths.
-- No network listener. Future remote access runs through SSH.
+- No network listener. Remote access runs only through the system SSH client; see [remote](docs/remote.md).
 - Validate every length before allocation. Bound nesting, sessions, queues, snapshots and images.
 - Clipboard reads are denied by default. Multiline or control-character paste is confirmed or bracketed as appropriate.
 - Links open only after user action and only for approved schemes.

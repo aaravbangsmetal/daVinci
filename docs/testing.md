@@ -10,6 +10,7 @@
 | Protocol | malformed/partial frames, reconnect, gap, slow client, mismatch, golden vectors |
 | Failure | kill app/client, disk full, permission failure, daemon termination, stale socket/lock |
 | Browser | navigation, permissions, popup/auth/TLS errors, crash, private data, downloads, two windows, restore |
+| Remote | delay, loss, bandwidth, disconnect at any byte, host-key change, hostile daemon, version mismatch, guest account, sleep |
 | App | keyboard layouts, IME, paste, selection, mouse, VoiceOver, display/scale changes |
 | Visual | Unicode width, ligatures, emoji, box drawing, theme, cursor, selection, light/dark |
 | Endurance | 24 hours, 100 panes, output flood, repeated attach, sleep/wake |

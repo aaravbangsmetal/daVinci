@@ -71,7 +71,7 @@ PTY masters are nonblocking. Preserve partial writes, wait for writability and b
 
 ### Slow clients
 
-PTY draining never depends on a client. Live queues have a byte limit. On overflow, discard that pane subscription's live queue, send `RESYNC`, then establish a new snapshot boundary. One broken client cannot grow daemon memory without limit.
+PTY draining never depends on a client. Live queues have a byte limit. On overflow, discard that pane subscription's live queue, send `RESYNC`, then establish a new snapshot boundary. Output is windowed by client acknowledgements so slow links stay interactive; a client that falls behind gets a screen-only snapshot. One broken client cannot grow daemon memory without limit.
 
 ### Child exit
 
@@ -110,7 +110,11 @@ Default authoritative scrollback: 10 MB per pane, configurable, with a global bu
 | Disk full | Keep live sessions; show persistence failure |
 | Daemon crash | Children may hang up; next start restores layout with new shells |
 
-Keep the daemon small because it is the availability boundary. Extensions and SSH transport run as clients, never in-process.
+Keep the daemon small because it is the availability boundary. Extensions and SSH transport run outside the daemon.
+
+## Remote
+
+The app may hold connections to several daemons: one local and others through SSH. Each machine's daemon owns its own windows; IDs are scoped by machine. The protocol is transport-neutral. See [remote](remote.md).
 
 ## Browser boundary
 

@@ -29,6 +29,8 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | Zig → Swift → signed bundle | SwiftPM app linked the Zig library and engine, ad hoc signed, ran; cold release 38 s, small debug rebuild ~1 s | Save-to-window loop can be seconds |
 | Rendering, 120×40 | CoreText shape+draw 0.85 ms for simple text; Metal 4,800 quads 0.03 ms CPU, 0.41 ms GPU | CoreText first is viable |
 | Cold startup costs | Runtime shader + pipeline 339 ms; spike window 345 ms after main | Do not block first frame on Metal |
+| Screen-only snapshot prefix | READY reached after 7.5–113 KB in four cases, versus totals up to 1.95 MB; a truncated prefix alone decoded to READY; with full history the prefix gzipped to 4.8–20.6 KB | Screen-only catch-up for slow links |
+| WebKit SOCKS proxy | Routed `example.com`; made no proxy request for `localhost` or `127.0.0.1` | Remote loopback needs a port forward |
 | WebKit loading | Loopback HTTP worked; remote HTTP failed with −1022 until web-content HTTP was allowed | Scope the exception to web content |
 | Swift 6 text input | Plain `NSTextInputClient` conformance failed with SDK 15.5; `@preconcurrency` compiled | Use it |
 
@@ -43,7 +45,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 
 ## Unproven release risks
 
-1. Resize/output behavior with a real busy full-screen program.
+1. Daemon behavior when started over SSH or without a GUI login; no remote or network test has been run. Also resize/output behavior with a real busy full-screen program.
 2. Privacy identity for a signed `SMAppService` agent and its children.
 3. Multi-pane fairness, slow-client recovery and memory under load.
 4. Accurate text, IME, accessibility and low-power rendering.
