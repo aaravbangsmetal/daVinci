@@ -21,6 +21,11 @@ pub const Error = error{
     ReentrantCall,
 };
 
+const text = @import("text.zig");
+pub const TextFormat = text.Format;
+pub const TextRange = text.Range;
+pub const TextOptions = text.Options;
+
 pub const GridSize = struct {
     columns: u16,
     rows: u16,
@@ -85,6 +90,7 @@ pub const Authority = opaque {
     pub const resize = operations.resize;
     pub const reset = operations.reset;
     pub const cursor = operations.cursor;
+    pub const formatText = operations.formatText;
 };
 
 pub const Mirror = opaque {
@@ -98,6 +104,7 @@ pub const Mirror = opaque {
     pub const resize = operations.resize;
     pub const reset = operations.reset;
     pub const cursor = operations.cursor;
+    pub const formatText = operations.formatText;
 };
 
 fn Operations(comptime Handle: type) type {
@@ -135,6 +142,14 @@ fn Operations(comptime Handle: type) type {
                 .column = try core.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_X),
                 .row = try core.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_Y),
             };
+        }
+
+        /// Return caller-owned text from the current screen. The terminal remains usable
+        /// after formatting errors. Serialize this call with terminal mutations.
+        fn formatText(handle: *const Handle, allocator: std.mem.Allocator, options: TextOptions) Error![]u8 {
+            const core = coreFromHandle(handle);
+            try core.checkAccessible();
+            return text.format(core.terminal, allocator, options, check);
         }
     };
 }
@@ -298,8 +313,11 @@ test "mirror constructor cannot accept or install callbacks" {
         if (@TypeOf(Mirror.write) != fn (*Mirror, []const u8) Error!void) {
             @compileError("Mirror writes accept only terminal output");
         }
+        if (@TypeOf(Mirror.formatText) != fn (*const Mirror, std.mem.Allocator, TextOptions) Error![]u8) {
+            @compileError("Mirror formatting cannot accept callbacks or require mutable access");
+        }
         for (std.meta.declarations(Mirror)) |decl| {
-            const allowed = [_][]const u8{ "init", "deinit", "write", "resize", "reset", "cursor" };
+            const allowed = [_][]const u8{ "init", "deinit", "write", "resize", "reset", "cursor", "formatText" };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;
             } else @compileError("Review new Mirror capabilities for reply and effect isolation");
@@ -407,6 +425,10 @@ fn exerciseAllocationSites(allocator: std.mem.Allocator, comptime Handle: type) 
 test "authority and mirror clean up after allocation failure at every exercised site" {
     try testing.checkAllAllocationFailures(testing.allocator, exerciseAllocationSites, .{Authority});
     try testing.checkAllAllocationFailures(testing.allocator, exerciseAllocationSites, .{Mirror});
+}
+
+test {
+    _ = @import("text-test.zig");
 }
 
 test "continuation overflow recovers at a fresh parser boundary" {

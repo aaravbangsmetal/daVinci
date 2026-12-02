@@ -199,7 +199,7 @@ Goal: one safe wrapper whose mirror is provably identical.
 - [ ] **P2.6 Memory policy.** Needs: P2.1.
   - Compress idle scrollback (3.3 ms and 10→5 MB in one probe). Global budget: compress hidden panes first, then evict oldest history; live screens are never evicted.
   - Done when: 100 full panes stay inside the global budget.
-- [ ] **P2.7 Plain text.** Needs: P2.1.
+- [x] (#52) **P2.7 Plain text.** Needs: P2.1.
   - Formatter for `read`, copy and saved history: plain, plain-unwrapped, and styled VT without modes.
   - Done when: wrapped lines, wide cells and trailing blanks have golden tests.
 
