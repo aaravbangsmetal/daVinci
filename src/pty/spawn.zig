@@ -99,7 +99,10 @@ pub fn spawnWithLauncher(
     const opened = try Pty.openWithSlave(options.size, diag);
     var pty = opened.pty;
     errdefer pty.close();
-    defer _ = c.close(opened.slave);
+    var setup_slave: ?c.fd_t = opened.slave;
+    defer if (setup_slave) |slave| {
+        _ = c.close(slave);
+    };
 
     var channel = try openChannel(diag);
     defer _ = c.close(channel[0]);
@@ -139,6 +142,13 @@ pub fn spawnWithLauncher(
         record(diag, .spawn, @fromBackingInt(@intCast(rc)));
         return error.Spawn;
     }
+
+    // The launcher already owns the slave and is waiting for its environment.
+    // Close our copy before the target can write and exit. A concurrent tty
+    // revoke on macOS can make a late close wait for and flush unread output.
+    _ = c.close(opened.slave);
+    setup_slave = null;
+
     _ = c.close(channel[1]);
     channel[1] = -1;
     if (launcher.exchange(channel[0], environment)) |failure| {
