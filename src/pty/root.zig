@@ -33,6 +33,7 @@ pub const ProcessFacts = @import("process-facts.zig").Facts;
 test {
     _ = @import("sys.zig");
     _ = @import("spawn-test.zig");
+    _ = @import("process-facts-test.zig");
 }
 
 test "module builds" {
