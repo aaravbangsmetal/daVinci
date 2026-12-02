@@ -165,7 +165,7 @@ Goal: perfect process behavior, independent of terminals and sockets.
 - [ ] **P1.4 Termination.** Needs: P1.3.
   - Close = SIGHUP to the session's process groups, SIGCONT for stopped jobs, then SIGKILL after 5 s; finally close the master.
   - Done when: stopped, signal-ignoring and background jobs are covered.
-- [ ] **P1.5 Shell environment.** Needs: P1.1.
+- [x] (#30) **P1.5 Shell environment.** Needs: P1.1.
   - Read the login shell from user records; start it as a login shell (`-zsh`). Set `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET`, and a UTF-8 `LANG` only when absent. Inherit `SSH_AUTH_SOCK`. Strip launchd and app-internal variables.
   - A login shell started with an empty environment rebuilt PATH in our probe; bash left LANG unset.
   - Done when: zsh, bash and fish start with usable PATH and locale from a minimal launchd-like environment.
