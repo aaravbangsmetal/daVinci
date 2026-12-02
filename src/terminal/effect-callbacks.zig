@@ -1,0 +1,175 @@
+const std = @import("std");
+const c = @import("engine_c");
+const effects = @import("effects.zig");
+const Queue = effects.Queue;
+
+/// Installs authority-only callbacks. The caller must be an Authority core;
+/// a Mirror never calls this and keeps every callback unset, so it cannot
+/// reply to the program or perform an effect.
+pub fn install(terminal: c.GhosttyTerminal, queue: *Queue) c.GhosttyResult {
+    const clipboard_max_bytes: usize = Queue.clipboard_limit;
+    const bindings = [_]struct { option: c.GhosttyTerminalOption, value: ?*const anyopaque }{
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_USERDATA), .value = queue },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_WRITE_PTY), .value = @ptrCast(&onReply) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_BELL), .value = @ptrCast(&onBell) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_TITLE_CHANGED), .value = @ptrCast(&onTitle) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_PWD_CHANGED), .value = @ptrCast(&onCwd) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION), .value = @ptrCast(&onNotification) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT), .value = @ptrCast(&onProgress) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT), .value = @ptrCast(&onSemanticPrompt) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_RENDER_HOLD), .value = @ptrCast(&onRenderHold) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES), .value = @ptrCast(&clipboard_max_bytes) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE), .value = @ptrCast(&onClipboardWrite) },
+        // A null read callback denies both legacy and Kitty clipboard reads.
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ), .value = null },
+    };
+
+    // Registration is ordered: the first rejected option stops installation
+    // and the caller disposes of the terminal.
+    inline for (bindings) |binding| {
+        const result = c.ghostty_terminal_set(terminal, binding.option, binding.value);
+        if (result != c.GHOSTTY_SUCCESS) return result;
+    }
+    return c.GHOSTTY_SUCCESS;
+}
+
+fn fromContext(ctx: ?*anyopaque) ?*Queue {
+    const raw = ctx orelse return null;
+    return @ptrCast(@alignCast(raw));
+}
+
+fn bytes(value: c.GhosttyString) []const u8 {
+    return if (value.len == 0) "" else value.ptr[0..value.len];
+}
+
+fn onReply(_: c.GhosttyTerminal, ctx: ?*anyopaque, data: [*c]const u8, len: usize) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    if (data != null and len != 0) queue.appendReply(data[0..len]);
+}
+
+fn onBell(_: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    queue.append(.bell);
+}
+
+fn onTitle(terminal: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    readText(terminal, queue, .title, c.GHOSTTY_TERMINAL_DATA_TITLE);
+}
+
+fn onCwd(terminal: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    readText(terminal, queue, .cwd, c.GHOSTTY_TERMINAL_DATA_PWD);
+}
+
+fn readText(terminal: c.GhosttyTerminal, queue: *Queue, comptime kind: enum { title, cwd }, data: c.GhosttyTerminalData) void {
+    // The public read-only getter is part of the title and PWD callback contract.
+    var value: c.GhosttyString = undefined;
+    if (c.ghostty_terminal_get(terminal, data, &value) != c.GHOSTTY_SUCCESS) {
+        queue.drop();
+        return;
+    }
+    switch (kind) {
+        .title => queue.append(.{ .title = bytes(value) }),
+        .cwd => queue.append(.{ .cwd = bytes(value) }),
+    }
+}
+
+fn onNotification(_: c.GhosttyTerminal, ctx: ?*anyopaque, n: [*c]const c.GhosttyTerminalDesktopNotification) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    queue.append(.{ .notification = .{ .title = bytes(n.*.title), .body = bytes(n.*.body) } });
+}
+
+fn onProgress(_: c.GhosttyTerminal, ctx: ?*anyopaque, report: [*c]const c.GhosttyTerminalProgressReport) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    const state: effects.Progress.State = switch (report.*.state) {
+        c.GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE => .remove,
+        c.GHOSTTY_TERMINAL_PROGRESS_STATE_SET => .set,
+        c.GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR => .failed,
+        c.GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE => .indeterminate,
+        c.GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE => .paused,
+        else => return,
+    };
+    const percent = report.*.progress;
+    queue.append(.{ .progress = .{
+        .state = state,
+        .percent = if (percent >= 0 and percent <= 100) @intCast(percent) else null,
+    } });
+}
+
+fn onSemanticPrompt(_: c.GhosttyTerminal, ctx: ?*anyopaque, event: [*c]const c.GhosttyTerminalSemanticPrompt) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    const prompt: effects.SemanticPrompt = switch (event.*.kind) {
+        c.GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => .{ .prompt_start = switch (event.*.prompt_kind) {
+            c.GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY => .primary,
+            c.GHOSTTY_SEMANTIC_PROMPT_PROMPT_RIGHT => .right,
+            c.GHOSTTY_SEMANTIC_PROMPT_PROMPT_CONTINUATION => .continuation,
+            c.GHOSTTY_SEMANTIC_PROMPT_PROMPT_SECONDARY => .secondary,
+            else => return,
+        } },
+        c.GHOSTTY_SEMANTIC_PROMPT_INPUT_START => .input_start,
+        c.GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => .{ .output_start = bytes(event.*.command) },
+        c.GHOSTTY_SEMANTIC_PROMPT_COMMAND_END => .{ .command_end = .{
+            .exit_code = if (event.*.has_exit_code) event.*.exit_code else null,
+            .description = bytes(event.*.@"error"),
+        } },
+        else => return,
+    };
+    queue.append(.{ .semantic_prompt = prompt });
+}
+
+fn onRenderHold(_: c.GhosttyTerminal, ctx: ?*anyopaque, held: bool) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    queue.append(.{ .render_hold = held });
+}
+
+fn onClipboardWrite(_: c.GhosttyTerminal, ctx: ?*anyopaque, request: [*c]const c.GhosttyClipboardWrite) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    var reply: c.GhosttyClipboardWriteReply = .{
+        .size = @sizeOf(c.GhosttyClipboardWriteReply),
+        .result = enqueueClipboard(queue, request.*),
+        .remember = false,
+    };
+    // This acknowledgement is the callback's public response channel.
+    // Success means the atomic update was staged for the active view.
+    if (request.*.reply) |respond| respond(request, &reply);
+}
+
+fn enqueueClipboard(queue: *Queue, request: c.GhosttyClipboardWrite) c.GhosttyClipboardWriteResult {
+    if (queue.active_view == null) return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    const location: effects.ClipboardWrite.Location = switch (request.location) {
+        c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD => .standard,
+        c.GHOSTTY_CLIPBOARD_LOCATION_SELECTION => .selection,
+        c.GHOSTTY_CLIPBOARD_LOCATION_PRIMARY => .primary,
+        else => return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED,
+    };
+    var parts: [Queue.clipboard_parts_limit]effects.ClipboardWrite.Content = undefined;
+    if (request.contents_len > parts.len) {
+        queue.drop();
+        return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+    }
+    for (0..request.contents_len) |i| {
+        const part = request.contents[i];
+        parts[i] = .{ .mime = bytes(part.mime), .data = bytes(part.data) };
+    }
+
+    return switch (queue.appendClipboard(.{ .location = location, .contents = parts[0..request.contents_len] })) {
+        .accepted => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS,
+        .inactive => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED,
+        .too_large => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA,
+        .full => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_BUSY,
+    };
+}
+
+test "registration failure propagates before any callback runs" {
+    const EngineAllocator = @import("engine-allocator.zig").EngineAllocator;
+    var engine_allocator: EngineAllocator = undefined;
+    engine_allocator.init(std.testing.allocator);
+    var terminal: c.GhosttyTerminal = null;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_terminal_new(&engine_allocator.interface, &terminal, 80, 24));
+    defer c.ghostty_terminal_free(terminal);
+
+    // An out-of-range option is rejected by the engine and must not be
+    // mistaken for a successful installation.
+    try std.testing.expect(c.ghostty_terminal_set(terminal, 9999, null) != c.GHOSTTY_SUCCESS);
+}

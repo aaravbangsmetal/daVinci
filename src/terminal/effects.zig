@@ -54,6 +54,18 @@ pub const Drain = struct {
     render_held: bool,
 };
 
+/// Holds everything the engine produced during one mutation. Callbacks only
+/// copy and append; the owner drains after `write` returns, so a sink never
+/// runs inside the engine and cannot re-enter it.
+///
+/// Overrun policy: when an event slot or payload byte runs out, the new effect
+/// is dropped and counted in `dropped_effects`, while earlier events keep
+/// their order. A reply that cannot be staged sets `reply_overflow` because a
+/// truncated reply corrupts the child's input; the owner must treat that
+/// mutation as failed. Clipboard writes are refused before staging any bytes
+/// so a half-written atomic update never reaches a sink. `render_held` always
+/// follows the engine's latest hold state, even when that transition could not
+/// be queued, so a renderer can recover at drain.
 pub const Queue = struct {
     pub const reply_limit = 1024 * 1024;
     pub const payload_limit = 128 * 1024;
@@ -66,14 +78,17 @@ pub const Queue = struct {
     pub const clipboard_parts_limit = 8;
 
     const Event = union(enum) {
+        reply: []const u8,
         general: Effect,
         clipboard: struct { target: ViewToken, write: ClipboardWrite },
     };
 
     replies: []u8,
     payload: []u8,
-    events: std.BoundedArray(Event, event_limit) = .{},
-    clipboard_parts: std.BoundedArray(ClipboardWrite.Content, event_limit) = .{},
+    events: [event_limit]Event = undefined,
+    clipboard_parts: [event_limit]ClipboardWrite.Content = undefined,
+    event_count: usize = 0,
+    clipboard_part_count: usize = 0,
     reply_len: usize = 0,
     payload_len: usize = 0,
     reply_overflow: bool = false,
@@ -98,14 +113,23 @@ pub const Queue = struct {
         allocator.destroy(self);
     }
 
+    /// Clipboard writes are addressed to the view that is active when they
+    /// arrive. Drain drops a write whose view is no longer active.
+    pub fn setActiveView(self: *Queue, view: ?ViewToken) void {
+        self.active_view = view;
+    }
+
     pub fn appendReply(self: *Queue, bytes: []const u8) void {
         if (self.reply_overflow) return;
-        if (bytes.len > self.replies.len - self.reply_len) {
+        if (self.event_count == event_limit or bytes.len > self.replies.len - self.reply_len) {
             self.reply_overflow = true;
             return;
         }
-        @memcpy(self.replies[self.reply_len..][0..bytes.len], bytes);
-        self.reply_len += bytes.len;
+        const start = self.reply_len;
+        @memcpy(self.replies[start..][0..bytes.len], bytes);
+        self.reply_len = start + bytes.len;
+        self.events[self.event_count] = .{ .reply = self.replies[start..self.reply_len] };
+        self.event_count += 1;
     }
 
     fn copy(self: *Queue, bytes: []const u8) []const u8 {
@@ -116,7 +140,7 @@ pub const Queue = struct {
     }
 
     fn fits(self: *const Queue, bytes: usize) bool {
-        return self.events.len < event_limit and bytes <= self.payload.len - self.payload_len;
+        return self.event_count < event_limit and bytes <= self.payload.len - self.payload_len;
     }
 
     pub fn drop(self: *Queue) void {
@@ -124,6 +148,11 @@ pub const Queue = struct {
     }
 
     pub fn append(self: *Queue, value: Effect) void {
+        switch (value) {
+            .render_hold => |held| self.render_held = held,
+            else => {},
+        }
+
         const lengths, const limits = switch (value) {
             .title => |title| .{ [2]usize{ title.len, 0 }, [2]usize{ title_limit, 0 } },
             .cwd => |cwd| .{ [2]usize{ cwd.len, 0 }, [2]usize{ path_limit, 0 } },
@@ -135,7 +164,6 @@ pub const Queue = struct {
             }, 0 }, [2]usize{ text_limit, 0 } },
             .bell, .progress, .render_hold => .{ [2]usize{ 0, 0 }, [2]usize{ 0, 0 } },
         };
-        if (value == .render_hold) self.render_held = value.render_hold;
         if (lengths[0] > limits[0] or lengths[1] > limits[1] or !self.fits(lengths[0] + lengths[1])) {
             self.drop();
             return;
@@ -155,7 +183,8 @@ pub const Queue = struct {
             } },
             else => value,
         };
-        self.events.appendAssumeCapacity(.{ .general = owned });
+        self.events[self.event_count] = .{ .general = owned };
+        self.event_count += 1;
     }
 
     pub fn appendClipboard(self: *Queue, write: ClipboardWrite) enum { accepted, inactive, too_large, full } {
@@ -167,33 +196,43 @@ pub const Queue = struct {
 
         var size: usize = 0;
         for (write.contents) |part| {
-            if (part.mime.len > clipboard_mime_limit or part.data.len > clipboard_limit - size) {
+            if (part.mime.len > clipboard_mime_limit or part.data.len > clipboard_limit) {
                 self.drop();
                 return .too_large;
             }
-            size += part.data.len;
+            // Both lengths are bounded above, so the sum cannot overflow.
+            const part_size = part.mime.len + part.data.len;
+            if (part_size > clipboard_limit - size) {
+                self.drop();
+                return .too_large;
+            }
+            size += part_size;
         }
-        for (write.contents) |part| size += part.mime.len;
-        if (!self.fits(size) or write.contents.len > event_limit - self.clipboard_parts.len) {
+        if (!self.fits(size) or write.contents.len > event_limit - self.clipboard_part_count) {
             self.drop();
             return .full;
         }
 
-        const start = self.clipboard_parts.len;
+        const start = self.clipboard_part_count;
         for (write.contents) |part| {
-            self.clipboard_parts.appendAssumeCapacity(.{ .mime = self.copy(part.mime), .data = self.copy(part.data) });
+            self.clipboard_parts[self.clipboard_part_count] = .{
+                .mime = self.copy(part.mime),
+                .data = self.copy(part.data),
+            };
+            self.clipboard_part_count += 1;
         }
-        self.events.appendAssumeCapacity(.{ .clipboard = .{
+        self.events[self.event_count] = .{ .clipboard = .{
             .target = target,
-            .write = .{ .location = write.location, .contents = self.clipboard_parts.constSlice()[start..] },
-        } });
+            .write = .{ .location = write.location, .contents = self.clipboard_parts[start..self.clipboard_part_count] },
+        } };
+        self.event_count += 1;
         return .accepted;
     }
 
     pub fn drain(self: *Queue, sinks: Sinks) Drain {
-        if (self.reply_len != 0) sinks.reply(sinks.context, self.replies[0..self.reply_len]);
         var dropped = self.dropped_effects;
-        for (self.events.constSlice()) |event| switch (event) {
+        for (self.events[0..self.event_count]) |event| switch (event) {
+            .reply => |bytes| sinks.reply(sinks.context, bytes),
             .general => |effect| sinks.effect(sinks.context, effect),
             .clipboard => |request| {
                 if (self.active_view == request.target) {
@@ -209,12 +248,218 @@ pub const Queue = struct {
             .dropped_effects = dropped,
             .render_held = self.render_held,
         };
+        self.event_count = 0;
+        self.clipboard_part_count = 0;
         self.reply_len = 0;
         self.reply_overflow = false;
-        self.events.len = 0;
-        self.clipboard_parts.len = 0;
         self.payload_len = 0;
         self.dropped_effects = 0;
         return result;
     }
 };
+
+test "queue init reports allocation failure" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, Queue.init(failing.allocator()));
+}
+
+test "reply limit marks the reply stream incomplete" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    const full = try std.testing.allocator.alloc(u8, Queue.reply_limit);
+    defer std.testing.allocator.free(full);
+    @memset(full, 'x');
+    queue.appendReply(full);
+    queue.appendReply("y");
+
+    try std.testing.expect(queue.reply_overflow);
+    try std.testing.expectEqual(@as(usize, 1), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 0), queue.dropped_effects);
+}
+
+test "title limit drops oversized titles" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    const oversized = try std.testing.allocator.alloc(u8, Queue.title_limit + 1);
+    defer std.testing.allocator.free(oversized);
+    @memset(oversized, 't');
+    queue.append(.{ .title = oversized });
+
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 1), queue.dropped_effects);
+}
+
+test "cwd limit drops oversized paths" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    const oversized = try std.testing.allocator.alloc(u8, Queue.path_limit + 1);
+    defer std.testing.allocator.free(oversized);
+    @memset(oversized, '/');
+    queue.append(.{ .cwd = oversized });
+
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 1), queue.dropped_effects);
+}
+
+test "bell limit drops effects beyond the event slots" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    for (0..Queue.event_limit + 1) |_| queue.append(.bell);
+
+    try std.testing.expectEqual(@as(usize, Queue.event_limit), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 1), queue.dropped_effects);
+}
+
+test "notification limits bound the title and the body" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    const oversized_title = try std.testing.allocator.alloc(u8, Queue.title_limit + 1);
+    defer std.testing.allocator.free(oversized_title);
+    @memset(oversized_title, 't');
+    queue.append(.{ .notification = .{ .title = oversized_title, .body = "body" } });
+
+    const oversized_body = try std.testing.allocator.alloc(u8, Queue.text_limit + 1);
+    defer std.testing.allocator.free(oversized_body);
+    @memset(oversized_body, 'b');
+    queue.append(.{ .notification = .{ .title = "title", .body = oversized_body } });
+
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 2), queue.dropped_effects);
+}
+
+test "progress limit drops effects beyond the event slots" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    for (0..Queue.event_limit + 1) |_| queue.append(.{ .progress = .{ .state = .set, .percent = 50 } });
+
+    try std.testing.expectEqual(@as(usize, Queue.event_limit), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 1), queue.dropped_effects);
+}
+
+test "semantic prompt limit bounds carried text" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    const oversized = try std.testing.allocator.alloc(u8, Queue.text_limit + 1);
+    defer std.testing.allocator.free(oversized);
+    @memset(oversized, 'c');
+    queue.append(.{ .semantic_prompt = .{ .output_start = oversized } });
+    queue.append(.{ .semantic_prompt = .{ .command_end = .{ .exit_code = 1, .description = oversized } } });
+
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 2), queue.dropped_effects);
+}
+
+test "clipboard limits bound parts, mime, bytes and the active view" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(.inactive, queue.appendClipboard(.{ .location = .standard, .contents = &.{} }));
+
+    queue.setActiveView(7);
+    var too_many: [Queue.clipboard_parts_limit + 1]ClipboardWrite.Content = undefined;
+    for (&too_many) |*part| part.* = .{ .mime = "text/plain", .data = "x" };
+    try std.testing.expectEqual(.too_large, queue.appendClipboard(.{ .location = .standard, .contents = &too_many }));
+
+    const long_mime = try std.testing.allocator.alloc(u8, Queue.clipboard_mime_limit + 1);
+    defer std.testing.allocator.free(long_mime);
+    @memset(long_mime, 'm');
+    try std.testing.expectEqual(.too_large, queue.appendClipboard(.{
+        .location = .standard,
+        .contents = &.{.{ .mime = long_mime, .data = "x" }},
+    }));
+
+    const long_data = try std.testing.allocator.alloc(u8, Queue.clipboard_limit + 1);
+    defer std.testing.allocator.free(long_data);
+    @memset(long_data, 'd');
+    try std.testing.expectEqual(.too_large, queue.appendClipboard(.{
+        .location = .standard,
+        .contents = &.{.{ .mime = "text/plain", .data = long_data }},
+    }));
+
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 3), queue.dropped_effects);
+}
+
+test "render hold state survives an overrun" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    for (0..Queue.event_limit) |_| queue.append(.bell);
+    queue.append(.{ .render_hold = true });
+
+    try std.testing.expect(queue.render_held);
+    try std.testing.expectEqual(@as(usize, Queue.event_limit), queue.event_count);
+    try std.testing.expectEqual(@as(usize, 1), queue.dropped_effects);
+}
+
+test "drain delivers effects in engine order exactly once" {
+    const Recorder = struct {
+        const Kind = enum { reply, title, bell, clipboard };
+        count: usize = 0,
+        kinds: [4]Kind = undefined,
+        title: [16]u8 = undefined,
+        title_len: usize = 0,
+
+        fn sinks(self: *@This()) Sinks {
+            return .{ .context = self, .reply = reply, .effect = effect, .clipboard_write = clipboard };
+        }
+
+        fn push(self: *@This(), kind: Kind) void {
+            self.kinds[self.count] = kind;
+            self.count += 1;
+        }
+
+        fn reply(context: *anyopaque, bytes: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            std.debug.assert(bytes.len != 0);
+            self.push(.reply);
+        }
+
+        fn effect(context: *anyopaque, value: Effect) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (value) {
+                .title => |value_title| {
+                    const len = @min(value_title.len, self.title.len);
+                    @memcpy(self.title[0..len], value_title[0..len]);
+                    self.title_len = len;
+                    self.push(.title);
+                },
+                .bell => self.push(.bell),
+                else => unreachable,
+            }
+        }
+
+        fn clipboard(context: *anyopaque, _: ViewToken, _: ClipboardWrite) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.push(.clipboard);
+        }
+    };
+
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+    queue.setActiveView(1);
+
+    queue.appendReply("R");
+    queue.append(.{ .title = "T" });
+    queue.append(.bell);
+    _ = queue.appendClipboard(.{ .location = .standard, .contents = &.{.{ .mime = "text/plain", .data = "C" }} });
+
+    var recorder: Recorder = .{};
+    const first = queue.drain(recorder.sinks());
+    try std.testing.expectEqual(@as(usize, 4), recorder.count);
+    try std.testing.expectEqualSlices(Recorder.Kind, &.{ .reply, .title, .bell, .clipboard }, recorder.kinds[0..recorder.count]);
+    try std.testing.expectEqualStrings("T", recorder.title[0..recorder.title_len]);
+    try std.testing.expect(!first.reply_overflow);
+    try std.testing.expectEqual(@as(usize, 0), first.dropped_effects);
+
+    const second = queue.drain(recorder.sinks());
+    try std.testing.expectEqual(@as(usize, 4), recorder.count);
+    try std.testing.expectEqual(@as(usize, 0), second.dropped_effects);
+}

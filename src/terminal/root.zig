@@ -3,8 +3,13 @@
 const std = @import("std");
 const c = @import("engine_c");
 const EngineAllocator = @import("engine-allocator.zig").EngineAllocator;
+const effect_callbacks = @import("effect-callbacks.zig");
 
 pub const module_name = "terminal";
+
+/// Authority-only effect staging. A Mirror has no queue, no drain and no
+/// effect constructor, so it cannot reply or perform a side effect.
+pub const Effects = @import("effects.zig");
 
 pub const Error = error{
     OutOfMemory,
@@ -84,6 +89,38 @@ pub const Authority = opaque {
         return @ptrCast(core);
     }
 
+    /// Queue every engine effect instead of forwarding it synchronously.
+    /// Callbacks only copy bytes into `queue`; the owner drains it after
+    /// `write` returns and never from inside the engine.
+    pub fn initQueued(allocator: std.mem.Allocator, size: Size, limits: Limits, queue: *Effects.Queue) Error!*Authority {
+        const core = try Core.init(allocator, size, limits);
+        errdefer core.deinit();
+        core.queue = queue;
+        try check(effect_callbacks.install(core.terminal, queue));
+        if (core.allocator.allocation_failed) return error.OutOfMemory;
+        return @ptrCast(core);
+    }
+
+    /// Address later clipboard writes to the active live view.
+    pub fn setActiveView(handle: *Authority, view: ?Effects.ViewToken) void {
+        if (coreFromHandle(handle).queue) |queue| queue.setActiveView(view);
+    }
+
+    /// Deliver staged replies and effects in engine order. Sinks run after
+    /// the engine returns, and this call rejects re-entry from a sink.
+    pub fn drain(handle: *Authority, sinks: Effects.Sinks) Error!Effects.Drain {
+        const core = coreFromHandle(handle);
+        if (core.mutating) return error.ReentrantCall;
+        const queue = core.queue orelse return .{
+            .reply_overflow = false,
+            .dropped_effects = 0,
+            .render_held = false,
+        };
+        core.mutating = true;
+        defer core.mutating = false;
+        return queue.drain(sinks);
+    }
+
     const operations = Operations(Authority);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -158,6 +195,7 @@ const Core = struct {
     allocator: EngineAllocator,
     terminal: c.GhosttyTerminal = null,
     callbacks: ?Callbacks = null,
+    queue: ?*Effects.Queue = null,
     mutating: bool = false,
     failed: bool = false,
 
@@ -269,6 +307,8 @@ fn check(result: c.GhosttyResult) Error!void {
 
 test {
     _ = @import("engine-allocator.zig");
+    _ = @import("effects.zig");
+    _ = @import("effect-callbacks.zig");
 }
 
 const testing = std.testing;
@@ -513,4 +553,358 @@ test "allocation failure during output invalidates the terminal" {
     try testing.expectError(error.OutOfMemory, mirror.write("\x1b[?1049h"));
     try testing.expectError(error.TerminalFailed, mirror.write("a"));
     try testing.expectError(error.TerminalFailed, mirror.cursor());
+}
+
+const EffectRecorder = struct {
+    const Kind = enum { reply, title, cwd, bell, notification, progress, prompt, clipboard, render_hold };
+    const Entry = struct {
+        kind: Kind,
+        a: [64]u8 = undefined,
+        a_len: usize = 0,
+        b: [64]u8 = undefined,
+        b_len: usize = 0,
+        value: i32 = 0,
+        tag: u8 = 0,
+        token: Effects.ViewToken = 0,
+        held: bool = false,
+    };
+
+    entries: [64]Entry = undefined,
+    count: usize = 0,
+
+    fn sinks(self: *EffectRecorder) Effects.Sinks {
+        return .{
+            .context = self,
+            .reply = recordReply,
+            .effect = recordEffect,
+            .clipboard_write = recordClipboard,
+        };
+    }
+
+    fn push(self: *EffectRecorder, kind: Kind) *Entry {
+        std.debug.assert(self.count < self.entries.len);
+        const entry = &self.entries[self.count];
+        entry.* = .{ .kind = kind };
+        self.count += 1;
+        return entry;
+    }
+
+    fn copyInto(destination: []u8, source: []const u8) usize {
+        const len = @min(destination.len, source.len);
+        @memcpy(destination[0..len], source[0..len]);
+        return len;
+    }
+
+    fn recordReply(context: *anyopaque, bytes: []const u8) void {
+        const self: *EffectRecorder = @ptrCast(@alignCast(context));
+        const entry = self.push(.reply);
+        entry.a_len = copyInto(&entry.a, bytes);
+    }
+
+    fn recordEffect(context: *anyopaque, effect: Effects.Effect) void {
+        const self: *EffectRecorder = @ptrCast(@alignCast(context));
+        switch (effect) {
+            .title => |title| {
+                const entry = self.push(.title);
+                entry.a_len = copyInto(&entry.a, title);
+            },
+            .cwd => |cwd| {
+                const entry = self.push(.cwd);
+                entry.a_len = copyInto(&entry.a, cwd);
+            },
+            .bell => _ = self.push(.bell),
+            .notification => |notification| {
+                const entry = self.push(.notification);
+                entry.a_len = copyInto(&entry.a, notification.title);
+                entry.b_len = copyInto(&entry.b, notification.body);
+            },
+            .progress => |progress| {
+                const entry = self.push(.progress);
+                entry.tag = @backingInt(progress.state);
+                entry.value = if (progress.percent) |percent| percent else -1;
+            },
+            .semantic_prompt => |prompt| {
+                const entry = self.push(.prompt);
+                switch (prompt) {
+                    .output_start => |command| entry.a_len = copyInto(&entry.a, command),
+                    .command_end => |end| {
+                        entry.b_len = copyInto(&entry.b, end.description);
+                        entry.value = end.exit_code orelse -1;
+                    },
+                    else => {},
+                }
+            },
+            .render_hold => |held| {
+                const entry = self.push(.render_hold);
+                entry.held = held;
+            },
+        }
+    }
+
+    fn recordClipboard(context: *anyopaque, token: Effects.ViewToken, write: Effects.ClipboardWrite) void {
+        const self: *EffectRecorder = @ptrCast(@alignCast(context));
+        const entry = self.push(.clipboard);
+        entry.token = token;
+        entry.tag = @intCast(write.contents.len);
+        entry.value = @backingInt(write.location);
+        if (write.contents.len != 0) {
+            entry.a_len = copyInto(&entry.a, write.contents[0].data);
+            entry.b_len = copyInto(&entry.b, write.contents[0].mime);
+        }
+    }
+};
+
+const Queued = struct {
+    queue: *Effects.Queue,
+    authority: *Authority,
+
+    fn init(allocator: std.mem.Allocator) !Queued {
+        const queue = try Effects.Queue.init(allocator);
+        errdefer queue.deinit(allocator);
+        const authority = try Authority.initQueued(allocator, test_size, test_limits, queue);
+        return .{ .queue = queue, .authority = authority };
+    }
+
+    fn deinit(self: *Queued, allocator: std.mem.Allocator) void {
+        self.authority.deinit();
+        self.queue.deinit(allocator);
+    }
+};
+
+test "effects are delivered in engine order exactly once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]2;title\x07\x1b[6n\x07");
+    const drain = try queued.authority.drain(recorder.sinks());
+    try testing.expect(!drain.reply_overflow);
+    try testing.expectEqual(@as(usize, 0), drain.dropped_effects);
+    try testing.expectEqual(@as(usize, 3), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.title, recorder.entries[0].kind);
+    try testing.expectEqual(EffectRecorder.Kind.reply, recorder.entries[1].kind);
+    try testing.expectEqual(EffectRecorder.Kind.bell, recorder.entries[2].kind);
+    try testing.expectEqualStrings("title", recorder.entries[0].a[0..recorder.entries[0].a_len]);
+
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 3), recorder.count);
+}
+
+test "reply fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b[6n");
+    const drain = try queued.authority.drain(recorder.sinks());
+    try testing.expect(!drain.reply_overflow);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.reply, recorder.entries[0].kind);
+    try testing.expect(recorder.entries[0].a_len != 0);
+}
+
+test "title fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]2;hello\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.title, recorder.entries[0].kind);
+    try testing.expectEqualStrings("hello", recorder.entries[0].a[0..recorder.entries[0].a_len]);
+}
+
+test "cwd fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]7;file:///tmp\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.cwd, recorder.entries[0].kind);
+    try testing.expectEqualStrings("file:///tmp", recorder.entries[0].a[0..recorder.entries[0].a_len]);
+}
+
+test "bell fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.bell, recorder.entries[0].kind);
+}
+
+test "notification fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]9;hello\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.notification, recorder.entries[0].kind);
+    try testing.expectEqualStrings("hello", recorder.entries[0].b[0..recorder.entries[0].b_len]);
+}
+
+test "progress fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]9;4;1;50\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.progress, recorder.entries[0].kind);
+    try testing.expectEqual(@backingInt(Effects.Progress.State.set), recorder.entries[0].tag);
+    try testing.expectEqual(@as(i32, 50), recorder.entries[0].value);
+}
+
+test "semantic prompt fires once" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]133;A\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.prompt, recorder.entries[0].kind);
+}
+
+test "clipboard write fires once for the active view" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+    queued.queue.setActiveView(7);
+
+    try queued.authority.write("\x1b]52;c;SGVsbG8=\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.clipboard, recorder.entries[0].kind);
+    try testing.expectEqual(@as(Effects.ViewToken, 7), recorder.entries[0].token);
+    try testing.expectEqual(@backingInt(Effects.ClipboardWrite.Location.standard), recorder.entries[0].value);
+    try testing.expectEqualStrings("Hello", recorder.entries[0].a[0..recorder.entries[0].a_len]);
+}
+
+test "clipboard read is denied" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+    queued.queue.setActiveView(7);
+
+    try queued.authority.write("\x1b]52;c;?\x07");
+    const drain = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+    try testing.expectEqual(@as(usize, 0), drain.dropped_effects);
+}
+
+test "clipboard write is dropped when the view changes before drain" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+    queued.queue.setActiveView(7);
+
+    try queued.authority.write("\x1b]52;c;SGVsbG8=\x07");
+    queued.queue.setActiveView(8);
+    const drain = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+    try testing.expectEqual(@as(usize, 1), drain.dropped_effects);
+}
+
+test "render hold fires once per transition" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b[?2026h");
+    var drain = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqual(EffectRecorder.Kind.render_hold, recorder.entries[0].kind);
+    try testing.expect(recorder.entries[0].held);
+    try testing.expect(drain.render_held);
+
+    try queued.authority.write("\x1b[?2026l");
+    drain = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 2), recorder.count);
+    try testing.expect(!recorder.entries[1].held);
+    try testing.expect(!drain.render_held);
+}
+
+test "drain rejects re-entry from a sink" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+
+    const Sink = struct {
+        authority: *Authority,
+        write_result: Error!void = error.TerminalFailed,
+        drain_result: Error!Effects.Drain = error.ReentrantCall,
+
+        fn reply(_: *anyopaque, _: []const u8) void {}
+        fn effect(context: *anyopaque, _: Effects.Effect) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.write_result = self.authority.write("nested");
+            self.drain_result = self.authority.drain(.{
+                .context = self,
+                .reply = reply,
+                .effect = effect,
+                .clipboard_write = clipboard,
+            });
+        }
+        fn clipboard(_: *anyopaque, _: Effects.ViewToken, _: Effects.ClipboardWrite) void {}
+    };
+    var sink: Sink = .{ .authority = queued.authority };
+    try queued.authority.write("\x07");
+    _ = try queued.authority.drain(.{
+        .context = &sink,
+        .reply = Sink.reply,
+        .effect = Sink.effect,
+        .clipboard_write = Sink.clipboard,
+    });
+    try testing.expectError(error.ReentrantCall, sink.write_result);
+    try testing.expectError(error.ReentrantCall, sink.drain_result);
+    try testing.expectEqual(Cursor{ .column = 0, .row = 0 }, try queued.authority.cursor());
+}
+
+test "mirror never installs callbacks or stages effects" {
+    const mirror = try Mirror.init(testing.allocator, test_size, test_limits);
+    defer mirror.deinit();
+
+    try mirror.write("\x1b]2;title\x07\x07\x1b]52;c;SGVsbG8=\x07\x1b[?2026h\x1b]133;A\x07");
+    const core = coreFromHandle(mirror);
+    try testing.expect(core.callbacks == null);
+    try testing.expect(core.queue == null);
+}
+
+test "mirror has no effect capability" {
+    comptime {
+        for ([_][]const u8{ "initQueued", "drain", "setActiveView" }) |name| {
+            if (@hasDecl(Mirror, name)) @compileError("Mirror must not expose effect capabilities");
+        }
+    }
+}
+
+test "invalid effect registration is rejected without touching output" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+
+    try testing.expectError(error.Unsupported, coreFromHandle(queued.authority).set(9999, null));
+    try queued.authority.write("a");
+    try testing.expectEqual(Cursor{ .column = 1, .row = 0 }, try queued.authority.cursor());
+}
+
+fn exerciseQueuedEffects(allocator: std.mem.Allocator) !void {
+    var queued = try Queued.init(allocator);
+    defer queued.deinit(allocator);
+    queued.queue.setActiveView(7);
+
+    try queued.authority.write("hello\x07\x1b]2;title\x07\x1b]7;file:///tmp\x07\x1b[6n\x1b]9;hi\x07\x1b]9;4;1;50\x07\x1b]133;A\x07\x1b]52;c;SGVsbG8=\x07\x1b[?2026h\x1b[?2026l");
+    var recorder: EffectRecorder = .{};
+    _ = try queued.authority.drain(recorder.sinks());
+}
+
+test "queued authority cleans up after allocation failure at every site" {
+    try testing.checkAllAllocationFailures(testing.allocator, exerciseQueuedEffects, .{});
 }

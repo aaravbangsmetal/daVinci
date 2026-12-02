@@ -181,7 +181,7 @@ Goal: one safe wrapper whose mirror is provably identical.
   - Own every engine call. Typed errors; no engine type escapes. Two constructors: `Authority` (reply and effect callbacks) and `Mirror` (none).
   - Continuation tracking on before the first byte; scrollback and image limits set; image file, temp-file and shared-memory media off.
   - Done when: allocation-failure tests pass at every call site and a compile-time test prevents a `Mirror` from having a reply callback.
-- [ ] **P2.2 Effects.** Needs: P2.1.
+- [x] **P2.2 Effects.** Needs: P2.1.
   - Replies, title, cwd, bell, notification, progress, clipboard write, semantic prompt, render hold. Copy borrowed strings; enqueue; never re-enter the engine from a callback.
   - Clipboard reads denied. Clipboard writes are bounded and reported as an event for the active view only.
   - Done when: each effect has exactly one test for "fires once" and one for limits.
