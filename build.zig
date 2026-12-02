@@ -155,11 +155,38 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(unit).step);
     }
 
+    const protocol_golden = b.createModule(.{
+        .root_source_file = b.path("tests/vectors/protocol/golden.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "protocol", .module = protocol }},
+    });
+    const protocol_golden_test = b.addTest(.{ .name = "protocol-golden", .root_module = protocol_golden });
+    test_step.dependOn(&b.addRunArtifact(protocol_golden_test).step);
+
+    const fuzz_options = b.addOptions();
+    fuzz_options.addOption(u32, "seconds", b.option(u32, "fuzz-protocol-seconds", "Seconds to fuzz the frame codec") orelse 3600);
+    const protocol_fuzz = b.createModule(.{
+        .root_source_file = b.path("tests/fuzz/protocol.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "protocol", .module = protocol },
+            .{ .name = "fuzz_options", .module = fuzz_options.createModule() },
+        },
+    });
+    const protocol_fuzz_test = b.addTest(.{ .name = "protocol-fuzz-test", .root_module = protocol_fuzz });
+    test_step.dependOn(&b.addRunArtifact(protocol_fuzz_test).step);
+    const protocol_fuzz_runner = b.addExecutable(.{ .name = "protocol-fuzz", .root_module = protocol_fuzz });
+    const protocol_fuzz_run = b.addRunArtifact(protocol_fuzz_runner);
+    protocol_fuzz_run.has_side_effects = true;
+    b.step("fuzz-protocol", "Run the timed seeded protocol fuzz harness").dependOn(&protocol_fuzz_run.step);
+
     const fmt_check = b.addFmt(.{
-        .paths = &.{ b.path("src"), b.path("build.zig"), b.path("build.zig.zon") },
+        .paths = &.{ b.path("src"), b.path("tests"), b.path("build.zig"), b.path("build.zig.zon") },
         .check = true,
     });
-    b.step("fmt-check", "Check formatting of src and build files").dependOn(&fmt_check.step);
+    b.step("fmt-check", "Check formatting of Zig sources and build files").dependOn(&fmt_check.step);
 }
 
 fn addLeaf(
