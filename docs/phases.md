@@ -119,7 +119,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
   - Module graph matches `docs/architecture.md`; a forbidden import must fail to build because the module is not provided.
   - Note for agents: Zig 0.17 removed `@cImport`; use `b.addTranslateC`. Use libc/kqueue directly for I/O, not `std.Io` evented backends.
   - Done when: clean clone builds with only Zig and Command Line Tools on arm64; x86_64 cross-build is attempted and its result recorded.
-- [ ] **P0.2 Engine dependency.** Needs: P0.1. Paths: `build.zig.zon`, `third_party/`, `THIRD_PARTY_NOTICES.md`.
+- [x] (#9) **P0.2 Engine dependency.** Needs: P0.1. Paths: `build.zig.zon`, `third_party/`, `THIRD_PARTY_NOTICES.md`.
   - Fetch the official libghostty-vt 1.0.2 XCFramework (`sha256 15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6`). Verify the hash in the build; verify the publisher signature when updating.
   - Use only the macOS static library and headers. Include license texts for the engine and everything compiled into it, from the source release's manifest; the binary archive does not contain them.
   - Done when: a wrong hash fails the build, a test calls the engine, and notices are complete.
