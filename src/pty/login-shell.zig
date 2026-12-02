@@ -241,7 +241,7 @@ test "login shell: zsh uses login startup and gets PATH and UTF-8 in a PTY" {
         \\[[ -o login && -o interactive ]] && command -v stty >/dev/null &&
         \\  locale charmap | grep -qx UTF-8
         \\exit $?
-    );
+    , null);
 }
 
 test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {
@@ -249,21 +249,22 @@ test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {
         \\shopt -q login_shell && [[ $- == *i* ]] && command -v stty >/dev/null &&
         \\  locale charmap | grep -qx UTF-8
         \\exit $?
-    );
+    , null);
 }
 
 test "login shell: fish uses login startup and gets PATH and UTF-8 in a PTY" {
     // Fish is optional on macOS. The verification host can supply an isolated
     // upstream executable by absolute path.
     const executable = c.getenv("DAVINCI_TEST_FISH") orelse return error.SkipZigTest;
-    try checkShell(std.mem.span(executable), ".config/fish/config.fish",
-        \\status is-login; and status is-interactive; and command -q stty
-        \\and locale charmap | grep -qx UTF-8
-        \\exit $status
+    // Fish ignores exit during config.fish. Run the assertions immediately
+    // after startup and require the marker set by the isolated config.
+    try checkShell(std.mem.span(executable), ".config/fish/config.fish", "set -g davinci_test_started 1\n",
+        \\test "$davinci_test_started" = 1; and status is-login; and status is-interactive
+        \\and command -q stty; and locale charmap | grep -qx UTF-8
     );
 }
 
-fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8) !void {
+fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8, command: ?[:0]const u8) !void {
     const harness = @import("spawn-test.zig");
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -276,7 +277,12 @@ fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8) !v
     var path_buffer: [c.PATH_MAX]u8 = undefined;
     const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
     const home = try allocator.dupeSentinel(u8, path_buffer[0..path_len], 0);
-    const options = try prepare(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
+    var options = try prepare(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
+    var argv: [4][:0]const u8 = undefined;
+    if (command) |script| {
+        argv = .{ options.argv[0], "-i", "-c", script };
+        options.argv = &argv;
+    }
     var output: [4096]u8 = undefined;
     const run = try harness.runToExit(options, &output);
     try harness.expectExitedZero(run.status);
