@@ -248,7 +248,7 @@ Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt 
   - `Window → [Tab] → Split tree → Pane`. Binary splits with axis and ratio in 0.05–0.95. Random 128-bit IDs. Pane is `terminal | browser`.
   - Pure reducer: `(state, action) → (state, events)`. One revision per applied action.
   - Done when: property tests over 1,000,000 random actions keep one parent per node, no empty tab, and valid focus.
-- [ ] **P4.2 Layout geometry.** Needs: P4.1.
+- [x] (#33) **P4.2 Layout geometry.** Needs: P4.1.
   - Split, close with sibling expansion, resize, equalize, zoom, move, swap, directional focus. Geometry is computed by the client from the shared tree.
   - Done when: directional focus has fixtures for uneven grids.
 - [ ] **P4.3 Undo close.** Needs: P4.1.
