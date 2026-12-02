@@ -254,7 +254,7 @@ Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt 
 - [x] (#40) **P4.3 Undo close.** Needs: P4.1.
   - Closing moves a pane, tab or window to a closing list with its place; the program keeps running 30 s. Undo restores the exact position or the nearest valid one. Expiry terminates via P1.4.
   - Done when: nested closes undo in order and daemon stop cleans up everything.
-- [ ] **P4.4 Saved state.** Needs: P4.1. Paths: `src/persist/`.
+- [x] (#56) **P4.4 Saved state.** Needs: P4.1. Paths: `src/persist/`.
   - `state.json` v1: layout, names, cwd, browser URLs. Debounce 500 ms; temp file → `fsync` → rename → directory `fsync`. Files `0600`.
   - A corrupt file is renamed aside and reported. Migrations are forward-only and tested from fixtures.
   - Done when: killing the process at every write step yields old or new state, never neither.
