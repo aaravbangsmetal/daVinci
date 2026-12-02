@@ -86,6 +86,8 @@ pub const Tab = struct {
     root: *Node,
     /// The tab's focused pane.
     focus: Id,
+    /// Show only the focused pane, using the whole viewport.
+    zoomed: bool = false,
 };
 
 pub const Window = struct {

@@ -6,6 +6,7 @@ const tree = @import("state.zig");
 pub const module_name = "model";
 
 pub const limits = @import("limits.zig");
+pub const geometry = @import("geometry.zig");
 pub const Id = identifiers.Id;
 pub const shortPrefixLen = identifiers.shortPrefixLen;
 pub const matchPrefix = identifiers.matchPrefix;
