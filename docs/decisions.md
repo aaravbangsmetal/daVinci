@@ -10,6 +10,8 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 
 **Accepted.** It supplies tested terminal behavior and snapshots under MIT. One wrapper owns all calls. We own fonts and rendering. Updates require differential, snapshot and performance tests. Do not depend on application internals.
 
+To update the pin, verify the publisher signature on `SHA256SUMS` and the archive SHA-256, use `zig fetch` on the verified XCFramework to get the content hash for `build.zig.zon`, then refresh the licenses and notices from the matching source release.
+
 ## D3 — Zig core, Swift/AppKit app, CoreText/Metal renderer
 
 **Accepted.** Zig suits the PTY/daemon core and C ABI; native Swift APIs suit macOS UI. We avoid maintaining Objective-C bridges for the entire app. See D11 for tooling.
