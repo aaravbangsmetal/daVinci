@@ -47,6 +47,9 @@ const Pane = struct {
     read_enabled: bool = true,
     write_enabled: bool = false,
     write_closed: bool = false,
+    /// Captured by lifecycle code while the shell is alive. Cleared with the
+    /// slot; the daemon keeps the shell anchor unreaped until termination ends.
+    termination: ?pty.termination.Session = null,
 };
 
 const ChildWatch = struct {
@@ -226,6 +229,37 @@ pub const EventLoop = struct {
     pub fn resize(loop: *EventLoop, handle: PaneHandle, size: pty.Size, diag: ?*pty.Diagnostic) !void {
         const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return error.StalePane;
         try pane.device.resize(size, diag);
+    }
+
+    /// The generation encoded in a pane handle. Lifecycle code uses the same
+    /// value when it captures the session identity.
+    pub fn paneGeneration(handle: PaneHandle) u64 {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        return @intCast(tag.generation);
+    }
+
+    /// Record the process identity captured for a pane. The session generation
+    /// must match the handle, so a later stale handle cannot name a pane slot
+    /// that has been reused.
+    pub fn identifyPane(loop: *EventLoop, handle: PaneHandle, session: pty.termination.Session) !void {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        const pane = loop.findPane(tag) orelse return error.StalePane;
+        if (session.generation != paneGeneration(handle)) return error.GenerationMismatch;
+        pane.termination = session;
+    }
+
+    /// Run one termination phase for the session recorded for this pane. The
+    /// caller sends `.hangup`, waits the grace period, then sends `.kill` and
+    /// closes the master. A stale or unidentified handle never signals.
+    pub fn requestTermination(
+        loop: *EventLoop,
+        handle: PaneHandle,
+        phase: pty.termination.Phase,
+    ) !pty.termination.Report {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        const pane = loop.findPane(tag) orelse return error.StalePane;
+        const session = pane.termination orelse return error.NotIdentified;
+        return pty.termination.request(&session, @intCast(tag.generation), phase);
     }
 
     /// Poll once and dispatch through handler.onControl(loop, handle, ready),
