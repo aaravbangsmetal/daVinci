@@ -154,7 +154,7 @@ Goal: perfect process behavior, independent of terminals and sockets.
   - `posix_spawn` with `SETSID | CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK` starts an internal `davincid` launcher. Open the slave by path as fd 0, dup to 1 and 2, then apply `addchdir`. The launcher, now the session leader, calls `TIOCSCTTY` and execs the target. See [D21](decisions.md#d21--acquire-the-controlling-terminal-in-the-spawned-process).
   - Avoid `fork` in the multithread-capable daemon. Raise `RLIMIT_NOFILE` at start: launchd's default soft limit is 256, which allowed only 253 PTYs.
   - Done when: controlling TTY, size, cwd, signal defaults and "no leaked descriptors" are tested; spawn errors name the failing step.
-- [ ] **P1.2 Read, write, resize.** Needs: P1.1.
+- [x] (#31) **P1.2 Read, write, resize.** Needs: P1.1.
   - Reads drain to `EAGAIN` or budget; macOS hands over at most 1,024 bytes per read, so coalesce into one buffer.
   - Writes keep a FIFO with partial-write offsets and kqueue write interest only while nonempty. A raw-mode child that does not read accepts about 1 KiB, so every paste will hit this path.
   - Done when: a 10 MiB paste into a slow reader arrives byte-exact, is cancellable, and memory stays bounded.
