@@ -14,6 +14,7 @@ pub const event_loop = @import("event-loop.zig");
 
 test {
     _ = event_loop;
+    _ = @import("event-loop-test.zig");
 }
 
 test "daemon sees every module it owns" {
