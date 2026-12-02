@@ -201,8 +201,8 @@ pub const Pty = struct {
         return pty.input.cancelPaste(id);
     }
 
-    /// The loop enables write interest only while this is true and the
-    /// master is writable in principle (no EOF or I/O failure).
+    /// The loop checks this after enqueue, cancellation and flush. A terminal
+    /// write stop (EOF or failure) takes precedence over pending bytes.
     pub fn wantsWrite(pty: *const Pty) bool {
         return pty.input.wantsWrite();
     }
@@ -239,3 +239,7 @@ pub const Pty = struct {
         pty.input.deinit();
     }
 };
+
+test {
+    _ = @import("io-test.zig");
+}
