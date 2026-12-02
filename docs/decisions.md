@@ -95,3 +95,7 @@ The launcher starts with an empty environment. A private socketpair passes the t
 ## D22 — Bounded negotiated control JSON
 
 **Accepted for v0.** The [control contract](protocol.md#control-json) uses the negotiated version, typed request and response objects, stable errors and revision guards for destructive operations. Both peers can validate the same grammar before dispatch or use. Window listings page over shallow summaries so the model's split depth and escaped titles fit the control limits. Request IDs correlate replies within a connection. Recovery after interrupted mutations needs a fresh state read. Revisit the schema at version negotiation if independent endpoints cannot preserve the bounds or require an incompatible result shape.
+
+## D23 — Opt-in output credit per subscription
+
+**Accepted for v0.** The [flow-control contract](protocol.md#flow-control) grants bounded credit to each opted-in subscription and returns it through cumulative acknowledgments. An explicit attach response field lets older peers keep their existing behavior. Consecutive IDs separated by parity let a receiver recognize acknowledgments in flight after resynchronization without keeping ended subscriptions. A screen-only snapshot uses the same attach sequence; a later full attach establishes a new boundary for history.
