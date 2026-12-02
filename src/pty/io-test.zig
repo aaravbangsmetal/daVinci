@@ -36,8 +36,11 @@ fn sleepMs(ms: c_int) void {
     _ = c.poll(&[0]c.pollfd{}, 0, ms);
 }
 
-fn killAndReap(pid: c.pid_t) void {
-    _ = c.kill(pid, .KILL);
+fn cleanupChild(pty: *Pty, owned_pid: ?c.pid_t) void {
+    if (owned_pid) |pid| _ = c.kill(pid, .KILL);
+    // A child can be stuck closing its slave while the master stays open.
+    pty.close();
+    const pid = owned_pid orelse return;
     while (true) {
         const result = c.waitpid(pid, null, 0);
         if (result == pid) return;
@@ -77,10 +80,7 @@ fn startShell(script: [:0]const u8) !spawn.Child {
         .env = &.{ "PATH=/usr/bin:/bin", "LANG=C" },
         .size = default_size,
     }, null);
-    errdefer {
-        killAndReap(child.pid);
-        child.pty.close();
-    }
+    errdefer cleanupChild(&child.pty, child.pid);
     _ = try waitReady(child.pty.master, c.POLL.IN, now() + 5 * std.time.ns_per_s);
     var ready: [1]u8 = undefined;
     const result = child.pty.drainRead(&ready);
@@ -92,10 +92,7 @@ fn startShell(script: [:0]const u8) !spawn.Child {
 fn startStoppedRawReader() !spawn.Child {
     var child = try startShell("stty raw -echo && printf R && kill -STOP $$ && exec /bin/cat");
     var owned_pid: ?c.pid_t = child.pid;
-    errdefer {
-        if (owned_pid) |pid| killAndReap(pid);
-        child.pty.close();
-    }
+    errdefer cleanupChild(&child.pty, owned_pid);
     try expectStopped(&owned_pid);
     return child;
 }
@@ -208,8 +205,7 @@ test "PTY drain respects the caller budget and distinguishes would-block and EOF
 test "PTY stopped-child fixture relinquishes ownership if waitpid reaps the child" {
     var child = try startShell("printf R; kill -STOP $$; exit 0");
     var owned_pid: ?c.pid_t = child.pid;
-    defer child.pty.close();
-    defer if (owned_pid) |pid| killAndReap(pid);
+    defer cleanupChild(&child.pty, owned_pid);
     try expectStopped(&owned_pid);
     try testing.expectEqual(@as(?c.pid_t, child.pid), owned_pid);
     try testing.expectEqual(@as(c_int, 0), c.kill(child.pid, .CONT));
@@ -220,8 +216,7 @@ test "PTY stopped-child fixture relinquishes ownership if waitpid reaps the chil
 test "PTY delivers a 10 MiB paste byte-exact under backpressure" {
     var allocations = testing.FailingAllocator.init(testing.allocator, .{});
     var child = try startStoppedRawReader();
-    defer child.pty.close();
-    defer killAndReap(child.pid);
+    defer cleanupChild(&child.pty, child.pid);
     const payload = try testing.allocator.alloc(u8, 10 * mib);
     defer testing.allocator.free(payload);
     var rng = std.Random.DefaultPrng.init(42);
@@ -247,8 +242,7 @@ test "PTY delivers a 10 MiB paste byte-exact under backpressure" {
 
 test "PTY cancellation removes only unsent bytes from the selected 10 MiB paste" {
     var child = try startStoppedRawReader();
-    defer child.pty.close();
-    defer killAndReap(child.pid);
+    defer cleanupChild(&child.pty, child.pid);
     try child.pty.configureInput(testing.allocator, input_limits);
     const payload = try testing.allocator.alloc(u8, 10 * mib);
     defer testing.allocator.free(payload);
@@ -344,8 +338,7 @@ test "PTY resize applies cells and pixels and reports failure without changing c
 
 test "PTY kernel resize signals the foreground process group" {
     var child = try startShell("trap 'stty size; exit 0' WINCH; printf R; while :; do read -r line; done");
-    defer child.pty.close();
-    defer killAndReap(child.pid);
+    defer cleanupChild(&child.pty, child.pid);
     try child.pty.resize(.{ .cols = 121, .rows = 37 }, null);
     // Let the shell act on a pending trap even if its read was restarted.
     try child.pty.configureInput(testing.allocator, input_limits);
