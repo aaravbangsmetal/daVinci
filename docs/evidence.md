@@ -44,6 +44,36 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 - The daemon probe had no protocol, persistence, attached flood viewers or real renderer. Rendering spikes used simple text, offscreen Metal, a 60 Hz display.
 - Results from one Mac do not establish Intel, older-macOS or memory behavior.
 
+## P0.6 terminal baselines
+
+Measured 2 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, native arm64), macOS
+26.5.1 (25F80), on AC power with `pmset` Low Power Mode set to 1. Run
+[`tests/bench/run`](../tests/bench/README.md) from the repository root with
+Zig 0.17.1 and Apple Clang 17.0.0 (clang-1700.0.13.5). The runner used
+`-O3` and linked the pinned libghostty-vt 1.0.2 `ReleaseFast` archive.
+
+Each run measured parser writes, snapshot encode, full snapshot decode
+and socket round trips in sequence. The terminal was 120×40 with a 10 MiB
+scrollback cap and 1 MiB parser continuation limit. Parse fed 38,912 bytes
+in writes of up to 4 KiB. Snapshot used 622,592 input bytes, retained
+8,153 history rows and encoded 2,060,989 bytes. Socket round trips echoed
+64 bytes over an in-process Unix socket pair with an echo thread and
+8,192-byte send and receive buffers.
+
+Each cell lists p50 / p95 / p99 in **nanoseconds**, with warmups excluded.
+
+| Workload | Samples / warmups per run | Run 1 | Run 2 | Run 3 |
+|---|---:|---:|---:|---:|
+| Parse | 500 / 20 | 268,500 / 842,958 / 13,872,167 | 279,750 / 1,363,208 / 8,495,209 | 265,208 / 522,167 / 6,370,708 |
+| Snapshot encode | 300 / 20 | 1,713,250 / 22,637,875 / 50,689,250 | 1,648,292 / 4,971,708 / 12,472,500 | 1,589,875 / 12,077,834 / 19,882,709 |
+| Snapshot full decode | 300 / 20 | 9,390,791 / 94,592,000 / 131,323,583 | 7,220,792 / 44,268,375 / 93,004,041 | 8,065,334 / 72,178,916 / 162,697,958 |
+| Socket round trip | 4,000 / 200 | 8,500 / 83,250 / 556,208 | 8,208 / 77,041 / 338,792 | 6,625 / 36,542 / 201,750 |
+
+The shared host's one-minute load averages before the three runs were
+44.00, 51.92 and 57.28. The tail latencies varied substantially. These
+measurements cover the VT engine and socket transport in isolation.
+Repeat under controlled host load before deriving performance gates.
+
 ## Unproven release risks
 
 1. Daemon behavior when started over SSH or without a GUI login; no remote or network test has been run. Also resize/output behavior with a real busy full-screen program.
