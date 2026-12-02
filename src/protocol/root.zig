@@ -10,6 +10,7 @@ const std = @import("std");
 pub const module_name = "protocol";
 
 pub const limits = @import("limits.zig");
+pub const binary = @import("binary.zig");
 
 const frame = @import("frame.zig");
 pub const header_len = frame.header_len;
