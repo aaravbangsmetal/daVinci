@@ -21,7 +21,8 @@ pub const Outgoing = struct {
 pub const Error = error{ UnknownType, PayloadTooLarge };
 
 /// Bytes `encode` writes for a payload of this length.
-pub fn encodedLen(payload_len: usize) usize {
+pub fn encodedLen(payload_len: usize) error{PayloadTooLarge}!usize {
+    if (payload_len > limits.frame_payload_max) return error.PayloadTooLarge;
     return header_len + payload_len;
 }
 
@@ -44,7 +45,7 @@ pub fn encodeHeader(outgoing: Outgoing) Error![header_len]u8 {
 /// Nothing is written on error.
 pub fn encode(buffer: []u8, outgoing: Outgoing) (Error || error{NoSpaceLeft})![]u8 {
     const header = try encodeHeader(outgoing);
-    const len = encodedLen(outgoing.payload.len);
+    const len = try encodedLen(outgoing.payload.len);
     if (buffer.len < len) return error.NoSpaceLeft;
     buffer[0..header_len].* = header;
     @memcpy(buffer[header_len..len], outgoing.payload);
@@ -90,14 +91,14 @@ test "encode needs room for the whole frame" {
 
 test "encode rejects what the decoder would reject" {
     var buffer: [header_len]u8 = undefined;
-    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @enumFromInt(0) }));
-    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @enumFromInt(24) }));
+    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @fromBackingInt(@intCast(0)) }));
+    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @fromBackingInt(@intCast(24)) }));
 
-    // Length is checked from the slice alone; the bytes are never read.
-    const huge_ptr: [*]const u8 = @ptrFromInt(0x1000);
-    const too_big = huge_ptr[0 .. limits.frame_payload_max + 1];
+    const too_big = try testing.allocator.alloc(u8, limits.frame_payload_max + 1);
+    defer testing.allocator.free(too_big);
     try testing.expectError(error.PayloadTooLarge, encodeHeader(.{ .message_type = .output, .payload = too_big }));
-    const max = huge_ptr[0..limits.frame_payload_max];
+    try testing.expectError(error.PayloadTooLarge, encodedLen(std.math.maxInt(usize)));
+    const max = too_big[0..limits.frame_payload_max];
     const header = try encodeHeader(.{ .message_type = .output, .payload = max });
     try testing.expectEqual(@as(u32, limits.frame_payload_max), std.mem.readInt(u32, header[0..4], .little));
 }
@@ -117,5 +118,5 @@ test "write reports a full writer" {
     var storage: [header_len]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&storage);
     try testing.expectError(error.WriteFailed, write(&writer, .{ .message_type = .output, .payload = "x" }));
-    try testing.expectError(error.UnknownType, write(&writer, .{ .message_type = @enumFromInt(200) }));
+    try testing.expectError(error.UnknownType, write(&writer, .{ .message_type = @fromBackingInt(@intCast(200)) }));
 }

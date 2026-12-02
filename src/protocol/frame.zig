@@ -45,7 +45,7 @@ pub const MessageType = enum(u8) {
     pub const all = blk: {
         const values = @typeInfo(MessageType).@"enum".field_values;
         var list: [values.len]MessageType = undefined;
-        for (values, &list) |value, *slot| slot.* = @enumFromInt(value);
+        for (values, &list) |value, *slot| slot.* = @fromBackingInt(@intCast(value));
         break :blk list;
     };
 };
@@ -70,7 +70,7 @@ pub const HeaderError = error{
 /// the same error: type, flags, reserved, length.
 pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!Header {
     const payload_len = std.mem.readInt(u32, bytes[0..4], .little);
-    const message_type: MessageType = @enumFromInt(bytes[4]);
+    const message_type: MessageType = @fromBackingInt(@intCast(bytes[4]));
     const flags = bytes[5];
     const reserved = std.mem.readInt(u16, bytes[6..8], .little);
     const stream_id = std.mem.readInt(u64, bytes[8..16], .little);
@@ -79,7 +79,7 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
     if (!message_type.isKnown()) return error.UnknownType;
     if (flags != 0) return error.NonzeroFlags;
     if (reserved != 0) return error.NonzeroReserved;
-    if (payload_len > max_payload) return error.PayloadTooLarge;
+    if (payload_len > @min(max_payload, limits.frame_payload_max)) return error.PayloadTooLarge;
 
     return .{
         .message_type = message_type,
@@ -91,7 +91,7 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
 
 pub fn encodeHeader(header: Header, out: *[header_len]u8) void {
     std.mem.writeInt(u32, out[0..4], header.payload_len, .little);
-    out[4] = @intFromEnum(header.message_type);
+    out[4] = @backingInt(header.message_type);
     out[5] = 0;
     std.mem.writeInt(u16, out[6..8], 0, .little);
     std.mem.writeInt(u64, out[8..16], header.stream_id, .little);
@@ -106,18 +106,18 @@ const testing = std.testing;
 
 test "type IDs match docs/protocol.md" {
     const expected = [_]struct { MessageType, u8 }{
-        .{ .hello, 1 },           .{ .welcome, 2 },        .{ .request, 3 },
-        .{ .response, 4 },        .{ .event, 5 },          .{ .snapshot_begin, 16 },
-        .{ .snapshot_chunk, 17 }, .{ .snapshot_end, 18 },  .{ .output, 19 },
-        .{ .resize, 20 },         .{ .reset, 21 },         .{ .exit, 22 },
-        .{ .resync, 23 },         .{ .input_ack, 25 },     .{ .input, 32 },
-        .{ .key, 33 },            .{ .mouse, 34 },         .{ .paste, 35 },
-        .{ .focus, 36 },          .{ .view_size, 37 },     .{ .output_ack, 38 },
+        .{ .hello, 1 },           .{ .welcome, 2 },       .{ .request, 3 },
+        .{ .response, 4 },        .{ .event, 5 },         .{ .snapshot_begin, 16 },
+        .{ .snapshot_chunk, 17 }, .{ .snapshot_end, 18 }, .{ .output, 19 },
+        .{ .resize, 20 },         .{ .reset, 21 },        .{ .exit, 22 },
+        .{ .resync, 23 },         .{ .input_ack, 25 },    .{ .input, 32 },
+        .{ .key, 33 },            .{ .mouse, 34 },        .{ .paste, 35 },
+        .{ .focus, 36 },          .{ .view_size, 37 },    .{ .output_ack, 38 },
     };
     try testing.expectEqual(expected.len, MessageType.all.len);
     for (expected, MessageType.all) |pair, listed| {
         const message_type, const id = pair;
-        try testing.expectEqual(id, @intFromEnum(message_type));
+        try testing.expectEqual(id, @backingInt(message_type));
         try testing.expectEqual(message_type, listed);
         try testing.expect(message_type.isKnown());
     }
@@ -126,13 +126,13 @@ test "type IDs match docs/protocol.md" {
 test "every unlisted type byte is unknown" {
     var known: usize = 0;
     for (0..256) |byte| {
-        const message_type: MessageType = @enumFromInt(byte);
+        const message_type: MessageType = @fromBackingInt(@intCast(byte));
         if (message_type.isKnown()) known += 1;
     }
     try testing.expectEqual(MessageType.all.len, known);
     const unknown = [_]u8{ 0, 6, 15, 24, 26, 31, 39, 255 };
     for (unknown) |byte| {
-        const message_type: MessageType = @enumFromInt(byte);
+        const message_type: MessageType = @fromBackingInt(@intCast(byte));
         try testing.expect(!message_type.isKnown());
     }
 }
@@ -141,16 +141,16 @@ test "header layout is little-endian field by field" {
     // Spelled out by hand from docs/protocol.md, independent of encodeHeader,
     // so an encoder bug cannot regenerate itself into the expectation.
     const wire = [header_len]u8{
-        0x04, 0x03, 0x02, 0x01, // payload length 0x01020304
+        0x04, 0x03, 0x02, 0x00, // payload length 0x00020304
         19, // OUTPUT
         0, // flags
         0, 0, // reserved
         0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // stream 0x0102030405060708
         0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // sequence 0x1122334455667788
     };
-    const header = try decodeHeader(&wire, std.math.maxInt(u32));
+    const header = try decodeHeader(&wire, limits.frame_payload_max);
     try testing.expectEqual(MessageType.output, header.message_type);
-    try testing.expectEqual(@as(u32, 0x01020304), header.payload_len);
+    try testing.expectEqual(@as(u32, 0x00020304), header.payload_len);
     try testing.expectEqual(@as(u64, 0x0102030405060708), header.stream_id);
     try testing.expectEqual(@as(u64, 0x1122334455667788), header.sequence);
 
@@ -189,6 +189,7 @@ test "header length boundaries" {
     _ = try decodeHeader(&wire, limits.frame_payload_max);
     encodeHeader(.{ .message_type = .output, .payload_len = limits.frame_payload_max + 1 }, &wire);
     try testing.expectError(error.PayloadTooLarge, decodeHeader(&wire, limits.frame_payload_max));
+    try testing.expectError(error.PayloadTooLarge, decodeHeader(&wire, std.math.maxInt(u32)));
     encodeHeader(.{ .message_type = .output, .payload_len = std.math.maxInt(u32) }, &wire);
     try testing.expectError(error.PayloadTooLarge, decodeHeader(&wire, limits.frame_payload_max));
 }

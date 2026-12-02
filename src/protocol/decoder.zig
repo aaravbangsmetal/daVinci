@@ -43,10 +43,8 @@ pub const Decoder = struct {
         filled: u32 = 0,
     };
 
-    /// `max_payload` may be lowered below the protocol maximum, for example
-    /// after negotiation, but never raised above it.
+    /// `max_payload` can lower the fixed protocol maximum after negotiation.
     pub fn init(max_payload: u32) Decoder {
-        std.debug.assert(max_payload <= limits.frame_payload_max);
         return .{ .max_payload = max_payload };
     }
 
@@ -68,7 +66,8 @@ pub const Decoder = struct {
     /// complete frame, or null once `input` is empty with no frame complete.
     /// Call repeatedly until null; bytes after a returned frame stay in
     /// `input`. On `error.OutOfMemory` nothing past the header is consumed
-    /// and the call can be retried. Any other error is permanent.
+    /// and the call can be retried. Any other error is permanent. Use the
+    /// same allocator for the lifetime of the decoder.
     pub fn next(self: *Decoder, gpa: Allocator, input: *[]const u8) Error!?Frame {
         if (self.failure) |failure| return failure;
 
@@ -253,16 +252,18 @@ test "retries after allocation failure without losing position" {
     var buffer: [64]u8 = undefined;
     const bytes = try encodeAll(&buffer, &.{.{ .message_type = .paste, .sequence = 3, .payload = "hello" }});
     var failing: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+    const gpa = failing.allocator();
     var decoder: Decoder = .init(limits.frame_payload_max);
-    defer decoder.deinit(testing.allocator);
+    defer decoder.deinit(gpa);
 
     var rest: []const u8 = bytes;
-    try testing.expectError(error.OutOfMemory, decoder.next(failing.allocator(), &rest));
+    try testing.expectError(error.OutOfMemory, decoder.next(gpa, &rest));
     try testing.expectEqual(@as(usize, 5), rest.len);
     try testing.expect(decoder.inFrame());
 
-    const got = (try decoder.next(testing.allocator, &rest)).?;
-    defer got.deinit(testing.allocator);
+    failing.fail_index = std.math.maxInt(usize);
+    const got = (try decoder.next(gpa, &rest)).?;
+    defer got.deinit(gpa);
     try expectFrame(.{ .message_type = .paste, .sequence = 3, .payload = "hello" }, got);
 }
 
@@ -280,11 +281,11 @@ test "every allocation failure is clean" {
 }
 
 test "payload at the limit is accepted, one more is not" {
-    const max = 1000;
+    const max = limits.frame_payload_max;
     const payload = try testing.allocator.alloc(u8, max + 1);
     defer testing.allocator.free(payload);
     @memset(payload, 'z');
-    const buffer = try testing.allocator.alloc(u8, encoder.encodedLen(max + 1));
+    const buffer = try testing.allocator.alloc(u8, try encoder.encodedLen(max));
     defer testing.allocator.free(buffer);
 
     var decoder: Decoder = .init(max);
@@ -293,6 +294,8 @@ test "payload at the limit is accepted, one more is not" {
     const got = (try decoder.next(testing.allocator, &rest)).?;
     got.deinit(testing.allocator);
 
-    rest = try encoder.encode(buffer, .{ .message_type = .output, .payload = payload });
+    var too_large: [header_len]u8 = undefined;
+    frame.encodeHeader(.{ .message_type = .output, .payload_len = max + 1 }, &too_large);
+    rest = &too_large;
     try testing.expectError(error.PayloadTooLarge, decoder.next(testing.allocator, &rest));
 }
