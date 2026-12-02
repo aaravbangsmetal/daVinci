@@ -5,6 +5,7 @@ const tree = @import("state.zig");
 
 pub const module_name = "model";
 
+pub const closing = @import("closing.zig");
 pub const limits = @import("limits.zig");
 pub const geometry = @import("geometry.zig");
 pub const Id = identifiers.Id;

@@ -31,35 +31,83 @@ const Inspector = struct {
         self.owned_bytes = state.windows.capacity * @sizeOf(*tree.Window) +
             state.events.capacity * @sizeOf(tree.Event);
 
+        // Closing records are inline, so only their detached layout is owned.
+        // Fixed order and at most one per kind keep the bound predictable.
+        var closing_count: usize = 0;
+        for (state.closing.slice()) |maybe| {
+            const record = maybe orelse continue;
+            closing_count += 1;
+            self.add(record.deadline_ms);
+            self.add(record.serial);
+            self.add(std.meta.activeTag(record.content));
+            switch (record.content) {
+                .window => |entry| {
+                    self.add(entry.index);
+                    _ = try self.visitWindow(entry.item);
+                },
+                .tab => |entry| {
+                    self.add(entry.window);
+                    self.add(entry.window_index);
+                    self.add(entry.index);
+                    self.add(entry.selected);
+                    try self.visitTab(entry.item);
+                },
+                .pane => |entry| {
+                    self.add(entry.tab);
+                    self.add(entry.window);
+                    self.add(entry.window_index);
+                    self.add(entry.sibling);
+                    self.add(entry.neighbor);
+                    self.add(entry.direction);
+                    self.add(@as(u32, @bitCast(entry.ratio)));
+                    self.add(entry.focus);
+                    self.add(entry.zoomed);
+                    _ = try self.visit(entry.item, null, 0, Id.none);
+                },
+            }
+        }
+        try testing.expect(closing_count <= tree.closing.kind_count);
+        try testing.expectEqual(state.closing_pane_count, self.pane_count);
+        try testing.expect(self.pane_count + state.pane_count <= limits.max_panes);
+        self.pane_count = 0;
+        self.split_count = 0;
+        self.browser_count = 0;
+
         try testing.expect(state.windows.items.len <= limits.max_windows);
         self.add(state.windows.items.len);
         var tab_count: usize = 0;
-        for (state.windows.items) |window| {
-            self.owned_bytes += @sizeOf(tree.Window) + window.tabs.capacity * @sizeOf(*tree.Tab);
-            try self.visitId(window.id);
-            try self.addText(window.title, limits.max_title_bytes);
-            try testing.expect(window.tabs.items.len > 0);
-            self.add(window.tabs.items.len);
-            self.add(window.active);
-            tab_count += window.tabs.items.len;
-            var active_found = false;
-            for (window.tabs.items) |tab| {
-                self.owned_bytes += @sizeOf(tree.Tab);
-                active_found = active_found or tab.id == window.active;
-                try self.visitId(tab.id);
-                try self.addText(tab.title, limits.max_title_bytes);
-                self.add(tab.focus);
-                self.add(tab.zoomed);
-                try testing.expect(!tab.zoomed or tab.root.body == .split);
-                try testing.expect(try self.visit(tab.root, null, 0, tab.focus));
-            }
-            try testing.expect(active_found);
-        }
+        for (state.windows.items) |window| tab_count += try self.visitWindow(window);
         try testing.expect(tab_count <= limits.max_tabs);
         try testing.expectEqual(tab_count, state.tab_count);
         try testing.expectEqual(self.pane_count, state.pane_count);
         try testing.expectEqual(self.pane_count, self.split_count + tab_count);
         return self.hash.final();
+    }
+
+    fn visitWindow(self: *Inspector, window: *const tree.Window) !usize {
+        self.owned_bytes += @sizeOf(tree.Window) + window.tabs.capacity * @sizeOf(*tree.Tab);
+        try self.visitId(window.id);
+        try self.addText(window.title, limits.max_title_bytes);
+        try testing.expect(window.tabs.items.len > 0);
+        self.add(window.tabs.items.len);
+        self.add(window.active);
+        var active_found = false;
+        for (window.tabs.items) |tab| {
+            active_found = active_found or tab.id == window.active;
+            try self.visitTab(tab);
+        }
+        try testing.expect(active_found);
+        return window.tabs.items.len;
+    }
+
+    fn visitTab(self: *Inspector, tab: *const tree.Tab) !void {
+        self.owned_bytes += @sizeOf(tree.Tab);
+        try self.visitId(tab.id);
+        try self.addText(tab.title, limits.max_title_bytes);
+        self.add(tab.focus);
+        self.add(tab.zoomed);
+        try testing.expect(!tab.zoomed or tab.root.body == .split);
+        try testing.expect(try self.visit(tab.root, null, 0, tab.focus));
     }
 
     /// Returns whether the focused ID names a pane in this subtree.
@@ -123,7 +171,7 @@ fn choose(random: std.Random, comptime T: type, items: []const T) ?T {
     return items[random.uintLessThan(usize, items.len)];
 }
 
-fn nextAction(random: std.Random, state: *const tree.State, inspector: *const Inspector) tree.Action {
+fn nextAction(random: std.Random, state: *const tree.State, inspector: *const Inspector, now_ms: u64) tree.Action {
     const destination = choose(random, *tree.Window, state.windows.items);
     const source = choose(random, *tree.Window, state.windows.items);
     const tab = if (source) |window| choose(random, *tree.Tab, window.tabs.items) else null;
@@ -141,17 +189,18 @@ fn nextAction(random: std.Random, state: *const tree.State, inspector: *const In
     };
     const tab_count = if (destination) |window| window.tabs.items.len else 0;
     const move_slots = if (source == destination and tab_count > 0) tab_count else tab_count + 1;
-    const tag: Tag = if (tab == null and !invalid) .create_window else random.enumValue(Tag);
+    const tag: Tag = if (tab == null and !invalid and random.boolean()) .create_window else random.enumValue(Tag);
 
     return switch (tag) {
         .create_window => .{ .create_window = .{ .title = if (invalid) "\xff" else text, .pane = pane } },
-        .close_window => .{ .close_window = .{ .window = if (invalid) Id.none else window_id } },
+        .close_window => .{ .close_window = .{ .window = if (invalid) Id.none else window_id, .now_ms = now_ms } },
         .new_tab => .{ .new_tab = .{ .window = window_id, .index = if (invalid) tab_count + 1 else random.uintLessThan(usize, tab_count + 1), .title = text, .pane = pane } },
-        .close_tab => .{ .close_tab = .{ .tab = if (invalid) Id.none else tab_id } },
+        .close_tab => .{ .close_tab = .{ .tab = if (invalid) Id.none else tab_id, .now_ms = now_ms } },
         .move_tab => .{ .move_tab = .{ .tab = tab_id, .window = window_id, .index = if (invalid) move_slots else random.uintLessThan(usize, move_slots) } },
         .select_tab => .{ .select_tab = .{ .tab = if (invalid) Id.none else tab_id } },
         .split_pane => .{ .split_pane = .{ .pane = if (invalid) Id.none else pane_id, .direction = random.enumValue(tree.Direction), .new_pane = pane } },
-        .close_pane => .{ .close_pane = .{ .pane = if (invalid) Id.none else pane_id } },
+        .close_pane => .{ .close_pane = .{ .pane = if (invalid) Id.none else pane_id, .now_ms = now_ms } },
+        .undo_close => .{ .undo_close = .{ .now_ms = now_ms, .closed_id = if (invalid) Id.none else null } },
         .set_ratio => .{ .set_ratio = .{ .split = split_id, .ratio = if (invalid) std.math.inf(f32) else random.float(f32) * 2 - 0.5 } },
         .focus_pane => .{ .focus_pane = .{ .pane = if (invalid) Id.none else pane_id } },
         .focus_direction => .{ .focus_direction = .{ .tab = tab_id, .direction = random.enumValue(tree.Direction) } },
@@ -187,7 +236,15 @@ fn runSeed(seed: u64, actions: usize) !void {
     var applied: std.EnumSet(Tag) = .empty;
     var rejected: usize = 0;
     for (0..actions) |index| {
-        const action = nextAction(random, &state, &inspector);
+        const now_ms = index * 500;
+        if (state.nextCloseDeadline()) |deadline| {
+            if (deadline <= now_ms) {
+                var expiry: tree.closing.TerminationBatch = .{};
+                state.expire(now_ms, &expiry);
+                fingerprint = try inspector.inspect(&state);
+            }
+        }
+        const action = nextAction(random, &state, &inspector, now_ms);
         errdefer std.debug.print("layout property action {d} ({t})\n", .{ index, std.meta.activeTag(action) });
         const revision = state.revision;
         if (state.apply(action)) |_| {
@@ -247,12 +304,14 @@ fn allocationWorkflow(allocator: std.mem.Allocator) !void {
     try applyChecked(&state, &inspector, .{ .equalize = .{ .tab = tab.id } });
     try applyChecked(&state, &inspector, .{ .set_zoom = .{ .tab = tab.id, .zoomed = true } });
     try applyChecked(&state, &inspector, .{ .focus_direction = .{ .tab = tab.id, .direction = .left } });
-    try applyChecked(&state, &inspector, .{ .close_pane = .{ .pane = tab.focus } });
+    try applyChecked(&state, &inspector, .{ .close_pane = .{ .pane = tab.focus, .now_ms = 0 } });
+    try applyChecked(&state, &inspector, .{ .undo_close = .{ .now_ms = 0 } });
+    try applyChecked(&state, &inspector, .{ .close_pane = .{ .pane = tab.focus, .now_ms = 0 } });
     const other = source.tabs.items[0].focus;
     try applyChecked(&state, &inspector, .{ .move_pane = .{ .pane = browser, .target = other, .direction = .down } });
     try applyChecked(&state, &inspector, .{ .swap_panes = .{ .first = other, .second = browser } });
-    try applyChecked(&state, &inspector, .{ .close_window = .{ .window = destination.id } });
-    try applyChecked(&state, &inspector, .{ .close_window = .{ .window = source.id } });
+    try applyChecked(&state, &inspector, .{ .close_window = .{ .window = destination.id, .now_ms = 0 } });
+    try applyChecked(&state, &inspector, .{ .close_window = .{ .window = source.id, .now_ms = 0 } });
 }
 
 fn applyChecked(state: *tree.State, inspector: *Inspector, action: tree.Action) !void {

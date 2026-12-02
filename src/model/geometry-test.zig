@@ -94,7 +94,7 @@ test "geometry tiles odd, zero and maximum viewports and honors zoom" {
     const zoomed = try geometry.layout(tab, .{ .width = 9, .height = 7 }, panes[0..1]);
     try testing.expectEqual(@as(usize, 1), zoomed.len);
     try testing.expectEqual(geometry.PaneRect{ .pane = c, .rect = .{ .x = 0, .y = 0, .width = 9, .height = 7 } }, zoomed[0]);
-    try apply(&state, .{ .close_pane = .{ .pane = c } });
+    try apply(&state, .{ .close_pane = .{ .pane = c, .now_ms = 0 } });
     const expanded = try geometry.layout(tab, .{ .width = 9, .height = 7 }, &panes);
     try testing.expectEqual(@as(usize, 2), expanded.len);
     try testing.expectEqual(geometry.PaneRect{ .pane = b, .rect = .{ .x = 4, .y = 0, .width = 5, .height = 7 } }, expanded[1]);
