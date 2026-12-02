@@ -136,10 +136,9 @@ pub const Action = union(enum) {
     set_pane_url: struct { pane: Id, url: []const u8 },
 };
 
-/// What an applied action changed. Events carry IDs only; read titles, paths
-/// and URLs from the state right after `apply`. An action that changes
-/// nothing, such as focusing the focused pane, has no events but still counts
-/// as a revision.
+/// What an applied action changed. Read titles, paths and URLs from the
+/// state right after `apply`. An action that changes nothing, such as
+/// focusing the focused pane, has no events but still counts as a revision.
 pub const Event = union(enum) {
     window_created: struct { window: Id },
     window_closed: struct { window: Id },
