@@ -207,7 +207,7 @@ Goal: one safe wrapper whose mirror is provably identical.
 
 Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](protocol.md).
 
-- [ ] **P3.1 Frame codec.** Needs: P0.1. Paths: `src/protocol/`, `docs/protocol.md`.
+- [x] (#7) **P3.1 Frame codec.** Needs: P0.1. Paths: `src/protocol/`, `docs/protocol.md`.
   - 24-byte header, field-by-field little-endian, incremental decode from arbitrary splits, limits checked before allocation.
   - Done when: golden vectors exist for every type and an hour of fuzzing finds no crash, leak or over-allocation.
 - [ ] **P3.2 Binary payloads.** Needs: P3.1. Encode exactly:
