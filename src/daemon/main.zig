@@ -10,8 +10,27 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         std.debug.print("davincid: could not raise the descriptor limit\n", .{});
         return 1;
     };
-    std.debug.print("davincid: not implemented yet\n", .{});
-    return 1;
+    daemon.socket.ignoreSigpipe() catch {
+        std.debug.print("davincid: could not ignore SIGPIPE\n", .{});
+        return 1;
+    };
+
+    const listener = daemon.socket.Listener.openAccount(128) catch |err| {
+        std.debug.print("davincid: could not open the local socket ({s})\n", .{@errorName(err)});
+        return 1;
+    };
+    var service = daemon.service.Service.init(std.heap.c_allocator, listener, .{}) catch |err| {
+        std.debug.print("davincid: could not start the peer service ({s})\n", .{@errorName(err)});
+        listener.close();
+        return 1;
+    };
+    defer service.deinit();
+
+    service.run() catch |err| {
+        std.debug.print("davincid: service stopped ({s})\n", .{@errorName(err)});
+        return 1;
+    };
+    return 0;
 }
 
 test {
