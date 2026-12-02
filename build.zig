@@ -124,9 +124,21 @@ pub fn build(b: *std.Build) void {
     client_archive.addFileArg(engine_archive);
     b.getInstallStep().dependOn(&b.addInstallLibFile(bundled_client, "libdavinci_client.a").step);
 
+    // PTY tests exercise the real launcher entry point. Keep its build
+    // output path on the test module to avoid a dependency cycle.
+    const pty_test = b.createModule(.{
+        .root_source_file = b.path("src/pty/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const pty_test_options = b.addOptions();
+    pty_test_options.addOptionPath("launcher_path", davincid.getEmittedBin());
+    pty_test.addOptions("pty_test_options", pty_test_options);
+
     const test_step = b.step("test", "Run unit tests for every module");
     const tested = [_]struct { []const u8, *std.Build.Module }{
-        .{ "pty", pty },
+        .{ "pty", pty_test },
         .{ "model", model },
         .{ "persist", persist },
         .{ "terminal", terminal },
