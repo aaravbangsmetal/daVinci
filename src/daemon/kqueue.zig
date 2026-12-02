@@ -27,7 +27,12 @@ pub const Queue = struct {
         while (true) {
             const rc = c.kevent(queue.fd, @ptrCast(&event), 1, &no_events, 0, null);
             if (rc == 0) return;
-            if (c.errno(rc) != .INTR) return error.Register;
+            switch (c.errno(rc)) {
+                .INTR => continue,
+                .NOENT => if (event.flags & c.EV.DELETE != 0) return,
+                else => {},
+            }
+            return error.Register;
         }
     }
 

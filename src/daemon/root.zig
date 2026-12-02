@@ -1,7 +1,7 @@
 //! davincid: event loop, sessions and client queues.
 //!
-//! Placeholder until P5. The daemon may import pty, model, persist, terminal
-//! and protocol, and nothing that links AppKit, WebKit or a network listener.
+//! The daemon may import pty, model, persist, terminal and protocol, and
+//! nothing that links AppKit, WebKit or a network listener.
 
 const std = @import("std");
 
@@ -10,6 +10,11 @@ pub const model = @import("model");
 pub const persist = @import("persist");
 pub const terminal = @import("terminal");
 pub const protocol = @import("protocol");
+pub const event_loop = @import("event-loop.zig");
+
+test {
+    _ = event_loop;
+}
 
 test "daemon sees every module it owns" {
     try std.testing.expectEqualStrings("pty", pty.module_name);
