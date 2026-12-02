@@ -267,7 +267,7 @@ Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt 
 
 Goal: the small, boring process that never dies.
 
-- [ ] **P5.1 Event loop.** Needs: P1.2, P3.1. Paths: `src/daemon/`.
+- [x] (#39) **P5.1 Event loop.** Needs: P1.2, P3.1. Paths: `src/daemon/`.
   - One kqueue, one state-owning thread. Generation-tagged registrations so a stale event cannot reach a reused slot. Fair rotation between panes; control work first.
   - Probe baseline on M2: nine flooding panes at ~210 MB/s total, key→PTY→daemon→mirror p99 0.23 ms. Keep the same design unless a benchmark says otherwise.
   - Done when: fairness test reproduces the probe shape and stale events are harmless.
