@@ -11,9 +11,11 @@ pub const persist = @import("persist");
 pub const terminal = @import("terminal");
 pub const protocol = @import("protocol");
 pub const event_loop = @import("event-loop.zig");
+pub const socket = @import("socket.zig");
 
 test {
     _ = event_loop;
+    _ = socket;
     _ = @import("event-loop-test.zig");
 }
 
