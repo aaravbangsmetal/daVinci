@@ -11,25 +11,30 @@ pub const module_name = "terminal";
 /// effect constructor, so it cannot reply or perform a side effect.
 pub const Effects = @import("effects.zig");
 
-pub const Error = error{
-    OutOfMemory,
-    InvalidValue,
-    OutOfSpace,
-    NoValue,
-    InputOutput,
-    LimitExceeded,
-    Rejected,
-    Unsupported,
-    UnexpectedEngineResult,
-    ProcessingFailed,
-    TerminalFailed,
-    ReentrantCall,
+const engine_result = @import("engine-result.zig");
+const snapshot = @import("snapshot.zig");
+pub const Error = engine_result.Error;
+pub const Snapshot = struct {
+    pub const chunk_bytes = snapshot.chunk_bytes;
+    pub const Encoded = snapshot.Encoded;
+    pub const Step = snapshot.Step;
+
+    pub const RestoreOptions = struct {
+        grid: GridSize,
+        limits: Limits,
+        max_encoded_bytes: usize,
+        /// Maximum outstanding bytes requested through the engine allocator
+        /// during restore.
+        max_working_bytes: usize,
+    };
 };
 
 const text = @import("text.zig");
 pub const TextFormat = text.Format;
 pub const TextRange = text.Range;
 pub const TextOptions = text.Options;
+
+const check = engine_result.check;
 
 pub const GridSize = struct {
     columns: u16,
@@ -121,6 +126,18 @@ pub const Authority = opaque {
         return queue.drain(sinks);
     }
 
+    /// Capture one immutable snapshot while the owner has exclusive access
+    /// to the terminal. The caller owns the returned chunks.
+    pub fn encodeSnapshot(handle: *Authority, allocator: std.mem.Allocator, max_bytes: usize) Error!Snapshot.Encoded {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        var encoded = try snapshot.encode(core.terminal, allocator, max_bytes);
+        errdefer encoded.deinit();
+        if (core.allocator.allocation_failed) return error.OutOfMemory;
+        return encoded;
+    }
+
     const operations = Operations(Authority);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -133,6 +150,46 @@ pub const Authority = opaque {
 pub const Mirror = opaque {
     pub fn init(allocator: std.mem.Allocator, size: Size, limits: Limits) Error!*Mirror {
         return @ptrCast(try Core.init(allocator, size, limits));
+    }
+
+    /// Return a renderable, callback-free mirror at READY. The complete
+    /// encoded buffer is borrowed and must stay immutable until FINISH,
+    /// cancellation, a decode error, or deinit.
+    pub fn restore(allocator: std.mem.Allocator, bytes: []const u8, options: Snapshot.RestoreOptions) Error!*Mirror {
+        try options.grid.validate();
+        try Core.validateLimits(options.limits);
+        if (bytes.len == 0) return error.InvalidValue;
+        if (bytes.len > options.max_encoded_bytes or options.max_working_bytes == 0) return error.LimitExceeded;
+
+        const core = try Core.create(allocator);
+        errdefer core.deinit();
+        core.allocator.bytes_remaining = options.max_working_bytes;
+        try core.checkRestoreAllocation(core.restoreReady(bytes, options));
+        return @ptrCast(core);
+    }
+
+    /// Advance by one history page, one image record, or FINISH. On an
+    /// error the decoder is discarded and the caller can request a fresh
+    /// snapshot. The mirror still owns its screen and accepted history.
+    pub fn restoreNext(handle: *Mirror) Error!Snapshot.Step {
+        const core = coreFromHandle(handle);
+        const decoder = core.decoder orelse return error.NoValue;
+        try core.beginMutation();
+        defer core.mutating = false;
+        errdefer core.stopRestore();
+        const result = decoder.next();
+        try core.checkRestoreAllocation({});
+        const step = try result;
+        if (step == .finished) core.stopRestore();
+        return step;
+    }
+
+    /// Keep the renderable mirror and release the pending history source.
+    /// Cancel before a live resize or reset invalidates the history anchor.
+    pub fn cancelRestore(handle: *Mirror) Error!void {
+        const core = coreFromHandle(handle);
+        if (core.mutating) return error.ReentrantCall;
+        core.stopRestore();
     }
 
     const operations = Operations(Mirror);
@@ -194,6 +251,7 @@ fn Operations(comptime Handle: type) type {
 const Core = struct {
     allocator: EngineAllocator,
     terminal: c.GhosttyTerminal = null,
+    decoder: ?snapshot.Decoder = null,
     callbacks: ?Callbacks = null,
     queue: ?*Effects.Queue = null,
     mutating: bool = false,
@@ -201,17 +259,31 @@ const Core = struct {
 
     fn init(allocator: std.mem.Allocator, size: Size, limits: Limits) Error!*Core {
         try size.validate();
-        if (limits.continuation_bytes == 0 or limits.scrollback_bytes == std.math.maxInt(usize))
-            return error.InvalidValue;
-
-        const self = try allocator.create(Core);
-        self.* = .{ .allocator = undefined };
-        self.allocator.init(allocator);
+        try validateLimits(limits);
+        const self = try create(allocator);
         errdefer self.deinit();
 
         try check(c.ghostty_terminal_new(&self.allocator.interface, &self.terminal, size.grid.columns, size.grid.rows));
         if (self.terminal == null) return error.UnexpectedEngineResult;
         try self.set(c.GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &limits.continuation_bytes);
+        try self.configureStorage(limits);
+        try self.resize(size);
+        return self;
+    }
+
+    fn create(allocator: std.mem.Allocator) Error!*Core {
+        const self = try allocator.create(Core);
+        self.* = .{ .allocator = undefined };
+        self.allocator.init(allocator);
+        return self;
+    }
+
+    fn validateLimits(limits: Limits) Error!void {
+        if (limits.continuation_bytes == 0 or limits.scrollback_bytes == std.math.maxInt(usize))
+            return error.InvalidValue;
+    }
+
+    fn configureStorage(self: *Core, limits: Limits) Error!void {
         try self.set(c.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &limits.scrollback_bytes);
 
         // Each screen owns image storage. Split the pane budget so retaining
@@ -221,12 +293,34 @@ const Core = struct {
         try self.set(c.GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE, null);
         try self.set(c.GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, null);
         try self.set(c.GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, null);
-        try self.resize(size);
-        return self;
+    }
+
+    fn restoreReady(self: *Core, bytes: []const u8, options: Snapshot.RestoreOptions) Error!void {
+        const limits = options.limits;
+        const decoder = try snapshot.Decoder.init(&self.allocator.interface, bytes, limits.continuation_bytes, limits.image_bytes / 2);
+        self.decoder = decoder;
+        try decoder.ready(&self.terminal);
+        const columns = try self.get(u16, c.GHOSTTY_TERMINAL_DATA_COLS);
+        const rows = try self.get(u16, c.GHOSTTY_TERMINAL_DATA_ROWS);
+        if (columns != options.grid.columns or rows != options.grid.rows) return error.InvalidValue;
+        try self.configureStorage(limits);
+    }
+
+    fn checkRestoreAllocation(self: *const Core, result: Error!void) Error!void {
+        if (self.allocator.limit_hit) return error.LimitExceeded;
+        if (self.allocator.allocation_failed) return error.OutOfMemory;
+        return result;
+    }
+
+    fn stopRestore(self: *Core) void {
+        if (self.decoder) |decoder| decoder.deinit();
+        self.decoder = null;
+        self.allocator.bytes_remaining = null;
     }
 
     fn deinit(self: *Core) void {
         std.debug.assert(!self.mutating);
+        self.stopRestore();
         const backing = self.allocator.backing;
         c.ghostty_terminal_free(self.terminal);
         backing.destroy(self);
@@ -254,6 +348,7 @@ const Core = struct {
         try self.checkAccessible();
         self.mutating = true;
         self.allocator.allocation_failed = false;
+        self.allocator.limit_hit = false;
     }
 
     fn checkMutation(self: *Core, result: Error!void) Error!void {
@@ -290,25 +385,11 @@ fn forwardBell(_: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
     callbacks.effect(callbacks.context, .bell);
 }
 
-fn check(result: c.GhosttyResult) Error!void {
-    return switch (result) {
-        c.GHOSTTY_SUCCESS => {},
-        c.GHOSTTY_OUT_OF_MEMORY => error.OutOfMemory,
-        c.GHOSTTY_INVALID_VALUE => error.InvalidValue,
-        c.GHOSTTY_OUT_OF_SPACE => error.OutOfSpace,
-        c.GHOSTTY_NO_VALUE => error.NoValue,
-        c.GHOSTTY_IO_ERROR => error.InputOutput,
-        c.GHOSTTY_LIMIT_EXCEEDED => error.LimitExceeded,
-        c.GHOSTTY_REJECTED => error.Rejected,
-        c.GHOSTTY_UNSUPPORTED => error.Unsupported,
-        else => error.UnexpectedEngineResult,
-    };
-}
-
 test {
     _ = @import("engine-allocator.zig");
     _ = @import("effects.zig");
     _ = @import("effect-callbacks.zig");
+    _ = @import("snapshot-tests.zig");
 }
 
 const testing = std.testing;
@@ -357,7 +438,10 @@ test "mirror constructor cannot accept or install callbacks" {
             @compileError("Mirror formatting cannot accept callbacks or require mutable access");
         }
         for (std.meta.declarations(Mirror)) |decl| {
-            const allowed = [_][]const u8{ "init", "deinit", "write", "resize", "reset", "cursor", "formatText" };
+            const allowed = [_][]const u8{
+                "init",    "deinit",      "write",         "resize",     "reset", "cursor",
+                "restore", "restoreNext", "cancelRestore", "formatText",
+            };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;
             } else @compileError("Review new Mirror capabilities for reply and effect isolation");
@@ -907,4 +991,208 @@ fn exerciseQueuedEffects(allocator: std.mem.Allocator) !void {
 
 test "queued authority cleans up after allocation failure at every site" {
     try testing.checkAllAllocationFailures(testing.allocator, exerciseQueuedEffects, .{});
+}
+
+test "snapshot mirror compresses history and retains terminal policies" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    for (0..850) |_| try authority.write("synthetic history row\r\n");
+    var encoded = try authority.encodeSnapshot(testing.allocator, 256 * 1024);
+    defer encoded.deinit();
+    const bytes = try testing.allocator.alloc(u8, encoded.len);
+    defer testing.allocator.free(bytes);
+    for (0..encoded.chunkCount()) |index| {
+        const chunk = encoded.chunk(index);
+        @memcpy(bytes[index * Snapshot.chunk_bytes ..][0..chunk.len], chunk);
+    }
+    const mirror = try Mirror.restore(testing.allocator, bytes, .{
+        .grid = test_size.grid,
+        .limits = test_limits,
+        .max_encoded_bytes = bytes.len,
+        .max_working_bytes = 16 * 1024 * 1024,
+    });
+    defer mirror.deinit();
+    const core = coreFromHandle(mirror);
+    try expectEngineLimits(core);
+    const before = try core.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS);
+    var restored_rows: usize = 0;
+    while (true) switch (try mirror.restoreNext()) {
+        .finished => break,
+        .history_page => |rows| {
+            restored_rows += rows;
+            try testing.expectEqual(before + restored_rows, try core.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS));
+        },
+        .image_pixels => return error.UnexpectedImage,
+    };
+    const expected = try coreFromHandle(authority).get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS);
+    try testing.expectEqual(expected, before + restored_rows);
+    var usage: c.GhosttyTerminalMemoryUsage = std.mem.zeroes(c.GhosttyTerminalMemoryUsage);
+    usage.size = @sizeOf(c.GhosttyTerminalMemoryUsage);
+    try check(c.ghostty_terminal_get(core.terminal, c.GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage));
+    try testing.expect(usage.compression_supported);
+    try testing.expect(usage.primary_compressed_pages > 0);
+    try testing.expect(core.callbacks == null);
+}
+
+fn joinEncoded(encoded: *const Snapshot.Encoded, allocator: std.mem.Allocator) ![]u8 {
+    const bytes = try allocator.alloc(u8, encoded.len);
+    errdefer allocator.free(bytes);
+    var end: usize = 0;
+    for (0..encoded.chunkCount()) |index| {
+        const chunk = encoded.chunk(index);
+        @memcpy(bytes[end..][0..chunk.len], chunk);
+        end += chunk.len;
+    }
+    try testing.expectEqual(bytes.len, end);
+    return bytes;
+}
+
+fn encodeCanonical(terminal: c.GhosttyTerminal, allocator: std.mem.Allocator) ![]u8 {
+    var encoded = try snapshot.encode(terminal, allocator, 64 * 1024 * 1024);
+    defer encoded.deinit();
+    return joinEncoded(&encoded, allocator);
+}
+
+fn restoreSnapshot(bytes: []const u8, grid: GridSize) !*Mirror {
+    return Mirror.restore(testing.allocator, bytes, .{
+        .grid = grid,
+        .limits = test_limits,
+        .max_encoded_bytes = bytes.len,
+        .max_working_bytes = 64 * 1024 * 1024,
+    });
+}
+
+fn finishSnapshot(mirror: *Mirror) !void {
+    while (true) switch (try mirror.restoreNext()) {
+        .finished => return,
+        else => {},
+    };
+}
+
+fn expectMode(core: *const Core, mode: c.GhosttyMode) !bool {
+    var config: c.GhosttyTerminalModeConfig = .{ .mode = mode, .value = false };
+    try check(c.ghostty_terminal_get(core.terminal, c.GHOSTTY_TERMINAL_DATA_MODE, &config));
+    return config.value;
+}
+
+/// Compare the state a snapshot is required to preserve. Raw snapshot bytes
+/// are never compared: the canonical re-encode below is the format's stable
+/// representation of the same state.
+fn expectSameState(expected: *const Core, actual: *const Core) !void {
+    const cols = c.GHOSTTY_TERMINAL_DATA_COLS;
+    const rows = c.GHOSTTY_TERMINAL_DATA_ROWS;
+    try testing.expectEqual(try expected.get(u16, cols), try actual.get(u16, cols));
+    try testing.expectEqual(try expected.get(u16, rows), try actual.get(u16, rows));
+    try testing.expectEqual(
+        try expected.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_X),
+        try actual.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_X),
+    );
+    try testing.expectEqual(
+        try expected.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_Y),
+        try actual.get(u16, c.GHOSTTY_TERMINAL_DATA_CURSOR_Y),
+    );
+    try testing.expectEqual(
+        try expected.get(bool, c.GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP),
+        try actual.get(bool, c.GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP),
+    );
+    try testing.expectEqual(
+        try expected.get(bool, c.GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE),
+        try actual.get(bool, c.GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE),
+    );
+    try testing.expectEqual(
+        try expected.get(c.GhosttyTerminalScreen, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN),
+        try actual.get(c.GhosttyTerminalScreen, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN),
+    );
+    try testing.expectEqual(
+        try expected.get(usize, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS),
+        try actual.get(usize, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS),
+    );
+    try testing.expectEqual(
+        try expected.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS),
+        try actual.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS),
+    );
+    try testing.expectEqual(
+        try expected.get(bool, c.GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING),
+        try actual.get(bool, c.GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING),
+    );
+    try testing.expectEqual(
+        try expected.get(u8, c.GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS),
+        try actual.get(u8, c.GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS),
+    );
+
+    const expected_style = try expected.get(c.GhosttyStyle, c.GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE);
+    const actual_style = try actual.get(c.GhosttyStyle, c.GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&expected_style), std.mem.asBytes(&actual_style));
+
+    const dec_modes = [_]u16{ 5, 6, 7, 12, 25, 1006, 1049, 2004 };
+    for (dec_modes) |mode| try testing.expectEqual(try expectMode(expected, mode), try expectMode(actual, mode));
+    try testing.expectEqual(try expectMode(expected, 0x8000 | 4), try expectMode(actual, 0x8000 | 4));
+
+    const expected_bytes = try encodeCanonical(expected.terminal, testing.allocator);
+    defer testing.allocator.free(expected_bytes);
+    const actual_bytes = try encodeCanonical(actual.terminal, testing.allocator);
+    defer testing.allocator.free(actual_bytes);
+    try testing.expectEqualSlices(u8, expected_bytes, actual_bytes);
+}
+
+test "snapshot restore reproduces grid, cursor, attributes and modes" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    for (0..120) |row| {
+        try authority.write("\x1b[1;31;44mstyled\x1b[0m wide Ａ ");
+        try authority.write(if (row % 2 == 0) "even\r\n" else "odd\r\n");
+    }
+    try authority.write("\x1b[?6h\x1b[?2004h\x1b[?1006h\x1b[?25l\x1b[?12h\x1b[4m");
+    try authority.write("\x1b[?1049h\x1b[?5h\x1b[?7l");
+    try authority.write("\x1b[3;7H\x1b[1;3;4;38;2;10;20;30;48;5;208mALT\x1b[0m end");
+
+    var encoded = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer encoded.deinit();
+    const bytes = try joinEncoded(&encoded, testing.allocator);
+    defer testing.allocator.free(bytes);
+
+    const mirror = try restoreSnapshot(bytes, test_size.grid);
+    defer mirror.deinit();
+    try finishSnapshot(mirror);
+
+    const expected = coreFromHandle(authority);
+    const actual = coreFromHandle(mirror);
+    try expectSameState(expected, actual);
+    try testing.expect(actual.callbacks == null);
+}
+
+test "snapshot differential matches a stale revision across resize and screens" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    for (0..90) |row| {
+        try authority.write("\x1b[32mhistory\x1b[0m ");
+        try authority.write(if (row % 3 == 0) "Ａ" else "x");
+        try authority.write("\r\n");
+    }
+    try authority.write("ready");
+
+    var encoded = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer encoded.deinit();
+    const bytes = try joinEncoded(&encoded, testing.allocator);
+    defer testing.allocator.free(bytes);
+
+    // The snapshot is now stale. The mirror restores it, then catches up with
+    // the same ordered writes and resize the authority applied afterwards.
+    const revision = "\x1b[?1049h\x1b[Hlive revision\r\n\x1b[1;35mstale\x1b[0m";
+    const resized: Size = .{ .grid = .{ .columns = 100, .rows = 30 } };
+    try authority.write(revision);
+    try authority.resize(resized);
+    try authority.write("\x1b[5;20Hafter resize Ａ");
+
+    const mirror = try restoreSnapshot(bytes, test_size.grid);
+    defer mirror.deinit();
+    try finishSnapshot(mirror);
+    try mirror.write(revision);
+    try mirror.resize(resized);
+    try mirror.write("\x1b[5;20Hafter resize Ａ");
+
+    try expectSameState(coreFromHandle(authority), coreFromHandle(mirror));
 }
