@@ -40,18 +40,32 @@ fn killAndReap(pid: c.pid_t) void {
     _ = c.kill(pid, .KILL);
     while (true) {
         const result = c.waitpid(pid, null, 0);
-        if (result == pid or (result < 0 and c.errno(result) == .CHILD)) return;
+        if (result == pid) return;
         if (result < 0 and c.errno(result) != .INTR) @panic("waitpid failed");
     }
 }
 
-fn expectStopped(pid: c.pid_t) !void {
+fn expectStopped(owned_pid: *?c.pid_t) !void {
+    const pid = owned_pid.* orelse return error.ChildDidNotStop;
     const deadline = now() + 5 * std.time.ns_per_s;
     while (now() < deadline) {
         var status: c_int = undefined;
         const result = c.waitpid(pid, &status, c.W.NOHANG | c.W.UNTRACED);
-        if (result == pid and c.W.IFSTOPPED(@bitCast(status))) return;
-        if (result != 0 and !(result < 0 and c.errno(result) == .INTR)) return error.ChildDidNotStop;
+        if (result == pid) {
+            if (c.W.IFSTOPPED(@bitCast(status))) return;
+            // waitpid consumed the exit status, so cleanup no longer owns
+            // this PID and must not signal it.
+            owned_pid.* = null;
+            return error.ChildDidNotStop;
+        }
+        if (result < 0) switch (c.errno(result)) {
+            .INTR => continue,
+            .CHILD => {
+                owned_pid.* = null;
+                return error.ChildDidNotStop;
+            },
+            else => return error.Waitpid,
+        };
         sleepMs(1);
     }
     return error.Timeout;
@@ -77,11 +91,12 @@ fn startShell(script: [:0]const u8) !spawn.Child {
 
 fn startStoppedRawReader() !spawn.Child {
     var child = try startShell("stty raw -echo && printf R && kill -STOP $$ && exec /bin/cat");
+    var owned_pid: ?c.pid_t = child.pid;
     errdefer {
-        killAndReap(child.pid);
+        if (owned_pid) |pid| killAndReap(pid);
         child.pty.close();
     }
-    try expectStopped(child.pid);
+    try expectStopped(&owned_pid);
     return child;
 }
 
@@ -188,6 +203,18 @@ test "PTY drain respects the caller budget and distinguishes would-block and EOF
     pty.close();
     const closed = pty.drainRead(&buffer);
     try testing.expectEqual(c.E.BADF, closed.stop.failed);
+}
+
+test "PTY stopped-child fixture relinquishes ownership if waitpid reaps the child" {
+    var child = try startShell("printf R; read -r release; exit 0");
+    var owned_pid: ?c.pid_t = child.pid;
+    defer child.pty.close();
+    defer if (owned_pid) |pid| killAndReap(pid);
+    try child.pty.configureInput(testing.allocator, input_limits);
+    try child.pty.enqueueInput(.user, "\n");
+    try testing.expect(child.pty.flushWrite(turn_budget).stop == .empty);
+    try testing.expectError(error.ChildDidNotStop, expectStopped(&owned_pid));
+    try testing.expectEqual(@as(?c.pid_t, null), owned_pid);
 }
 
 test "PTY delivers a 10 MiB paste byte-exact under backpressure" {
