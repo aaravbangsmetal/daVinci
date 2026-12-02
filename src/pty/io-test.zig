@@ -206,13 +206,13 @@ test "PTY drain respects the caller budget and distinguishes would-block and EOF
 }
 
 test "PTY stopped-child fixture relinquishes ownership if waitpid reaps the child" {
-    var child = try startShell("printf R; read -r release; exit 0");
+    var child = try startShell("printf R; kill -STOP $$; exit 0");
     var owned_pid: ?c.pid_t = child.pid;
     defer child.pty.close();
     defer if (owned_pid) |pid| killAndReap(pid);
-    try child.pty.configureInput(testing.allocator, input_limits);
-    try child.pty.enqueueInput(.user, "\n");
-    try testing.expect(child.pty.flushWrite(turn_budget).stop == .empty);
+    try expectStopped(&owned_pid);
+    try testing.expectEqual(@as(?c.pid_t, child.pid), owned_pid);
+    try testing.expectEqual(@as(c_int, 0), c.kill(child.pid, .CONT));
     try testing.expectError(error.ChildDidNotStop, expectStopped(&owned_pid));
     try testing.expectEqual(@as(?c.pid_t, null), owned_pid);
 }
