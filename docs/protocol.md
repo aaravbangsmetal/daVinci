@@ -10,12 +10,12 @@ Little-endian, fixed 24-byte header:
 |---:|---|---|
 | 0 | `u32` | payload length |
 | 4 | `u8` | type |
-| 5 | `u8` | flags, zero in v0 |
+| 5 | `u8` | flags, zero except for `SNAPSHOT_BEGIN` bit 0 (prefix-only) |
 | 6 | `u16` | reserved, zero |
 | 8 | `u64` | stream ID, zero for control |
 | 16 | `u64` | sequence, or zero |
 
-Default maximum payload is 1 MiB. Decode field by field; never cast a packed struct from the wire. Unknown types, nonzero reserved fields and invalid lengths close the connection.
+Default maximum payload is 1 MiB. Decode field by field; never cast a packed struct from the wire. Unknown types, unsupported flag bits, nonzero reserved fields and invalid lengths close the connection.
 
 ## Types
 
@@ -37,10 +37,9 @@ Default maximum payload is 1 MiB. Decode field by field; never cast a packed str
 | 25 | `INPUT_ACK` | D→C | last accepted input number |
 | 32 | `INPUT` | C→D | committed text or raw bytes |
 | 33–37 | `KEY`, `MOUSE`, `PASTE`, `FOCUS`, `VIEW_SIZE` | C→D | see P3.2 in [phases](phases.md) |
+| 38 | `OUTPUT_ACK` | C→D | exactly 16 bytes: `u64 highest_sequence_applied, u64 total_output_bytes_consumed` |
 
 Integers inside binary payloads follow the same explicit little-endian rules. Payload tables are in P3.2 of [phases](phases.md).
-
-`OUTPUT_ACK` (38, C→D) reports applied sequence and consumed bytes; see P3.5 in [phases](phases.md).
 
 ## Attach
 
@@ -55,6 +54,18 @@ D → OUTPUT/RESIZE(sequence=N+1...)
 Live events may be interleaved after `SNAPSHOT_BEGIN`, but apply only after the snapshot reaches its renderable point. The client buffers within a limit, checks contiguous sequences and reattaches on overflow or a gap. Epoch changes whenever pane history is reset or sequence continuity is lost.
 
 Control work has priority over snapshot chunks; chunks from panes rotate fairly. `INPUT` has no automatic retry, so reconnecting cannot type a command twice.
+
+### Flow control
+
+A client opts in per attach by sending the optional `subscription` object. Its `initial_window_bytes` is a decimal `u32` in 65,536–4,194,304 inclusive and defaults to 4,194,304. Local attaches use the same option and large default. Invalid option types and out-of-range windows return `invalid_params`. If the daemon cannot grant a valid requested window under its limits, it returns `limit_exceeded`. A successful opt-in echoes the requested or default window as `output_window_bytes`. An older daemon can ignore the new option and omit the echo. An absent echo means legacy attach: no acknowledgments, no window enforcement, and no prefix-only flag. An older client omits `subscription` and selects legacy attach. Engine mismatch still forbids attach.
+
+`screen_only` defaults to false. When true on an accepted opt-in, the daemon sends only the snapshot prefix through READY, sets bit 0 of the `SNAPSHOT_BEGIN` header flags, and declares the prefix byte length in that frame. `SNAPSHOT_END` still terminates the transfer. A client can request a prefix-only snapshot after falling behind. To fetch history on demand, the client requests a fresh attach with `screen_only: false` and rebuilds from that full snapshot's boundary. History is never appended across unrelated snapshot boundaries.
+
+Every successful attach consumes a new connection-local stream ID, even if the pane and epoch are unchanged. The daemon assigns opted-in streams consecutive odd IDs starting at 1 and legacy streams consecutive even IDs starting at 2. Advance each class only when publishing a successful attach, without skipping IDs. A daemon can classify an inactive ID using parity and the highest ID assigned in that class, with no retained records for ended streams. Never wrap or reuse an ID. If its class is exhausted, reject the next attach with `limit_exceeded`.
+
+`OUTPUT_ACK` uses the subscription's nonzero stream ID and a zero header sequence. Its first payload field is the highest contiguous pane sequence applied, starting at the snapshot sequence after the renderable prefix is applied. Its second field counts only live `OUTPUT` payload bytes applied through that sequence, starting at zero. Snapshot bytes, frame headers, and other events consume no output credit. An acknowledgment can advance the sequence without advancing the byte count. The daemon keeps unacknowledged output payload bytes within the granted window. Split authoritative output into events of at most 64 KiB before sequencing so every event fits the minimum grant. Queue limits still apply independently. Bound acknowledgment bookkeeping per subscription and connection even when events consume zero output credit. If the bookkeeping cap prevents sending the next event, apply the existing bounded queue and resynchronization rules without delaying PTY draining.
+
+The receiver treats an exact duplicate of the latest acknowledgment as a no-op. While the stream is active, regression, an unsent sequence, or a byte total inconsistent with the sent prefix is a protocol violation and closes the connection. Ignore an acknowledgment for an ended opted-in stream because it may have crossed `RESYNC` in flight. An acknowledgment for a never-assigned or legacy stream is invalid. A new subscription starts with fresh credit and counters. Do not retry acknowledgments across connections. Credit uses checked accounting and ends with resynchronization before a counter can wrap.
 
 ## Compatibility
 
@@ -100,7 +111,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `pane.read` | `{pane_id: id, source: ReadSource, limit_bytes?: u32}` | `{text: string, truncated: bool}` |
 | `pane.send` | `{pane_id: id, text?: string, key?: Key}` | `{}` |
 | `pane.wait` | `{pane_id: id, kind: WaitKind, text?: string, timeout_ms: u32}` | `{matched: bool, exit?: ExitStatus}` |
-| `pane.attach` | `{pane_id: id, view_size: ViewSize}` | `{stream_id: u64, epoch: u32}` |
+| `pane.attach` | `{pane_id: id, view_size: ViewSize, subscription?: SubscriptionOptions}` | `{stream_id: u64, epoch: u32, output_window_bytes?: u32}` |
 | `pane.detach` | `{stream_id: u64}` | `{}` |
 | `browser.navigate` | `{pane_id: id, url: string}` | `{revision}` |
 | `server.stop` | `{daemon_id: id, expected_revision}` | `{}` |
@@ -115,6 +126,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `Direction` | `"left"`, `"right"`, `"up"` or `"down"` |
 | `CloseKind` | `"window"`, `"tab"` or `"pane"` |
 | `ViewSize` | `{cols: u16, rows: u16, cell_w: u16, cell_h: u16}` |
+| `SubscriptionOptions` | `{initial_window_bytes?: u32, screen_only?: bool}` |
 | `ReadSource` | `"screen"` or `"history"` |
 | `Key` | `{action: u8, flags: u8, mods: u16, consumed_mods: u16, key: u32, unshifted: u32, text?: string}` |
 | `WaitKind` | `"exit"`, `"text"` or `"prompt"` |
