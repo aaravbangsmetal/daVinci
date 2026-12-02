@@ -13,6 +13,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const limits = @import("limits.zig");
 const identifiers = @import("id.zig");
+const geometry = @import("geometry.zig");
 const Id = identifiers.Id;
 
 /// How a split arranges its two children.
@@ -23,7 +24,7 @@ pub const Axis = enum {
     vertical,
 };
 
-/// Where a split puts the new pane relative to the one being split.
+/// A direction for placing or focusing a pane.
 pub const Direction = enum {
     left,
     right,
@@ -131,6 +132,18 @@ pub const Action = union(enum) {
     set_ratio: struct { split: Id, ratio: f32 },
     /// Focuses the pane and selects its tab.
     focus_pane: struct { pane: Id },
+    /// Focuses a neighbor of the tab's current pane if one exists.
+    focus_direction: struct { tab: Id, direction: Direction },
+    /// Balance tracks on each axis within this tab's existing topology.
+    equalize: struct { tab: Id },
+    /// Fill the tab with its focused pane. A single pane is already full size.
+    set_zoom: struct { tab: Id, zoomed: bool },
+    /// Move a pane beside a target pane, which may belong to another tab.
+    /// A move changes focus to that pane and closes any emptied tab or window.
+    /// Dropping a pane on itself or in its current position does nothing.
+    move_pane: struct { pane: Id, target: Id, direction: Direction },
+    /// Exchange the positions of two panes in one tab. Focus follows the ID.
+    swap_panes: struct { first: Id, second: Id },
     rename_window: struct { window: Id, title: []const u8 },
     rename_tab: struct { tab: Id, title: []const u8 },
     set_pane_title: struct { pane: Id, title: []const u8 },
@@ -154,8 +167,10 @@ pub const Event = union(enum) {
     /// Emitted for every pane removed, including those in a closed tab or
     /// window, before that tab's or window's own event.
     pane_closed: struct { tab: Id, pane: Id },
-    /// A split was added or removed in the tab.
+    /// The split topology, pane positions or zoom changed in the tab.
     layout_changed: struct { tab: Id },
+    /// The pane changed tabs without closing or creating its underlying content.
+    pane_moved: struct { pane: Id, from: Id, to: Id },
     ratio_changed: struct { split: Id },
     focus_changed: struct { tab: Id, pane: Id },
     pane_title_changed: struct { pane: Id },
@@ -168,6 +183,7 @@ pub const Error = error{
     UnknownTab,
     UnknownPane,
     UnknownSplit,
+    DifferentTabs,
     TooManyWindows,
     TooManyTabs,
     TooManyPanes,
@@ -227,6 +243,11 @@ pub const State = struct {
             .close_pane => |a| try self.closePane(a.pane),
             .set_ratio => |a| try self.setRatio(a.split, a.ratio),
             .focus_pane => |a| try self.focusPane(a.pane),
+            .focus_direction => |a| try self.focusDirection(a.tab, a.direction),
+            .equalize => |a| try self.equalize(a.tab),
+            .set_zoom => |a| try self.setZoom(a.tab, a.zoomed),
+            .move_pane => |a| try self.movePane(a.pane, a.target, a.direction),
+            .swap_panes => |a| try self.swapPanes(a.first, a.second),
             .rename_window => |a| try self.renameWindow(a.window, a.title),
             .rename_tab => |a| try self.renameTab(a.tab, a.title),
             .set_pane_title => |a| try self.setPaneText(a.pane, .title, a.title),
@@ -444,22 +465,26 @@ pub const State = struct {
         errdefer self.destroyTree(added);
         const split = try self.gpa.create(Node);
 
-        const old = ref.node;
+        insertSplit(ref.tab, ref.node, added, split, ids[0], direction);
+        ref.tab.focus = added.id;
+        ref.tab.zoomed = false;
+        self.pane_count += 1;
+        self.emit(.{ .pane_created = .{ .tab = ref.tab.id, .pane = added.id, .kind = std.meta.activeTag(spec.content) } });
+        self.emit(.{ .layout_changed = .{ .tab = ref.tab.id } });
+        self.emit(.{ .focus_changed = .{ .tab = ref.tab.id, .pane = added.id } });
+    }
+
+    fn insertSplit(tab: *Tab, old: *Node, added: *Node, split: *Node, split_id: Id, direction: Direction) void {
         const new_first = direction.newIsFirst();
-        split.* = .{ .id = ids[0], .parent = old.parent, .body = .{ .split = .{
+        split.* = .{ .id = split_id, .parent = old.parent, .body = .{ .split = .{
             .axis = direction.axis(),
             .ratio = 0.5,
             .first = if (new_first) added else old,
             .second = if (new_first) old else added,
         } } };
-        replaceChild(ref.tab, old.parent, old, split);
+        childSlot(tab, old).* = split;
         old.parent = split;
         added.parent = split;
-        ref.tab.focus = added.id;
-        self.pane_count += 1;
-        self.emit(.{ .pane_created = .{ .tab = ref.tab.id, .pane = added.id, .kind = std.meta.activeTag(spec.content) } });
-        self.emit(.{ .layout_changed = .{ .tab = ref.tab.id } });
-        self.emit(.{ .focus_changed = .{ .tab = ref.tab.id, .pane = added.id } });
     }
 
     fn closePane(self: *State, id: Id) Error!void {
@@ -468,22 +493,28 @@ pub const State = struct {
         const parent = ref.node.parent orelse return self.closeTab(tab.id);
         try self.reserveEvents(3);
 
-        const split = &parent.body.split;
-        const closed_first = split.first == ref.node;
-        const sibling = if (closed_first) split.second else split.first;
-        sibling.parent = parent.parent;
-        replaceChild(tab, parent.parent, parent, sibling);
+        const next = self.detachPane(ref, parent);
         self.pane_count -= 1;
         self.emit(.{ .pane_closed = .{ .tab = tab.id, .pane = id } });
         self.emit(.{ .layout_changed = .{ .tab = tab.id } });
         if (tab.focus == id) {
-            // Focus the pane that was next to the closed one.
-            const next = if (closed_first) firstPane(sibling) else lastPane(sibling);
-            tab.focus = next.id;
-            self.emit(.{ .focus_changed = .{ .tab = tab.id, .pane = next.id } });
+            tab.zoomed = false;
+            self.commitFocus(tab, next.id);
         }
+        if (tab.root.body == .pane) tab.zoomed = false;
         self.destroyPane(ref.node);
+    }
+
+    /// Promote the sibling and return its nearest pane for focus repair.
+    fn detachPane(self: *State, ref: NodeRef, parent: *Node) *Node {
+        const split = parent.body.split;
+        const removed_first = split.first == ref.node;
+        const sibling = if (removed_first) split.second else split.first;
+        childSlot(ref.tab, parent).* = sibling;
+        sibling.parent = parent.parent;
+        ref.node.parent = null;
         self.gpa.destroy(parent);
+        return if (removed_first) firstPane(sibling) else lastPane(sibling);
     }
 
     fn setRatio(self: *State, id: Id, ratio: f32) Error!void {
@@ -497,15 +528,138 @@ pub const State = struct {
 
     fn focusPane(self: *State, id: Id) Error!void {
         const ref = self.findPane(id) orelse return error.UnknownPane;
-        try self.reserveEvents(2);
-        if (ref.tab.focus != id) {
-            ref.tab.focus = id;
-            self.emit(.{ .focus_changed = .{ .tab = ref.tab.id, .pane = id } });
+        try self.reserveEvents(3);
+        if (ref.tab.focus != id and ref.tab.zoomed) {
+            ref.tab.zoomed = false;
+            self.emit(.{ .layout_changed = .{ .tab = ref.tab.id } });
         }
-        if (ref.window.active != ref.tab.id) {
-            ref.window.active = ref.tab.id;
-            self.emit(.{ .tab_selected = .{ .window = ref.window.id, .tab = ref.tab.id } });
+        self.commitFocus(ref.tab, id);
+        self.commitSelect(ref.window, ref.tab.id);
+    }
+
+    fn commitFocus(self: *State, tab: *Tab, id: Id) void {
+        if (tab.focus == id) return;
+        tab.focus = id;
+        self.emit(.{ .focus_changed = .{ .tab = tab.id, .pane = id } });
+    }
+
+    fn commitSelect(self: *State, window: *Window, id: Id) void {
+        if (window.active == id) return;
+        window.active = id;
+        self.emit(.{ .tab_selected = .{ .window = window.id, .tab = id } });
+    }
+
+    fn focusDirection(self: *State, id: Id, direction: Direction) Error!void {
+        const tab = (self.findTab(id) orelse return error.UnknownTab).tab;
+        const next = geometry.neighbor(tab, tab.focus, direction) orelse return;
+        try self.focusPane(next);
+    }
+
+    fn setZoom(self: *State, id: Id, zoomed: bool) Error!void {
+        const tab = (self.findTab(id) orelse return error.UnknownTab).tab;
+        if (tab.zoomed == zoomed or tab.root.body == .pane) return;
+        try self.reserveEvents(1);
+        tab.zoomed = zoomed;
+        self.emit(.{ .layout_changed = .{ .tab = id } });
+    }
+
+    fn equalize(self: *State, id: Id) Error!void {
+        const tab = (self.findTab(id) orelse return error.UnknownTab).tab;
+        try self.reserveEvents(countPanes(tab.root) - 1);
+        _ = self.equalizeSubtree(tab.root);
+    }
+
+    const Tracks = struct { columns: usize, rows: usize };
+
+    fn equalizeSubtree(self: *State, node: *Node) Tracks {
+        if (node.body == .pane) return .{ .columns = 1, .rows = 1 };
+        const split = &node.body.split;
+        const first = self.equalizeSubtree(split.first);
+        const second = self.equalizeSubtree(split.second);
+        // Tracks add on the split axis and share space on the other axis.
+        const tracks: Tracks = switch (split.axis) {
+            .horizontal => .{ .columns = first.columns + second.columns, .rows = @max(first.rows, second.rows) },
+            .vertical => .{ .columns = @max(first.columns, second.columns), .rows = first.rows + second.rows },
+        };
+        const share, const total = switch (split.axis) {
+            .horizontal => .{ first.columns, tracks.columns },
+            .vertical => .{ first.rows, tracks.rows },
+        };
+        const ratio = @as(f32, @floatFromInt(share)) / @as(f32, @floatFromInt(total));
+        const clamped = std.math.clamp(ratio, limits.min_ratio, limits.max_ratio);
+        if (split.ratio != clamped) {
+            split.ratio = clamped;
+            self.emit(.{ .ratio_changed = .{ .split = node.id } });
         }
+        return tracks;
+    }
+
+    fn movePane(self: *State, id: Id, target_id: Id, direction: Direction) Error!void {
+        const source = self.findPane(id) orelse return error.UnknownPane;
+        const target = self.findPane(target_id) orelse return error.UnknownPane;
+        if (source.node == target.node) return;
+        const parent = source.node.parent;
+        var target_depth = depth(target.node);
+        if (parent) |p| {
+            const split = p.body.split;
+            if (p == target.node.parent and split.axis == direction.axis() and
+                (split.first == source.node) == direction.newIsFirst()) return;
+            // Promotion shortens the target's path only inside this split.
+            if (hasAncestor(target.node, p)) target_depth -= 1;
+        }
+        if (target_depth >= limits.max_split_depth) return error.SplitTooDeep;
+        try self.reserveEvents(6);
+        const split = try self.gpa.create(Node);
+        const ids = self.id_generator.forRevision(1, self.revision);
+
+        const same_tab = source.tab == target.tab;
+        if (parent) |p| {
+            const next = self.detachPane(source, p);
+            if (!same_tab) {
+                source.tab.zoomed = false;
+                self.emit(.{ .layout_changed = .{ .tab = source.tab.id } });
+                if (source.tab.focus == id) self.commitFocus(source.tab, next.id);
+            }
+        }
+        insertSplit(target.tab, target.node, source.node, split, ids[0], direction);
+        target.tab.zoomed = false;
+        if (!same_tab) self.emit(.{ .pane_moved = .{ .pane = id, .from = source.tab.id, .to = target.tab.id } });
+        self.emit(.{ .layout_changed = .{ .tab = target.tab.id } });
+        self.commitFocus(target.tab, id);
+        self.commitSelect(target.window, target.tab.id);
+        if (parent == null) self.removeEmptyTab(source);
+    }
+
+    /// Frees the shells left by moving a tab's only pane.
+    fn removeEmptyTab(self: *State, source: NodeRef) void {
+        const window = source.window;
+        const id = source.tab.id;
+        _ = window.tabs.orderedRemove(source.tab_index);
+        self.emit(.{ .tab_closed = .{ .window = window.id, .tab = id } });
+        self.destroyTabShell(source.tab);
+        self.tab_count -= 1;
+        if (window.tabs.items.len == 0) {
+            _ = self.windows.orderedRemove(source.window_index);
+            self.emit(.{ .window_closed = .{ .window = window.id } });
+            self.destroyWindow(window);
+        } else if (window.active == id) {
+            const next = window.tabs.items[@min(source.tab_index, window.tabs.items.len - 1)];
+            self.commitSelect(window, next.id);
+        }
+    }
+
+    fn swapPanes(self: *State, first_id: Id, second_id: Id) Error!void {
+        const first = self.findPane(first_id) orelse return error.UnknownPane;
+        const second = self.findPane(second_id) orelse return error.UnknownPane;
+        if (first.tab != second.tab) return error.DifferentTabs;
+        if (first.node == second.node) return;
+        try self.reserveEvents(1);
+        // Take both slots before writing either, including for siblings.
+        const first_slot = childSlot(first.tab, first.node);
+        const second_slot = childSlot(second.tab, second.node);
+        std.mem.swap(*Node, first_slot, second_slot);
+        std.mem.swap(?*Node, &first.node.parent, &second.node.parent);
+        self.emit(.{ .layout_changed = .{ .tab = first.tab.id } });
     }
 
     const PaneText = enum { title, cwd, url };
@@ -655,14 +809,18 @@ pub fn lastPane(node: *Node) *Node {
     return at;
 }
 
-/// Points whatever held `old` (a split or the tab root) at `new`.
-fn replaceChild(tab: *Tab, parent: ?*Node, old: *Node, new: *Node) void {
-    const p = parent orelse {
-        tab.root = new;
-        return;
-    };
+fn childSlot(tab: *Tab, node: *Node) **Node {
+    const p = node.parent orelse return &tab.root;
     const split = &p.body.split;
-    if (split.first == old) split.first = new else split.second = new;
+    return if (split.first == node) &split.first else &split.second;
+}
+
+fn hasAncestor(node: *const Node, ancestor: *const Node) bool {
+    var at = node.parent;
+    while (at) |p| : (at = p.parent) {
+        if (p == ancestor) return true;
+    }
+    return false;
 }
 
 fn checkText(text: []const u8, max: usize, too_long: Error) Error!void {
