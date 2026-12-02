@@ -131,7 +131,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
   - Build both, assemble `daVinci Dev.app`, ad hoc sign, launch, stream logs, rebuild on save. Separate bundle ID, socket and state directory (`DAVINCI_PROFILE=dev`).
   - App-only change relaunches only the app.
   - Done when: an edit shows up in the running app with one save, and dev never touches a release profile.
-- [ ] **P0.5 Checks and CI.** Needs: P0.1. Paths: `.github/workflows/`, `scripts/check`.
+- [x] (#6) **P0.5 Checks and CI.** Needs: P0.1. Paths: `.github/workflows/`, `scripts/check`.
   - `scripts/check` = format, build, test, link check, forbidden-symbol check (daemon must not link AppKit/WebKit). CI runs the same script on arm64.
   - Done when: each check has been seen failing once on purpose.
 - [ ] **P0.6 Benchmark harness.** Needs: P0.2. Paths: `tests/bench/`.
