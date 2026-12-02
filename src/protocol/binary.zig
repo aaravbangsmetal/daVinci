@@ -52,6 +52,112 @@ pub const Exit = struct {
     pub const Kind = enum(u8) { exit = 0, signal = 1 };
 };
 
+pub const Key = struct {
+    action: u8,
+    flags: u8,
+    mods: u16,
+    consumed_mods: u16,
+    key: u32,
+    unshifted: u32,
+    text: []const u8,
+
+    const prefix_len = 20;
+    pub const text_max = std.math.maxInt(u16);
+
+    fn decode(bytes: []const u8) DecodeError!Key {
+        if (bytes.len < prefix_len) return error.InvalidLength;
+        const text_len = std.mem.readInt(u16, bytes[16..18], .little);
+        const text = bytes[prefix_len..];
+        if (text.len != text_len) return error.InvalidLength;
+        try requireZero(bytes[6..8]);
+        try requireZero(bytes[18..20]);
+        return .{
+            .action = bytes[0],
+            .flags = bytes[1],
+            .mods = std.mem.readInt(u16, bytes[2..4], .little),
+            .consumed_mods = std.mem.readInt(u16, bytes[4..6], .little),
+            .key = std.mem.readInt(u32, bytes[8..12], .little),
+            .unshifted = std.mem.readInt(u32, bytes[12..16], .little),
+            .text = text,
+        };
+    }
+
+    fn encode(value: Key, out: []u8) void {
+        out[0] = value.action;
+        out[1] = value.flags;
+        std.mem.writeInt(u16, out[2..4], value.mods, .little);
+        std.mem.writeInt(u16, out[4..6], value.consumed_mods, .little);
+        @memset(out[6..8], 0);
+        std.mem.writeInt(u32, out[8..12], value.key, .little);
+        std.mem.writeInt(u32, out[12..16], value.unshifted, .little);
+        std.mem.writeInt(u16, out[16..18], @intCast(value.text.len), .little);
+        @memset(out[18..20], 0);
+        @memcpy(out[prefix_len..], value.text);
+    }
+};
+
+pub const Mouse = struct {
+    action: u8,
+    button: u8,
+    mods: u16,
+    /// Coordinates in cell-pixel space.
+    x: f32,
+    y: f32,
+
+    const wire_len = 12;
+
+    fn validate(value: Mouse) error{NonFiniteCoordinate}!void {
+        if (!std.math.isFinite(value.x) or !std.math.isFinite(value.y))
+            return error.NonFiniteCoordinate;
+    }
+
+    fn decode(bytes: *const [wire_len]u8) error{NonFiniteCoordinate}!Mouse {
+        const value: Mouse = .{
+            .action = bytes[0],
+            .button = bytes[1],
+            .mods = std.mem.readInt(u16, bytes[2..4], .little),
+            .x = @bitCast(std.mem.readInt(u32, bytes[4..8], .little)),
+            .y = @bitCast(std.mem.readInt(u32, bytes[8..12], .little)),
+        };
+        try value.validate();
+        return value;
+    }
+
+    fn encode(value: Mouse, out: *[wire_len]u8) void {
+        out[0] = value.action;
+        out[1] = value.button;
+        std.mem.writeInt(u16, out[2..4], value.mods, .little);
+        std.mem.writeInt(u32, out[4..8], @bitCast(value.x), .little);
+        std.mem.writeInt(u32, out[8..12], @bitCast(value.y), .little);
+    }
+};
+
+pub const Paste = struct {
+    paste_id: u32,
+    last: bool,
+    bytes: []const u8,
+
+    const prefix_len = 8;
+    pub const bytes_max = limits.frame_payload_max - prefix_len;
+
+    fn decode(bytes: []const u8) DecodeError!Paste {
+        if (bytes.len < prefix_len) return error.InvalidLength;
+        try requireZero(bytes[5..8]);
+        return .{
+            .paste_id = std.mem.readInt(u32, bytes[0..4], .little),
+            .last = try readBool(bytes[4]),
+            .bytes = bytes[prefix_len..],
+        };
+    }
+
+    fn encode(value: Paste, out: []u8) void {
+        std.mem.writeInt(u32, out[0..4], value.paste_id, .little);
+        out[4] = @intFromBool(value.last);
+        @memset(out[5..8], 0);
+        @memcpy(out[prefix_len..], value.bytes);
+    }
+};
+
 pub const Payload = union(enum) {
     snapshot_begin: SnapshotBegin,
     resize: Size,
@@ -59,6 +165,10 @@ pub const Payload = union(enum) {
     exit: Exit,
     resync: u32,
     input_ack: u64,
+    key: Key,
+    mouse: Mouse,
+    paste: Paste,
+    focus: bool,
     view_size: Size,
 
     pub fn messageType(payload: Payload) frame.MessageType {
@@ -75,11 +185,15 @@ pub const DecodeError = error{
     InvalidSize,
     NonzeroPadding,
     InvalidExitKind,
+    InvalidBoolean,
+    NonFiniteCoordinate,
 };
 
-pub const EncodeError = error{ InvalidSize, NoSpaceLeft };
+const LengthError = error{ InvalidSize, PayloadTooLarge, NonFiniteCoordinate };
 
-pub fn encodedLen(payload: Payload) error{InvalidSize}!usize {
+pub const EncodeError = LengthError || error{NoSpaceLeft};
+
+pub fn encodedLen(payload: Payload) LengthError!usize {
     return switch (payload) {
         .snapshot_begin => |value| blk: {
             try value.size.validate();
@@ -89,13 +203,25 @@ pub fn encodedLen(payload: Payload) error{InvalidSize}!usize {
             try size.validate();
             break :blk Size.wire_len;
         },
-        .reset, .resync => 4,
+        .reset, .resync, .focus => 4,
         .exit, .input_ack => 8,
+        .key => |value| blk: {
+            if (value.text.len > Key.text_max) return error.PayloadTooLarge;
+            break :blk Key.prefix_len + value.text.len;
+        },
+        .mouse => |value| blk: {
+            try value.validate();
+            break :blk Mouse.wire_len;
+        },
+        .paste => |value| blk: {
+            if (value.bytes.len > Paste.bytes_max) return error.PayloadTooLarge;
+            break :blk Paste.prefix_len + value.bytes.len;
+        },
     };
 }
 
 /// Writes only the payload and returns the written prefix. No bytes are
-/// written on error.
+/// written on error. Key text and paste bytes must not overlap the output.
 pub fn encode(buffer: []u8, payload: Payload) EncodeError![]u8 {
     const len = try encodedLen(payload);
     if (buffer.len < len) return error.NoSpaceLeft;
@@ -115,13 +241,20 @@ pub fn encode(buffer: []u8, payload: Payload) EncodeError![]u8 {
             std.mem.writeInt(i32, out[4..8], value.code, .little);
         },
         .input_ack => |last| std.mem.writeInt(u64, out[0..8], last, .little),
+        .key => |value| value.encode(out),
+        .mouse => |value| value.encode(out[0..Mouse.wire_len]),
+        .paste => |value| value.encode(out),
+        .focus => |focused| {
+            out[0] = @intFromBool(focused);
+            @memset(out[1..4], 0);
+        },
     }
 
     return out;
 }
 
 /// Decodes a complete frame payload. The frame layer enforces any lower
-/// negotiated frame limit.
+/// negotiated frame limit. Key text and paste bytes borrow the input buffer.
 pub fn decode(message_type: frame.MessageType, bytes: []const u8) DecodeError!Payload {
     if (bytes.len > limits.frame_payload_max) return error.PayloadTooLarge;
 
@@ -158,7 +291,26 @@ pub fn decode(message_type: frame.MessageType, bytes: []const u8) DecodeError!Pa
             if (bytes.len != 8) return error.InvalidLength;
             break :blk .{ .input_ack = std.mem.readInt(u64, bytes[0..8], .little) };
         },
+        .key => .{ .key = try Key.decode(bytes) },
+        .mouse => blk: {
+            if (bytes.len != Mouse.wire_len) return error.InvalidLength;
+            break :blk .{ .mouse = try Mouse.decode(bytes[0..Mouse.wire_len]) };
+        },
+        .paste => .{ .paste = try Paste.decode(bytes) },
+        .focus => blk: {
+            if (bytes.len != 4) return error.InvalidLength;
+            try requireZero(bytes[1..4]);
+            break :blk .{ .focus = try readBool(bytes[0]) };
+        },
         else => error.UnsupportedType,
+    };
+}
+
+fn readBool(byte: u8) error{InvalidBoolean}!bool {
+    return switch (byte) {
+        0 => false,
+        1 => true,
+        else => error.InvalidBoolean,
     };
 }
 
