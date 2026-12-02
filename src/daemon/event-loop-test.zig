@@ -417,3 +417,36 @@ test "control write interest reports writability and can be disabled" {
     try loop.runOnce(&poll, &handler);
     try testing.expectEqual(@as(usize, 0), handler.writes);
 }
+
+test "termination hook rejects a session from another generation" {
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+    const raw = try RawPane.open(&loop);
+    defer _ = c.close(raw.slave);
+
+    const session: pty.termination.Session = .{
+        .generation = EventLoop.paneGeneration(raw.handle) + 1,
+        .leader_pid = 1,
+        .leader_uuid = @splat(0),
+        .uid = c.geteuid(),
+    };
+    try testing.expectError(error.GenerationMismatch, loop.identifyPane(raw.handle, session));
+    try loop.removePane(raw.handle);
+}
+
+test "termination hook rejects a removed pane before the process boundary" {
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+    const raw = try RawPane.open(&loop);
+    defer _ = c.close(raw.slave);
+
+    const session: pty.termination.Session = .{
+        .generation = EventLoop.paneGeneration(raw.handle),
+        .leader_pid = 1,
+        .leader_uuid = @splat(0),
+        .uid = c.geteuid(),
+    };
+    try loop.identifyPane(raw.handle, session);
+    try loop.removePane(raw.handle);
+    try testing.expectError(error.StalePane, loop.requestTermination(raw.handle, .kill));
+}
