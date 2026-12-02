@@ -99,3 +99,14 @@ The launcher starts with an empty environment. A private socketpair passes the t
 ## D23 — Opt-in output credit per subscription
 
 **Accepted for v0.** The [flow-control contract](protocol.md#flow-control) grants bounded credit to each opted-in subscription and returns it through cumulative acknowledgments. An explicit attach response field lets older peers keep their existing behavior. Consecutive IDs separated by parity let a receiver recognize acknowledgments in flight after resynchronization without keeping ended subscriptions. A screen-only snapshot uses the same attach sequence; a later full attach establishes a new boundary for history.
+
+## D24 — Bound handshake and frame receive time
+
+**Accepted for v0.** Use a version-independent, two-frame bootstrap. A common
+control version permits connection-level requests even when the engine IDs
+differ. Only a matching engine can open a terminal stream. Endpoints use
+absolute monotonic deadlines for the whole handshake and for each partial
+incoming frame so silence and incremental progress cannot hold a connection
+indefinitely. No extra protocol response is required to close a failed
+handshake. Revisit timing with remote latency evidence, and engine compatibility
+only with independently tested snapshot restore across builds.

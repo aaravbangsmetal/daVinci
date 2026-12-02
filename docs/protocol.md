@@ -75,9 +75,90 @@ The receiver treats an exact duplicate of the latest acknowledgment as a no-op. 
 - App updates ship a matching daemon. Ask before restarting a daemon with live sessions.
 - V1 additions use new types or optional JSON fields. Never change an existing field's meaning.
 
+## Handshake
+
+The first client frame is `HELLO` and the first daemon frame is `WELCOME`.
+Both use zero flags, stream ID and sequence and the control JSON rules below.
+The bootstrap frame header and these two payload schemas are independent of the
+selected control API version.
+
+```text
+HELLO   {min_version: u32, max_version: u32, client_kind: ClientKind, engine_build_id: EngineId}
+WELCOME {version: u32, daemon_id: id, engine_build_id: EngineId, limits: Limits}
+```
+
+- The version interval is inclusive and ordered. The daemon selects the highest
+  version in the intersection of the offer and its supported range. The only
+  currently implemented control version is 0.
+- `ClientKind` is `"app"` or `"cli"`. It describes the client and confers no
+  permissions. An SSH bridge carries the original client's bytes.
+- `EngineId` is a case-sensitive opaque build identifier of 1–128 decoded
+  ASCII bytes from `A–Z a–z 0–9 . _ : + -`. Each endpoint supplies its actual
+  engine build identifier from its own build. Compare the full decoded strings
+  for equality. `daemon_id` uses the same nonzero 128-bit lowercase hex encoding
+  as the control API.
+- Every listed field is required. Ignore unknown JSON fields under the shared
+  grammar. Close the connection on an invalid handshake, a missing common
+  version, an unsupported or unoffered selection, a repeated handshake frame,
+  or an expired deadline. These failures send no protocol error frame. A retry
+  starts with a fresh connection and does not replay application operations.
+- The client sends `HELLO` before waiting for `WELCOME` and waits to receive a
+  valid `WELCOME` before sending application frames. The daemon sends the
+  complete `WELCOME` before dispatching application frames. Unexpected frames
+  observed during either side's handshake close the connection.
+- After a successful handshake, a build mismatch allows connection-level
+  control, including plain-text `pane.read`. The daemon returns `unsupported`
+  for `pane.attach` before changing size or allocating a subscription. A
+  mismatched connection carries no terminal stream frames in either direction,
+  and the client rejects them before mirror decode. The daemon authenticates
+  its local peer independently of the handshake.
+
+### Advertised limits
+
+`Limits` has the following required positive integer fields. Byte counts are
+in bytes. The daemon may lower ceilings except the fixed v0 JSON depth. Treat
+all advertised values as untrusted and retain independent local resource
+ceilings when allocating or restoring data.
+
+| Field | Type | Ceiling or meaning |
+|---|---|---|
+| `frame_payload_bytes` | `u32` | 1 MiB, applies to both directions after `WELCOME` |
+| `clients` | `u32` | 64 concurrent clients |
+| `windows` | `u32` | 64 windows |
+| `tabs` | `u32` | 512 tabs |
+| `panes` | `u32` | 256 panes |
+| `control_json_depth` | `u32` | Fixed at 16 objects or arrays, counting the root as one |
+| `queued_bytes_per_stream` | `u32` | 4 MiB of live output per subscription |
+| `queued_bytes_per_client` | `u32` | 16 MiB of live output per client |
+| `input_bytes_per_pane` | `u32` | 16 MiB of pending user input per pane |
+| `snapshot_bytes` | `u64` | Daemon's configured ceiling for the complete encoded snapshot |
+| `snapshot_chunk_bytes` | `u32` | 64 KiB per snapshot chunk |
+| `image_bytes_per_pane` | `u32` | 64 MiB of direct image data per pane |
+
+The stream queue must fit in the client queue. A snapshot chunk must fit in
+the frame and snapshot ceilings. Handshake frames always use the bootstrap
+frame and JSON limits. After negotiation, application frames use the lower of
+the advertised frame ceiling and their type-specific ceiling.
+
+### Receive deadlines
+
+Each endpoint gives the handshake 2 seconds of monotonic elapsed time from
+when the transport is ready for protocol bytes, including a silent peer and
+any partial writes of the local handshake frame. The daemon begins after
+transport peer verification. Progress never extends the handshake deadline.
+
+A separate 10-second receive deadline runs from the first byte of each frame
+until the complete frame is available. Neither a partial header nor additional
+payload bytes restart it. When both deadlines are active the earlier wins.
+At or after expiry, close even when bytes are readable in the same turn.
+After negotiation an idle connection between frames has no receive deadline.
+
+EOF is terminal for the connection. Discard any partial frame and uncommitted
+negotiation state. Deadlines are local and never appear on the wire.
+
 ## Control JSON
 
-P3.4 defines the `HELLO` and `WELCOME` payload fields, negotiation and failure handling. The task that produces each `EVENT` defines its payload. The request and response schemas below apply after v0 is negotiated. `REQUEST` and `RESPONSE` frames use zero for the header stream ID and sequence. Their payloads have no separate version field.
+The task that produces each `EVENT` defines its payload. The request and response schemas below apply after v0 is negotiated. `REQUEST` and `RESPONSE` frames use zero for the header stream ID and sequence. Their payloads have no separate version field.
 
 ```text
 REQUEST          {request_id: u64, method: string, params: object}
@@ -183,4 +264,4 @@ For example, this `pane.close` request can receive either response below, depend
 
 ## Limits
 
-Publish these in `WELCOME`: frame size, clients, sessions, panes, request depth, queued bytes per stream/client, input bytes, snapshot bytes and image bytes. Check addition and multiplication before allocation. A slow handshake and a partial frame have deadlines.
+See [advertised limits](#advertised-limits) for the values in `WELCOME`. Check addition and multiplication before allocation.
