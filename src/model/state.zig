@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const limits = @import("limits.zig");
 const identifiers = @import("id.zig");
 const geometry = @import("geometry.zig");
+pub const closing = @import("closing.zig");
 const Id = identifiers.Id;
 
 /// How a split arranges its two children.
@@ -113,11 +114,11 @@ pub const NewContent = union(PaneKind) {
 
 pub const Action = union(enum) {
     create_window: struct { title: []const u8 = "", tab_title: []const u8 = "", pane: NewPane = .{} },
-    close_window: struct { window: Id },
+    close_window: struct { window: Id, now_ms: u64 },
     /// Inserts at `index`, or after the last tab when null, and selects it.
     new_tab: struct { window: Id, index: ?usize = null, title: []const u8 = "", pane: NewPane = .{} },
     /// Closing a window's last tab closes the window.
-    close_tab: struct { tab: Id },
+    close_tab: struct { tab: Id, now_ms: u64 },
     /// Moves a tab to `index` in `window`, which may be its own window, and
     /// selects it. Moving a window's last tab out closes that window.
     move_tab: struct { tab: Id, window: Id, index: usize },
@@ -127,7 +128,9 @@ pub const Action = union(enum) {
     split_pane: struct { pane: Id, direction: Direction, new_pane: NewPane = .{} },
     /// The sibling takes the closed pane's place. Closing a tab's last pane
     /// closes the tab.
-    close_pane: struct { pane: Id },
+    close_pane: struct { pane: Id, now_ms: u64 },
+    /// Restores the most recent unexpired close, or the identified record.
+    undo_close: struct { now_ms: u64, closed_id: ?Id = null },
     /// Non-finite ratios are rejected; others are clamped to [0.05, 0.95].
     set_ratio: struct { split: Id, ratio: f32 },
     /// Focuses the pane and selects its tab.
@@ -167,6 +170,9 @@ pub const Event = union(enum) {
     /// Emitted for every pane removed, including those in a closed tab or
     /// window, before that tab's or window's own event.
     pane_closed: struct { tab: Id, pane: Id },
+    /// A retained layout is visible again. Read its placement from State.
+    /// The daemon keeps using the same pane content and process.
+    close_restored: closing.Restored,
     /// The split topology, pane positions or zoom changed in the tab.
     layout_changed: struct { tab: Id },
     /// The pane changed tabs without closing or creating its underlying content.
@@ -197,6 +203,8 @@ pub const Error = error{
     InvalidIndex,
     NotBrowser,
     RevisionExhausted,
+    NothingToUndo,
+    Stopped,
     OutOfMemory,
 };
 
@@ -206,7 +214,8 @@ pub const NodeRef = struct { window: *Window, window_index: usize, tab: *Tab, ta
 
 /// Owns windows, each window's tabs, and each tab's tree and text. Parent
 /// pointers borrow from that tree. Callers inspect these objects and mutate
-/// them through apply. Closing invalidates references to the removed objects.
+/// them through apply. References are only valid while their objects are
+/// live. Detached records own the removed objects until undo, expiry or stop.
 pub const State = struct {
     gpa: Allocator,
     id_generator: identifiers.Generator,
@@ -216,6 +225,13 @@ pub const State = struct {
     tab_count: usize = 0,
     pane_count: usize = 0,
     events: std.ArrayList(Event) = .empty,
+    /// At most one detached layout per scope kind. Inline, never grows.
+    closing: closing.Slots = .{},
+    closing_pane_count: usize = 0,
+    /// Terminal IDs freed during the last apply because a same-kind close
+    /// replaced an older record. The caller terminates them.
+    released: closing.TerminationBatch = .{},
+    stopped: bool = false,
 
     pub fn init(gpa: Allocator, random: std.Random) State {
         return .{ .gpa = gpa, .id_generator = identifiers.Generator.init(random) };
@@ -223,24 +239,33 @@ pub const State = struct {
 
     pub fn deinit(self: *State) void {
         for (self.windows.items) |window| self.destroyWindow(window);
+        for (self.closing.slice()) |maybe| if (maybe) |record| self.destroyClosing(record);
         self.windows.deinit(self.gpa);
         self.events.deinit(self.gpa);
         self.* = undefined;
     }
 
+    /// Terminal IDs released by the last apply. Valid until the next apply.
+    pub fn releasedTerminals(self: *const State) []const Id {
+        return self.released.items();
+    }
+
     /// Applies `action`. The returned events stay valid until the next call.
     pub fn apply(self: *State, action: Action) Error![]const Event {
+        if (self.stopped) return error.Stopped;
         if (self.revision == std.math.maxInt(u64)) return error.RevisionExhausted;
         self.events.clearRetainingCapacity();
+        self.released.len = 0;
         switch (action) {
             .create_window => |a| try self.createWindow(a.title, a.tab_title, a.pane),
-            .close_window => |a| try self.closeWindow(a.window),
+            .close_window => |a| try self.closeWindow(a.window, a.now_ms),
             .new_tab => |a| try self.newTab(a.window, a.index, a.title, a.pane),
-            .close_tab => |a| try self.closeTab(a.tab),
+            .close_tab => |a| try self.closeTab(a.tab, a.now_ms),
             .move_tab => |a| try self.moveTab(a.tab, a.window, a.index),
             .select_tab => |a| try self.selectTab(a.tab),
             .split_pane => |a| try self.splitPane(a.pane, a.direction, a.new_pane),
-            .close_pane => |a| try self.closePane(a.pane),
+            .close_pane => |a| try self.closePane(a.pane, a.now_ms),
+            .undo_close => |a| try self.undoClose(a.closed_id, a.now_ms),
             .set_ratio => |a| try self.setRatio(a.split, a.ratio),
             .focus_pane => |a| try self.focusPane(a.pane),
             .focus_direction => |a| try self.focusDirection(a.tab, a.direction),
@@ -304,7 +329,7 @@ pub const State = struct {
     fn createWindow(self: *State, title: []const u8, tab_title: []const u8, spec: NewPane) Error!void {
         if (self.windows.items.len >= limits.max_windows) return error.TooManyWindows;
         if (self.tab_count >= limits.max_tabs) return error.TooManyTabs;
-        if (self.pane_count >= limits.max_panes) return error.TooManyPanes;
+        if (self.pane_count + self.closing_pane_count >= limits.max_panes) return error.TooManyPanes;
         try checkTitle(title);
         try checkTitle(tab_title);
         try checkNewPane(spec);
@@ -331,19 +356,16 @@ pub const State = struct {
         self.emit(.{ .pane_created = .{ .tab = tab.id, .pane = pane.id, .kind = std.meta.activeTag(spec.content) } });
     }
 
-    fn closeWindow(self: *State, id: Id) Error!void {
+    fn closeWindow(self: *State, id: Id, now_ms: u64) Error!void {
         const ref = self.findWindow(id) orelse return error.UnknownWindow;
-        var n: usize = 1;
-        for (ref.window.tabs.items) |tab| n += 1 + countPanes(tab.root);
-        try self.reserveEvents(n);
-        self.commitCloseWindow(ref.index);
-    }
-
-    fn commitCloseWindow(self: *State, index: usize) void {
-        const window = self.windows.orderedRemove(index);
-        for (window.tabs.items) |tab| self.emitTabClosed(window, tab);
-        self.emit(.{ .window_closed = .{ .window = window.id } });
-        self.destroyWindow(window);
+        var panes: usize = 0;
+        for (ref.window.tabs.items) |tab| panes += countPanes(tab.root);
+        try self.reserveEvents(1 + ref.window.tabs.items.len + panes);
+        self.retain(.{ .window = .{ .item = ref.window, .index = ref.index } }, now_ms, panes);
+        _ = self.windows.orderedRemove(ref.index);
+        self.tab_count -= ref.window.tabs.items.len;
+        for (ref.window.tabs.items) |tab| self.emitTabClosed(ref.window, tab);
+        self.emit(.{ .window_closed = .{ .window = id } });
     }
 
     fn renameWindow(self: *State, id: Id, title: []const u8) Error!void {
@@ -363,7 +385,7 @@ pub const State = struct {
         const at = index orelse window.tabs.items.len;
         if (at > window.tabs.items.len) return error.InvalidIndex;
         if (self.tab_count >= limits.max_tabs) return error.TooManyTabs;
-        if (self.pane_count >= limits.max_panes) return error.TooManyPanes;
+        if (self.pane_count + self.closing_pane_count >= limits.max_panes) return error.TooManyPanes;
         try checkTitle(title);
         try checkNewPane(spec);
         const ids = self.id_generator.forRevision(2, self.revision);
@@ -383,24 +405,25 @@ pub const State = struct {
         self.emit(.{ .tab_selected = .{ .window = window.id, .tab = tab.id } });
     }
 
-    fn closeTab(self: *State, id: Id) Error!void {
+    fn closeTab(self: *State, id: Id, now_ms: u64) Error!void {
         const ref = self.findTab(id) orelse return error.UnknownTab;
-        if (ref.window.tabs.items.len == 1) return self.closeWindow(ref.window.id);
-        try self.reserveEvents(countPanes(ref.tab.root) + 2);
-        self.commitCloseTab(ref);
-    }
-
-    /// Closes a tab that is not its window's last.
-    fn commitCloseTab(self: *State, ref: TabRef) void {
         const window = ref.window;
+        if (window.tabs.items.len == 1) return self.closeWindow(window.id, now_ms);
+        const panes = countPanes(ref.tab.root);
+        try self.reserveEvents(panes + 2);
+        self.retain(.{ .tab = .{
+            .item = ref.tab,
+            .window = window.id,
+            .window_index = ref.window_index,
+            .index = ref.index,
+            .selected = window.active == id,
+        } }, now_ms, panes);
         _ = window.tabs.orderedRemove(ref.index);
+        self.tab_count -= 1;
         self.emitTabClosed(window, ref.tab);
-        if (window.active == ref.tab.id) {
-            const next = window.tabs.items[@min(ref.index, window.tabs.items.len - 1)];
-            window.active = next.id;
-            self.emit(.{ .tab_selected = .{ .window = window.id, .tab = next.id } });
+        if (window.active == id) {
+            self.commitSelect(window, window.tabs.items[@min(ref.index, window.tabs.items.len - 1)].id);
         }
-        self.destroyTab(ref.tab);
     }
 
     fn moveTab(self: *State, id: Id, to_id: Id, index: usize) Error!void {
@@ -455,7 +478,7 @@ pub const State = struct {
 
     fn splitPane(self: *State, id: Id, direction: Direction, spec: NewPane) Error!void {
         const ref = self.findPane(id) orelse return error.UnknownPane;
-        if (self.pane_count >= limits.max_panes) return error.TooManyPanes;
+        if (self.pane_count + self.closing_pane_count >= limits.max_panes) return error.TooManyPanes;
         if (depth(ref.node) + 1 > limits.max_split_depth) return error.SplitTooDeep;
         try checkNewPane(spec);
         const ids = self.id_generator.forRevision(2, self.revision);
@@ -487,14 +510,32 @@ pub const State = struct {
         added.parent = split;
     }
 
-    fn closePane(self: *State, id: Id) Error!void {
+    fn closePane(self: *State, id: Id, now_ms: u64) Error!void {
         const ref = self.findPane(id) orelse return error.UnknownPane;
         const tab = ref.tab;
-        const parent = ref.node.parent orelse return self.closeTab(tab.id);
+        const parent = ref.node.parent orelse return self.closeTab(tab.id, now_ms);
+        const split = parent.body.split;
+        const first = split.first == ref.node;
+        const sibling = if (first) split.second else split.first;
+        const direction: Direction = switch (split.axis) {
+            .horizontal => if (first) .left else .right,
+            .vertical => if (first) .up else .down,
+        };
         try self.reserveEvents(3);
+        self.retain(.{ .pane = .{
+            .item = ref.node,
+            .tab = tab.id,
+            .window = ref.window.id,
+            .window_index = ref.window_index,
+            .sibling = sibling.id,
+            .neighbor = (if (first) firstPane(sibling) else lastPane(sibling)).id,
+            .direction = direction,
+            .ratio = split.ratio,
+            .focus = tab.focus,
+            .zoomed = tab.zoomed,
+        } }, now_ms, 1);
 
         const next = self.detachPane(ref, parent);
-        self.pane_count -= 1;
         self.emit(.{ .pane_closed = .{ .tab = tab.id, .pane = id } });
         self.emit(.{ .layout_changed = .{ .tab = tab.id } });
         if (tab.focus == id) {
@@ -502,7 +543,6 @@ pub const State = struct {
             self.commitFocus(tab, next.id);
         }
         if (tab.root.body == .pane) tab.zoomed = false;
-        self.destroyPane(ref.node);
     }
 
     /// Promote the sibling and return its nearest pane for focus repair.
@@ -691,6 +731,176 @@ pub const State = struct {
         });
     }
 
+    // Closing records.
+
+    /// Moves a detached layout into its scope's slot. A previous record of the
+    /// same kind is finalized first so its terminals cannot be stranded.
+    fn retain(self: *State, content: closing.Record.Content, now_ms: u64, panes: usize) void {
+        const slot = self.closing.get(std.meta.activeTag(content));
+        if (slot.*) |old| {
+            self.closing_pane_count -= old.paneCount();
+            old.collectTerminals(&self.released);
+            self.destroyClosing(old);
+        }
+        slot.* = .{
+            .deadline_ms = now_ms +| closing.grace_ms,
+            .serial = self.revision,
+            .content = content,
+        };
+        self.pane_count -= panes;
+        self.closing_pane_count += panes;
+    }
+
+    fn undoClose(self: *State, id: ?Id, now_ms: u64) Error!void {
+        var found: ?closing.Record = null;
+        var found_index: usize = 0;
+        for (self.closing.slice(), 0..) |maybe, index| {
+            const record = maybe orelse continue;
+            if (record.deadline_ms <= now_ms) continue;
+            if (id) |want| {
+                if (record.id() != want) continue;
+            }
+            if (found == null or record.serial > found.?.serial) {
+                found = record;
+                found_index = index;
+            }
+        }
+        const record = found orelse return error.NothingToUndo;
+        try self.restore(record);
+        self.closing.entries[found_index] = null;
+        self.emit(.{ .close_restored = .{ .id = record.id(), .kind = std.meta.activeTag(record.content) } });
+    }
+
+    fn restore(self: *State, record: closing.Record) Error!void {
+        try self.reserveEvents(1);
+        const panes = record.paneCount();
+        switch (record.content) {
+            .window => |entry| {
+                if (self.windows.items.len >= limits.max_windows) return error.TooManyWindows;
+                const tabs = entry.item.tabs.items.len;
+                if (self.tab_count + tabs > limits.max_tabs) return error.TooManyTabs;
+                const index = @min(entry.index, self.windows.items.len);
+                try self.windows.insert(self.gpa, index, entry.item);
+                self.tab_count += tabs;
+            },
+            .tab => |entry| {
+                const window = self.restoreWindow(entry.window, entry.window_index);
+                const window_id = if (window == null)
+                    self.id_generator.forRevision(1, self.revision)[0]
+                else
+                    Id.none;
+                try self.restoreTab(entry.item, window, entry.index, entry.selected, window_id);
+            },
+            .pane => |entry| {
+                if (self.findTab(entry.tab)) |ref| {
+                    const root = ref.tab.root;
+                    const preferred = findInTree(root, entry.sibling) orelse
+                        findInTree(root, entry.neighbor) orelse root;
+                    if (nearestSplitAnchor(preferred, entry.direction.newIsFirst())) |anchor| {
+                        const split = try self.gpa.create(Node);
+                        const split_id = self.id_generator.forRevision(1, self.revision)[0];
+                        insertSplit(ref.tab, anchor, entry.item, split, split_id, entry.direction);
+                        split.body.split.ratio = entry.ratio;
+                        ref.tab.focus = if (findInTree(ref.tab.root, entry.focus) != null) entry.focus else entry.item.id;
+                        ref.tab.zoomed = entry.zoomed and ref.tab.focus == entry.focus;
+                    } else {
+                        try self.restorePaneInTab(entry.item, ref.window, ref.index + 1);
+                    }
+                } else {
+                    try self.restorePaneInTab(entry.item, self.restoreWindow(entry.window, entry.window_index), null);
+                }
+            },
+        }
+        self.closing_pane_count -= panes;
+        self.pane_count += panes;
+    }
+
+    fn restoreWindow(self: *State, id: Id, index: usize) ?*Window {
+        if (self.findWindow(id)) |ref| return ref.window;
+        if (self.windows.items.len == 0) return null;
+        return self.windows.items[@min(index, self.windows.items.len - 1)];
+    }
+
+    fn restorePaneInTab(self: *State, pane: *Node, window: ?*Window, index: ?usize) Error!void {
+        const ids = self.id_generator.forRevision(2, self.revision);
+        const tab = try self.newTabShell(ids[0], "", pane);
+        errdefer self.destroyTabShell(tab);
+        try self.restoreTab(tab, window, index, true, ids[1]);
+    }
+
+    fn restoreTab(self: *State, tab: *Tab, target: ?*Window, index: ?usize, select: bool, window_id: Id) Error!void {
+        if (self.tab_count >= limits.max_tabs) return error.TooManyTabs;
+        if (target) |window| {
+            const at = @min(index orelse window.tabs.items.len, window.tabs.items.len);
+            try window.tabs.insert(self.gpa, at, tab);
+            if (select) window.active = tab.id;
+        } else {
+            try self.windows.ensureUnusedCapacity(self.gpa, 1);
+            const window = try self.gpa.create(Window);
+            errdefer self.gpa.destroy(window);
+            window.* = .{ .id = window_id, .title = "", .tabs = .empty, .active = tab.id };
+            try window.tabs.append(self.gpa, tab);
+            self.windows.appendAssumeCapacity(window);
+        }
+        self.tab_count += 1;
+    }
+
+    pub fn nextCloseDeadline(self: *const State) ?u64 {
+        var deadline: ?u64 = null;
+        for (self.closing.slice()) |maybe| {
+            const record = maybe orelse continue;
+            deadline = @min(deadline orelse record.deadline_ms, record.deadline_ms);
+        }
+        return deadline;
+    }
+
+    /// Removes due records and hands off their terminal IDs. Expiry changes no
+    /// live layout, so the revision is unchanged.
+    pub fn expire(self: *State, now_ms: u64, batch: *closing.TerminationBatch) void {
+        batch.len = 0;
+        for (&self.closing.entries) |*maybe| {
+            const record = maybe.* orelse continue;
+            if (record.deadline_ms > now_ms) continue;
+            maybe.* = null;
+            self.closing_pane_count -= record.paneCount();
+            record.collectTerminals(batch);
+            self.destroyClosing(record);
+        }
+    }
+
+    /// Ends model mutation and hands off every remaining terminal in layout
+    /// order, followed by closing records. Transfers no OS resources. The
+    /// daemon keeps pumping its process loop after this call.
+    pub fn stop(self: *State, batch: *closing.TerminationBatch) void {
+        batch.len = 0;
+        self.stopped = true;
+        for (self.windows.items) |window| {
+            for (window.tabs.items) |tab| batch.appendTree(tab.root);
+            self.destroyWindow(window);
+        }
+        self.windows.clearRetainingCapacity();
+        self.tab_count = 0;
+        self.pane_count = 0;
+        for (self.released.items()) |id| batch.appendId(id);
+        self.released.len = 0;
+        for (&self.closing.entries) |*maybe| {
+            const record = maybe.* orelse continue;
+            maybe.* = null;
+            record.collectTerminals(batch);
+            self.destroyClosing(record);
+        }
+        self.closing_pane_count = 0;
+        self.events.clearRetainingCapacity();
+    }
+
+    fn destroyClosing(self: *State, record: closing.Record) void {
+        switch (record.content) {
+            .window => |entry| self.destroyWindow(entry.item),
+            .tab => |entry| self.destroyTab(entry.item),
+            .pane => |entry| self.destroyPane(entry.item),
+        }
+    }
+
     // Construction and destruction.
 
     fn newPaneNode(self: *State, id: Id, spec: NewPane) Allocator.Error!*Node {
@@ -729,7 +939,7 @@ pub const State = struct {
         }
     }
 
-    /// Frees a window removed from `windows` and updates the counts.
+    /// Frees a window and its owned layout.
     fn destroyWindow(self: *State, window: *Window) void {
         for (window.tabs.items) |tab| self.destroyTab(tab);
         window.tabs.deinit(self.gpa);
@@ -737,10 +947,8 @@ pub const State = struct {
         self.gpa.destroy(window);
     }
 
-    /// Frees a tab, its tree, and updates the counts.
+    /// Frees a tab and its owned tree.
     fn destroyTab(self: *State, tab: *Tab) void {
-        self.pane_count -= countPanes(tab.root);
-        self.tab_count -= 1;
         self.destroyTree(tab.root);
         self.destroyTabShell(tab);
     }
@@ -786,6 +994,44 @@ pub fn countPanes(node: *const Node) usize {
     return switch (node.body) {
         .split => |s| countPanes(s.first) + countPanes(s.second),
         .pane => 1,
+    };
+}
+
+/// Keep the old subtree together when it fits. Otherwise look in nearby
+/// branches, starting at the old position and moving out toward the root.
+fn nearestSplitAnchor(preferred: *Node, first: bool) ?*Node {
+    const level = depth(preferred);
+    if (level + subtreeDepth(preferred) < limits.max_split_depth) return preferred;
+    if (edgeSplitAnchor(preferred, level, first)) |anchor| return anchor;
+
+    var branch = preferred;
+    var branch_level = level;
+    while (branch.parent) |parent| {
+        const split = parent.body.split;
+        const is_first = split.first == branch;
+        const sibling = if (is_first) split.second else split.first;
+        if (edgeSplitAnchor(sibling, branch_level, is_first)) |anchor| return anchor;
+        branch = parent;
+        branch_level -= 1;
+    }
+    return null;
+}
+
+fn edgeSplitAnchor(node: *Node, level: usize, first: bool) ?*Node {
+    if (level >= limits.max_split_depth) return null;
+    return switch (node.body) {
+        .pane => node,
+        .split => |split| if (first)
+            edgeSplitAnchor(split.first, level + 1, first) orelse edgeSplitAnchor(split.second, level + 1, first)
+        else
+            edgeSplitAnchor(split.second, level + 1, first) orelse edgeSplitAnchor(split.first, level + 1, first),
+    };
+}
+
+fn subtreeDepth(node: *const Node) usize {
+    return switch (node.body) {
+        .pane => 0,
+        .split => |split| 1 + @max(subtreeDepth(split.first), subtreeDepth(split.second)),
     };
 }
 

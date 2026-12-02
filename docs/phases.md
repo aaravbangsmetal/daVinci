@@ -251,7 +251,7 @@ Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt 
 - [x] (#33) **P4.2 Layout geometry.** Needs: P4.1.
   - Split, close with sibling expansion, resize, equalize, zoom, move, swap, directional focus. Geometry is computed by the client from the shared tree.
   - Done when: directional focus has fixtures for uneven grids.
-- [ ] **P4.3 Undo close.** Needs: P4.1.
+- [x] (#40) **P4.3 Undo close.** Needs: P4.1.
   - Closing moves a pane, tab or window to a closing list with its place; the program keeps running 30 s. Undo restores the exact position or the nearest valid one. Expiry terminates via P1.4.
   - Done when: nested closes undo in order and daemon stop cleans up everything.
 - [ ] **P4.4 Saved state.** Needs: P4.1. Paths: `src/persist/`.
