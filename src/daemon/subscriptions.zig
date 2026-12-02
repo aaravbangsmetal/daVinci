@@ -1,0 +1,268 @@
+//! Per-connection subscription IDs and output credit (docs/protocol.md,
+//! "Flow control"). Nothing here reads a pane; owners feed it sequences and
+//! live output byte counts, then send only within the granted window.
+
+const std = @import("std");
+const limits = @import("protocol").limits;
+const Allocator = std.mem.Allocator;
+
+pub const min_window: u32 = 64 * 1024;
+pub const max_window: u32 = 4 * 1024 * 1024;
+pub const default_window: u32 = max_window;
+
+/// Active subscriptions on one connection. Every attach consumes an ID even
+/// when it targets the same pane.
+pub const max_streams = limits.panes_max;
+
+/// Pending acknowledgment records per stream. The window already bounds
+/// output bytes; this bounds zero-byte events until the owner resynchronizes.
+pub const max_records = 512;
+
+pub const Error = error{
+    InvalidWindow,
+    StreamLimit,
+    LegacyStream,
+    InvalidStream,
+    WindowExceeded,
+    BookkeepingLimit,
+    CounterOverflow,
+    Regression,
+    UnsentSequence,
+    InconsistentBytes,
+};
+
+pub const AckResult = enum { advanced, duplicate, ignored };
+
+const Record = struct {
+    sequence: u64,
+    cumulative_bytes: u64,
+};
+
+pub const Stream = struct {
+    id: u64,
+    opted_in: bool,
+    window: u32,
+    sent_sequence: u64,
+    acked_sequence: u64,
+    sent_bytes: u64 = 0,
+    acked_bytes: u64 = 0,
+    records: std.ArrayList(Record) = .empty,
+    ended: bool = false,
+
+    pub fn init(id: u64, opted_in: bool, window: u32, snapshot_sequence: u64) Error!Stream {
+        if (opted_in and (window < min_window or window > max_window)) return error.InvalidWindow;
+        return .{
+            .id = id,
+            .opted_in = opted_in,
+            .window = if (opted_in) window else 0,
+            .sent_sequence = snapshot_sequence,
+            .acked_sequence = snapshot_sequence,
+        };
+    }
+
+    pub fn deinit(self: *Stream, gpa: Allocator) void {
+        self.records.deinit(gpa);
+        self.* = undefined;
+    }
+
+    pub fn outstandingBytes(self: *const Stream) u64 {
+        return self.sent_bytes - self.acked_bytes;
+    }
+
+    /// Records one sequenced event. Only live OUTPUT payload bytes consume
+    /// credit; other events pass `output_bytes = 0`.
+    pub fn recordSend(self: *Stream, gpa: Allocator, sequence: u64, output_bytes: u64) (Error || Allocator.Error)!void {
+        if (sequence <= self.sent_sequence) return error.UnsentSequence;
+        if (self.records.items.len == max_records) return error.BookkeepingLimit;
+        if (self.opted_in) {
+            if (output_bytes > @as(u64, self.window) - self.outstandingBytes()) return error.WindowExceeded;
+        }
+        const next_bytes = std.math.add(u64, self.sent_bytes, output_bytes) catch return error.CounterOverflow;
+        try self.records.append(gpa, .{ .sequence = sequence, .cumulative_bytes = next_bytes });
+        self.sent_bytes = next_bytes;
+        self.sent_sequence = sequence;
+    }
+
+    /// Applies a cumulative acknowledgment. Duplicates of the latest
+    /// acknowledgment are no-ops; a regression or an inconsistent byte total
+    /// is a protocol violation.
+    pub fn ack(self: *Stream, highest_sequence: u64, total_bytes: u64) Error!AckResult {
+        if (!self.opted_in) return error.LegacyStream;
+        if (self.ended) return .ignored;
+        if (highest_sequence == self.acked_sequence) {
+            if (total_bytes != self.acked_bytes) return error.InconsistentBytes;
+            return .duplicate;
+        }
+        if (highest_sequence < self.acked_sequence) return error.Regression;
+        if (highest_sequence > self.sent_sequence) return error.UnsentSequence;
+
+        var found: ?usize = null;
+        for (self.records.items, 0..) |record, index| {
+            if (record.sequence == highest_sequence) {
+                found = index;
+                break;
+            }
+        }
+        const index = found orelse return error.UnsentSequence;
+        if (self.records.items[index].cumulative_bytes != total_bytes) return error.InconsistentBytes;
+
+        self.acked_sequence = highest_sequence;
+        self.acked_bytes = total_bytes;
+        const keep = self.records.items.len - index - 1;
+        std.mem.copyForwards(Record, self.records.items[0..keep], self.records.items[index + 1 ..]);
+        self.records.shrinkRetainingCapacity(keep);
+        return .advanced;
+    }
+
+    pub fn end(self: *Stream, gpa: Allocator) void {
+        self.records.clearRetainingCapacity();
+        self.records.deinit(gpa);
+        self.records = .empty;
+        self.ended = true;
+    }
+};
+
+pub const Table = struct {
+    next_opted_in: u64 = 1,
+    next_legacy: u64 = 2,
+    streams: [max_streams]?Stream = @splat(null),
+    count: usize = 0,
+
+    /// Assigns the next odd (opt-in) or even (legacy) ID without skipping or
+    /// wrapping. The ID is consumed only when the attach is published.
+    pub fn allocate(self: *Table, opted_in: bool, window: u32, snapshot_sequence: u64) (Error || Allocator.Error)!u64 {
+        const id = if (opted_in) self.next_opted_in else self.next_legacy;
+        const next = std.math.add(u64, id, 2) catch return error.StreamLimit;
+        const slot = self.freeSlot() orelse return error.StreamLimit;
+        if (opted_in and window > max_window) return error.InvalidWindow;
+
+        self.streams[slot] = try Stream.init(id, opted_in, window, snapshot_sequence);
+        if (opted_in) self.next_opted_in = next else self.next_legacy = next;
+        self.count += 1;
+        return id;
+    }
+
+    pub fn get(self: *Table, id: u64) ?*Stream {
+        for (&self.streams) |*slot| {
+            if (slot.*) |*stream| if (stream.id == id and !stream.ended) return stream;
+        }
+        return null;
+    }
+
+    pub fn ack(self: *Table, id: u64, highest_sequence: u64, total_bytes: u64) Error!AckResult {
+        if (id == 0 or id & 1 == 0) return error.LegacyStream;
+        if (self.get(id)) |stream| return stream.ack(highest_sequence, total_bytes);
+        // An ended opted-in stream can still have an acknowledgment crossing
+        // RESYNC in flight; a never-assigned odd ID is invalid.
+        if (id < self.next_opted_in) return .ignored;
+        return error.InvalidStream;
+    }
+
+    /// Ends a subscription. Its odd ID stays classified as ended so late
+    /// acknowledgments are ignored rather than treated as protocol errors.
+    pub fn end(self: *Table, gpa: Allocator, id: u64) void {
+        for (&self.streams) |*slot| {
+            if (slot.*) |*stream| {
+                if (stream.id != id) continue;
+                stream.end(gpa);
+                slot.* = null;
+                self.count -= 1;
+                return;
+            }
+        }
+    }
+
+    pub fn deinit(self: *Table, gpa: Allocator) void {
+        for (&self.streams) |*slot| {
+            if (slot.*) |*stream| stream.deinit(gpa);
+            slot.* = null;
+        }
+        self.count = 0;
+    }
+
+    fn freeSlot(self: *Table) ?usize {
+        for (&self.streams, 0..) |*slot, index| {
+            if (slot.* == null) return index;
+        }
+        return null;
+    }
+};
+
+const testing = std.testing;
+
+test "ids advance per parity without skipping or reuse" {
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    try testing.expectEqual(@as(u64, 1), try table.allocate(true, default_window, 10));
+    try testing.expectEqual(@as(u64, 3), try table.allocate(true, min_window, 10));
+    try testing.expectEqual(@as(u64, 2), try table.allocate(false, 0, 10));
+    try testing.expectEqual(@as(u64, 4), try table.allocate(false, 0, 10));
+    try testing.expectEqual(@as(u64, 5), try table.allocate(true, default_window, 10));
+    try testing.expectEqual(@as(usize, 5), table.count);
+}
+
+test "credit advances only within the granted window" {
+    var stream = try Stream.init(1, true, min_window, 20);
+    defer stream.deinit(testing.allocator);
+    try testing.expectEqual(@as(u64, 0), stream.outstandingBytes());
+    try stream.recordSend(testing.allocator, 21, 40 * 1024);
+    try testing.expectEqual(@as(u64, 40 * 1024), stream.outstandingBytes());
+    try testing.expectError(error.WindowExceeded, stream.recordSend(testing.allocator, 22, 25 * 1024));
+
+    try testing.expectEqual(AckResult.advanced, try stream.ack(21, 40 * 1024));
+    try testing.expectEqual(@as(u64, 0), stream.outstandingBytes());
+    try testing.expectEqual(AckResult.duplicate, try stream.ack(21, 40 * 1024));
+    try testing.expectError(error.InconsistentBytes, stream.ack(21, 0));
+    try testing.expectError(error.Regression, stream.ack(20, 0));
+    try testing.expectError(error.UnsentSequence, stream.ack(22, 0));
+}
+
+test "ack byte totals must match the sent prefix" {
+    var stream = try Stream.init(3, true, default_window, 0);
+    defer stream.deinit(testing.allocator);
+    try stream.recordSend(testing.allocator, 1, 0);
+    try stream.recordSend(testing.allocator, 2, 100);
+    try stream.recordSend(testing.allocator, 3, 50);
+    try testing.expectError(error.InconsistentBytes, stream.ack(2, 50));
+    try testing.expectEqual(AckResult.advanced, try stream.ack(2, 100));
+    try testing.expectEqual(@as(u64, 50), stream.outstandingBytes());
+    try testing.expectEqual(AckResult.advanced, try stream.ack(3, 150));
+}
+
+test "zero-credit events are bounded until resynchronization" {
+    var stream = try Stream.init(1, true, default_window, 0);
+    defer stream.deinit(testing.allocator);
+    var sequence: u64 = 1;
+    while (sequence <= max_records) : (sequence += 1) try stream.recordSend(testing.allocator, sequence, 0);
+    try testing.expectError(error.BookkeepingLimit, stream.recordSend(testing.allocator, sequence, 0));
+    try testing.expectEqual(AckResult.advanced, try stream.ack(sequence - 1, 0));
+    try stream.recordSend(testing.allocator, sequence, 0);
+}
+
+test "ended streams ignore late acks and never-assigned ids are invalid" {
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    const id = try table.allocate(true, default_window, 0);
+    table.end(testing.allocator, id);
+    try testing.expectEqual(AckResult.ignored, try table.ack(id, 0, 0));
+    try testing.expectError(error.InvalidStream, table.ack(id + 2, 0, 0));
+    try testing.expectError(error.LegacyStream, table.ack(2, 0, 0));
+    try testing.expectError(error.LegacyStream, table.ack(0, 0, 0));
+}
+
+test "windows outside the documented range are rejected" {
+    try testing.expectError(error.InvalidWindow, Stream.init(1, true, min_window - 1, 0));
+    try testing.expectError(error.InvalidWindow, Stream.init(1, true, max_window + 1, 0));
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    _ = try table.allocate(true, default_window, 0);
+    try testing.expectError(error.InvalidWindow, table.allocate(true, max_window + 1, 0));
+}
+
+test "a full stream table is a limit, not a leak" {
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    for (0..max_streams) |_| _ = try table.allocate(false, 0, 0);
+    try testing.expectError(error.StreamLimit, table.allocate(false, 0, 0));
+    try testing.expectEqual(max_streams, table.count);
+}

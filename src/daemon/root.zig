@@ -12,10 +12,20 @@ pub const terminal = @import("terminal");
 pub const protocol = @import("protocol");
 pub const event_loop = @import("event-loop.zig");
 pub const socket = @import("socket.zig");
+pub const handshake = @import("handshake.zig");
+pub const requests = @import("requests.zig");
+pub const subscriptions = @import("subscriptions.zig");
+pub const peer = @import("peer.zig");
+pub const service = @import("service.zig");
 
 test {
     _ = event_loop;
     _ = socket;
+    _ = handshake;
+    _ = requests;
+    _ = subscriptions;
+    _ = peer;
+    _ = service;
     _ = @import("event-loop-test.zig");
 }
 

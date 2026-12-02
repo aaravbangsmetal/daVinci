@@ -377,3 +377,43 @@ test "nine flooding PTYs advance alongside 1000 control-to-echo samples" {
         @as(f64, @floatFromInt(latencies[samples / 2 - 1])) / std.time.ns_per_ms, @as(f64, @floatFromInt(latencies[samples * 99 / 100 - 1])) / std.time.ns_per_ms, @as(f64, @floatFromInt(latencies[samples - 1])) / std.time.ns_per_ms,
     });
 }
+
+test "control write interest reports writability and can be disabled" {
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+    var fds: [2]c.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF.LOCAL, c.SOCK.STREAM, 0, &fds));
+    defer for (fds) |fd| {
+        _ = c.close(fd);
+    };
+    try setNonblocking(fds[0]);
+    const handle = try loop.watchControl(fds[0]);
+    defer loop.unwatchControl(handle) catch {};
+    try loop.setControlWrite(handle, true);
+
+    const Handler = struct {
+        writes: usize = 0,
+
+        pub fn onControl(self: *@This(), event_loop: *EventLoop, control: ControlHandle, ready: scheduler.ControlReady) !void {
+            try testing.expect(ready.write);
+            try testing.expect(!ready.read);
+            self.writes += 1;
+            try event_loop.setControlWrite(control, false);
+        }
+
+        pub fn onOutput(_: *@This(), _: *EventLoop, _: PaneHandle, _: []const u8) !void {
+            return error.UnexpectedOutput;
+        }
+
+        pub fn onStop(_: *@This(), _: *EventLoop, _: PaneHandle, _: scheduler.Stop, _: bool) !void {
+            return error.UnexpectedStop;
+        }
+    };
+
+    var handler: Handler = .{};
+    try loop.runOnce(&wait, &handler);
+    try testing.expectEqual(@as(usize, 1), handler.writes);
+    handler = .{};
+    try loop.runOnce(&poll, &handler);
+    try testing.expectEqual(@as(usize, 0), handler.writes);
+}
