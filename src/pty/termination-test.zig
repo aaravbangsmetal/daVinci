@@ -367,6 +367,7 @@ fn parsePid(output: []const u8, marker: []const u8) !c.pid_t {
     return std.fmt.parseInt(c.pid_t, rest[0..end], 10);
 }
 
+extern "c" fn getsid(pid: c.pid_t) c.pid_t;
 extern "c" fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *anyopaque, size: c_int) c_int;
 
 fn statusOf(pid: c.pid_t) ?u32 {
@@ -391,15 +392,21 @@ fn waitStatus(pid: c.pid_t, stopped: bool) !void {
     return error.Timeout;
 }
 
-fn waitGone(pid: c.pid_t) !void {
+/// Waits until the PID is no longer a member of the session. This treats a
+/// zombie, an exit and a reused PID outside the session as gone without
+/// assuming the original process still owns the number.
+fn waitDetached(pid: c.pid_t, session_pid: c.pid_t) !void {
     const deadline = now() + @as(u64, max_wait_ms) * std.time.ns_per_ms;
     while (now() < deadline) {
-        if (statusOf(pid)) |status| {
-            if (status == zombie_status) return;
-        } else return;
+        const sid = getsid(pid);
+        if (sid < 0 or sid != session_pid) return;
         sleepMs(10);
     }
     return error.Timeout;
+}
+
+fn killIfInSession(pid: c.pid_t, session_pid: c.pid_t) void {
+    if (getsid(pid) == session_pid) _ = c.kill(pid, .KILL);
 }
 
 /// The parent must not call waitpid here; that would reap the anchor and allow
@@ -423,27 +430,29 @@ test "termination: hangup continues a stopped job and the kill phase ends the se
     var buffer: [512]u8 = undefined;
     const output = try readUntilLine(&child, &buffer, "BG:");
     const background = try parsePid(output, "BG:");
+    defer killIfInSession(background, child.pid);
 
     const session = try Session.capture(1, child.pid);
     try testing.expectEqual(child.pid, session.leader_pid);
     // A background group leader is in the session but is not its leader.
     try testing.expectError(error.NotOwned, Session.capture(1, background));
 
-    try waitStatus(background, false);
-    try testing.expectEqual(@as(c_int, 0), c.kill(background, .STOP));
-    try waitStatus(background, true);
+    // Stop the anchor itself: it ignores HUP and must be continued before the
+    // kill phase can end it.
+    try testing.expectEqual(@as(c_int, 0), c.kill(child.pid, .STOP));
+    try waitStatus(child.pid, true);
 
     const hangup = try termination.request(&session, 1, .hangup);
     try testing.expect(hangup.signaled >= 2);
-    try waitStatus(background, false);
+    try waitStatus(child.pid, false);
 
     const kill = try termination.request(&session, 1, .kill);
-    try testing.expect(kill.signaled >= 1);
+    try testing.expect(kill.signaled >= 2);
 
     const status = reapWithin(child.pid) orelse return error.Timeout;
     reaped = true;
     try testing.expect(c.W.IFSIGNALED(status));
-    try waitGone(background);
+    try waitDetached(background, child.pid);
     try expectNoChildren();
 }
 
@@ -489,6 +498,7 @@ test "termination: an unreaped exited anchor still proves its session" {
     var buffer: [512]u8 = undefined;
     const output = try readUntilLine(&child, &buffer, "BG:");
     const background = try parsePid(output, "BG:");
+    defer killIfInSession(background, child.pid);
     const session = try Session.capture(1, child.pid);
 
     // The shell exits but stays unreaped, so its PID remains the session ID.
@@ -503,6 +513,6 @@ test "termination: an unreaped exited anchor still proves its session" {
     const status = reapWithin(child.pid) orelse return error.Timeout;
     reaped = true;
     try testing.expect(c.W.IFEXITED(status));
-    try waitGone(background);
+    try waitDetached(background, child.pid);
     try expectNoChildren();
 }
