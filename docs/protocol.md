@@ -64,7 +64,21 @@ Control work has priority over snapshot chunks; chunks from panes rotate fairly.
 - App updates ship a matching daemon. Ask before restarting a daemon with live sessions.
 - V1 additions use new types or optional JSON fields. Never change an existing field's meaning.
 
-## Initial methods
+## Control JSON
+
+P3.4 defines the `HELLO` and `WELCOME` payload fields, negotiation and failure handling. The task that produces each `EVENT` defines its payload. The schema below covers `REQUEST` and `RESPONSE` after v0 is negotiated. These frames use zero for the header stream ID and sequence. The payload has no separate version field.
+
+```text
+REQUEST          {request_id: u64, method: string, params: object}
+RESPONSE success {request_id: u64, result: object}
+RESPONSE error   {request_id: u64, error: {code: string, message: string, retryable?: bool}}
+```
+
+The response echoes the request ID and contains exactly one of `result` and `error`. A client matches it against an outstanding ID on that connection and validates a success result against the corresponding method. A request ID is unique among outstanding requests on its connection. IDs correlate replies and confer no replay or deduplication guarantee across calls or connections.
+
+Use a single UTF-8 JSON object, up to 256 KiB on the wire and 16 nested objects or arrays including the root. Reject duplicate decoded member names in every object, including ignored fields. Bound size before buffering the payload and bound depth while parsing. Field names use `snake_case` and are case-sensitive. Decoders ignore unknown fields after validating their JSON structure. Omit optional fields when absent. Known fields accept only their declared types. An object with no specified fields is sent as `{}`. Unsigned integers are JSON decimal integer tokens in range for their type, with no sign, fraction, exponent or string conversion.
+
+### Initial methods
 
 `server.status`, `window.list/create/rename/close`, `tab.create/close/move`, `pane.create/split/close/undo/resize/read/send/wait/attach/detach`, `browser.navigate` (updates the saved URL), `server.stop`.
 
