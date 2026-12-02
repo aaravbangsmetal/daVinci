@@ -1,0 +1,14 @@
+.{
+    .name = .davinci,
+    .version = "0.0.0",
+    .fingerprint = 0x2976c123ad91b3c7, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    // P0.2 adds the terminal engine here, pinned by hash. Nothing else is fetched.
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+    },
+}
