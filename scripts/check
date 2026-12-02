@@ -1,0 +1,87 @@
+#!/bin/sh
+# Every check a change must pass before review. CI runs this same script.
+#
+# Usage: scripts/check
+# Prints one line per step and exits nonzero at the first failure, after
+# showing that step's output.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+davincid=zig-out/bin/davincid
+log=$(mktemp "${TMPDIR:-/tmp}/davinci-check.XXXXXX")
+trap 'rm -f "$log"' EXIT INT TERM
+
+# Run one named step. Its output is shown only if it fails, so a passing run
+# stays one line per step.
+step() {
+  name=$1
+  shift
+  printf 'check: %-18s ' "$name"
+  if "$@" >"$log" 2>&1; then
+    echo ok
+  else
+    echo FAIL
+    cat "$log"
+    exit 1
+  fi
+}
+
+# The daemon may depend only on plain system libraries in /usr/lib: no
+# frameworks, no Swift runtime (/usr/lib/swift/), nothing via @rpath or from
+# a package manager. Widening this needs a decision entry (docs/decisions.md).
+link_check() {
+  [ -f "$davincid" ] || { echo "missing $davincid; did the build run?"; return 1; }
+  out=$(otool -L "$davincid") || return 1
+  # The first line of `otool -L` names the binary itself.
+  libs=$(printf '%s\n' "$out" | sed '1d; s/^[[:space:]]*//; s/ (compatibility.*$//')
+  bad=$(printf '%s\n' "$libs" | grep -Ev '^/usr/lib/[^/]+\.dylib$' || true)
+  if [ -n "$bad" ]; then
+    echo "davincid links libraries outside /usr/lib:"
+    printf '%s\n' "$bad"
+    return 1
+  fi
+}
+
+# AGENTS.md rule 7: davincid links no AppKit, WebKit or Swift runtime. Check
+# both the load commands and the undefined symbols, so a static library that
+# drags in Swift or Objective-C UI code is caught even if no dylib is listed.
+forbidden_check() {
+  [ -f "$davincid" ] || { echo "missing $davincid; did the build run?"; return 1; }
+  libs=$(otool -L "$davincid") || return 1
+  undefined=$(nm -um "$davincid") || return 1
+  status=0
+
+  dylibs=$(printf '%s\n' "$libs" | sed '1d' |
+    grep -E '/(AppKit|WebKit|Cocoa|SwiftUI)\.framework/|/libswift[^/]*\.dylib|/usr/lib/swift/' || true)
+  if [ -n "$dylibs" ]; then
+    echo "forbidden libraries in davincid:"
+    printf '%s\n' "$dylibs"
+    status=1
+  fi
+
+  # `nm -um` prints "(undefined) external _sym (from Lib)".
+  syms=$(printf '%s\n' "$undefined" |
+    grep -E '\(from (AppKit|WebKit|Cocoa|SwiftUI|libswift[^)]*)\)| _swift_| _\$s| _OBJC_CLASS_\$_(NS|WK)| _NSApp' || true)
+  if [ -n "$syms" ]; then
+    echo "forbidden undefined symbols in davincid:"
+    printf '%s\n' "$syms"
+    status=1
+  fi
+
+  return "$status"
+}
+
+step fmt-check zig build fmt-check
+step build zig build
+step test zig build test
+# Forbidden symbols first, so an AppKit link reports the specific rule it
+# breaks rather than the general library allowlist.
+step forbidden-symbols forbidden_check
+step link-check link_check
+
+# App checks go here once macos/ exists (P0.3): swift build, the swift test
+# executable, and a check that the app links only libdavinci_client.a.
+
+echo "check: all passed"
