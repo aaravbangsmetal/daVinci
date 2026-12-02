@@ -431,7 +431,7 @@ test "termination hook rejects a session from another generation" {
         .uid = c.geteuid(),
     };
     try testing.expectError(error.GenerationMismatch, loop.identifyPane(raw.handle, session));
-    loop.removePane(raw.handle);
+    try loop.removePane(raw.handle);
 }
 
 test "termination hook rejects a removed pane before the process boundary" {
@@ -447,6 +447,6 @@ test "termination hook rejects a removed pane before the process boundary" {
         .uid = c.geteuid(),
     };
     try loop.identifyPane(raw.handle, session);
-    loop.removePane(raw.handle);
+    try loop.removePane(raw.handle);
     try testing.expectError(error.StalePane, loop.requestTermination(raw.handle, .kill));
 }
