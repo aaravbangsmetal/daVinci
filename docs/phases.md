@@ -271,7 +271,7 @@ Goal: the small, boring process that never dies.
   - One kqueue, one state-owning thread. Generation-tagged registrations so a stale event cannot reach a reused slot. Fair rotation between panes; control work first.
   - Probe baseline on M2: nine flooding panes at ~210 MB/s total, key→PTY→daemon→mirror p99 0.23 ms. Keep the same design unless a benchmark says otherwise.
   - Done when: fairness test reproduces the probe shape and stale events are harmless.
-- [ ] **P5.2 Socket and peers.** Needs: P3.4.
+- [x] (#50) **P5.2 Socket and peers.** Needs: P3.4.
   - Create runtime directory `0700` and socket `0600`; reject symlinks and foreign owners; `getpeereid` must match. Lock file prevents two daemons; a stale socket is removed only while holding the lock. Set socket buffers explicitly (default here is 8 KiB). Ignore SIGPIPE.
   - Done when: two simultaneous starts produce one daemon.
 - [ ] **P5.3 Panes.** Needs: P1.5, P2.2, P4.1, P5.1.

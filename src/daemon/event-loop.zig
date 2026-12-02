@@ -19,9 +19,12 @@ pub const Stop = union(enum) {
 };
 
 pub const ControlReady = struct {
-    eof: bool,
-    data: isize,
-    flags: u32,
+    read: bool = false,
+    write: bool = false,
+    eof: bool = false,
+    write_eof: bool = false,
+    data: isize = 0,
+    flags: u32 = 0,
 };
 
 const control_max = limits.clients_max + 1; // Peers and listener.
@@ -48,6 +51,7 @@ const Pane = struct {
 const Control = struct {
     fd: c.fd_t,
     tag: Tag,
+    write_enabled: bool = false,
 };
 
 const Ready = struct {
@@ -132,7 +136,18 @@ pub const EventLoop = struct {
         const tag: Tag = @bitCast(@backingInt(handle));
         const control = loop.findControl(tag) orelse return;
         try loop.change(control.fd, c.EVFILT.READ, c.EV.DELETE, tag);
+        if (control.write_enabled) loop.change(control.fd, c.EVFILT.WRITE, c.EV.DELETE, tag) catch {};
         loop.controls[tag.index] = null;
+    }
+
+    /// Asks for write readiness on a borrowed control descriptor. Queue bytes
+    /// in the handler, then disable interest when the queue drains.
+    pub fn setControlWrite(loop: *EventLoop, handle: ControlHandle, enabled: bool) !void {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        const control = loop.findControl(tag) orelse return error.StaleControl;
+        if (control.write_enabled == enabled) return;
+        try loop.change(control.fd, c.EVFILT.WRITE, if (enabled) c.EV.ADD else c.EV.DELETE, tag);
+        control.write_enabled = enabled;
     }
 
     pub fn enqueueInput(loop: *EventLoop, handle: PaneHandle, kind: Pty.InputKind, bytes: []const u8) !void {
@@ -177,13 +192,27 @@ pub const EventLoop = struct {
         for (events) |event| {
             const tag: Tag = @bitCast(@as(u64, event.udata));
             const control = loop.findControl(tag) orelse continue;
-            if (event.ident != @as(usize, @intCast(control.fd)) or event.filter != c.EVFILT.READ) continue;
+            if (event.ident != @as(usize, @intCast(control.fd))) continue;
             if (event.flags & c.EV.ERROR != 0) return error.Readiness;
-            try handler.onControl(loop, @fromBackingInt(@intCast(tag.raw())), .{
-                .eof = event.flags & c.EV.EOF != 0,
-                .data = event.data,
-                .flags = event.fflags,
-            });
+            const handle: ControlHandle = @fromBackingInt(@intCast(tag.raw()));
+            switch (event.filter) {
+                c.EVFILT.READ => try handler.onControl(loop, handle, .{
+                    .read = true,
+                    .eof = event.flags & c.EV.EOF != 0,
+                    .data = event.data,
+                    .flags = event.fflags,
+                }),
+                c.EVFILT.WRITE => {
+                    if (!control.write_enabled) continue;
+                    try handler.onControl(loop, handle, .{
+                        .write = true,
+                        .write_eof = event.flags & c.EV.EOF != 0,
+                        .data = event.data,
+                        .flags = event.fflags,
+                    });
+                },
+                else => continue,
+            }
         }
 
         var ready: [limits.panes_max]Ready = @splat(.{});
