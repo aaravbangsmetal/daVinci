@@ -49,6 +49,8 @@ const Inspector = struct {
                 try self.visitId(tab.id);
                 try self.addText(tab.title, limits.max_title_bytes);
                 self.add(tab.focus);
+                self.add(tab.zoomed);
+                try testing.expect(!tab.zoomed or tab.root.body == .split);
                 try testing.expect(try self.visit(tab.root, null, 0, tab.focus));
             }
             try testing.expect(active_found);
@@ -128,6 +130,7 @@ fn nextAction(random: std.Random, state: *const tree.State, inspector: *const In
     const window_id = if (destination) |window| window.id else Id.none;
     const tab_id = if (tab) |item| item.id else Id.none;
     const pane_id = choose(random, Id, inspector.panes[0..inspector.pane_count]) orelse Id.none;
+    const target_id = choose(random, Id, inspector.panes[0..inspector.pane_count]) orelse Id.none;
     const split_id = choose(random, Id, inspector.splits[0..inspector.split_count]) orelse Id.none;
     const browser_id = choose(random, Id, inspector.browsers[0..inspector.browser_count]) orelse pane_id;
     const invalid = random.int(u4) == 0;
@@ -151,6 +154,11 @@ fn nextAction(random: std.Random, state: *const tree.State, inspector: *const In
         .close_pane => .{ .close_pane = .{ .pane = if (invalid) Id.none else pane_id } },
         .set_ratio => .{ .set_ratio = .{ .split = split_id, .ratio = if (invalid) std.math.inf(f32) else random.float(f32) * 2 - 0.5 } },
         .focus_pane => .{ .focus_pane = .{ .pane = if (invalid) Id.none else pane_id } },
+        .focus_direction => .{ .focus_direction = .{ .tab = tab_id, .direction = random.enumValue(tree.Direction) } },
+        .equalize => .{ .equalize = .{ .tab = tab_id } },
+        .set_zoom => .{ .set_zoom = .{ .tab = tab_id, .zoomed = random.boolean() } },
+        .move_pane => .{ .move_pane = .{ .pane = pane_id, .target = target_id, .direction = random.enumValue(tree.Direction) } },
+        .swap_panes => .{ .swap_panes = .{ .first = pane_id, .second = target_id } },
         .rename_window => .{ .rename_window = .{ .window = window_id, .title = if (invalid) "\xff" else text } },
         .rename_tab => .{ .rename_tab = .{ .tab = tab_id, .title = if (invalid) "\xff" else text } },
         .set_pane_title => .{ .set_pane_title = .{ .pane = pane_id, .title = if (invalid) "\xff" else text } },
@@ -236,7 +244,13 @@ fn allocationWorkflow(allocator: std.mem.Allocator) !void {
     try applyChecked(&state, &inspector, .{ .set_pane_title = .{ .pane = browser, .title = "browser" } });
     try applyChecked(&state, &inspector, .{ .set_pane_cwd = .{ .pane = browser, .cwd = "/opt" } });
     try applyChecked(&state, &inspector, .{ .set_pane_url = .{ .pane = browser, .url = "https://example.test/" } });
+    try applyChecked(&state, &inspector, .{ .equalize = .{ .tab = tab.id } });
+    try applyChecked(&state, &inspector, .{ .set_zoom = .{ .tab = tab.id, .zoomed = true } });
+    try applyChecked(&state, &inspector, .{ .focus_direction = .{ .tab = tab.id, .direction = .left } });
     try applyChecked(&state, &inspector, .{ .close_pane = .{ .pane = tab.focus } });
+    const other = source.tabs.items[0].focus;
+    try applyChecked(&state, &inspector, .{ .move_pane = .{ .pane = browser, .target = other, .direction = .down } });
+    try applyChecked(&state, &inspector, .{ .swap_panes = .{ .first = other, .second = browser } });
     try applyChecked(&state, &inspector, .{ .close_window = .{ .window = destination.id } });
     try applyChecked(&state, &inspector, .{ .close_window = .{ .window = source.id } });
 }

@@ -33,5 +33,6 @@ test {
     _ = identifiers;
     _ = tree;
     _ = @import("state-test.zig");
+    _ = @import("geometry-test.zig");
     _ = @import("property-test.zig");
 }
