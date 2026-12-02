@@ -41,6 +41,13 @@ pub const MessageType = enum(u8) {
         };
     }
 
+    pub fn payloadLimit(self: MessageType) u32 {
+        return switch (self) {
+            .hello, .welcome, .request, .response, .event => limits.control_json_max,
+            else => limits.frame_payload_max,
+        };
+    }
+
     /// Every v0 type, in wire order.
     pub const all = blk: {
         const values = @typeInfo(MessageType).@"enum".field_values;
@@ -79,7 +86,7 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
     if (!message_type.isKnown()) return error.UnknownType;
     if (flags != 0) return error.NonzeroFlags;
     if (reserved != 0) return error.NonzeroReserved;
-    if (payload_len > @min(max_payload, limits.frame_payload_max)) return error.PayloadTooLarge;
+    if (payload_len > @min(max_payload, message_type.payloadLimit())) return error.PayloadTooLarge;
 
     return .{
         .message_type = message_type,

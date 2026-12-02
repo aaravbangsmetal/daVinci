@@ -30,7 +30,7 @@ pub fn encodedLen(payload_len: usize) error{PayloadTooLarge}!usize {
 /// buffers without copying.
 pub fn encodeHeader(outgoing: Outgoing) Error![header_len]u8 {
     if (!outgoing.message_type.isKnown()) return error.UnknownType;
-    if (outgoing.payload.len > limits.frame_payload_max) return error.PayloadTooLarge;
+    if (outgoing.payload.len > outgoing.message_type.payloadLimit()) return error.PayloadTooLarge;
     var out: [header_len]u8 = undefined;
     frame.encodeHeader(.{
         .message_type = outgoing.message_type,
