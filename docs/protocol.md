@@ -64,11 +64,110 @@ Control work has priority over snapshot chunks; chunks from panes rotate fairly.
 - App updates ship a matching daemon. Ask before restarting a daemon with live sessions.
 - V1 additions use new types or optional JSON fields. Never change an existing field's meaning.
 
-## Initial methods
+## Control JSON
 
-`server.status`, `window.list/create/rename/close`, `tab.create/close/move`, `pane.create/split/close/undo/resize/read/send/wait/attach/detach`, `browser.navigate` (updates the saved URL), `server.stop`.
+P3.4 defines the `HELLO` and `WELCOME` payload fields, negotiation and failure handling. The task that produces each `EVENT` defines its payload. The request and response schemas below apply after v0 is negotiated. `REQUEST` and `RESPONSE` frames use zero for the header stream ID and sequence. Their payloads have no separate version field.
 
-Destructive requests state their target IDs and a precondition revision. Errors contain a stable code, safe message and optional retryability; callers do not parse messages.
+```text
+REQUEST          {request_id: u64, method: string, params: object}
+RESPONSE success {request_id: u64, result: object}
+RESPONSE error   {request_id: u64, error: {code: string, message: string, retryable?: bool}}
+```
+
+The response echoes the request ID and contains exactly one of `result` and `error`. A client matches it against an outstanding ID on that connection and validates a success result against the corresponding method. Responses may complete out of request order. A request ID is unique among outstanding requests on its connection. Zero is valid. IDs correlate replies and confer no replay or deduplication guarantee across calls or connections. After an ambiguous disconnect, never automatically repeat input, model mutations or shutdown.
+
+Each JSON frame (`HELLO`, `WELCOME`, `REQUEST`, `RESPONSE`, `EVENT`) carries a single UTF-8 JSON object. Reject payload lengths over 256 KiB in the frame header before buffering the payload. Limit JSON nesting to 16 objects or arrays, counting the root as one. Reject malformed Unicode and duplicate decoded member names in every object, including ignored fields. Field names use `snake_case` and are case-sensitive. Decoders ignore unknown fields after validating their JSON. Omit optional fields when absent. Known fields accept only their declared types. Use `{}` when there are no fields to send. Unsigned integers are JSON decimal integer tokens in range for their type, with no sign, fraction, exponent or string conversion.
+
+### Initial methods
+
+In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id` is a nonzero 128-bit ID encoded as exactly 32 lowercase hex digits. Send full IDs on the wire. The CLI resolves prefixes before sending. Model IDs are scoped to their daemon. `daemon_id` identifies the running instance and equals the daemon ID reported in `WELCOME`. `revision` and `expected_revision` are `u64`.
+
+| Method | `params` | Success `result` |
+|---|---|---|
+| `server.status` | `{}` | `{daemon_id: id, revision}` |
+| `window.list` | `{offset?: u32}` | `{revision, windows: [WindowSummary], next_offset?: u32}` |
+| `window.create` | `{title?: string, tab_title?: string, pane?: NewPane}` | `{window_id: id, tab_id: id, pane_id: id, revision}` |
+| `window.rename` | `{window_id: id, title: string}` | `{revision}` |
+| `window.close` | `{window_id: id, expected_revision}` | `{revision}` |
+| `tab.create` | `{window_id: id, index?: u32, title?: string, pane?: NewPane}` | `{tab_id: id, pane_id: id, revision}` |
+| `tab.close` | `{tab_id: id, expected_revision}` | `{revision}` |
+| `tab.move` | `{tab_id: id, window_id: id, index: u32, expected_revision}` | `{revision}` |
+| `pane.create` | `{window_id: id, pane?: NewPane}` | `{tab_id: id, pane_id: id, revision}` |
+| `pane.split` | `{pane_id: id, direction: Direction, new_pane?: NewPane}` | `{pane_id: id, revision}` |
+| `pane.close` | `{pane_id: id, expected_revision}` | `{revision}` |
+| `pane.undo` | `{closed_id?: id}` | `{restored_id: id, kind: CloseKind, revision}` |
+| `pane.resize` | `{pane_id: id, view_size: ViewSize}` | `{}` |
+| `pane.read` | `{pane_id: id, source: ReadSource, limit_bytes?: u32}` | `{text: string, truncated: bool}` |
+| `pane.send` | `{pane_id: id, text?: string, key?: Key}` | `{}` |
+| `pane.wait` | `{pane_id: id, kind: WaitKind, text?: string, timeout_ms: u32}` | `{matched: bool, exit?: ExitStatus}` |
+| `pane.attach` | `{pane_id: id, view_size: ViewSize}` | `{stream_id: u64, epoch: u32}` |
+| `pane.detach` | `{stream_id: u64}` | `{}` |
+| `browser.navigate` | `{pane_id: id, url: string}` | `{revision}` |
+| `server.stop` | `{daemon_id: id, expected_revision}` | `{}` |
+
+| Type | Shape |
+|---|---|
+| `WindowSummary` | `{window_id: id, title: string, tabs: [TabSummary]}` |
+| `TabSummary` | `{tab_id: id, panes: [PaneSummary]}` |
+| `PaneSummary` | `{pane_id: id, kind: PaneKind}` |
+| `PaneKind` | `"terminal"` or `"browser"` |
+| `NewPane` | `{kind?: PaneKind, cwd?: string, url?: string}` |
+| `Direction` | `"left"`, `"right"`, `"up"` or `"down"` |
+| `CloseKind` | `"window"`, `"tab"` or `"pane"` |
+| `ViewSize` | `{cols: u16, rows: u16, cell_w: u16, cell_h: u16}` |
+| `ReadSource` | `"screen"` or `"history"` |
+| `Key` | `{action: u8, flags: u8, mods: u16, consumed_mods: u16, key: u32, unshifted: u32, text?: string}` |
+| `WaitKind` | `"exit"`, `"text"` or `"prompt"` |
+| `ExitStatus` | `{kind: "exit" or "signal", code: i32}` |
+
+`ExitStatus.code` is a decimal integer token in the signed 32-bit range, with no fraction or exponent. It carries the normalized code from `EXIT`. All limits on decoded text count UTF-8 bytes. Titles, paths and URLs are bounded by the [fixed limits](phases.md#fixed-limits) (1 KiB, 4 KiB and 8 KiB respectively). Paths and URLs reject embedded NUL. Omitted titles are empty. An omitted `NewPane` or `kind` selects a terminal. Omitted `cwd` leaves directory selection to the daemon. `url` is required for browser panes and forbidden for terminal panes.
+
+- `window.list` lists current windows in model order, tabs in tab order, and panes in first-child-before-second-child split traversal order. This gives ID discovery without encoding the recursive split tree. There are at most 64 windows, 512 tabs and 256 panes per page. Each listed window contains at least one tab, and each listed tab contains at least one pane. The daemon starts at the zero-based `offset` (default 0) and returns as many complete windows as fit in the control payload. At or beyond the end, it returns `windows: []`. It includes `next_offset` only when more windows remain, and its value is `offset` plus the number of windows returned. Each page's revision is the revision read to construct that page. Clients validating a traversal restart at zero if that revision changes between pages.
+- `window.create` creates a window with one tab and pane. `tab.create` inserts at `index` (default append). `pane.create` is the append-only `tab.create` shortcut with the default tab title. `tab.move` uses a zero-based index in the destination after removing the tab from its source and closes the source window if its last tab moved away. `pane.split` returns the new pane's ID.
+- `pane.undo` restores the closing record for `closed_id` or the most recent remaining record when omitted. The ID and `kind` in the result identify the restored window, tab or pane. P4.3 defines retention and restoration, including when an original parent is gone.
+- `pane.resize` requests a terminal size subject to the daemon's size policy. `ViewSize` uses 2–2,000 columns and 1–1,000 rows. A zero `cell_w` or `cell_h` means that pixel dimension is unknown.
+- `pane.read` returns bounded plain text from the requested source. When `limit_bytes` is present, it caps the decoded text length. Every response must also fit the encoded control payload limit. Clip on UTF-8 character boundaries and set `truncated` if bytes from the selected source were omitted. A client with the pending parameters can check the result against its request limit.
+- `pane.send` requires exactly one of `text` (committed literal text) and `key` (a key event). `Key` uses the P3.2 `KEY` event fields, with no padding or explicit text length. Absent key text is empty. Key text is at most 65,535 bytes. The v0 schema checks numeric widths without assigning action values, key codes or flag bits. P5.7 owns semantic validation before encoding against authoritative terminal modes. Success means the input was accepted for queuing, subject to the input budget and ordering rules.
+- `pane.wait` requires nonempty `text` for a literal text match and forbids `text` for `exit` and `prompt`. `timeout_ms` bounds an asynchronous wait. Zero checks once. Expiry returns `matched: false` with no `exit`. A matched `exit` wait returns `exit`, and all other waits omit it. The client checks this against its pending wait kind.
+- `pane.attach` creates a terminal subscription and uses the ordering in [Attach](#attach). Its `stream_id` is nonzero and scoped to the connection. `pane.detach` ends the subscription named by that connection's `stream_id`. Equal engine build IDs are required for attach. Plain-text read remains available on mismatch.
+- `browser.navigate` updates the model's saved URL. It does not load a page in the daemon. `server.stop` targets the daemon identified by `server.status`. Success accepts the clean shutdown described in P5.8.
+
+### Revisions
+
+The required revision precondition applies to `window.close`, `tab.close`, `tab.move`, `pane.close` and `server.stop`. Before applying one of these requests, the daemon compares `expected_revision` to the current model revision and returns `revision_conflict` on mismatch. Check the revision and execute the operation in the same model-owning turn. A stale request has no effect. The daemon also checks that the target exists and that `server.stop` names the daemon receiving it.
+
+Successful model mutations return the revision after the applied action. The model advances once per applied action, even when that action emits no event. Reads return the revision they observed where listed. Terminal input, terminal size and connection subscription operations carry no model revision. On conflict, refresh the model and reconsider the operation before submitting a new request.
+
+### Errors
+
+| Code | Meaning |
+|---|---|
+| `invalid_request` | The envelope is structurally valid but violates a request rule, for example an empty method string. |
+| `unknown_method` | The method name is well-formed but unrecognized. |
+| `invalid_params` | The known method's parameters violate its schema or a method constraint. |
+| `not_found` | A target or closing record does not exist in the relevant daemon or connection. |
+| `revision_conflict` | The expected model revision is stale. |
+| `limit_exceeded` | A valid operation would exceed a runtime capacity or resource budget. |
+| `unsupported` | The method is recognized but unavailable, for example attach with a mismatched engine. |
+| `internal` | The daemon could not complete the operation because of an internal failure. |
+
+Malformed JSON, duplicate keys, exceeded JSON size or depth, and missing or wrongly typed envelope fields fail decoding and never reach method execution. Close the connection on such violations, a duplicate outstanding request ID, an invalid response (including one with both `result` and `error`), or an unmatched response ID. A structurally valid request with an empty method receives `invalid_request`. Match nonempty method names case-sensitively. Unknown methods receive `unknown_method`. A known method with invalid parameters receives `invalid_params` without running the operation.
+
+Error `code` is nonempty. Clients classify unrecognized codes as unknown errors, preserve the code, and treat the operation as failed. `message` is safe display text and clients never parse it for behavior. Sanitize errors before transport and omit raw terminal contents, input, environment values and tokens from diagnostics. `retryable` defaults to `false` when absent. It is a hint, with no replay guarantee. Treat all peer-provided fields as untrusted, including unknown fields and error text.
+
+For example, this `pane.close` request can receive either response below, depending on the current revision and the target's presence. A successful close in this example advances the revision from 7 to 8.
+
+```json
+{"request_id":0,"method":"pane.close","params":{"pane_id":"00000000000000000000000000000001","expected_revision":7}}
+```
+
+```json
+{"request_id":0,"result":{"revision":8}}
+```
+
+```json
+{"request_id":0,"error":{"code":"revision_conflict","message":"The layout changed."}}
+```
 
 ## Limits
 

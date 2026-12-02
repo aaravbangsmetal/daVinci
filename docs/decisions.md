@@ -91,3 +91,7 @@ The hosted action uses the [MIT license](https://github.com/actions/labeler/blob
 **Accepted.** Darwin requires the session leader to call `TIOCSCTTY`. The daemon uses `posix_spawn` to start its own executable in a fresh session with the slave on fd 0–2. Its internal launcher acquires the controlling terminal and calls `execve` in the same PID.
 
 The launcher starts with an empty environment. A private socketpair passes the target environment and reports setup and exec failures. The launcher endpoint closes on exec. The daemon bounds the exchange to two seconds and reaps the child on failure. This costs one extra image load per pane and keeps the target's environment out of the launcher’s startup.
+
+## D22 — Bounded negotiated control JSON
+
+**Accepted for v0.** The [control contract](protocol.md#control-json) uses the negotiated version, typed request and response objects, stable errors and revision guards for destructive operations. Both peers can validate the same grammar before dispatch or use. Window listings page over shallow summaries so the model's split depth and escaped titles fit the control limits. Request IDs correlate replies within a connection. Recovery after interrupted mutations needs a fresh state read. Revisit the schema at version negotiation if independent endpoints cannot preserve the bounds or require an incompatible result shape.
