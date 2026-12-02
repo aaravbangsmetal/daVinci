@@ -20,7 +20,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | Same probe, no flood | p50 0.04, p99 0.24, max 5.1 ms | Find the cause of rare outliers |
 | Live output during history restore | 100/100 row counts matched | Draw at READY |
 | Resize during history restore | 100/100 lost history | Size first, then snapshot; resnapshot after resize |
-| `posix_spawn` into a PTY | Controlling TTY, Ctrl-C and SIGWINCH worked; 0.12 ms average plain spawn | Avoid `fork` |
+| `posix_spawn` into a PTY | The shell probe had a controlling TTY, Ctrl-C and SIGWINCH. Plain spawn averaged 0.12 ms in that probe. On macOS 26.5.1, direct children needed an explicit `TIOCSCTTY` to open `/dev/tty` and receive Ctrl-C. | Spawn a native launcher that acquires the controlling terminal before exec |
 | Descriptor limit | launchd soft default 256 allowed 253 PTYs; raising it reached 508 in total (system cap 511) | Raise at startup; cap panes |
 | Full 10 MiB scrollback at 120 columns | ~9,500 short colored rows; snapshot 2.0 MB in 1.6 ms; full compression 3.3 ms, 14→5 MB in one run | Compress when idle; byte limit is not a large line count |
 | Full-history reflow, 120→80→120 | 2.9 and 1.1 ms | Reflow is affordable on the loop |

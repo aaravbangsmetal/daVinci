@@ -85,3 +85,9 @@ To update the pin, verify the publisher signature on `SHA256SUMS` and the archiv
 **Accepted.** Use GitHub's [PR Labeler](https://github.com/actions/labeler/tree/v7.0.0) to route reviews by changed paths. Pin the action by commit. It reads configuration from the base branch and can apply existing labels to fork PRs without executing their code. Labels aid triage and carry no merge requirements. Revisit if the labels stop helping maintainers find relevant PRs.
 
 The hosted action uses the [MIT license](https://github.com/actions/labeler/blob/v7.0.0/LICENSE). It runs on GitHub Actions and is neither vendored nor distributed with daVinci.
+
+## D21 — Acquire the controlling terminal in the spawned process
+
+**Accepted.** Darwin requires the session leader to call `TIOCSCTTY`. The daemon uses `posix_spawn` to start its own executable in a fresh session with the slave on fd 0–2. Its internal launcher acquires the controlling terminal and calls `execve` in the same PID.
+
+The launcher starts with an empty environment. A private socketpair passes the target environment and reports setup and exec failures. The launcher endpoint closes on exec. The daemon bounds the exchange to two seconds and reaps the child on failure. This costs one extra image load per pane and keeps the target's environment out of the launcher’s startup.
