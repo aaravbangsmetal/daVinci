@@ -110,3 +110,12 @@ incoming frame so silence and incremental progress cannot hold a connection
 indefinitely. No extra protocol response is required to close a failed
 handshake. Revisit timing with remote latency evidence, and engine compatibility
 only with independently tested snapshot restore across builds.
+
+## D25 — Versioned, atomic saved layout
+
+**Accepted for v1.** Use a [bounded JSON file](persistence.md) with explicit
+layout fields, a serialized disk worker and same-directory atomic replacement.
+The layout is cheap to inspect and can evolve by forward migration. An
+interrupted save preserves one complete layout. Keep unknown versions on
+disk so older binaries do not discard newer state. Revisit if measured
+layout size or save time makes full replacement impractical.

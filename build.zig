@@ -23,8 +23,8 @@ pub fn build(b: *std.Build) void {
     // with "no module named ...". Do not add an import here without changing
     // the architecture doc first.
     //
-    // Leaves: pty, model, persist, terminal, protocol. pty, model, terminal and
-    // protocol must never import one another.
+    // Leaves: pty, model, terminal, protocol. These must never import one
+    // another. Persistence uses the model to copy and restore the tree.
     //
     // link_libc: pty, persist, terminal, daemon, client and cli call libc
     // directly (PTYs, kqueue, posix_spawn, fsync, the engine's C ABI). model
@@ -32,6 +32,7 @@ pub fn build(b: *std.Build) void {
     const pty = addLeaf(b, "pty", target, optimize, true);
     const model = addLeaf(b, "model", target, optimize, false);
     const persist = addLeaf(b, "persist", target, optimize, true);
+    persist.addImport("model", model);
     const terminal = addLeaf(b, "terminal", target, optimize, true);
     const protocol = addLeaf(b, "protocol", target, optimize, false);
 
