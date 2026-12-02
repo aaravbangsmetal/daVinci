@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 0 ]; then
+    echo "usage: tests/bench/run" >&2
+    exit 2
+fi
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/bench/run requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/bench/run requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+# Let Zig resolve and verify the package pin used by the project build.
+# The manifest has no public dependency-path query in Zig 0.17.
+pkg_dir=${ZIG_LOCAL_PKG_DIR:-"$PWD/zig-pkg"}
+engine_hash=$(awk '
+    /[.]ghostty_vt[[:space:]]*=/ { engine = 1; next }
+    engine && /^[[:space:]]*},/ { exit }
+    engine && /[.]hash[[:space:]]*=/ { split($0, fields, "\""); print fields[2]; exit }
+' build.zig.zon)
+if [ -z "$engine_hash" ]; then
+    echo "tests/bench/run could not read the ghostty_vt pin" >&2
+    exit 1
+fi
+ZIG_LOCAL_PKG_DIR="$pkg_dir" zig build --fetch >&2
+engine="$pkg_dir/$engine_hash/macos-arm64_x86_64"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-bench.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+xcrun clang -std=c11 -O3 -Wall -Wextra -Werror -mmacosx-version-min=14.0 \
+    -isystem "$engine/Headers" tests/bench/terminal.c "$engine/libghostty-vt.a" \
+    -pthread -o "$work/terminal"
+
+power=$(pmset -g batt | awk -F "'" '/^Now drawing from / { print $2; exit }')
+low_power=$(pmset -g | awk '$1 == "lowpowermode" { print $2; exit }')
+"$work/terminal" "${power:-unknown}" "${low_power:-unknown}"
