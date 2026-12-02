@@ -1,21 +1,32 @@
 # Contributing
 
-## Start
+## Find and claim work
 
 1. Read the [architecture](docs/architecture.md).
-2. Choose a ready task in [phases](docs/phases.md).
-3. Find or open its issue and say you are taking it. For a new feature, agree on scope first.
-4. Branch from `main`, keep the change focused and open a draft PR early.
+2. Look for [`good first issue`](https://github.com/aaravbangsmetal/daVinci/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [`help wanted`](https://github.com/aaravbangsmetal/daVinci/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22). For a phase task, check its dependencies and make sure nobody has an open PR for its task ID.
+3. Use the existing issue and comment that you're taking it. If it has no issue, open one using the Task template. Agree on scope with a maintainer before starting a new feature.
+4. Start a fresh branch from `main`. If you lack write access, push the branch to your fork and open the PR against daVinci's `main`. Open a draft PR early to record the claim.
 
-Requirements: macOS on Apple silicon or Intel, Zig 0.17.x and Apple's Command Line Tools. Full Xcode is optional, for GPU profiling, Instruments and UI tests. P0 will pin exact versions and add build commands.
+Use the [issue chooser](https://github.com/aaravbangsmetal/daVinci/issues/new/choose) for bugs, feature ideas, and implementation tasks. Search for duplicates first. Use [private reporting](SECURITY.md) for vulnerabilities.
+
+## Open and track a pull request
+
+- Follow the [PR template](.github/pull_request_template.md). State what changed, why, and how you verified it. Include the phase task ID, base commit, owned paths and interface changes when applicable.
+- Use `Fixes #123` or `Closes #123` in the PR description when merging to `main` should close the issue. Use `Refs #123` for partial work or a related issue that should stay open.
+- Keep blockers and handoff notes on the linked issue or PR. If you stop working on it, say so there so someone else can claim it. Open follow-up issues for work left outside the PR and link them in the PR.
+- Use [phases](docs/phases.md) to track completed phase tasks and open PRs to track work in progress. Follow [coordination](docs/coordination.md) for ownership and shared contracts.
 
 ## A change is ready when
 
-- It meets the task's **Done when** conditions and flips its checkbox.
+- It meets the agreed acceptance criteria. For a phase task, check off only that task once its **Done when** conditions pass.
 - Tests cover success, failure and boundary cases. Bug fixes include a regression test.
 - Relevant checks in [testing](docs/testing.md) pass.
 - Affected docs change in the same PR.
 - The PR states what was run and what was not.
+
+Use macOS 14 or later, the exact Zig version in [.zig-version](.zig-version), and Apple's Command Line Tools. Full Xcode is optional for GPU profiling, Instruments and UI tests.
+
+Run `scripts/check` once it is available on your branch. It is the local entry point for CI. Until then, run `zig build fmt-check`, `zig build`, and `zig build test`. Record results and any checks that couldn't run. A maintainer reviews the PR and verifies the applicable checks before squash merging. Once CI is enabled on `main`, the `check` job must pass before merging.
 
 UI changes need screenshots in light and dark mode and an accessibility check. Performance claims need before/after numbers, hardware and method.
 
@@ -55,9 +66,9 @@ Contributions are licensed under the repository's [MIT license](LICENSE).
 
 Scopes: `pty`, `terminal`, `protocol`, `model`, `persist`, `daemon`, `client`, `cli`, `app`, `renderer`, `browser`, `remote`, `build`, `ci`.
 
-- **Branch:** `<type>/<task-id>-<slug>`, e.g. `feat/p1.1-pty-spawn`.
+- **Branch:** `<type>/<task-id>-<slug>`, e.g. `feat/p1.1-pty-spawn`. For maintenance outside a phase, use `<type>/issue-<number>-<slug>`.
 - **Commits on a branch:** many small Conventional Commits, e.g. `feat(pty): open master nonblocking`, `test(pty): cover exit drain`.
-- **PR title** (becomes the squash commit on `main`): Conventional Commit plus task ID, e.g. `feat(pty): spawn shells in PTYs (P1.1)`.
+- **PR title** (becomes the squash commit on `main`): Conventional Commit with the phase task ID when applicable, e.g. `feat(pty): spawn shells in PTYs (P1.1)`.
 - Breaking change: `!` after the type and a `BREAKING CHANGE:` footer.
 
 ## Merging

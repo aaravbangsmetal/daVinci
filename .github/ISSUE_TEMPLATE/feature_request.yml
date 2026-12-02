@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose a change to daVinci.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues and review daVinci's [product scope](https://github.com/aaravbangsmetal/daVinci/blob/main/docs/product.md) and [architecture](https://github.com/aaravbangsmetal/daVinci/blob/main/docs/architecture.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow and problem
+      description: What are you trying to do, how often, and where do you get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should happen from the user's point of view?
+    validations:
+      required: true
+  - type: textarea
+    id: fit
+    attributes:
+      label: Fit with daVinci
+      description: How does it fit the product scope and existing architecture? Note any known changes to the app, daemon, or protocol.
+    validations:
+      required: true
