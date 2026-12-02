@@ -101,10 +101,12 @@ fn exercise(gpa: std.mem.Allocator, random: std.Random, iteration: u64) !void {
             var payload: [max_payload]u8 = undefined;
             const payload_len = random.intRangeAtMost(u32, 0, limit);
             random.bytes(payload[0..payload_len]);
+            const message_type = random.enumValue(protocol.MessageType);
+            const request_response = message_type == .request or message_type == .response;
             length += (try protocol.encode(buffer[length..], .{
-                .message_type = random.enumValue(protocol.MessageType),
-                .stream_id = random.int(u64),
-                .sequence = random.int(u64),
+                .message_type = message_type,
+                .stream_id = if (request_response) 0 else random.int(u64),
+                .sequence = if (request_response) 0 else random.int(u64),
                 .payload = payload[0..payload_len],
             })).len;
         }

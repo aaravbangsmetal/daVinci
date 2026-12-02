@@ -228,7 +228,7 @@ Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](pr
   - `INPUT`, `KEY`, `MOUSE`, `PASTE`, `FOCUS` carry a client counter in the sequence field. Reject NaN, infinity and nonzero padding.
   - Keys, mouse, paste and focus are encoded **by the daemon** against authoritative modes, so a stale mirror cannot send the wrong escape sequence.
   - Done when: vectors cover min, max and malformed cases.
-- [ ] **P3.3 Control schema.** Needs: P3.1.
+- [x] (#35) **P3.3 Control schema.** Needs: P3.1.
   - Versioned JSON: duplicate keys and excess depth rejected; unknown optional fields ignored. Stable error codes. Destructive calls carry the expected model revision.
   - Done when: each method has request, response and error fixtures used by both sides.
 - [ ] **P3.4 Handshake.** Needs: P3.3.
