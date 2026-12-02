@@ -162,7 +162,7 @@ Goal: perfect process behavior, independent of terminals and sockets.
   - `EVFILT_PROC NOTE_EXIT` → drain → `waitpid` → publish. Unread output disappeared between 400 and 700 ms after exit in our probe, so draining can never wait for anything.
   - Handle EOF before exit, exit before EOF, a background child holding the slave, and PID reuse.
   - Done when: 10,000 immediate-exit children lose no output and leave no zombies or descriptors.
-- [ ] **P1.4 Termination.** Needs: P1.3.
+- [x] (#46) **P1.4 Termination.** Needs: P1.3.
   - Close = SIGHUP to the session's process groups, SIGCONT for stopped jobs, then SIGKILL after 5 s; finally close the master.
   - Done when: stopped, signal-ignoring and background jobs are covered.
 - [x] (#30) **P1.5 Shell environment.** Needs: P1.1.
