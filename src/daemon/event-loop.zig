@@ -43,9 +43,16 @@ const Tag = packed struct(u64) {
 const Pane = struct {
     device: Pty,
     tag: Tag,
+    child: ?ChildWatch = null,
     read_enabled: bool = true,
     write_enabled: bool = false,
     write_closed: bool = false,
+};
+
+const ChildWatch = struct {
+    pid: c.pid_t,
+    exit_pending: bool = false,
+    reap_notified: bool = false,
 };
 
 const Control = struct {
@@ -70,18 +77,23 @@ pub const EventLoop = struct {
     generation: u47 = 0,
     cursor: usize = 0,
     in_turn: bool = false,
-    events: [limits.panes_max * 2 + control_max]c.Kevent = undefined,
+    events: [limits.panes_max * 3 + control_max]c.Kevent = undefined,
     output: [limits.pty_read_budget]u8 = undefined,
 
     pub fn init(allocator: std.mem.Allocator) !EventLoop {
         return .{ .allocator = allocator, .queue = try Queue.open() };
     }
 
+    /// Final teardown outside dispatch. Graceful session termination is
+    /// driven in the loop before this last-resort cleanup.
     pub fn deinit(loop: *EventLoop) void {
         // Closing the queue removes all watches, including borrowed controls.
         loop.queue.close();
         for (&loop.panes) |*slot| {
-            if (slot.*) |*pane| pane.device.close();
+            if (slot.*) |*pane| {
+                pane.device.close();
+                if (pane.child) |child| pty.abortChild(child.pid);
+            }
         }
         loop.* = undefined;
     }
@@ -89,6 +101,29 @@ pub const EventLoop = struct {
     /// Transfer ownership of a nonblocking PTY on success. On error the
     /// caller continues to own the descriptor and any existing input queue.
     pub fn addPane(loop: *EventLoop, device: Pty) !PaneHandle {
+        return loop.adoptPane(device, null);
+    }
+
+    /// On success the loop owns both the master and sole reaping of the
+    /// spawned direct child. On failure, the caller still owns both.
+    pub fn addChild(loop: *EventLoop, child: pty.Child) !PaneHandle {
+        if (child.pid <= 0) return error.InvalidChild;
+        for (loop.panes) |slot| {
+            if (slot) |pane| {
+                if (pane.child) |watch| if (watch.pid == child.pid) return error.DuplicateChild;
+            }
+        }
+        return loop.adoptPane(child.pty, .{ .pid = child.pid });
+    }
+
+    /// This PID is reserved only until the loop reaps it. Never cache it
+    /// across turns for signaling. Re-resolve the handle on the owner thread.
+    pub fn childPid(loop: *EventLoop, handle: PaneHandle) ?c.pid_t {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return null;
+        return if (pane.child) |child| child.pid else null;
+    }
+
+    fn adoptPane(loop: *EventLoop, device: Pty, child: ?ChildWatch) !PaneHandle {
         try loop.checkDescriptor(device.master);
         for (&loop.panes, 0..) |*slot, index| {
             if (slot.* != null) continue;
@@ -98,17 +133,35 @@ pub const EventLoop = struct {
                 .user = limits.pending_input_per_pane_max,
                 .reply = limits.pending_replies_per_pane_max,
             });
-            slot.* = .{ .device = owned, .tag = tag };
+            slot.* = .{ .device = owned, .tag = tag, .child = child };
             errdefer slot.* = null;
             try loop.change(device.master, c.EVFILT.READ, c.EV.ADD, tag);
+            errdefer loop.change(device.master, c.EVFILT.READ, c.EV.DELETE, tag) catch {};
+            if (child) |watch| {
+                loop.queue.change(.{
+                    .ident = @intCast(watch.pid),
+                    .filter = c.EVFILT.PROC,
+                    .flags = c.EV.ADD | c.EV.ONESHOT,
+                    .fflags = c.NOTE.EXIT,
+                    .data = 0,
+                    .udata = @intCast(tag.raw()),
+                }) catch |err| switch (err) {
+                    // Darwin may reject the watch after the child exited.
+                    // Keep the PID owned and use the usual drain/reap path.
+                    error.ProcessGone => slot.*.?.child.?.exit_pending = true,
+                    else => return err,
+                };
+            }
             return @fromBackingInt(@intCast(tag.raw()));
         }
         return error.PaneLimit;
     }
 
-    pub fn removePane(loop: *EventLoop, handle: PaneHandle) void {
+    /// Closing a master must not discard the only owner of an unreaped PID.
+    pub fn removePane(loop: *EventLoop, handle: PaneHandle) error{ChildStillOwned}!void {
         const tag: Tag = @bitCast(@backingInt(handle));
         const pane = loop.findPane(tag) orelse return;
+        if (pane.child != null) return error.ChildStillOwned;
         const fd = pane.device.master;
         // close(2) also clears fd watches if the explicit delete fails.
         loop.change(fd, c.EVFILT.READ, c.EV.DELETE, tag) catch {};
@@ -177,16 +230,49 @@ pub const EventLoop = struct {
 
     /// Poll once and dispatch through handler.onControl(loop, handle, ready),
     /// handler.onOutput(loop, handle, bytes) and
-    /// handler.onStop(loop, handle, stop, has_pending_input). Callbacks may
-    /// change registrations. Output is borrowed for the callback's duration.
+    /// handler.onStop(loop, handle, stop, has_pending_input). When adopting
+    /// children, also provide handler.onChildExit(loop, handle, status), and
+    /// optionally handler.onBeforeChildReap(loop, handle, pid). That hook runs
+    /// once after the last drain and before waitpid, so the owner can move the
+    /// pane to a closing state without inventing a termination path. It must
+    /// not remove the pane: the loop still owns the unreaped child.
+    /// Callbacks may change registrations. Output is borrowed for the call.
     pub fn runOnce(loop: *EventLoop, timeout: ?*const c.timespec, handler: anytype) !void {
         if (loop.in_turn) return error.ReentrantTurn;
         loop.in_turn = true;
         defer loop.in_turn = false;
-        try loop.dispatch(try loop.queue.wait(&loop.events, timeout), handler);
+        try loop.dispatch(try loop.queue.wait(&loop.events, loop.exitTimeout(timeout)), handler);
+    }
+
+    const exit_retry: c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+
+    fn exitTimeout(loop: *const EventLoop, timeout: ?*const c.timespec) ?*const c.timespec {
+        if (timeout) |requested| {
+            if (requested.sec == 0 and requested.nsec <= exit_retry.nsec) return requested;
+        }
+        // A one-shot NOTE_EXIT has no follow-up event when waitpid has not
+        // caught up yet. Retry promptly without spinning or stalling other I/O.
+        for (&loop.panes) |*slot| {
+            if (slot.*) |*pane| {
+                if (pane.child) |child| if (child.exit_pending) return &exit_retry;
+            }
+        }
+        return timeout;
     }
 
     fn dispatch(loop: *EventLoop, events: []const c.Kevent, handler: anytype) !void {
+        // Latch one-shot process events before any callback can return an
+        // error. Control callbacks still run before pane callbacks.
+        for (events) |event| {
+            if (event.filter != c.EVFILT.PROC) continue;
+            const tag: Tag = @bitCast(@as(u64, event.udata));
+            const pane = loop.findPane(tag) orelse continue;
+            const child = if (pane.child) |*watch| watch else continue;
+            if (event.ident != @as(usize, @intCast(child.pid))) continue;
+            if (event.flags & c.EV.ERROR != 0) return error.Readiness;
+            if (event.fflags & c.NOTE.EXIT != 0) child.exit_pending = true;
+        }
+
         // A control callback can remove a pane or another control that also
         // appears in this batch. Resolve every token against current state.
         for (events) |event| {
@@ -244,37 +330,72 @@ pub const EventLoop = struct {
         var first = true;
         for (0..ready.len) |offset| {
             const index = (start + offset) % ready.len;
+            const pane = if (loop.panes[index]) |*current| current else continue;
+            const tag = pane.tag;
             const flags = ready[index];
-            const tag = flags.tag orelse continue;
-            if (loop.findPane(tag) == null or (!flags.read and !flags.write)) continue;
+            const current_flags = if (flags.tag != null and flags.tag.?.raw() == tag.raw()) flags else Ready{};
+            const exited = if (pane.child) |child| child.exit_pending else false;
+            if (!exited and !current_flags.read and !current_flags.write) continue;
             if (first) {
                 // Rotate among ready panes even if live slots are sparse.
                 loop.cursor = (index + 1) % ready.len;
                 first = false;
             }
-            if (flags.read) try loop.serviceRead(tag, flags.read_eof, handler);
-            if (flags.write) try loop.serviceWrite(tag, flags.write_eof, handler);
+            if (exited or current_flags.read) {
+                const drained = try loop.serviceRead(tag, current_flags.read_eof, handler);
+                if (exited and drained) try loop.reapChild(tag, handler);
+            }
+            if (current_flags.write) try loop.serviceWrite(tag, current_flags.write_eof, handler);
         }
     }
 
-    fn serviceRead(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !void {
-        const pane = loop.findPane(tag) orelse return;
-        if (!pane.read_enabled) return;
+    /// False means the budget ran out before EOF or no-data.
+    fn serviceRead(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !bool {
+        const pane = loop.findPane(tag) orelse return true;
+        if (!pane.read_enabled) return true;
         const result = pane.device.drainRead(&loop.output);
         if (result.count != 0)
             try handler.onOutput(loop, @fromBackingInt(@intCast(tag.raw())), loop.output[0..result.count]);
 
         const stop: Stop = switch (result.stop) {
-            .budget => return,
-            .would_block => if (eof) .read_eof else return,
+            .budget => return false,
+            .would_block => if (eof) .read_eof else return true,
             .eof => .read_eof,
             .failed => |errno| .{ .read_failed = errno },
         };
-        const current = loop.findPane(tag) orelse return;
+        const current = loop.findPane(tag) orelse return true;
         try loop.change(current.device.master, c.EVFILT.READ, c.EV.DISABLE, tag);
         current.read_enabled = false;
         try loop.stopWrite(current);
         try handler.onStop(loop, @fromBackingInt(@intCast(tag.raw())), stop, current.device.wantsWrite());
+        return true;
+    }
+
+    fn reapChild(loop: *EventLoop, tag: Tag, handler: anytype) !void {
+        const pane = loop.findPane(tag) orelse return;
+        if (pane.child == null) return;
+        // PTY EOF alone never authorizes a wait. A NOTE_EXIT can arrive
+        // before waitpid is ready, so retain ownership on WNOHANG's zero.
+        const Handler = switch (@typeInfo(@TypeOf(handler))) {
+            .pointer => |pointer| pointer.child,
+            else => @TypeOf(handler),
+        };
+        if (!@hasDecl(Handler, "onChildExit")) return error.MissingChildExitHandler;
+        const handle: PaneHandle = @fromBackingInt(@intCast(tag.raw()));
+        const pid = pane.child.?.pid;
+        if (!pane.child.?.reap_notified) {
+            // Mark before the callback so a later turn cannot repeat it.
+            pane.child.?.reap_notified = true;
+            if (@hasDecl(Handler, "onBeforeChildReap"))
+                try handler.onBeforeChildReap(loop, handle, pid);
+        }
+        const status = pty.reapChild(pid) catch |err| {
+            // We must not signal or wait on this PID again after ECHILD.
+            pane.child = null;
+            return err;
+        } orelse return;
+        pane.child = null;
+        try handler.onChildExit(loop, handle, status);
     }
 
     fn serviceWrite(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !void {
@@ -367,7 +488,7 @@ test "captured readiness cannot reach a reused pane slot and descriptor" {
         pub fn onControl(self: *@This(), event_loop: *EventLoop, _: ControlHandle, _: ControlReady) !void {
             var byte: [1]u8 = undefined;
             try testing.expectEqual(@as(isize, 1), c.read(self.control_fd, &byte, byte.len));
-            event_loop.removePane(self.removed);
+            try event_loop.removePane(self.removed);
             self.control_seen = true;
         }
 
@@ -428,4 +549,8 @@ test "captured readiness cannot reach a reused pane slot and descriptor" {
     try loop.runOnce(&timeout, &handler);
     try testing.expectEqual(@as(usize, 1), handler.output);
     try loop.unwatchControl(control);
+}
+
+test {
+    _ = @import("child-exit-test.zig");
 }
