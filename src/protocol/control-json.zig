@@ -103,3 +103,44 @@ test "control JSON checks size and container depth before heap allocation" {
     defer deepest.deinit();
     try testing.expectError(error.NestingTooDeep, parseObject(fixed.allocator(), open ++ nesting ++ "[ 0 ]" ++ closing ++ "}"));
 }
+
+fn parseAndRelease(allocator: std.mem.Allocator, payload: []const u8) !void {
+    const parsed = try parseObject(allocator, payload);
+    defer parsed.deinit();
+    try testing.expect(parsed.value == .object);
+}
+
+test "control JSON releases partial objects on allocation failure" {
+    try testing.checkAllAllocationFailures(testing.allocator, parseAndRelease, .{
+        "{\"example\":[1,{\"escaped\":\"\\u0061\"},true],\"revision\":18446744073709551615}",
+    });
+}
+
+test "control JSON seeded mutations round-trip accepted objects" {
+    const seeds = [_][]const u8{
+        "{}",
+        "{\"label\":\"sample\",\"values\":[1,true,null]}",
+        "{\"\\u0061\":{\"b\":\"\\uD83D\\uDE03\"},\"c\":18446744073709551615}",
+    };
+    const alphabet = "{[]},:\"\\ 0129abcdeftruefalse";
+    var prng = std.Random.DefaultPrng.init(0x646156696e636933);
+    const random = prng.random();
+    for (0..2048) |_| {
+        const seed = seeds[random.uintLessThan(usize, seeds.len)];
+        var bytes: [96]u8 = undefined;
+        @memcpy(bytes[0..seed.len], seed);
+        const len = if (random.boolean()) seed.len else random.uintAtMost(usize, seed.len);
+        for (0..random.uintAtMost(u8, 3)) |_| {
+            if (len == 0) break;
+            bytes[random.uintLessThan(usize, len)] = alphabet[random.uintLessThan(usize, alphabet.len)];
+        }
+        const parsed = parseObject(testing.allocator, bytes[0..len]) catch |err| switch (err) {
+            error.InvalidJson, error.DuplicateKey, error.ExpectedObject => continue,
+            else => return err,
+        };
+        defer parsed.deinit();
+        const encoded = try std.json.Stringify.valueAlloc(testing.allocator, parsed.value, .{});
+        defer testing.allocator.free(encoded);
+        try parseAndRelease(testing.allocator, encoded);
+    }
+}
