@@ -3,6 +3,7 @@
 const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
+const io = @import("io.zig");
 
 /// Terminal size in cells, plus optional pixel dimensions.
 ///
@@ -71,8 +72,11 @@ pub fn lastErrno() c.E {
     return c.errno(@as(c_int, -1));
 }
 
-/// Owns the master descriptor. The slave descriptor is temporary during setup.
+/// Owns the master descriptor. Use from the daemon's state-owning thread.
 pub const Pty = struct {
+    pub const ReadResult = io.ReadResult;
+    pub const ResizeError = error{ InvalidSize, Winsize };
+
     /// Nonblocking and close-on-exec.
     master: c.fd_t,
     size: Size,
@@ -150,11 +154,7 @@ pub const Pty = struct {
         }
         errdefer _ = c.close(slave);
 
-        var ws = size.toWinsize();
-        if (sys.ioctl(master, sys.TIOCSWINSZ, &ws) == -1) {
-            record(diag, .winsize, lastErrno());
-            return error.Winsize;
-        }
+        try pty.resize(size, diag);
 
         const status_flags = c.fcntl(master, c.F.GETFL);
         const nonblock: c_int = @bitCast(c.O{ .NONBLOCK = true });
@@ -169,6 +169,27 @@ pub const Pty = struct {
     /// Path of the slave device, such as `/dev/ttys004`.
     pub fn slavePath(pty: *const Pty) [:0]const u8 {
         return pty.slave_path_buf[0..pty.slave_path_len :0];
+    }
+
+    /// Coalesces output into buffer[0..result.count]. Consume those bytes
+    /// before handling the stop reason. The buffer length is the turn budget.
+    pub fn drainRead(pty: *const Pty, buffer: []u8) ReadResult {
+        return io.drainRead(pty.master, buffer);
+    }
+
+    /// Apply the kernel size in the same loop turn as the terminal resize.
+    /// The kernel signals the foreground process group when the size changes.
+    pub fn resize(pty: *Pty, size: Size, diag: ?*Diagnostic) ResizeError!void {
+        if (!size.isValid()) return error.InvalidSize;
+
+        var ws = size.toWinsize();
+        while (sys.ioctl(pty.master, sys.TIOCSWINSZ, &ws) == -1) {
+            const errno = lastErrno();
+            if (errno == .INTR) continue;
+            record(diag, .winsize, errno);
+            return error.Winsize;
+        }
+        pty.size = size;
     }
 
     /// Closes the master. A child still holding the slave sees a hangup.
