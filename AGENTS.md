@@ -34,7 +34,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 
 ## Working rules
 
-- One task per branch. Stay inside its owned paths. Title the PR `<ID>: <summary>`; flip only that task's checkbox, only when its **Done when** passes.
+- One task per branch. Stay inside its owned paths. Name branches, commits and PRs as in [CONTRIBUTING](CONTRIBUTING.md#names); flip only that task's checkbox, only when its **Done when** passes.
 - `docs/protocol.md`, `include/` and build files are shared contracts. Change them in a separate PR first.
 - Don't add a dependency without a decision entry and a license notice.
 - A comment explains why. Names explain what.

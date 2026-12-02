@@ -37,6 +37,29 @@ Studying published behavior and architecture is fine. Copying is not.
 
 Contributions are licensed under the repository's [MIT license](LICENSE).
 
+## Names
+
+[Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, lowercase, imperative, no period.
+
+| Type | For |
+|---|---|
+| `feat` | new behavior |
+| `fix` | bug fix |
+| `perf` | speed or memory |
+| `refactor` | no behavior change |
+| `test` | tests only |
+| `docs` | documentation only |
+| `build` | build system or dependencies |
+| `ci` | CI configuration |
+| `chore` | anything else |
+
+Scopes: `pty`, `terminal`, `protocol`, `model`, `persist`, `daemon`, `client`, `cli`, `app`, `renderer`, `browser`, `remote`, `build`, `ci`.
+
+- **Branch:** `<type>/<task-id>-<slug>`, e.g. `feat/p1.1-pty-spawn`.
+- **Commits on a branch:** many small Conventional Commits, e.g. `feat(pty): open master nonblocking`, `test(pty): cover exit drain`.
+- **PR title** (becomes the squash commit on `main`): Conventional Commit plus task ID, e.g. `feat(pty): spawn shells in PTYs (P1.1)`.
+- Breaking change: `!` after the type and a `BREAKING CHANGE:` footer.
+
 ## Merging
 
 Commit freely on your branch. Keep PRs small, squash merge into `main`, and never reuse a merged branch.

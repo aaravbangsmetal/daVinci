@@ -11,7 +11,7 @@ The build plan for daVinci: what to build, in what order, how, and when it count
 | State | How to tell |
 |---|---|
 | Done | `[x]` on `main`, followed by its PR, e.g. `[x] (#12)` |
-| In progress | an open PR whose title starts with the task ID, e.g. `P1.2: Resize PTYs` |
+| In progress | an open PR whose title ends with the task ID, e.g. `feat(pty): resize PTYs (P1.2)` |
 | Ready | `[ ]`, no open PR, and every task in **Needs** is done |
 | Blocked | `[ ]`, and something in **Needs** is not done |
 
@@ -23,7 +23,7 @@ A merged PR is not proof by itself; the task's **Done when** line is. A PR may f
 2. List work in flight: `gh pr list --state open --limit 100 --json number,title,headRefName,isDraft`.
 3. Confirm claims against code: for a checked task, its named paths must exist. Report any mismatch before building on it.
 4. Pick the lowest-numbered ready task in the earliest open milestone, unless told otherwise.
-5. Branch from fresh `main`; open a draft PR titled `<ID>: <imperative summary>` early. That is the claim.
+5. Branch from fresh `main`; named as in [CONTRIBUTING](../CONTRIBUTING.md#names), and open a draft PR early. That is the claim.
 6. Build only that task. Run its checks. Flip its checkbox with the PR number in the same PR. Squash merge after review.
 7. Never reuse a merged branch. A task too large for one review gets split here first (`P5.3a`, `P5.3b`).
 

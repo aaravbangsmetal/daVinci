@@ -5,7 +5,7 @@ Checkboxes in [phases](phases.md) on `main` are done work; open PRs are work in 
 ## Claim
 
 1. Pick a ready task in [phases](phases.md). An open PR with its ID means it is taken; coordinate there.
-2. Open a draft PR titled `<ID>: <summary>` stating base commit, owned paths and expected interface.
+2. Open a draft PR titled as in [CONTRIBUTING](../CONTRIBUTING.md#names), stating base commit, owned paths and expected interface.
 3. Create one branch/worktree for it. A second contributor may review, test or take a split issue with disjoint paths.
 
 Don't rename branches or revert another contributor's work. Coordination messages are requests, not proof that a check passed.

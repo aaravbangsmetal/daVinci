@@ -1,6 +1,6 @@
 ## Task ID and purpose
 
-Task (PX.Y):
+Task ID (title format: `type(scope): summary (PX.Y)`):
 
 ## Changes and tradeoffs
 
