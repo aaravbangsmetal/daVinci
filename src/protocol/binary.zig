@@ -189,11 +189,11 @@ pub const DecodeError = error{
     NonFiniteCoordinate,
 };
 
-const LengthError = error{ InvalidSize, PayloadTooLarge, NonFiniteCoordinate };
+const ValidationError = error{ InvalidSize, PayloadTooLarge, NonFiniteCoordinate };
 
-pub const EncodeError = LengthError || error{NoSpaceLeft};
+pub const EncodeError = ValidationError || error{NoSpaceLeft};
 
-pub fn encodedLen(payload: Payload) LengthError!usize {
+pub fn encodedLen(payload: Payload) ValidationError!usize {
     return switch (payload) {
         .snapshot_begin => |value| blk: {
             try value.size.validate();

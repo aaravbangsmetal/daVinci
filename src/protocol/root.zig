@@ -36,4 +36,5 @@ test {
     std.testing.refAllDecls(@This());
     _ = frame;
     _ = decoder;
+    _ = @import("binary-test.zig");
 }
