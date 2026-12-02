@@ -13,6 +13,7 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "tests",
         "third_party",
         "THIRD_PARTY_NOTICES.md",
         "LICENSE",

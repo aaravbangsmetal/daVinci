@@ -155,11 +155,20 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(unit).step);
     }
 
+    const protocol_golden = b.createModule(.{
+        .root_source_file = b.path("tests/vectors/protocol/golden.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "protocol", .module = protocol }},
+    });
+    const protocol_golden_test = b.addTest(.{ .name = "protocol-golden", .root_module = protocol_golden });
+    test_step.dependOn(&b.addRunArtifact(protocol_golden_test).step);
+
     const fmt_check = b.addFmt(.{
-        .paths = &.{ b.path("src"), b.path("build.zig"), b.path("build.zig.zon") },
+        .paths = &.{ b.path("src"), b.path("tests"), b.path("build.zig"), b.path("build.zig.zon") },
         .check = true,
     });
-    b.step("fmt-check", "Check formatting of src and build files").dependOn(&fmt_check.step);
+    b.step("fmt-check", "Check formatting of Zig sources and build files").dependOn(&fmt_check.step);
 }
 
 fn addLeaf(
