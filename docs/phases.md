@@ -177,7 +177,7 @@ Goal: perfect process behavior, independent of terminals and sockets.
 
 Goal: one safe wrapper whose mirror is provably identical.
 
-- [ ] **P2.1 Wrapper.** Needs: P0.2. Paths: `src/terminal/`.
+- [x] (#28) **P2.1 Wrapper.** Needs: P0.2. Paths: `src/terminal/`.
   - Own every engine call. Typed errors; no engine type escapes. Two constructors: `Authority` (reply and effect callbacks) and `Mirror` (none).
   - Continuation tracking on before the first byte; scrollback and image limits set; image file, temp-file and shared-memory media off.
   - Done when: allocation-failure tests pass at every call site and a compile-time test prevents a `Mirror` from having a reply callback.
