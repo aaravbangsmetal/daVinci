@@ -134,7 +134,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
 - [ ] **P0.5 Checks and CI.** Needs: P0.1. Paths: `.github/workflows/`, `scripts/check`.
   - `scripts/check` = format, build, test, link check, forbidden-symbol check (daemon must not link AppKit/WebKit). CI runs the same script on arm64.
   - Done when: each check has been seen failing once on purpose.
-- [ ] **P0.6 Benchmark harness.** Needs: P0.2. Paths: `tests/bench/`.
+- [x] (#24) **P0.6 Benchmark harness.** Needs: P0.2. Paths: `tests/bench/`.
   - Reports p50/p95/p99, hardware, OS, power state, build mode as JSON. No pass/fail gate until three stable baselines exist.
   - Done when: parse, snapshot and socket baselines are committed to `docs/evidence.md`.
 - [ ] **P0.7 Signed-agent spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
