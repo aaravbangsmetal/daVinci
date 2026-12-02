@@ -12,6 +12,7 @@ pub const module_name = "protocol";
 pub const limits = @import("limits.zig");
 pub const binary = @import("binary.zig");
 pub const control = @import("control.zig");
+pub const handshake = @import("handshake.zig");
 
 const frame = @import("frame.zig");
 pub const header_len = frame.header_len;
@@ -37,6 +38,8 @@ test {
     std.testing.refAllDecls(@This());
     _ = frame;
     _ = decoder;
+    _ = @import("handshake.zig");
     _ = @import("binary-test.zig");
     _ = @import("control-test.zig");
+    _ = @import("handshake-test.zig");
 }

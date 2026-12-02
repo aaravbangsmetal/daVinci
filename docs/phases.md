@@ -231,7 +231,7 @@ Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](pr
 - [x] (#35) **P3.3 Control schema.** Needs: P3.1.
   - Versioned JSON: duplicate keys and excess depth rejected; unknown optional fields ignored. Stable error codes. Destructive calls carry the expected model revision.
   - Done when: each method has request, response and error fixtures used by both sides.
-- [ ] **P3.4 Handshake.** Needs: P3.3.
+- [x] **P3.4 Handshake.** Needs: P3.3.
   - Version range, engine build ID, limits, client kind. Mismatched engines get control and plain text, never snapshots.
   - Done when: older, newer, wrong-engine, slow and silent peers are tested.
 
