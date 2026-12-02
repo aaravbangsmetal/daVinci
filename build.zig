@@ -1,0 +1,175 @@
+const std = @import("std");
+const builtin = @import("builtin");
+
+// Every contributor and CI run must use the same compiler; std.Build changes
+// between minor releases. The exact pin lives in .zig-version.
+comptime {
+    const pinned: std.SemanticVersion = .{ .major = 0, .minor = 17, .patch = 1 };
+    if (builtin.zig_version.order(pinned) != .eq) {
+        @compileError("daVinci requires Zig 0.17.1; see .zig-version");
+    }
+}
+
+const min_macos: std.SemanticVersion = .{ .major = 14, .minor = 0, .patch = 0 };
+
+pub fn build(b: *std.Build) void {
+    const target = resolveTarget(b);
+    const optimize = b.standardOptimizeOption(.{});
+
+    // Module graph (docs/architecture.md, "Planned source tree").
+    //
+    // Layering is enforced by construction: a module can only @import the
+    // modules listed in its `.imports`, so a forbidden import fails to build
+    // with "no module named ...". Do not add an import here without changing
+    // the architecture doc first.
+    //
+    // Leaves: pty, model, persist, terminal, protocol. pty, model, terminal and
+    // protocol must never import one another.
+    //
+    // link_libc: pty, persist, terminal, daemon, client and cli call libc
+    // directly (PTYs, kqueue, posix_spawn, fsync, the engine's C ABI). model
+    // and protocol are pure Zig and stay that way.
+    const pty = addLeaf(b, "pty", target, optimize, true);
+    const model = addLeaf(b, "model", target, optimize, false);
+    const persist = addLeaf(b, "persist", target, optimize, true);
+    const terminal = addLeaf(b, "terminal", target, optimize, true);
+    const protocol = addLeaf(b, "protocol", target, optimize, false);
+
+    // P0.2 HOOK: the terminal engine (libghostty-vt) attaches to `terminal`
+    // only, and only `terminal` may see its C API. Add it here, for example:
+    //   const engine = b.dependency("ghostty_vt", .{});
+    //   const engine_c = b.addTranslateC(.{ ... });  // @cImport is gone in 0.17
+    //   terminal.addImport("engine_c", engine_c.createModule());
+    //   terminal.linkLibrary(...) / addObjectFile(...);
+    // Nothing is downloaded until P0.2 lands.
+
+    const daemon = b.addModule("daemon", .{
+        .root_source_file = b.path("src/daemon/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "pty", .module = pty },
+            .{ .name = "model", .module = model },
+            .{ .name = "persist", .module = persist },
+            .{ .name = "terminal", .module = terminal },
+            .{ .name = "protocol", .module = protocol },
+        },
+    });
+
+    const client = b.addModule("client", .{
+        .root_source_file = b.path("src/client/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "terminal", .module = terminal },
+            .{ .name = "protocol", .module = protocol },
+        },
+    });
+
+    // The architecture lists cli → protocol. cli also gets client because
+    // `davinci attach` (P6.4) renders through the client's mirror terminal
+    // rather than duplicating it.
+    const cli = b.addModule("cli", .{
+        .root_source_file = b.path("src/cli/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "protocol", .module = protocol },
+            .{ .name = "client", .module = client },
+        },
+    });
+
+    // Entry points import only their own module.
+    const davincid_main = b.createModule(.{
+        .root_source_file = b.path("src/daemon/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "daemon", .module = daemon }},
+    });
+    const davinci_main = b.createModule(.{
+        .root_source_file = b.path("src/cli/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "cli", .module = cli }},
+    });
+
+    const davincid = b.addExecutable(.{ .name = "davincid", .root_module = davincid_main });
+    const davinci = b.addExecutable(.{ .name = "davinci", .root_module = davinci_main });
+    // libdavinci_client.a, linked by the app through a C target (P0.3).
+    const client_lib = b.addLibrary(.{
+        .name = "davinci_client",
+        .linkage = .static,
+        .root_module = client,
+    });
+    b.installArtifact(davincid);
+    b.installArtifact(davinci);
+    b.installArtifact(client_lib);
+
+    const test_step = b.step("test", "Run unit tests for every module");
+    const tested = [_]struct { []const u8, *std.Build.Module }{
+        .{ "pty", pty },
+        .{ "model", model },
+        .{ "persist", persist },
+        .{ "terminal", terminal },
+        .{ "protocol", protocol },
+        .{ "daemon", daemon },
+        .{ "client", client },
+        .{ "cli", cli },
+        .{ "davincid-main", davincid_main },
+        .{ "davinci-main", davinci_main },
+    };
+    for (tested) |entry| {
+        const name, const module = entry;
+        const unit = b.addTest(.{ .name = name, .root_module = module });
+        test_step.dependOn(&b.addRunArtifact(unit).step);
+    }
+
+    const fmt_check = b.addFmt(.{
+        .paths = &.{ b.path("src"), b.path("build.zig"), b.path("build.zig.zon") },
+        .check = true,
+    });
+    b.step("fmt-check", "Check formatting of src and build files").dependOn(&fmt_check.step);
+}
+
+fn addLeaf(
+    b: *std.Build,
+    comptime name: []const u8,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    link_libc: bool,
+) *std.Build.Module {
+    return b.addModule(name, .{
+        .root_source_file = b.path("src/" ++ name ++ "/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = link_libc,
+    });
+}
+
+/// macOS only, never older than 14. A target given without a version
+/// (`-Dtarget=x86_64-macos`) gets 14.0 rather than Zig's older default.
+fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
+    var query = b.standardTargetOptionsQueryOnly(.{
+        .default_target = .{ .os_tag = .macos },
+    });
+    const os_tag = query.os_tag orelse builtin.os.tag;
+    if (os_tag != .macos) {
+        std.debug.print("error: daVinci only targets macOS; got -Dtarget os {t}\n", .{os_tag});
+        std.process.exit(1);
+    }
+    if (query.os_version_min) |requested| switch (requested) {
+        .semver => |v| if (v.order(min_macos) == .lt) {
+            std.debug.print("error: minimum macOS is 14.0\n", .{});
+            std.process.exit(1);
+        },
+        else => {},
+    } else {
+        query.os_version_min = .{ .semver = min_macos };
+    }
+    return b.resolveTargetQuery(query);
+}
