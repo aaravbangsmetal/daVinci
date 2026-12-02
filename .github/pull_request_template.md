@@ -1,16 +1,18 @@
-## Task ID and purpose
+## Summary
 
-Task ID (title format: `type(scope): summary (PX.Y)`):
+<!-- What changed, why, and any tradeoffs? For phase work, include the task ID, base commit, owned paths, and any shared contract changes. Use `type(scope): summary (PX.Y)` as the PR title for phase work. -->
 
-## Changes and tradeoffs
+## Related issue
 
-## Verification
+<!-- Use `Fixes #123` or `Closes #123` here if this PR completes the issue and targets main. Use `Refs #123` for partial work. Link any follow-up issues. -->
 
-Commands/results:
+## Testing
 
-Not run:
+<!-- List the commands and results, including `scripts/check` when available, or `zig build fmt-check`, `zig build`, and `zig build test`. Include manual verification and any skipped checks with reasons. -->
 
-- [ ] Within task ownership and architecture rules
+## Checklist
+
+- [ ] Followed `AGENTS.md` and `CONTRIBUTING.md`, including ownership and architecture rules
 - [ ] Tests cover failure or boundary behavior
 - [ ] Contracts, docs and notices updated if needed
 - [ ] No secrets, terminal contents or unapproved third-party material

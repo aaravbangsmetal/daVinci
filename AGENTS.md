@@ -5,7 +5,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 ## Before editing
 
 1. Read [architecture](docs/architecture.md), then the doc for your area.
-2. Take one task from [phases](docs/phases.md) and follow [coordination](docs/coordination.md).
+2. Take one task from [phases](docs/phases.md), or use the tracking issue for maintainer-approved work outside a phase. Follow [coordination](docs/coordination.md).
 3. Load the matching skill:
 
 | Task | Skill |
@@ -35,6 +35,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 ## Working rules
 
 - One task per branch. Stay inside its owned paths. Name branches, commits and PRs as in [CONTRIBUTING](CONTRIBUTING.md#names); flip only that task's checkbox, only when its **Done when** passes.
+- Search for an existing issue or open one using the appropriate template. When opening a PR, fill out the [PR template](.github/pull_request_template.md), link the issue, and report local check results before marking the PR ready. Record blockers and follow-ups on the issue or PR.
 - `docs/protocol.md`, `include/` and build files are shared contracts. Change them in a separate PR first.
 - Don't add a dependency without a decision entry and a license notice.
 - A comment explains why. Names explain what.

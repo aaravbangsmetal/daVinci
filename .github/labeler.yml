@@ -1,0 +1,12 @@
+zig:
+  - changed-files:
+      - any-glob-to-any-file: ['src/**/*.zig', 'build.zig', 'build.zig.zon', '.zig-version']
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['docs/**', '*.md']
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', 'scripts/check']
+agents:
+  - changed-files:
+      - any-glob-to-any-file: ['AGENTS.md', '.agents/**', '.claude/**']

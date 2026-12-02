@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible problem in daVinci.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search for an existing issue first. Remove credentials, terminal contents, and private paths from examples and attachments. Follow [SECURITY.md](https://github.com/aaravbangsmetal/daVinci/blob/main/SECURITY.md) to report a vulnerability privately.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did it interrupt?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest reproducible sequence.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe both outcomes. If a running program or saved state was affected, say what survived.
+    validations:
+      required: true
+  - type: input
+    id: davinci-version
+    attributes:
+      label: daVinci version or commit
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: dropdown
+    id: mac-architecture
+    attributes:
+      label: Mac architecture
+      options:
+        - Apple silicon
+        - Intel
+    validations:
+      required: true
+  - type: input
+    id: zig-version
+    attributes:
+      label: Zig version
+      description: Include the output of `zig version` if you built from source.

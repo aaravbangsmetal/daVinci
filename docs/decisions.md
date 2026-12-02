@@ -77,3 +77,9 @@ Append; do not rewrite accepted history. Use: status, decision, reason, conseque
 ## D19 — One machine per window
 
 **Accepted.** One daemon owns a whole layout, so reconnect and persistence stay simple and it is always clear where a command runs. Revisit if daily use needs mixed splits.
+
+## D20 — PR labels from file paths
+
+**Accepted.** Use GitHub's [PR Labeler](https://github.com/actions/labeler/tree/v7.0.0) to route reviews by changed paths. Pin the action by commit. It reads configuration from the base branch and can apply existing labels to fork PRs without executing their code. Labels aid triage and carry no merge requirements. Revisit if the labels stop helping maintainers find relevant PRs.
+
+The hosted action uses the [MIT license](https://github.com/actions/labeler/blob/v7.0.0/LICENSE). It runs on GitHub Actions and is neither vendored nor distributed with daVinci.
