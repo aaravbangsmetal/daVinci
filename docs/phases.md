@@ -114,7 +114,7 @@ macOS allows 511 PTYs system-wide here, so 256 panes is a ceiling that also leav
 
 Goal: one command builds, tests and opens something real on a Mac without Xcode.
 
-- [ ] **P0.1 Zig build.** Needs: none. Paths: `build.zig`, `build.zig.zon`, `.zig-version`, `src/*/` roots.
+- [x] (#5) **P0.1 Zig build.** Needs: none. Paths: `build.zig`, `build.zig.zon`, `.zig-version`, `src/*/` roots.
   - Pin Zig 0.17.1 and minimum macOS 14. `zig build` produces `davincid`, `davinci` and `libdavinci_client.a`; `zig build test` runs all unit tests.
   - Module graph matches `docs/architecture.md`; a forbidden import must fail to build because the module is not provided.
   - Note for agents: Zig 0.17 removed `@cImport`; use `b.addTranslateC`. Use libc/kqueue directly for I/O, not `std.Io` evented backends.
