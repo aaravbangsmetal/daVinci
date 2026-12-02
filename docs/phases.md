@@ -149,9 +149,9 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
 
 Goal: perfect process behavior, independent of terminals and sockets.
 
-- [ ] **P1.1 Open and spawn.** Needs: P0.1. Paths: `src/pty/`.
+- [x] (#10) **P1.1 Open and spawn.** Needs: P0.1. Paths: `src/pty/`.
   - `posix_openpt` + `grantpt` + `unlockpt`; set size before spawn; master nonblocking and close-on-exec.
-  - `posix_spawn` with `SETSID | CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK`; open the slave by path as fd 0, dup to 1 and 2, then `addchdir`. The session leader's open acquires the controlling terminal. Our probe confirmed `/dev/tty`, Ctrl-C and SIGWINCH.
+  - `posix_spawn` with `SETSID | CLOEXEC_DEFAULT | SETSIGDEF | SETSIGMASK` starts an internal `davincid` launcher. Open the slave by path as fd 0, dup to 1 and 2, then apply `addchdir`. The launcher, now the session leader, calls `TIOCSCTTY` and execs the target. See [D21](decisions.md#d21--acquire-the-controlling-terminal-in-the-spawned-process).
   - Avoid `fork` in the multithread-capable daemon. Raise `RLIMIT_NOFILE` at start: launchd's default soft limit is 256, which allowed only 253 PTYs.
   - Done when: controlling TTY, size, cwd, signal defaults and "no leaked descriptors" are tested; spawn errors name the failing step.
 - [ ] **P1.2 Read, write, resize.** Needs: P1.1.
