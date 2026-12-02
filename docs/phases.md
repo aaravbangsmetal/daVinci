@@ -185,7 +185,7 @@ Goal: one safe wrapper whose mirror is provably identical.
   - Replies, title, cwd, bell, notification, progress, clipboard write, semantic prompt, render hold. Copy borrowed strings; enqueue; never re-enter the engine from a callback.
   - Clipboard reads denied. Clipboard writes are bounded and reported as an event for the active view only.
   - Done when: each effect has exactly one test for "fires once" and one for limits.
-- [ ] **P2.3 Snapshots.** Needs: P2.1.
+- [x] (#49) **P2.3 Snapshots.** Needs: P2.1.
   - Encode to 64 KiB chunks; decode incrementally: READY, then one history page per step, history compressed on restore.
   - Never compare raw snapshot bytes. Canonical form = decode then re-encode.
   - Done when: truncated, corrupted and oversized input fails cleanly under fuzzing.
