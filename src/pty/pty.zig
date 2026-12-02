@@ -4,6 +4,7 @@ const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
 const io = @import("io.zig");
+const input_queue = @import("input-queue.zig");
 
 /// Terminal size in cells, plus optional pixel dimensions.
 ///
@@ -72,9 +73,14 @@ pub fn lastErrno() c.E {
     return c.errno(@as(c_int, -1));
 }
 
-/// Owns the master descriptor. Use from the daemon's state-owning thread.
+/// Owns the master descriptor and pending input. Use from the daemon's
+/// state-owning thread. Unregister the master before closing it.
 pub const Pty = struct {
     pub const ReadResult = io.ReadResult;
+    pub const WriteResult = input_queue.WriteResult;
+    pub const InputLimits = input_queue.Limits;
+    pub const InputKind = input_queue.Kind;
+    pub const EnqueueError = input_queue.EnqueueError;
     pub const ResizeError = error{ InvalidSize, Winsize };
 
     /// Nonblocking and close-on-exec.
@@ -82,6 +88,7 @@ pub const Pty = struct {
     size: Size,
     slave_path_buf: [sys.pty_name_max]u8,
     slave_path_len: usize,
+    input: input_queue.Queue = .{},
 
     /// Opens a master, unlocks its slave and applies `size`.
     pub fn open(size: Size, diag: ?*Diagnostic) OpenError!Pty {
@@ -177,6 +184,35 @@ pub const Pty = struct {
         return io.drainRead(pty.master, buffer);
     }
 
+    /// Enable input once per PTY. The allocator must outlive the PTY.
+    pub fn configureInput(pty: *Pty, allocator: std.mem.Allocator, limits: InputLimits) error{InputAlreadyConfigured}!void {
+        return pty.input.configure(allocator, limits);
+    }
+
+    /// Copy one whole entry into the FIFO. The caller retains bytes on error.
+    /// A partially written entry retains its original reservation until done.
+    pub fn enqueueInput(pty: *Pty, kind: InputKind, bytes: []const u8) EnqueueError!void {
+        return pty.input.enqueue(kind, bytes);
+    }
+
+    /// Drop all still-queued bytes tagged with id. Bytes accepted by the
+    /// kernel remain in flight. Returns the number of bytes removed.
+    pub fn cancelPaste(pty: *Pty, id: u64) usize {
+        return pty.input.cancelPaste(id);
+    }
+
+    /// The loop enables write interest only while this is true and the
+    /// master is writable in principle (no EOF or I/O failure).
+    pub fn wantsWrite(pty: *const Pty) bool {
+        return pty.input.wantsWrite();
+    }
+
+    /// Write up to budget bytes, keeping partial offsets on every stop.
+    /// On EOF or failure, the daemon can report incomplete input and close.
+    pub fn flushWrite(pty: *Pty, budget: usize) WriteResult {
+        return pty.input.flushWrite(pty.master, budget);
+    }
+
     /// Apply the kernel size in the same loop turn as the terminal resize.
     /// The kernel signals the foreground process group when the size changes.
     pub fn resize(pty: *Pty, size: Size, diag: ?*Diagnostic) ResizeError!void {
@@ -192,11 +228,14 @@ pub const Pty = struct {
         pty.size = size;
     }
 
-    /// Closes the master. A child still holding the slave sees a hangup.
+    /// Closes the master and frees input. A child with the slave sees a hangup.
     pub fn close(pty: *Pty) void {
         // close(2) on macOS releases the descriptor even when it reports
         // EINTR, so a retry could close an unrelated, reused descriptor.
-        _ = c.close(pty.master);
-        pty.master = -1;
+        if (pty.master >= 0) {
+            _ = c.close(pty.master);
+            pty.master = -1;
+        }
+        pty.input.deinit();
     }
 };
