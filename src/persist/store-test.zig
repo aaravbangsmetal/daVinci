@@ -1,0 +1,241 @@
+const std = @import("std");
+const store_mod = @import("store.zig");
+const fixtures = @import("test-fixtures.zig");
+const testing = std.testing;
+const Allocator = std.mem.Allocator;
+const Store = store_mod.Store;
+
+extern "c" fn mkfifoat(dir_fd: c_int, path: [*:0]const u8, mode: std.c.mode_t) c_int;
+
+fn writeMode(dir: std.Io.Dir, name: []const u8, data: []const u8, mode: std.c.mode_t) !void {
+    var file = try dir.createFile(testing.io, name, .{
+        .permissions = .fromMode(mode),
+        .truncate = true,
+    });
+    defer file.close(testing.io);
+    try file.writeStreamingAll(testing.io, data);
+}
+
+fn readFile(gpa: Allocator, dir: std.Io.Dir, name: []const u8) ![]u8 {
+    return dir.readFileAlloc(testing.io, name, gpa, .limited(store_mod.max_file_bytes + 1));
+}
+
+fn absent(dir: std.Io.Dir, name: []const u8) !void {
+    try testing.expectError(error.FileNotFound, dir.statFile(testing.io, name, .{}));
+}
+
+test "save writes one 0600 regular file and load restores it" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try store.save(json);
+
+    const stat = try tmp.dir.statFile(testing.io, "state.json", .{});
+    try testing.expectEqual(std.Io.File.Kind.file, stat.kind);
+    try testing.expectEqual(@as(std.c.mode_t, 0o600), stat.permissions.toMode() & 0o777);
+    try testing.expectEqual(@as(std.Io.File.NLink, 1), stat.nlink);
+    try absent(tmp.dir, "state.json.tmp");
+
+    var prng = std.Random.DefaultPrng.init(1);
+    const outcome = try store.load(gpa, prng.random());
+    try testing.expect(outcome == .loaded);
+    var restored = outcome.loaded;
+    defer restored.state.deinit();
+    try testing.expectEqualStrings("NEW_TITLE", restored.state.windows.items[0].title);
+}
+
+test "Store.open uses an absolute directory path" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(testing.io, &buffer);
+
+    var store = try Store.open(testing.io, buffer[0..len]);
+    defer store.deinit();
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try store.save(json);
+    var prng = std.Random.DefaultPrng.init(1);
+    const outcome = try store.load(gpa, prng.random());
+    try testing.expect(outcome == .loaded);
+    var restored = outcome.loaded;
+    defer restored.state.deinit();
+    try testing.expectEqualStrings("NEW_TITLE", restored.state.windows.items[0].title);
+}
+
+test "a missing state file is not an error" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+    var prng = std.Random.DefaultPrng.init(1);
+    const outcome = try store.load(gpa, prng.random());
+    try testing.expect(outcome == .missing);
+}
+
+test "an unsafe mode is rejected and the file is unchanged" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try writeMode(tmp.dir, "state.json", json, 0o644);
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsafeFile, store.load(gpa, prng.random()));
+
+    const after = try readFile(gpa, tmp.dir, "state.json");
+    defer gpa.free(after);
+    try testing.expectEqualStrings(json, after);
+}
+
+test "a hard link is rejected" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try writeMode(tmp.dir, "state.json", json, 0o600);
+    try tmp.dir.hardLink("state.json", tmp.dir, "state.json.link", testing.io, .{});
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsafeFile, store.load(gpa, prng.random()));
+}
+
+test "a symlink is rejected without following it" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try writeMode(tmp.dir, "target", json, 0o600);
+    try tmp.dir.symLink(testing.io, "target", "state.json", .{});
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsafeFile, store.load(gpa, prng.random()));
+}
+
+test "a directory is rejected" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+    try tmp.dir.createDir(testing.io, "state.json", .fromMode(0o700));
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsafeFile, store.load(gpa, prng.random()));
+}
+
+test "a FIFO is rejected without blocking" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+    try testing.expectEqual(@as(c_int, 0), mkfifoat(tmp.dir.handle, "state.json", 0o600));
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsafeFile, store.load(gpa, prng.random()));
+}
+
+test "corrupt state is quarantined and a second corruption is numbered" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+    var prng = std.Random.DefaultPrng.init(1);
+
+    try writeMode(tmp.dir, "state.json", "{ not json", 0o600);
+    const first = try store.load(gpa, prng.random());
+    try testing.expect(first == .quarantined);
+    try absent(tmp.dir, "state.json");
+    const moved = try readFile(gpa, tmp.dir, "state.json.corrupt");
+    defer gpa.free(moved);
+    try testing.expectEqualStrings("{ not json", moved);
+
+    try writeMode(tmp.dir, "state.json", "[]", 0o600);
+    const second = try store.load(gpa, prng.random());
+    try testing.expect(second == .quarantined);
+    try absent(tmp.dir, "state.json");
+    const moved2 = try readFile(gpa, tmp.dir, "state.json.corrupt.1");
+    defer gpa.free(moved2);
+    try testing.expectEqualStrings("[]", moved2);
+
+    const kept = try readFile(gpa, tmp.dir, "state.json.corrupt");
+    defer gpa.free(kept);
+    try testing.expectEqualStrings("{ not json", kept);
+}
+
+test "an unsupported version is reported and preserved" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withVersion(gpa, "99");
+    defer gpa.free(json);
+    try writeMode(tmp.dir, "state.json", json, 0o600);
+    var prng = std.Random.DefaultPrng.init(1);
+    try testing.expectError(error.UnsupportedVersion, store.load(gpa, prng.random()));
+
+    const after = try readFile(gpa, tmp.dir, "state.json");
+    defer gpa.free(after);
+    try testing.expectEqualStrings(json, after);
+    try absent(tmp.dir, "state.json.corrupt");
+}
+
+test "save rejects a snapshot over the file size limit" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+    const huge = try gpa.alloc(u8, store_mod.max_file_bytes + 1);
+    defer gpa.free(huge);
+    try testing.expectError(error.TooLarge, store.save(huge));
+    try absent(tmp.dir, "state.json");
+    try absent(tmp.dir, "state.json.tmp");
+}
+
+test "load ignores a leftover temporary file" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try writeMode(tmp.dir, "state.json", json, 0o600);
+    try writeMode(tmp.dir, "state.json.tmp", "leftover", 0o600);
+
+    var prng = std.Random.DefaultPrng.init(1);
+    const outcome = try store.load(gpa, prng.random());
+    try testing.expect(outcome == .loaded);
+    var restored = outcome.loaded;
+    defer restored.state.deinit();
+    try testing.expectEqualStrings("NEW_TITLE", restored.state.windows.items[0].title);
+}
+
+test "save removes a leftover temporary file" {
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = Store.init(testing.io, tmp.dir);
+
+    try writeMode(tmp.dir, "state.json.tmp", "leftover", 0o600);
+    const json = try fixtures.withTitle(gpa, "NEW_TITLE");
+    defer gpa.free(json);
+    try store.save(json);
+    try absent(tmp.dir, "state.json.tmp");
+
+    var prng = std.Random.DefaultPrng.init(1);
+    const outcome = try store.load(gpa, prng.random());
+    try testing.expect(outcome == .loaded);
+    var restored = outcome.loaded;
+    defer restored.state.deinit();
+    try testing.expectEqualStrings("NEW_TITLE", restored.state.windows.items[0].title);
+}
