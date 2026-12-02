@@ -7,7 +7,8 @@ const pty = @import("pty.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Options = struct {
-    /// Environment inherited by the daemon at startup.
+    /// Environment inherited by the daemon at startup. Never take this
+    /// vector from a client request.
     inherited_env: []const [:0]const u8,
     pane: []const u8,
     socket: []const u8,
@@ -22,6 +23,8 @@ const Account = struct {
     shell: [:0]const u8,
 };
 
+/// Resolve the daemon user's account and launch its login shell. On a
+/// preparation error the PTY has yet to open and diag is untouched.
 pub fn spawn(
     gpa: Allocator,
     options: Options,
@@ -31,7 +34,7 @@ pub fn spawn(
     defer arena.deinit();
     const allocator = arena.allocator();
     const account = try lookupAccount(allocator, c.getuid());
-    return spawn_mod.spawn(gpa, try prepare(allocator, account, options, &.{}), diag);
+    return spawn_mod.spawn(gpa, try prepare(allocator, account, options), diag);
 }
 
 fn lookupAccount(
@@ -57,9 +60,9 @@ fn lookupAccount(
     const home = account.dir orelse return error.AccountLookup;
     const shell = account.shell orelse "";
     return .{
-        .name = try allocator.dupeZ(u8, std.mem.span(name)),
-        .home = try allocator.dupeZ(u8, std.mem.span(home)),
-        .shell = if (shell[0] == 0) "/bin/sh" else try allocator.dupeZ(u8, std.mem.span(shell)),
+        .name = try allocator.dupeSentinel(u8, std.mem.span(name), 0),
+        .home = try allocator.dupeSentinel(u8, std.mem.span(home), 0),
+        .shell = if (shell[0] == 0) "/bin/sh" else try allocator.dupeSentinel(u8, std.mem.span(shell), 0),
     };
 }
 
@@ -69,7 +72,6 @@ fn prepare(
     allocator: Allocator,
     account: Account,
     options: Options,
-    args: []const [:0]const u8,
 ) (Allocator.Error || error{InvalidArgument})!spawn_mod.Options {
     const shell_name = std.fs.path.basename(account.shell);
     if (account.shell.len == 0 or account.shell[0] != '/' or shell_name.len == 0 or
@@ -78,9 +80,8 @@ fn prepare(
         std.mem.indexOfScalar(u8, options.socket, 0) != null)
         return error.InvalidArgument;
 
-    const argv = try allocator.alloc([:0]const u8, 1 + args.len);
-    argv[0] = try std.fmt.allocPrintSentinel(allocator, "-{s}", .{shell_name}, 0);
-    @memcpy(argv[1..], args);
+    const argv = try allocator.alloc([:0]const u8, 1);
+    argv[0] = try allocator.printSentinel("-{s}", .{shell_name}, 0);
 
     var env: std.ArrayList([:0]const u8) = .empty;
     try env.appendSlice(allocator, &.{
@@ -122,7 +123,7 @@ fn prepare(
 }
 
 fn envEntry(allocator: Allocator, key: []const u8, value: []const u8) Allocator.Error![:0]const u8 {
-    return std.fmt.allocPrintSentinel(allocator, "{s}={s}", .{ key, value }, 0);
+    return allocator.printSentinel("{s}={s}", .{ key, value }, 0);
 }
 
 fn strip(key: []const u8) bool {
@@ -138,4 +139,145 @@ fn strip(key: []const u8) bool {
         if (std.mem.eql(u8, key, name)) return true;
     }
     return false;
+}
+
+const testing = std.testing;
+const test_options: Options = .{
+    .inherited_env = &.{},
+    .pane = "test-pane",
+    .socket = "/tmp/davinci-test.sock",
+    .size = .{ .cols = 80, .rows = 24 },
+};
+const test_account: Account = .{
+    .name = "davinci-test",
+    .home = "/tmp/davinci-test",
+    .shell = "/bin/zsh",
+};
+
+test "login shell: respect inherited locale and PATH, replace shell and pane metadata" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.cwd = "/tmp";
+    options.inherited_env = &.{
+        "LANG=fr_CA.UTF-8",
+        "LC_CTYPE=C",
+        "PATH=/custom/bin:/bin",
+        "SSH_AUTH_SOCK=/tmp/test-agent=socket",
+        "DAVINCI_PROFILE=dev",
+        "DAVINCI_PANE=stale",
+        "DAVINCI_SOCKET=stale",
+        "TERM=dumb",
+        "COLORTERM=stale",
+        "TERM_PROGRAM=other",
+        "TERM_PROGRAM_VERSION=stale",
+        "SHELL=/bin/false",
+        "XPC_SERVICE_NAME=daemon",
+        "__CF_USER_TEXT_ENCODING=internal",
+        "LAUNCHD_SOCKET=internal",
+        "LaunchInstanceID=internal",
+        "SECURITYSESSIONID=internal",
+    };
+    const launch = try prepare(arena.allocator(), test_account, options);
+    try testing.expectEqualStrings("/bin/zsh", launch.path.?);
+    try testing.expectEqualStrings("/tmp", launch.cwd.?);
+    try testing.expectEqual(@as(usize, 1), launch.argv.len);
+    try testing.expectEqualStrings("-zsh", launch.argv[0]);
+
+    const expected = [_][]const u8{
+        "TERM=xterm-256color",
+        "COLORTERM=truecolor",
+        "TERM_PROGRAM=daVinci",
+        "DAVINCI_PANE=test-pane",
+        "DAVINCI_SOCKET=/tmp/davinci-test.sock",
+        "SHELL=/bin/zsh",
+        "LANG=fr_CA.UTF-8",
+        "LC_CTYPE=C",
+        "PATH=/custom/bin:/bin",
+        "SSH_AUTH_SOCK=/tmp/test-agent=socket",
+        "HOME=/tmp/davinci-test",
+        "USER=davinci-test",
+        "LOGNAME=davinci-test",
+    };
+    try testing.expectEqual(expected.len, launch.env.len);
+    for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
+
+test "login shell: reject invalid account paths and embedded terminators" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    var account = test_account;
+    account.shell = "zsh";
+    try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), account, test_options));
+
+    var options = test_options;
+    options.socket = "/tmp/socket\x00suffix";
+    try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, options));
+}
+
+test "login shell: preparation frees allocations on failure" {
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(gpa: Allocator) !void {
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            _ = try prepare(arena.allocator(), test_account, test_options);
+        }
+    }.run, .{});
+}
+
+test "login shell: current account resolves to a spawn request" {
+    var options = test_options;
+    // Fail at the chdir action, before running any of the account's scripts.
+    options.cwd = "/dev/null";
+    var diag: pty.Diagnostic = undefined;
+    try testing.expectError(error.Spawn, spawn(testing.allocator, options, &diag));
+    try testing.expectEqual(pty.Step.spawn, diag.step);
+    try testing.expectEqual(c.E.NOTDIR, diag.errno);
+}
+
+test "login shell: zsh uses login startup and gets PATH and UTF-8 in a PTY" {
+    try checkShell("/bin/zsh", ".zprofile",
+        \\[[ -o login && -o interactive ]] && command -v stty >/dev/null &&
+        \\  locale charmap | grep -qx UTF-8
+        \\exit $?
+    );
+}
+
+test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {
+    try checkShell("/bin/bash", ".bash_profile",
+        \\shopt -q login_shell && [[ $- == *i* ]] && command -v stty >/dev/null &&
+        \\  locale charmap | grep -qx UTF-8
+        \\exit $?
+    );
+}
+
+test "login shell: fish uses login startup and gets PATH and UTF-8 in a PTY" {
+    // Fish is optional on macOS. The verification host can supply an isolated
+    // upstream executable by absolute path.
+    const executable = c.getenv("DAVINCI_TEST_FISH") orelse return error.SkipZigTest;
+    try checkShell(std.mem.span(executable), ".config/fish/config.fish",
+        \\status is-login; and status is-interactive; and command -q stty
+        \\and locale charmap | grep -qx UTF-8
+        \\exit $status
+    );
+}
+
+fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8) !void {
+    const harness = @import("spawn-test.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    if (std.fs.path.dirname(profile)) |dir| try tmp.dir.createDirPath(testing.io, dir);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = profile, .data = contents });
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var path_buffer: [c.PATH_MAX]u8 = undefined;
+    const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
+    const home = try allocator.dupeSentinel(u8, path_buffer[0..path_len], 0);
+    const options = try prepare(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
+    var output: [4096]u8 = undefined;
+    const run = try harness.runToExit(options, &output);
+    try harness.expectExitedZero(run.status);
 }

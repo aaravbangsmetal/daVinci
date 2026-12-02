@@ -111,7 +111,7 @@ const Run = struct {
 };
 
 /// Spawns, collects all output, closes the PTY and reaps the child.
-fn runToExit(options: spawn_mod.Options, buf: []u8) !Run {
+pub fn runToExit(options: spawn_mod.Options, buf: []u8) !Run {
     var child = try spawn(testing.allocator, options, null);
     defer child.pty.close();
     const output = readAll(child.pty.master, buf) catch |err| {
@@ -122,7 +122,7 @@ fn runToExit(options: spawn_mod.Options, buf: []u8) !Run {
     return .{ .status = status, .output = output };
 }
 
-fn expectExitedZero(status: u32) !void {
+pub fn expectExitedZero(status: u32) !void {
     try testing.expect(c.W.IFEXITED(status));
     try testing.expectEqual(@as(u8, 0), c.W.EXITSTATUS(status));
 }
