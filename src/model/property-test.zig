@@ -15,6 +15,7 @@ const Inspector = struct {
     pane_count: usize = 0,
     split_count: usize = 0,
     browser_count: usize = 0,
+    owned_bytes: usize = 0,
 
     fn deinit(self: *Inspector) void {
         self.seen.deinit(testing.allocator);
@@ -27,11 +28,14 @@ const Inspector = struct {
         self.pane_count = 0;
         self.split_count = 0;
         self.browser_count = 0;
+        self.owned_bytes = state.windows.capacity * @sizeOf(*tree.Window) +
+            state.events.capacity * @sizeOf(tree.Event);
 
         try testing.expect(state.windows.items.len <= limits.max_windows);
         self.add(state.windows.items.len);
         var tab_count: usize = 0;
         for (state.windows.items) |window| {
+            self.owned_bytes += @sizeOf(tree.Window) + window.tabs.capacity * @sizeOf(*tree.Tab);
             try self.visitId(window.id);
             try self.addText(window.title, limits.max_title_bytes);
             try testing.expect(window.tabs.items.len > 0);
@@ -40,6 +44,7 @@ const Inspector = struct {
             tab_count += window.tabs.items.len;
             var active_found = false;
             for (window.tabs.items) |tab| {
+                self.owned_bytes += @sizeOf(tree.Tab);
                 active_found = active_found or tab.id == window.active;
                 try self.visitId(tab.id);
                 try self.addText(tab.title, limits.max_title_bytes);
@@ -61,6 +66,7 @@ const Inspector = struct {
         try testing.expect(depth <= limits.max_split_depth);
         // A shared node, back edge, or reused ID fails before further recursion.
         try self.visitId(node.id);
+        self.owned_bytes += @sizeOf(tree.Node);
         self.add(std.meta.activeTag(node.body));
         switch (node.body) {
             .split => |split| {
@@ -104,6 +110,7 @@ const Inspector = struct {
 
     fn addText(self: *Inspector, value: []const u8, max: usize) !void {
         try testing.expect(value.len <= max);
+        self.owned_bytes += value.len;
         self.add(value.len);
         self.hash.update(value);
     }
@@ -162,7 +169,8 @@ pub fn runSequences(seed_count: usize, actions_per_seed: usize) !void {
 fn runSeed(seed: u64, actions: usize) !void {
     var prng = std.Random.DefaultPrng.init(seed);
     const random = prng.random();
-    var state = tree.State.init(testing.allocator, random);
+    var allocation_counter = testing.FailingAllocator.init(testing.allocator, .{});
+    var state = tree.State.init(allocation_counter.allocator(), random);
     defer state.deinit();
     var inspector: Inspector = .{};
     defer inspector.deinit();
@@ -186,6 +194,7 @@ fn runSeed(seed: u64, actions: usize) !void {
             try testing.expectEqual(revision, state.revision);
             try testing.expectEqual(fingerprint, try inspector.inspect(&state));
         }
+        try testing.expectEqual(inspector.owned_bytes, allocation_counter.allocated_bytes - allocation_counter.freed_bytes);
     }
     try testing.expectEqual(std.EnumSet(Tag).len, applied.count());
     try testing.expect(rejected > 0);
