@@ -2,6 +2,7 @@
 .context/
 .zig-cache/
 zig-out/
+zig-pkg/
 DerivedData/
 *.xcuserstate
 xcuserdata/

@@ -35,13 +35,18 @@ pub fn build(b: *std.Build) void {
     const terminal = addLeaf(b, "terminal", target, optimize, true);
     const protocol = addLeaf(b, "protocol", target, optimize, false);
 
-    // P0.2 HOOK: the terminal engine (libghostty-vt) attaches to `terminal`
-    // only, and only `terminal` may see its C API. Add it here, for example:
-    //   const engine = b.dependency("ghostty_vt", .{});
-    //   const engine_c = b.addTranslateC(.{ ... });  // @cImport is gone in 0.17
-    //   terminal.addImport("engine_c", engine_c.createModule());
-    //   terminal.linkLibrary(...) / addObjectFile(...);
-    // Nothing is downloaded until P0.2 lands.
+    // The engine's C API is private to `terminal`.
+    const engine = b.dependency("ghostty_vt", .{});
+    const macos_slice = "macos-arm64_x86_64";
+    const engine_archive = engine.path(macos_slice ++ "/libghostty-vt.a");
+    const engine_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/terminal/engine.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    engine_c.addIncludePath(engine.path(macos_slice ++ "/Headers"));
+    terminal.addImport("engine_c", engine_c.createModule());
+    terminal.addObjectFile(engine_archive);
 
     const daemon = b.addModule("daemon", .{
         .root_source_file = b.path("src/daemon/root.zig"),
@@ -108,7 +113,16 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(davincid);
     b.installArtifact(davinci);
-    b.installArtifact(client_lib);
+    // Zig leaves dependent archives out of static libraries. Flatten the
+    // selected engine slice into the installed C client archive for AppKit.
+    const client_archive = b.addSystemCommand(&.{
+        "xcrun",                                                                               "libtool", "-static", "-arch_only",
+        if (target.result.cpu.arch == .aarch64) "arm64" else @tagName(target.result.cpu.arch), "-o",
+    });
+    const bundled_client = client_archive.addOutputFileArg("libdavinci_client.a");
+    client_archive.addFileArg(client_lib.getEmittedBin());
+    client_archive.addFileArg(engine_archive);
+    b.getInstallStep().dependOn(&b.addInstallLibFile(bundled_client, "libdavinci_client.a").step);
 
     const test_step = b.step("test", "Run unit tests for every module");
     const tested = [_]struct { []const u8, *std.Build.Module }{
