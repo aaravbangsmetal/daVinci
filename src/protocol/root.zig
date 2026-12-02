@@ -38,4 +38,5 @@ test {
     _ = frame;
     _ = decoder;
     _ = @import("binary-test.zig");
+    _ = @import("control-test.zig");
 }
