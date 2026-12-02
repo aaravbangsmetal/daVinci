@@ -11,6 +11,7 @@ The file contains one UTF-8 JSON object. Object keys can appear in any order.
 Reject missing required keys, duplicate and unknown keys, invalid UTF-8, and
 trailing values. Whitespace is allowed. The maximum file size is 24 MiB and
 the maximum JSON container depth is 10 (the outer object is depth 1).
+The reader caps complete JSON tokens at 16,384 before materializing objects.
 
 | Object | Required members |
 |---|---|
@@ -61,12 +62,17 @@ The worker opens the directory without following its final symlink and
 works relative to that descriptor. It creates an exclusive temporary
 regular file in the directory with mode 0600, writes all bytes, syncs the
 file, renames it over `state.json`, then syncs the directory. A leftover
-temporary file is disposable. After a writer process dies, the previous
-complete save stays visible until rename, and the new complete save is
-visible after rename. Durability is acknowledged only after directory sync.
+temporary file is disposable. With a previous successful save, a writer
+process death leaves the previous complete save visible before rename and
+the new complete save visible after rename. An interrupted first save
+before rename can leave no state file. Durability is acknowledged only
+after directory sync.
 
-Read at most the file size limit plus one byte, without following a state
-symlink. Report I/O and unsafe-file errors without altering the state file.
+Open the state file without following symlinks and with `O_NONBLOCK` so a
+FIFO cannot block the open. Check that the descriptor refers to a regular
+file owned by the effective user with mode 0600 and exactly one link before
+reading. Read at most the file size limit plus one byte. Report I/O and
+unsafe-file errors without altering the state file.
 Rename syntactically or semantically corrupt state to a fresh
 `state.json.corrupt` sibling (append a numeric suffix if necessary),
 sync the directory and report the quarantine to the caller. Leave existing
