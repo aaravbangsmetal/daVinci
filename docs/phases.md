@@ -158,7 +158,7 @@ Goal: perfect process behavior, independent of terminals and sockets.
   - Reads drain to `EAGAIN` or budget; macOS hands over at most 1,024 bytes per read, so coalesce into one buffer.
   - Writes keep a FIFO with partial-write offsets and kqueue write interest only while nonempty. A raw-mode child that does not read accepts about 1 KiB, so every paste will hit this path.
   - Done when: a 10 MiB paste into a slow reader arrives byte-exact, is cancellable, and memory stays bounded.
-- [ ] **P1.3 Exit.** Needs: P1.2.
+- [x] (#47) **P1.3 Exit.** Needs: P1.2.
   - `EVFILT_PROC NOTE_EXIT` → drain → `waitpid` → publish. Unread output disappeared between 400 and 700 ms after exit in our probe, so draining can never wait for anything.
   - Handle EOF before exit, exit before EOF, a background child holding the slave, and PID reuse.
   - Done when: 10,000 immediate-exit children lose no output and leave no zombies or descriptors.

@@ -31,7 +31,7 @@ const RawPane = struct {
     }
 
     fn close(self: RawPane, loop: *EventLoop) void {
-        loop.removePane(self.handle);
+        loop.removePane(self.handle) catch @panic("raw pane unexpectedly owns a child");
         _ = c.close(self.slave);
     }
 };
@@ -325,7 +325,7 @@ test "nine flooding PTYs advance alongside 1000 control-to-echo samples" {
     defer {
         for (children[0..started]) |child| {
             _ = c.kill(child.pid, .KILL);
-            loop.removePane(child.pane);
+            loop.removePane(child.pane) catch @panic("probe pane unexpectedly owns a child");
         }
         for (children[0..started]) |child| {
             // Darwin can wait for the master to close while exiting.

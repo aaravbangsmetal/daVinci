@@ -9,6 +9,7 @@ pub const module_name = "pty";
 
 const pty = @import("pty.zig");
 const spawn_mod = @import("spawn.zig");
+const child_exit = @import("child-exit.zig");
 const fd_limit = @import("fd-limit.zig");
 const launcher = @import("launcher.zig");
 const login_shell = @import("login-shell.zig");
@@ -22,6 +23,9 @@ pub const OpenError = pty.OpenError;
 pub const SpawnOptions = spawn_mod.Options;
 pub const SpawnError = spawn_mod.Error;
 pub const Child = spawn_mod.Child;
+pub const ExitStatus = child_exit.ExitStatus;
+pub const reapChild = child_exit.reap;
+pub const abortChild = child_exit.abort;
 pub const spawn = spawn_mod.spawn;
 pub const LoginShellOptions = login_shell.Options;
 pub const spawnLoginShell = login_shell.spawn;

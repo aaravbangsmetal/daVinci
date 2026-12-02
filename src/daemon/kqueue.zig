@@ -22,7 +22,7 @@ pub const Queue = struct {
 
     // Applying one change with no returned events lets kevent report
     // registration failures through errno, independently of ready I/O.
-    pub fn change(queue: Queue, event: c.Kevent) error{Register}!void {
+    pub fn change(queue: Queue, event: c.Kevent) error{ Register, ProcessGone }!void {
         var no_events: [0]c.Kevent = .{};
         while (true) {
             const rc = c.kevent(queue.fd, @ptrCast(&event), 1, &no_events, 0, null);
@@ -30,6 +30,7 @@ pub const Queue = struct {
             switch (c.errno(rc)) {
                 .INTR => continue,
                 .NOENT => if (event.flags & c.EV.DELETE != 0) return,
+                .SRCH => if (event.filter == c.EVFILT.PROC) return error.ProcessGone,
                 else => {},
             }
             return error.Register;

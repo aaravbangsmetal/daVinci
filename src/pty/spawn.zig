@@ -8,6 +8,7 @@ const c = std.c;
 const sys = @import("sys.zig");
 const pty_mod = @import("pty.zig");
 const launcher = @import("launcher.zig");
+const child_exit = @import("child-exit.zig");
 
 const Pty = pty_mod.Pty;
 const Size = pty_mod.Size;
@@ -31,11 +32,18 @@ pub const Options = struct {
 
 /// A running child and its controlling PTY.
 ///
-/// The caller owns both: it must reap `pid` with waitpid(2) and call
-/// `pty.close()` exactly once.
+/// The caller owns the master and the sole right to reap the direct child,
+/// even if it already exited. Transfer both together to the event loop.
 pub const Child = struct {
     pid: c.pid_t,
     pty: Pty,
+
+    /// Clean up a spawned child that could not be adopted.
+    pub fn abort(self: *Child) void {
+        self.pty.close();
+        child_exit.abort(self.pid);
+        self.* = undefined;
+    }
 };
 
 pub const Error = pty_mod.OpenError || error{
@@ -153,7 +161,8 @@ pub fn spawnWithLauncher(
     channel[1] = -1;
     if (launcher.exchange(channel[0], environment)) |failure| {
         record(diag, failure.step, failure.errno);
-        killAndReap(pid);
+        pty.close();
+        child_exit.abort(pid);
         return switch (failure.step) {
             .controlling_tty => error.ControllingTty,
             .exec => error.Exec,
@@ -194,11 +203,6 @@ fn openChannel(diag: ?*Diagnostic) error{LaunchChannel}![2]c.fd_t {
         sockets[1] = moved;
     }
     return sockets;
-}
-
-fn killAndReap(pid: c.pid_t) void {
-    _ = c.kill(pid, .KILL);
-    while (c.waitpid(pid, null, 0) == -1 and lastErrno() == .INTR) {}
 }
 
 fn configureAttr(attr: *c.posix_spawnattr_t) ?c.E {
