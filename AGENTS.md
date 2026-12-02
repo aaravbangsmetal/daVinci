@@ -43,7 +43,14 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 
 ## Commands
 
-None exist yet. P0 adds `zig build`, `zig build test`, `scripts/dev` and formatting checks, and must update this section. Do not invent commands.
+Requires Zig 0.17.1 (`.zig-version`) and Command Line Tools. Targets macOS 14 or later.
+
+- `zig build`: build `davincid`, `davinci` and `libdavinci_client.a` into `zig-out/`.
+- `zig build test`: run unit tests for every module.
+- `zig build fmt-check`: fail on unformatted `src/`, `build.zig` or `build.zig.zon`; `zig fmt src build.zig build.zig.zon` fixes them.
+- `zig build -Dtarget=x86_64-macos`: Intel cross-build.
+
+The module graph in `build.zig` enforces the dependency rules in [architecture](docs/architecture.md); a forbidden `@import` fails with "no module named". Later P0 tasks add `scripts/dev` and `scripts/check` and must update this section. Do not invent commands.
 
 ## Style
 
