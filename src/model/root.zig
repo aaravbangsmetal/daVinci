@@ -1,12 +1,35 @@
-//! Window, tab, split and pane tree and its actions.
-//!
-//! Placeholder until P4. Imports no other daVinci module;
-//! build.zig does not provide them.
+//! Window, tab, split and pane state for a single daemon.
 
-const std = @import("std");
+const identifiers = @import("id.zig");
+const tree = @import("state.zig");
 
 pub const module_name = "model";
 
-test "module builds" {
-    try std.testing.expectEqualStrings("model", module_name);
+pub const limits = @import("limits.zig");
+pub const Id = identifiers.Id;
+pub const shortPrefixLen = identifiers.shortPrefixLen;
+pub const matchPrefix = identifiers.matchPrefix;
+
+pub const State = tree.State;
+pub const Action = tree.Action;
+pub const Event = tree.Event;
+pub const Error = tree.Error;
+pub const Window = tree.Window;
+pub const Tab = tree.Tab;
+pub const Node = tree.Node;
+pub const Split = tree.Split;
+pub const Pane = tree.Pane;
+pub const PaneKind = tree.PaneKind;
+pub const NewPane = tree.NewPane;
+pub const Axis = tree.Axis;
+pub const Direction = tree.Direction;
+pub const countPanes = tree.countPanes;
+pub const depth = tree.depth;
+pub const firstPane = tree.firstPane;
+pub const lastPane = tree.lastPane;
+
+test {
+    _ = identifiers;
+    _ = tree;
+    _ = @import("state-test.zig");
 }
