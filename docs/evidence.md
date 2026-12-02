@@ -26,6 +26,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | Full-history reflow, 120→80→120 | 2.9 and 1.1 ms | Reflow is affordable on the loop |
 | Socket round trip | p50 3, p99 10 µs; default buffers 8 KiB | Set buffers explicitly |
 | Zig 0.17.1 toolchain | Engine via translate-c, static library, test and executable built with Command Line Tools; first build 78 s, small rebuild 1–2 s | P0 is feasible |
+| Zig 0.17.1 build, P0.1 (2 Dec 2026, same M2, macOS 26.5.1) | Clean clone, empty cache, Command Line Tools only: `zig build` 54 s, 11/11 tests passed. `-Dtarget=x86_64-macos` built both executables and the static library with `minos 14.0`; its tests passed under Rosetta 2 | Intel builds need no extra toolchain; not yet run on Intel hardware |
 | Zig → Swift → signed bundle | SwiftPM app linked the Zig library and engine, ad hoc signed, ran; cold release 38 s, small debug rebuild ~1 s | Save-to-window loop can be seconds |
 | Rendering, 120×40 | CoreText shape+draw 0.85 ms for simple text; Metal 4,800 quads 0.03 ms CPU, 0.41 ms GPU | CoreText first is viable |
 | Cold startup costs | Runtime shader + pipeline 339 ms; spike window 345 ms after main | Do not block first frame on Metal |
