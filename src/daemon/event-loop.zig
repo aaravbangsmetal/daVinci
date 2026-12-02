@@ -1,0 +1,402 @@
+//! One owner thread schedules control readiness and PTY I/O. The loop owns
+//! adopted PTYs, and borrows control descriptors until they are unwatched.
+
+const std = @import("std");
+const c = std.c;
+const pty = @import("pty");
+const Pty = pty.Pty;
+const limits = @import("protocol").limits;
+const Queue = @import("kqueue.zig").Queue;
+
+pub const PaneHandle = enum(u64) { _ };
+pub const ControlHandle = enum(u64) { _ };
+
+pub const Stop = union(enum) {
+    read_eof,
+    read_failed: c.E,
+    write_eof,
+    write_failed: c.E,
+};
+
+pub const ControlReady = struct {
+    eof: bool,
+    data: isize,
+    flags: u32,
+};
+
+const control_max = limits.clients_max + 1; // Peers and listener.
+const write_budget = limits.pty_read_budget;
+
+const Tag = packed struct(u64) {
+    index: u16,
+    kind: enum(u1) { pane, control },
+    generation: u47,
+
+    fn raw(tag: Tag) u64 {
+        return @bitCast(tag);
+    }
+};
+
+const Pane = struct {
+    device: Pty,
+    tag: Tag,
+    read_enabled: bool = true,
+    write_enabled: bool = false,
+    write_closed: bool = false,
+};
+
+const Control = struct {
+    fd: c.fd_t,
+    tag: Tag,
+};
+
+const Ready = struct {
+    tag: ?Tag = null,
+    read: bool = false,
+    read_eof: bool = false,
+    write: bool = false,
+    write_eof: bool = false,
+};
+
+pub const EventLoop = struct {
+    queue: Queue,
+    allocator: std.mem.Allocator,
+    panes: [limits.panes_max]?Pane = @splat(null),
+    controls: [control_max]?Control = @splat(null),
+    generation: u47 = 0,
+    cursor: usize = 0,
+    in_turn: bool = false,
+    events: [limits.panes_max * 2 + control_max]c.Kevent = undefined,
+    output: [limits.pty_read_budget]u8 = undefined,
+
+    pub fn init(allocator: std.mem.Allocator) !EventLoop {
+        return .{ .allocator = allocator, .queue = try Queue.open() };
+    }
+
+    pub fn deinit(loop: *EventLoop) void {
+        // Closing the queue removes all watches, including borrowed controls.
+        loop.queue.close();
+        for (&loop.panes) |*slot| {
+            if (slot.*) |*pane| pane.device.close();
+        }
+        loop.* = undefined;
+    }
+
+    /// Transfer ownership of a nonblocking PTY on success. On error the
+    /// caller continues to own the descriptor and any existing input queue.
+    pub fn addPane(loop: *EventLoop, device: Pty) !PaneHandle {
+        try loop.checkDescriptor(device.master);
+        for (&loop.panes, 0..) |*slot, index| {
+            if (slot.* != null) continue;
+            const tag = try loop.nextTag(@intCast(index), .pane);
+            var owned = device;
+            try owned.configureInput(loop.allocator, .{
+                .user = limits.pending_input_per_pane_max,
+                .reply = limits.pending_replies_per_pane_max,
+            });
+            slot.* = .{ .device = owned, .tag = tag };
+            errdefer slot.* = null;
+            try loop.change(device.master, c.EVFILT.READ, c.EV.ADD, tag);
+            return @fromBackingInt(@intCast(tag.raw()));
+        }
+        return error.PaneLimit;
+    }
+
+    pub fn removePane(loop: *EventLoop, handle: PaneHandle) void {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        const pane = loop.findPane(tag) orelse return;
+        const fd = pane.device.master;
+        // close(2) also clears fd watches if the explicit delete fails.
+        loop.change(fd, c.EVFILT.READ, c.EV.DELETE, tag) catch {};
+        if (pane.write_enabled) loop.change(fd, c.EVFILT.WRITE, c.EV.DELETE, tag) catch {};
+        pane.device.close();
+        loop.panes[tag.index] = null;
+    }
+
+    /// Borrow a nonblocking control descriptor. The owner must unwatch it
+    /// before closing it. Control handlers consume a bounded amount per turn.
+    pub fn watchControl(loop: *EventLoop, fd: c.fd_t) !ControlHandle {
+        try loop.checkDescriptor(fd);
+        for (&loop.controls, 0..) |*slot, index| {
+            if (slot.* != null) continue;
+            const tag = try loop.nextTag(@intCast(index), .control);
+            slot.* = .{ .fd = fd, .tag = tag };
+            errdefer slot.* = null;
+            try loop.change(fd, c.EVFILT.READ, c.EV.ADD, tag);
+            return @fromBackingInt(@intCast(tag.raw()));
+        }
+        return error.ControlLimit;
+    }
+
+    pub fn unwatchControl(loop: *EventLoop, handle: ControlHandle) !void {
+        const tag: Tag = @bitCast(@backingInt(handle));
+        const control = loop.findControl(tag) orelse return;
+        try loop.change(control.fd, c.EVFILT.READ, c.EV.DELETE, tag);
+        loop.controls[tag.index] = null;
+    }
+
+    pub fn enqueueInput(loop: *EventLoop, handle: PaneHandle, kind: Pty.InputKind, bytes: []const u8) !void {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return error.StalePane;
+        if (pane.write_closed) return error.WriteClosed;
+        // Install interest before accepting bytes. A registration failure
+        // then leaves the FIFO untouched, so the caller can retry safely.
+        if (bytes.len != 0) try loop.setWriteInterest(pane, true);
+        pane.device.enqueueInput(kind, bytes) catch |err| {
+            try loop.syncWriteInterest(pane);
+            return err;
+        };
+        try loop.syncWriteInterest(pane);
+    }
+
+    pub fn cancelPaste(loop: *EventLoop, handle: PaneHandle, id: u64) !usize {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return error.StalePane;
+        const cancelled = pane.device.cancelPaste(id);
+        try loop.syncWriteInterest(pane);
+        return cancelled;
+    }
+
+    pub fn resize(loop: *EventLoop, handle: PaneHandle, size: pty.Size, diag: ?*pty.Diagnostic) !void {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return error.StalePane;
+        try pane.device.resize(size, diag);
+    }
+
+    /// Poll once and dispatch through handler.onControl(loop, handle, ready),
+    /// handler.onOutput(loop, handle, bytes) and
+    /// handler.onStop(loop, handle, stop, has_pending_input). Callbacks may
+    /// change registrations. Output is borrowed for the callback's duration.
+    pub fn runOnce(loop: *EventLoop, timeout: ?*const c.timespec, handler: anytype) !void {
+        if (loop.in_turn) return error.ReentrantTurn;
+        loop.in_turn = true;
+        defer loop.in_turn = false;
+        try loop.dispatch(try loop.queue.wait(&loop.events, timeout), handler);
+    }
+
+    fn dispatch(loop: *EventLoop, events: []const c.Kevent, handler: anytype) !void {
+        // A control callback can remove a pane or another control that also
+        // appears in this batch. Resolve every token against current state.
+        for (events) |event| {
+            const tag: Tag = @bitCast(@as(u64, event.udata));
+            const control = loop.findControl(tag) orelse continue;
+            if (event.ident != @as(usize, @intCast(control.fd)) or event.filter != c.EVFILT.READ) continue;
+            if (event.flags & c.EV.ERROR != 0) return error.Readiness;
+            try handler.onControl(loop, @fromBackingInt(@intCast(tag.raw())), .{
+                .eof = event.flags & c.EV.EOF != 0,
+                .data = event.data,
+                .flags = event.fflags,
+            });
+        }
+
+        var ready: [limits.panes_max]Ready = @splat(.{});
+        for (events) |event| {
+            const tag: Tag = @bitCast(@as(u64, event.udata));
+            const pane = loop.findPane(tag) orelse continue;
+            if (event.ident != @as(usize, @intCast(pane.device.master))) continue;
+            if (event.flags & c.EV.ERROR != 0) return error.Readiness;
+            const flags = &ready[tag.index];
+            const eof = event.flags & c.EV.EOF != 0;
+            switch (event.filter) {
+                c.EVFILT.READ => {
+                    flags.read = pane.read_enabled;
+                    flags.read_eof = flags.read_eof or eof;
+                },
+                c.EVFILT.WRITE => {
+                    flags.write = pane.write_enabled;
+                    flags.write_eof = flags.write_eof or eof;
+                },
+                else => continue,
+            }
+            flags.tag = tag;
+        }
+        try loop.serviceReady(&ready, handler);
+    }
+
+    fn serviceReady(loop: *EventLoop, ready: []const Ready, handler: anytype) !void {
+        const start = loop.cursor;
+        var first = true;
+        for (0..ready.len) |offset| {
+            const index = (start + offset) % ready.len;
+            const flags = ready[index];
+            const tag = flags.tag orelse continue;
+            if (loop.findPane(tag) == null or (!flags.read and !flags.write)) continue;
+            if (first) {
+                // Rotate among ready panes even if live slots are sparse.
+                loop.cursor = (index + 1) % ready.len;
+                first = false;
+            }
+            if (flags.read) try loop.serviceRead(tag, flags.read_eof, handler);
+            if (flags.write) try loop.serviceWrite(tag, flags.write_eof, handler);
+        }
+    }
+
+    fn serviceRead(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !void {
+        const pane = loop.findPane(tag) orelse return;
+        if (!pane.read_enabled) return;
+        const result = pane.device.drainRead(&loop.output);
+        if (result.count != 0)
+            try handler.onOutput(loop, @fromBackingInt(@intCast(tag.raw())), loop.output[0..result.count]);
+
+        const stop: Stop = switch (result.stop) {
+            .budget => return,
+            .would_block => if (eof) .read_eof else return,
+            .eof => .read_eof,
+            .failed => |errno| .{ .read_failed = errno },
+        };
+        const current = loop.findPane(tag) orelse return;
+        try loop.change(current.device.master, c.EVFILT.READ, c.EV.DISABLE, tag);
+        current.read_enabled = false;
+        try loop.stopWrite(current);
+        try handler.onStop(loop, @fromBackingInt(@intCast(tag.raw())), stop, current.device.wantsWrite());
+    }
+
+    fn serviceWrite(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !void {
+        const pane = loop.findPane(tag) orelse return;
+        if (!pane.write_enabled) return;
+        const result = pane.device.flushWrite(write_budget);
+        const stop: Stop = switch (result.stop) {
+            .empty, .budget => return loop.syncWriteInterest(pane),
+            .would_block => if (eof) .write_eof else return,
+            .eof => .write_eof,
+            .failed => |errno| .{ .write_failed = errno },
+        };
+        try loop.stopWrite(pane);
+        try handler.onStop(loop, @fromBackingInt(@intCast(tag.raw())), stop, pane.device.wantsWrite());
+    }
+
+    fn stopWrite(loop: *EventLoop, pane: *Pane) !void {
+        try loop.setWriteInterest(pane, false);
+        pane.write_closed = true;
+    }
+
+    fn syncWriteInterest(loop: *EventLoop, pane: *Pane) !void {
+        try loop.setWriteInterest(pane, !pane.write_closed and pane.device.wantsWrite());
+    }
+
+    fn setWriteInterest(loop: *EventLoop, pane: *Pane, enabled: bool) !void {
+        if (pane.write_enabled == enabled) return;
+        try loop.change(pane.device.master, c.EVFILT.WRITE, if (enabled) c.EV.ADD else c.EV.DELETE, pane.tag);
+        pane.write_enabled = enabled;
+    }
+
+    fn change(loop: *EventLoop, fd: c.fd_t, filter: i16, flags: u16, tag: Tag) !void {
+        try loop.queue.change(.{
+            .ident = @intCast(fd),
+            .filter = filter,
+            .flags = flags,
+            .fflags = 0,
+            .data = 0,
+            .udata = @intCast(tag.raw()),
+        });
+    }
+
+    fn nextTag(loop: *EventLoop, index: u16, kind: @FieldType(Tag, "kind")) !Tag {
+        if (loop.generation == std.math.maxInt(u47)) return error.GenerationExhausted;
+        loop.generation += 1;
+        return .{ .index = index, .kind = kind, .generation = loop.generation };
+    }
+
+    fn findPane(loop: *EventLoop, tag: Tag) ?*Pane {
+        if (tag.kind != .pane or tag.index >= loop.panes.len) return null;
+        if (loop.panes[tag.index]) |*pane| {
+            if (pane.tag.raw() == tag.raw()) return pane;
+        }
+        return null;
+    }
+
+    fn findControl(loop: *EventLoop, tag: Tag) ?*Control {
+        if (tag.kind != .control or tag.index >= loop.controls.len) return null;
+        if (loop.controls[tag.index]) |*control| {
+            if (control.tag.raw() == tag.raw()) return control;
+        }
+        return null;
+    }
+
+    fn checkDescriptor(loop: *EventLoop, fd: c.fd_t) !void {
+        if (fd < 0) return error.InvalidDescriptor;
+        // kqueue identifies a watch by descriptor and filter. A duplicate
+        // add would replace the first registration and strand its handle.
+        for (loop.controls) |slot| {
+            if (slot) |control| if (control.fd == fd) return error.DuplicateDescriptor;
+        }
+        for (loop.panes) |slot| {
+            if (slot) |pane| if (pane.device.master == fd) return error.DuplicateDescriptor;
+        }
+    }
+};
+
+test "captured readiness cannot reach a reused pane slot and descriptor" {
+    const testing = std.testing;
+    const size: pty.Size = .{ .cols = 80, .rows = 24 };
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+
+    const Handler = struct {
+        removed: PaneHandle,
+        control_fd: c.fd_t,
+        control_seen: bool = false,
+        output: usize = 0,
+
+        pub fn onControl(self: *@This(), event_loop: *EventLoop, _: ControlHandle, _: ControlReady) !void {
+            var byte: [1]u8 = undefined;
+            try testing.expectEqual(@as(isize, 1), c.read(self.control_fd, &byte, byte.len));
+            event_loop.removePane(self.removed);
+            self.control_seen = true;
+        }
+
+        pub fn onOutput(self: *@This(), _: *EventLoop, _: PaneHandle, bytes: []const u8) !void {
+            self.output += bytes.len;
+        }
+
+        pub fn onStop(_: *@This(), _: *EventLoop, _: PaneHandle, _: Stop, _: bool) !void {
+            return error.UnexpectedStop;
+        }
+    };
+
+    var pipe: [2]c.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.pipe(&pipe));
+    defer for (pipe) |fd| {
+        _ = c.close(fd);
+    };
+    try testing.expectEqual(@as(c_int, 0), c.fcntl(pipe[0], c.F.SETFL, @as(c_int, @bitCast(c.O{ .NONBLOCK = true }))));
+    const control = try loop.watchControl(pipe[0]);
+
+    var old = try pty.Pty.openWithSlave(size, null);
+    defer _ = c.close(old.slave);
+    const old_handle = loop.addPane(old.pty) catch |err| {
+        old.pty.close();
+        return err;
+    };
+    const old_fd = old.pty.master;
+    try testing.expectEqual(@as(isize, 1), c.write(old.slave, "x", 1));
+    try testing.expectEqual(@as(isize, 1), c.write(pipe[1], "c", 1));
+    const timeout: c.timespec = .{ .sec = 0, .nsec = 100 * std.time.ns_per_ms };
+    const events = try loop.queue.wait(&loop.events, &timeout);
+    try testing.expectEqual(@as(usize, 2), events.len);
+    const captured = for (events) |event| {
+        if (event.udata == @backingInt(old_handle)) break event;
+    } else return error.MissingPaneEvent;
+
+    var handler: Handler = .{ .removed = old_handle, .control_fd = pipe[0] };
+    try loop.dispatch(events, &handler);
+    try testing.expect(handler.control_seen);
+    try testing.expectEqual(@as(usize, 0), handler.output);
+
+    var replacement = try pty.Pty.openWithSlave(size, null);
+    defer _ = c.close(replacement.slave);
+    const replacement_handle = loop.addPane(replacement.pty) catch |err| {
+        replacement.pty.close();
+        return err;
+    };
+    try testing.expectEqual(old_fd, replacement.pty.master);
+    const old_tag: Tag = @bitCast(@backingInt(old_handle));
+    const new_tag: Tag = @bitCast(@backingInt(replacement_handle));
+    try testing.expectEqual(old_tag.index, new_tag.index);
+    try testing.expect(old_tag.generation != new_tag.generation);
+    try testing.expectError(error.StalePane, loop.enqueueInput(old_handle, .user, "x"));
+    try testing.expectEqual(@as(isize, 1), c.write(replacement.slave, "z", 1));
+
+    try loop.dispatch(&.{captured}, &handler);
+    try testing.expectEqual(@as(usize, 0), handler.output);
+    try loop.runOnce(&timeout, &handler);
+    try testing.expectEqual(@as(usize, 1), handler.output);
+    try loop.unwatchControl(control);
+}
