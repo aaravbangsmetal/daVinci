@@ -8,6 +8,10 @@ const c = @import("engine_c");
 
 pub const module_name = "terminal";
 
+test {
+    _ = @import("engine-allocator.zig");
+}
+
 test "module builds" {
     try std.testing.expectEqualStrings("terminal", module_name);
 }
