@@ -244,7 +244,7 @@ Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](pr
 
 Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt it.
 
-- [ ] **P4.1 Tree.** Needs: P0.1. Paths: `src/model/`.
+- [x] (#8) **P4.1 Tree.** Needs: P0.1. Paths: `src/model/`.
   - `Window → [Tab] → Split tree → Pane`. Binary splits with axis and ratio in 0.05–0.95. Random 128-bit IDs. Pane is `terminal | browser`.
   - Pure reducer: `(state, action) → (state, events)`. One revision per applied action.
   - Done when: property tests over 1,000,000 random actions keep one parent per node, no empty tab, and valid focus.
