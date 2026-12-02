@@ -49,7 +49,7 @@ macos/Sources/       App, TerminalView, BrowserPane, Renderer, Input, Workspace
 tests/{unit,integration,fuzz,bench}/
 ```
 
-Dependencies point inward: `daemon → pty/model/persist/terminal/protocol`; `client → terminal/protocol`; `cli → protocol`; app → C client ABI. `pty`, `model`, `terminal` and `protocol` do not import one another.
+Dependencies point inward: `daemon → pty/model/persist/terminal/protocol`; `persist → model; client → terminal/protocol`; `cli → protocol`; app → C client ABI. `pty`, `model`, `terminal` and `protocol` do not import one another.
 
 ## Daemon loop
 
@@ -95,7 +95,7 @@ Many clients may view a pane. The view that last sent a key, click or paste sets
 
 ## Persistence
 
-State lives in `~/Library/Application Support/daVinci/`. Store versioned layout, directory, labels, browser URLs and bounded history. Never store private-pane URLs, cookies or page content. Write a temporary file, sync it, rename it and sync the directory. Corrupt state is moved aside and reported. History is saved as styled text without modes and replayed into a fresh terminal, so old modes never reach a new program.
+State lives in `~/Library/Application Support/daVinci/`. Store versioned layout, directory, labels, browser URLs and bounded history. Never store private-pane URLs, cookies or page content. Write a temporary file, sync it, rename it and sync the directory. Corrupt state is moved aside and reported. See the [saved layout contract](persistence.md) for the on-disk schema and recovery behavior. History is saved as styled text without modes and replayed into a fresh terminal, so old modes never reach a new program.
 
 Default authoritative scrollback: 10 MB per pane, configurable, with a global budget. Evict oldest history before affecting live screens. Saved history can contain secrets and can be disabled globally or per window.
 
