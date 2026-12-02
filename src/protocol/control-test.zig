@@ -48,10 +48,7 @@ test "all control methods have client request and daemon success and failure fix
         try testing.expectEqual(fixture.request_id, request.request_id);
         try testing.expect(request.outcome == .call);
         try testing.expectEqual(fixture.method, request.outcome.call.method);
-        const pending: control.PendingRequest = .{
-            .request_id = request.request_id,
-            .method = request.outcome.call.method,
-        };
+        const pending = request.pendingResponse() orelse return error.MissingPendingRequest;
 
         const success_frame = try transmit(.response, fixture.success);
         defer success_frame.deinit(gpa);
@@ -73,6 +70,35 @@ test "all control methods have client request and daemon success and failure fix
         try testing.expectEqual(fixture.retryable, reply.retryable);
     }
     try testing.expectEqual(@typeInfo(control.Method).@"enum".field_values.len, seen.count());
+}
+
+test "wait results retain the outgoing call's condition" {
+    for (fixtures.waits) |fixture| {
+        const pending = pending: {
+            const outgoing = try transmit(.request, fixture.request);
+            defer outgoing.deinit(gpa);
+            const request = try control.decodeRequest(gpa, control.v0, outgoing);
+            defer request.deinit();
+            break :pending request.pendingResponse() orelse return error.MissingPendingRequest;
+        };
+        try testing.expectEqual(control.Method.@"pane.wait", pending.method);
+        try testing.expectEqual(fixture.kind, pending.wait_kind);
+
+        const success = try transmit(.response, fixture.success);
+        defer success.deinit(gpa);
+        const response = try control.decodeResponse(gpa, control.v0, success, pending);
+        defer response.deinit();
+        try testing.expect(response.outcome == .result);
+
+        const invalid = try transmit(.response, fixture.invalid);
+        defer invalid.deinit(gpa);
+        try testing.expectError(error.InvalidResult, control.decodeResponse(gpa, control.v0, invalid, pending));
+    }
+    const response = payloadFrame(.response, fixtures.waits[0].success);
+    try testing.expectError(error.InvalidPendingRequest, control.decodeResponse(gpa, control.v0, response, .{
+        .request_id = 15,
+        .method = .@"pane.wait",
+    }));
 }
 
 test "control JSON caps all five frame types before buffering or writing" {
@@ -120,14 +146,56 @@ test "control JSON caps all five frame types before buffering or writing" {
         try testing.expectError(error.PayloadTooLarge, reader.next(allocator, &remainder));
         try testing.expectEqualStrings("x", remainder);
 
-        const outgoing: encoder.Outgoing = .{ .message_type = kind, .payload = payload };
-        try testing.expectError(error.PayloadTooLarge, encoder.encodeHeader(outgoing));
-        var destination: [frame.header_len]u8 = @splat('x');
-        try testing.expectError(error.PayloadTooLarge, encoder.encode(&destination, outgoing));
-        try testing.expectEqualSlices(u8, &@as([frame.header_len]u8, @splat('x')), &destination);
-        var writer: std.Io.Writer = .fixed(&destination);
-        try testing.expectError(error.PayloadTooLarge, encoder.write(&writer, outgoing));
-        try testing.expectEqual(0, writer.buffered().len);
+        try expectEncodeError(error.PayloadTooLarge, .{ .message_type = kind, .payload = payload });
+    }
+}
+
+fn expectEncodeError(expected: encoder.Error, outgoing: encoder.Outgoing) !void {
+    try testing.expectError(expected, encoder.encodeHeader(outgoing));
+    var destination: [frame.header_len + 2]u8 = @splat('x');
+    try testing.expectError(expected, encoder.encode(&destination, outgoing));
+    var writer: std.Io.Writer = .fixed(&destination);
+    try testing.expectError(expected, encoder.write(&writer, outgoing));
+    try testing.expectEqual(0, writer.buffered().len);
+    try testing.expectEqualSlices(u8, &@as([destination.len]u8, @splat('x')), &destination);
+}
+
+test "request and response headers reject stream and sequence before allocation or writes" {
+    for ([_]frame.MessageType{ .request, .response }) |kind| {
+        for ([_]struct { stream_id: u64, sequence: u64, expected: frame.ControlHeaderError }{
+            .{ .stream_id = 1, .sequence = 0, .expected = error.InvalidStreamId },
+            .{ .stream_id = 0, .sequence = 1, .expected = error.InvalidSequence },
+        }) |example| {
+            const payload = "{}";
+            var wire: [frame.header_len + payload.len]u8 = undefined;
+            frame.encodeHeader(.{
+                .message_type = kind,
+                .payload_len = payload.len,
+                .stream_id = example.stream_id,
+                .sequence = example.sequence,
+            }, wire[0..frame.header_len]);
+            @memcpy(wire[frame.header_len..], payload);
+            try testing.expectError(example.expected, frame.decodeHeader(wire[0..frame.header_len], limits.frame_payload_max));
+
+            var failing = testing.FailingAllocator.init(gpa, .{ .fail_index = 0 });
+            const allocator = failing.allocator();
+            var reader: decoder.Decoder = .init(limits.frame_payload_max);
+            defer reader.deinit(allocator);
+            var first: []const u8 = wire[0 .. frame.header_len - 1];
+            try testing.expectEqual(null, try reader.next(allocator, &first));
+            var rest: []const u8 = wire[frame.header_len - 1 ..];
+            try testing.expectError(example.expected, reader.next(allocator, &rest));
+            try testing.expectEqualStrings(payload, rest);
+            try testing.expect(!failing.has_induced_failure);
+            try testing.expectError(example.expected, reader.next(allocator, &rest));
+
+            try expectEncodeError(example.expected, .{
+                .message_type = kind,
+                .stream_id = example.stream_id,
+                .sequence = example.sequence,
+                .payload = payload,
+            });
+        }
     }
 }
 
@@ -173,14 +241,19 @@ fn expectRequest(method: []const u8, params: []const u8, accepted: bool) !void {
 }
 
 fn expectResult(method: control.Method, result: []const u8, accepted: bool) !void {
+    return expectPendingResult(.{ .request_id = 7, .method = method }, result, accepted);
+}
+
+fn expectWaitResult(kind: control.WaitKind, result: []const u8, accepted: bool) !void {
+    return expectPendingResult(.{ .request_id = 7, .method = .@"pane.wait", .wait_kind = kind }, result, accepted);
+}
+
+fn expectPendingResult(pending: control.PendingRequest, result: []const u8, accepted: bool) !void {
     const payload = try std.fmt.allocPrint(gpa,
         \\{{"request_id":7,"result":{s}}}
     , .{result});
     defer gpa.free(payload);
-    const response = control.decodeResponse(gpa, control.v0, payloadFrame(.response, payload), .{
-        .request_id = 7,
-        .method = method,
-    });
+    const response = control.decodeResponse(gpa, control.v0, payloadFrame(.response, payload), pending);
     if (accepted) {
         const value = try response;
         defer value.deinit();
@@ -218,6 +291,7 @@ test "request envelope distinguishes decoding problems and semantic rejections" 
         try testing.expectEqual(@as(u64, 0), request.request_id);
         try testing.expect(request.outcome == .rejected);
         try testing.expectEqual(code, request.outcome.rejected);
+        try testing.expectEqual(null, request.pendingResponse());
     }
 
     const extra = "{\"request_id\":0,\"method\":\"pane.create\",\"params\":{\"window_id\":" ++ pane_id ++
@@ -378,13 +452,13 @@ test "view, input and wait fields enforce v0 numeric and cross-field rules" {
     try expectRequest("pane.wait", base ++ ",\"kind\":\"text\",\"timeout_ms\":0}", false);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"exit\",\"timeout_ms\":0,\"text\":\"sample\"}", false);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"exit\"}", false);
-    try expectResult(.@"pane.wait", "{\"matched\":false}", true);
-    try expectResult(.@"pane.wait", "{\"matched\":false,\"exit\":{\"kind\":\"exit\",\"code\":0}}", false);
-    try expectResult(.@"pane.wait", "{\"matched\":true,\"exit\":{\"kind\":\"signal\",\"code\":2147483647}}", true);
-    try expectResult(.@"pane.wait", "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":-2147483648}}", true);
-    try expectResult(.@"pane.wait", "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":2147483648}}", false);
-    try expectResult(.@"pane.wait", "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":-2147483649}}", false);
-    try expectResult(.@"pane.wait", "{\"matched\":true,\"exit\":{\"kind\":\"future\",\"code\":0}}", false);
+    try expectWaitResult(.exit, "{\"matched\":false}", true);
+    try expectWaitResult(.exit, "{\"matched\":false,\"exit\":{\"kind\":\"exit\",\"code\":0}}", false);
+    try expectWaitResult(.exit, "{\"matched\":true,\"exit\":{\"kind\":\"signal\",\"code\":2147483647}}", true);
+    try expectWaitResult(.exit, "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":-2147483648}}", true);
+    try expectWaitResult(.exit, "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":2147483648}}", false);
+    try expectWaitResult(.exit, "{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":-2147483649}}", false);
+    try expectWaitResult(.exit, "{\"matched\":true,\"exit\":{\"kind\":\"future\",\"code\":0}}", false);
 }
 
 fn repeat(text: []const u8, separator: []const u8, count: usize) ![]u8 {

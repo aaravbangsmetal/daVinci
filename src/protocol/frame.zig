@@ -64,17 +64,25 @@ pub const Header = struct {
     stream_id: u64 = 0,
     /// Zero when the type carries no sequence.
     sequence: u64 = 0,
+
+    pub fn validateControlFields(self: Header) ControlHeaderError!void {
+        if (self.message_type != .request and self.message_type != .response) return;
+        if (self.stream_id != 0) return error.InvalidStreamId;
+        if (self.sequence != 0) return error.InvalidSequence;
+    }
 };
+
+pub const ControlHeaderError = error{ InvalidStreamId, InvalidSequence };
 
 pub const HeaderError = error{
     UnknownType,
     NonzeroFlags,
     NonzeroReserved,
     PayloadTooLarge,
-};
+} || ControlHeaderError;
 
 /// Checks run in this order, so a header with several faults always reports
-/// the same error: type, flags, reserved, length.
+/// the same error: type, flags, reserved, length, stream ID, sequence.
 pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!Header {
     const payload_len = std.mem.readInt(u32, bytes[0..4], .little);
     const message_type: MessageType = @fromBackingInt(@intCast(bytes[4]));
@@ -88,12 +96,14 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
     if (reserved != 0) return error.NonzeroReserved;
     if (payload_len > @min(max_payload, message_type.payloadLimit())) return error.PayloadTooLarge;
 
-    return .{
+    const header: Header = .{
         .message_type = message_type,
         .payload_len = payload_len,
         .stream_id = stream_id,
         .sequence = sequence,
     };
+    try header.validateControlFields();
+    return header;
 }
 
 pub fn encodeHeader(header: Header, out: *[header_len]u8) void {

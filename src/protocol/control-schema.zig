@@ -5,6 +5,7 @@ const limits = @import("limits.zig");
 
 pub const Value = std.json.Value;
 pub const Object = std.json.ObjectMap;
+pub const WaitKind = enum { exit, text, prompt };
 
 pub const Method = enum {
     @"server.status",
@@ -54,7 +55,7 @@ pub fn validParams(method: Method, params: Object) bool {
     };
 }
 
-pub fn validResult(method: Method, result: Object) bool {
+pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
     return switch (method) {
         .@"server.status" => fields(result, &.{ daemon_id, revision }),
         .@"window.list" => validWindowPage(result),
@@ -65,10 +66,14 @@ pub fn validResult(method: Method, result: Object) bool {
         .@"pane.undo" => fields(result, &.{ required("restored_id", .id), required("kind", .close_kind), revision }),
         .@"pane.resize", .@"pane.send", .@"pane.detach", .@"server.stop" => true,
         .@"pane.read" => fields(result, &.{ required("text", .text), required("truncated", .boolean) }),
-        .@"pane.wait" => fields(result, &.{ required("matched", .boolean), optional("exit", .exit_status) }) and
-            (result.get("matched").?.bool or result.get("exit") == null),
+        .@"pane.wait" => validWaitResult(result, wait_kind orelse return false),
         .@"pane.attach" => fields(result, &.{ stream_id, required("epoch", .uint32) }),
     };
+}
+
+pub fn readWaitKind(value: Value) ?WaitKind {
+    if (value != .string) return null;
+    return std.meta.stringToEnum(WaitKind, value.string);
 }
 
 pub fn readInt(comptime T: type, value: Value) ?T {
@@ -82,10 +87,16 @@ pub fn readInt(comptime T: type, value: Value) ?T {
 fn validWaitParams(params: Object) bool {
     if (!fields(params, &.{ pane_id, required("kind", .wait_kind), required("timeout_ms", .uint32), optional("text", .text) })) return false;
     const text = params.get("text");
-    if (std.mem.eql(u8, params.get("kind").?.string, "text")) {
+    if (readWaitKind(params.get("kind").?) == .text) {
         return if (text) |value| value.string.len != 0 else false;
     }
     return text == null;
+}
+
+fn validWaitResult(result: Object, kind: WaitKind) bool {
+    if (!fields(result, &.{ required("matched", .boolean), optional("exit", .exit_status) })) return false;
+    const matched_exit = result.get("matched").?.bool and kind == .exit;
+    return matched_exit == (result.get("exit") != null);
 }
 
 fn validWindowPage(result: Object) bool {
@@ -227,7 +238,7 @@ fn matches(value: Value, kind: Kind) bool {
         .close_kind => oneOf(value, &.{ "window", "tab", "pane" }),
         .direction => oneOf(value, &.{ "left", "right", "up", "down" }),
         .read_source => oneOf(value, &.{ "screen", "history" }),
-        .wait_kind => oneOf(value, &.{ "exit", "text", "prompt" }),
+        .wait_kind => readWaitKind(value) != null,
         .exit_kind => oneOf(value, &.{ "exit", "signal" }),
         .new_pane => validNewPane(value),
         .view_size => validViewSize(value),

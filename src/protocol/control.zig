@@ -9,6 +9,7 @@ const Frame = @import("decoder.zig").Frame;
 
 pub const v0: u32 = 0;
 pub const Method = schema.Method;
+pub const WaitKind = schema.WaitKind;
 pub const Object = schema.Object;
 
 /// Shared object grammar for every JSON control payload. The handshake and
@@ -31,6 +32,7 @@ pub const DecodeError = json.Error || error{
     InvalidHeader,
     InvalidEnvelope,
     InvalidResult,
+    InvalidPendingRequest,
     UnexpectedRequestId,
 };
 
@@ -42,6 +44,17 @@ pub const Request = struct {
     },
     parsed: std.json.Parsed(std.json.Value),
 
+    /// Copies the correlation data needed to validate replies to an accepted call.
+    pub fn pendingResponse(self: Request) ?PendingRequest {
+        if (self.outcome != .call) return null;
+        const call = self.outcome.call;
+        return .{
+            .request_id = self.request_id,
+            .method = call.method,
+            .wait_kind = if (call.method == .@"pane.wait") schema.readWaitKind(call.params.get("kind").?) else null,
+        };
+    }
+
     pub fn deinit(self: Request) void {
         self.parsed.deinit();
     }
@@ -50,6 +63,8 @@ pub const Request = struct {
 pub const PendingRequest = struct {
     request_id: u64,
     method: Method,
+    /// Present for pane.wait calls so the reply can be checked against the condition.
+    wait_kind: ?WaitKind = null,
 };
 
 pub const ErrorReply = struct {
@@ -95,9 +110,10 @@ pub fn decodeRequest(allocator: std.mem.Allocator, version: u32, frame: Frame) D
     return .{ .request_id = request_id, .outcome = outcome, .parsed = parsed };
 }
 
-/// The client supplies the pending ID and method from its connection state.
+/// The client supplies the pending call from its connection state.
 /// The returned response owns its data and must be deinitialized.
 pub fn decodeResponse(allocator: std.mem.Allocator, version: u32, frame: Frame, pending: PendingRequest) DecodeError!Response {
+    if ((pending.method == .@"pane.wait") != (pending.wait_kind != null)) return error.InvalidPendingRequest;
     const parsed = try parseFrame(allocator, version, frame, .response);
     errdefer parsed.deinit();
 
@@ -111,7 +127,7 @@ pub fn decodeResponse(allocator: std.mem.Allocator, version: u32, frame: Frame, 
 
     const outcome: @FieldType(Response, "outcome") = if (result) |value| outcome: {
         if (value != .object) return error.InvalidEnvelope;
-        if (!schema.validResult(pending.method, value.object)) return error.InvalidResult;
+        if (!schema.validResult(pending.method, value.object, pending.wait_kind)) return error.InvalidResult;
         break :outcome .{ .result = value.object };
     } else .{ .failure = try readError(failure.?) };
     return .{ .request_id = request_id, .outcome = outcome, .parsed = parsed };
@@ -125,8 +141,8 @@ fn parseFrame(
 ) DecodeError!std.json.Parsed(std.json.Value) {
     if (version != v0) return error.UnsupportedVersion;
     const header = frame.header;
-    if (header.message_type != message_type or header.stream_id != 0 or header.sequence != 0 or
-        header.payload_len != frame.payload.len) return error.InvalidHeader;
+    if (header.message_type != message_type or header.payload_len != frame.payload.len) return error.InvalidHeader;
+    header.validateControlFields() catch return error.InvalidHeader;
     return parseObject(allocator, frame.payload);
 }
 

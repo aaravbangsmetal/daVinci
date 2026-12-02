@@ -18,7 +18,7 @@ pub const Outgoing = struct {
     payload: []const u8 = &.{},
 };
 
-pub const Error = error{ UnknownType, PayloadTooLarge };
+pub const Error = error{ UnknownType, PayloadTooLarge } || frame.ControlHeaderError;
 
 /// Bytes `encode` writes for a payload of this length.
 pub fn encodedLen(payload_len: usize) error{PayloadTooLarge}!usize {
@@ -31,13 +31,15 @@ pub fn encodedLen(payload_len: usize) error{PayloadTooLarge}!usize {
 pub fn encodeHeader(outgoing: Outgoing) Error![header_len]u8 {
     if (!outgoing.message_type.isKnown()) return error.UnknownType;
     if (outgoing.payload.len > outgoing.message_type.payloadLimit()) return error.PayloadTooLarge;
-    var out: [header_len]u8 = undefined;
-    frame.encodeHeader(.{
+    const header: frame.Header = .{
         .message_type = outgoing.message_type,
         .payload_len = @intCast(outgoing.payload.len),
         .stream_id = outgoing.stream_id,
         .sequence = outgoing.sequence,
-    }, &out);
+    };
+    try header.validateControlFields();
+    var out: [header_len]u8 = undefined;
+    frame.encodeHeader(header, &out);
     return out;
 }
 

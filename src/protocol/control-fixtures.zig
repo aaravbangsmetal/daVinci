@@ -196,3 +196,29 @@ pub const methods = [_]Fixture{
         .message = "The layout changed.",
     },
 };
+
+pub const waits = [_]struct {
+    kind: control.WaitKind,
+    request: []const u8,
+    success: []const u8,
+    invalid: []const u8,
+}{
+    .{
+        .kind = .exit,
+        .request = "{\"request_id\":15,\"method\":\"pane.wait\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\",\"kind\":\"exit\",\"timeout_ms\":0}}",
+        .success = "{\"request_id\":15,\"result\":{\"matched\":true,\"exit\":{\"kind\":\"signal\",\"code\":15}}}",
+        .invalid = "{\"request_id\":15,\"result\":{\"matched\":true}}",
+    },
+    .{
+        .kind = .text,
+        .request = "{\"request_id\":20,\"method\":\"pane.wait\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\",\"kind\":\"text\",\"text\":\"sample\",\"timeout_ms\":0}}",
+        .success = "{\"request_id\":20,\"result\":{\"matched\":true}}",
+        .invalid = "{\"request_id\":20,\"result\":{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":0}}}",
+    },
+    .{
+        .kind = .prompt,
+        .request = "{\"request_id\":21,\"method\":\"pane.wait\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\",\"kind\":\"prompt\",\"timeout_ms\":0}}",
+        .success = "{\"request_id\":21,\"result\":{\"matched\":true}}",
+        .invalid = "{\"request_id\":21,\"result\":{\"matched\":true,\"exit\":{\"kind\":\"exit\",\"code\":0}}}",
+    },
+};
