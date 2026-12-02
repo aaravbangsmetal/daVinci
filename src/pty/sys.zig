@@ -26,6 +26,8 @@ pub extern "c" fn posix_spawnattr_setsigdefault(
 
 /// `_IOW('t', 103, struct winsize)` from `sys/ttycom.h`.
 pub const TIOCSWINSZ: c_ulong = ioc(0x80000000, 't', 103, @sizeOf(c.winsize));
+/// `_IO('t', 97)` from `sys/ttycom.h`.
+pub const TIOCSCTTY: c_ulong = ioc(0x20000000, 't', 97, 0);
 
 /// The kernel's `TIOCPTYGNAME` buffer size, which bounds every slave name.
 pub const pty_name_max = 128;

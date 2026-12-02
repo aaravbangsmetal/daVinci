@@ -13,7 +13,11 @@ const sys = @import("sys.zig");
 const Pty = pty_mod.Pty;
 const Size = pty_mod.Size;
 const Diagnostic = pty_mod.Diagnostic;
-const spawn = spawn_mod.spawn;
+const launcher_path: [:0]const u8 = @import("pty_test_options").launcher_path ++ "";
+
+fn spawn(gpa: std.mem.Allocator, options: spawn_mod.Options, diag: ?*Diagnostic) spawn_mod.Error!spawn_mod.Child {
+    return spawn_mod.spawnWithLauncher(gpa, launcher_path, options, diag);
+}
 
 extern "c" fn tcgetpgrp(fd: c.fd_t) c.pid_t;
 
@@ -317,6 +321,36 @@ test "spawn: environment is exactly the one given" {
     try expectNoChildren();
 }
 
+test "spawn: environment larger than a socket buffer reaches the target" {
+    const value_len = 96 * 1024;
+    const entry = try testing.allocator.allocSentinel(u8, "DAVINCI_TEST=".len + value_len, 0);
+    defer testing.allocator.free(entry);
+    @memcpy(entry[0.."DAVINCI_TEST=".len], "DAVINCI_TEST=");
+    @memset(entry["DAVINCI_TEST=".len..], 'x');
+    var buf: [64]u8 = undefined;
+    const run = try runToExit(.{
+        .argv = &.{ "/bin/sh", "-c", "test \"${#DAVINCI_TEST}\" = 98304" },
+        .env = &.{entry},
+        .size = default_size,
+    }, &buf);
+    try expectExitedZero(run.status);
+    try expectNoChildren();
+}
+
+test "spawn: a launcher that exits without reporting readiness is reaped" {
+    const fds_before = openFdCount();
+    var diag: Diagnostic = undefined;
+    try testing.expectError(error.LaunchChannel, spawn_mod.spawnWithLauncher(
+        testing.allocator,
+        "/usr/bin/true",
+        .{ .argv = &.{"/usr/bin/true"}, .env = &.{}, .size = default_size },
+        &diag,
+    ));
+    try testing.expectEqual(pty_mod.Step.launch_channel, diag.step);
+    try testing.expectEqual(fds_before, openFdCount());
+    try expectNoChildren();
+}
+
 test "spawn: child has only descriptors 0, 1 and 2" {
     // Bait: a pipe without close-on-exec, which plain exec would leak.
     var bait: [2]c.fd_t = undefined;
@@ -355,15 +389,15 @@ test "spawn: missing cwd fails at the spawn step and leaks nothing" {
     try expectNoChildren();
 }
 
-test "spawn: missing executable fails at the spawn step and leaks nothing" {
+test "spawn: missing executable fails at the exec step and leaks nothing" {
     const fds_before = openFdCount();
     var diag: Diagnostic = undefined;
-    try testing.expectError(error.Spawn, spawn(testing.allocator, .{
+    try testing.expectError(error.Exec, spawn(testing.allocator, .{
         .argv = &.{"/nonexistent/davinci-p1.1-test"},
         .env = &test_env,
         .size = default_size,
     }, &diag));
-    try testing.expectEqual(pty_mod.Step.spawn, diag.step);
+    try testing.expectEqual(pty_mod.Step.exec, diag.step);
     try testing.expectEqual(c.E.NOENT, diag.errno);
     try testing.expectEqual(fds_before, openFdCount());
     try expectNoChildren();
@@ -371,7 +405,7 @@ test "spawn: missing executable fails at the spawn step and leaks nothing" {
 
 test "spawn: invalid options are rejected before any descriptor opens" {
     const fds_before = openFdCount();
-    try testing.expectError(error.InvalidArgument, spawn(testing.allocator, .{
+    try testing.expectError(error.InvalidArgument, spawn_mod.spawn(testing.allocator, .{
         .argv = &.{},
         .env = &test_env,
         .size = default_size,

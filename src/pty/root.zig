@@ -10,6 +10,7 @@ pub const module_name = "pty";
 const pty = @import("pty.zig");
 const spawn_mod = @import("spawn.zig");
 const fd_limit = @import("fd-limit.zig");
+const launcher = @import("launcher.zig");
 
 pub const Pty = pty.Pty;
 pub const Size = pty.Size;
@@ -21,6 +22,8 @@ pub const SpawnOptions = spawn_mod.Options;
 pub const SpawnError = spawn_mod.Error;
 pub const Child = spawn_mod.Child;
 pub const spawn = spawn_mod.spawn;
+pub const launcher_argument = launcher.argument;
+pub const runLauncher = launcher.run;
 
 pub const FdLimit = fd_limit.FdLimit;
 pub const raiseFdLimit = fd_limit.raiseFdLimit;

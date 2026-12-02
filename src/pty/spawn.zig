@@ -7,11 +7,13 @@ const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
 const pty_mod = @import("pty.zig");
+const launcher = @import("launcher.zig");
 
 const Pty = pty_mod.Pty;
 const Size = pty_mod.Size;
 const Diagnostic = pty_mod.Diagnostic;
 const record = pty_mod.record;
+const lastErrno = pty_mod.lastErrno;
 
 pub const Options = struct {
     /// Executable to run. Defaults to `argv[0]`. Relative paths resolve
@@ -27,7 +29,7 @@ pub const Options = struct {
     size: Size,
 };
 
-/// A running child and the PTY attached to its standard streams.
+/// A running child and its controlling PTY.
 ///
 /// The caller owns both: it must reap `pid` with waitpid(2) and call
 /// `pty.close()` exactly once.
@@ -38,32 +40,72 @@ pub const Child = struct {
 
 pub const Error = pty_mod.OpenError || error{
     InvalidArgument,
+    EnvironmentTooLarge,
     OutOfMemory,
+    LauncherPath,
+    LaunchChannel,
     SpawnInit,
     FileActions,
     Spawn,
+    ControllingTty,
+    Exec,
 };
 
 /// Opens a PTY of `options.size` and runs `options.argv` on it.
 ///
-/// The child is a session leader with the slave as fd 0, 1 and 2 and its
-/// source of terminal I/O, an empty signal mask, default signal dispositions
-/// and no other descriptors. On error nothing is left open and no child
-/// exists. `gpa` is used only for the duration of the call.
+/// The child is a session leader with the slave as its controlling terminal
+/// and fd 0, 1 and 2. It starts with an empty signal mask, default signal
+/// dispositions and no other descriptors. On error all descriptors are
+/// closed and any child created by this call is reaped.
 pub fn spawn(gpa: std.mem.Allocator, options: Options, diag: ?*Diagnostic) Error!Child {
+    var image_path: [c.PATH_MAX]u8 = undefined;
+    var length: u32 = image_path.len;
+    if (c._NSGetExecutablePath(&image_path, &length) != 0) {
+        record(diag, .launcher_path, .NAMETOOLONG);
+        return error.LauncherPath;
+    }
+    const path: [*:0]const u8 = @ptrCast(&image_path);
+    return spawnWithLauncher(gpa, path, options, diag);
+}
+
+pub fn spawnWithLauncher(
+    gpa: std.mem.Allocator,
+    launcher_path: [*:0]const u8,
+    options: Options,
+    diag: ?*Diagnostic,
+) Error!Child {
     if (options.argv.len == 0) return error.InvalidArgument;
     const path = options.path orelse options.argv[0];
 
-    // posix_spawn takes NULL-terminated arrays of C strings.
-    const argv = try cStringArray(gpa, options.argv);
+    // A relative launcher path must be resolved before the child changes cwd.
+    var absolute_path: [c.PATH_MAX]u8 = undefined;
+    const image = if (launcher_path[0] == '/')
+        launcher_path
+    else
+        c.realpath(launcher_path, &absolute_path) orelse {
+            record(diag, .launcher_path, lastErrno());
+            return error.LauncherPath;
+        };
+
+    const argv = try gpa.allocSentinel(?[*:0]const u8, options.argv.len + 3, null);
     defer gpa.free(argv);
-    const envp = try cStringArray(gpa, options.env);
-    defer gpa.free(envp);
+    argv[0] = "davincid";
+    argv[1] = launcher.argument;
+    argv[2] = path.ptr;
+    for (options.argv, argv[3..]) |item, *slot| slot.* = item.ptr;
+    const environment = try launcher.encodeEnvironment(gpa, options.env);
+    defer gpa.free(environment);
 
     const opened = try Pty.openWithSlave(options.size, diag);
     var pty = opened.pty;
     errdefer pty.close();
     defer _ = c.close(opened.slave);
+
+    var channel = try openChannel(diag);
+    defer _ = c.close(channel[0]);
+    defer if (channel[1] != -1) {
+        _ = c.close(channel[1]);
+    };
 
     var attr: c.posix_spawnattr_t = undefined;
     const attr_rc = c.posix_spawnattr_init(&attr);
@@ -84,21 +126,69 @@ pub fn spawn(gpa: std.mem.Allocator, options: Options, diag: ?*Diagnostic) Error
         return error.FileActions;
     }
     defer _ = c.posix_spawn_file_actions_destroy(&actions);
-    if (configureActions(&actions, pty.slavePath(), options.cwd)) |errno| {
+    if (configureActions(&actions, pty.slavePath(), options.cwd, channel[1])) |errno| {
         record(diag, .file_actions, errno);
         return error.FileActions;
     }
 
     var pid: c.pid_t = undefined;
-    const rc = c.posix_spawn(&pid, path, &actions, &attr, argv.ptr, envp.ptr);
+    const empty_env = [_:null]?[*:0]const u8{};
+    const rc = c.posix_spawn(&pid, image, &actions, &attr, argv.ptr, &empty_env);
     if (rc != 0) {
-        // posix_spawn returns the error number. A missing executable and a
-        // missing cwd both report ENOENT; no child exists in either case.
+        // posix_spawn reports the error number directly, including bad cwd.
         record(diag, .spawn, @fromBackingInt(@intCast(rc)));
         return error.Spawn;
     }
+    _ = c.close(channel[1]);
+    channel[1] = -1;
+    if (launcher.exchange(channel[0], environment)) |failure| {
+        record(diag, failure.step, failure.errno);
+        killAndReap(pid);
+        return switch (failure.step) {
+            .controlling_tty => error.ControllingTty,
+            .exec => error.Exec,
+            else => error.LaunchChannel,
+        };
+    }
 
     return .{ .pid = pid, .pty = pty };
+}
+
+fn openChannel(diag: ?*Diagnostic) error{LaunchChannel}![2]c.fd_t {
+    var sockets: [2]c.fd_t = undefined;
+    if (c.socketpair(c.AF.LOCAL, c.SOCK.STREAM, 0, &sockets) != 0) {
+        record(diag, .launch_channel, lastErrno());
+        return error.LaunchChannel;
+    }
+    errdefer {
+        _ = c.close(sockets[0]);
+        _ = c.close(sockets[1]);
+    }
+    const cloexec: c_int = c.FD_CLOEXEC;
+    if (c.fcntl(sockets[0], c.F.SETFD, cloexec) == -1 or
+        c.fcntl(sockets[1], c.F.SETFD, cloexec) == -1)
+    {
+        record(diag, .launch_channel, lastErrno());
+        return error.LaunchChannel;
+    }
+
+    // The file actions replace fd 0–3. Keep their source outside that range
+    // even when the daemon entered with some standard descriptors closed.
+    if (sockets[1] <= launcher.fd) {
+        const moved = c.fcntl(sockets[1], c.F.DUPFD_CLOEXEC, launcher.fd + 1);
+        if (moved == -1) {
+            record(diag, .launch_channel, lastErrno());
+            return error.LaunchChannel;
+        }
+        _ = c.close(sockets[1]);
+        sockets[1] = moved;
+    }
+    return sockets;
+}
+
+fn killAndReap(pid: c.pid_t) void {
+    _ = c.kill(pid, .KILL);
+    while (c.waitpid(pid, null, 0) == -1 and lastErrno() == .INTR) {}
 }
 
 fn configureAttr(attr: *c.posix_spawnattr_t) ?c.E {
@@ -131,25 +221,24 @@ fn configureActions(
     actions: *c.posix_spawn_file_actions_t,
     slave_path: [:0]const u8,
     cwd: ?[:0]const u8,
+    channel: c.fd_t,
 ) ?c.E {
     // Darwin requires TIOCSCTTY from the session leader for job control.
     // Opening the slave here only wires up the child's standard streams.
-    const open_flags: c.O = .{ .ACCMODE = .RDWR };
+    const open_flags: c.O = .{ .ACCMODE = .RDWR, .NOCTTY = true };
     var rc = c.posix_spawn_file_actions_addopen(actions, 0, slave_path.ptr, @bitCast(open_flags), 0);
     if (rc != 0) return @fromBackingInt(@intCast(rc));
     rc = c.posix_spawn_file_actions_adddup2(actions, 0, 1);
     if (rc != 0) return @fromBackingInt(@intCast(rc));
     rc = c.posix_spawn_file_actions_adddup2(actions, 0, 2);
     if (rc != 0) return @fromBackingInt(@intCast(rc));
+    rc = c.posix_spawn_file_actions_adddup2(actions, channel, launcher.fd);
+    if (rc != 0) return @fromBackingInt(@intCast(rc));
+    rc = c.posix_spawn_file_actions_addclose(actions, channel);
+    if (rc != 0) return @fromBackingInt(@intCast(rc));
     if (cwd) |dir| {
         rc = c.posix_spawn_file_actions_addchdir_np(actions, dir.ptr);
         if (rc != 0) return @fromBackingInt(@intCast(rc));
     }
     return null;
-}
-
-fn cStringArray(gpa: std.mem.Allocator, items: []const [:0]const u8) error{OutOfMemory}![:null]?[*:0]const u8 {
-    const array = try gpa.allocSentinel(?[*:0]const u8, items.len, null);
-    for (items, array) |item, *slot| slot.* = item.ptr;
-    return array;
 }

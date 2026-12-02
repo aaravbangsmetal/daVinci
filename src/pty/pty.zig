@@ -32,10 +32,14 @@ pub const Step = enum {
     ptsname,
     winsize,
     nonblock,
+    launcher_path,
+    launch_channel,
     open_slave,
     spawn_init,
     file_actions,
     spawn,
+    controlling_tty,
+    exec,
 };
 
 /// Filled in on failure when the caller passes one, so the errno behind a
