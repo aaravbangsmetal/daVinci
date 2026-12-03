@@ -1,13 +1,24 @@
-//! The davinci command.
-//!
-//! Placeholder until P6. Imports protocol and client (for attach, P6.4).
+//! The davinci command: usage parsing, one control connection, exit codes.
 
 const std = @import("std");
 
 pub const protocol = @import("protocol");
 pub const client = @import("client");
+pub const args = @import("args.zig");
+pub const commands = @import("commands.zig");
+pub const connection = @import("connection.zig");
+pub const help = @import("help.zig");
+pub const unix = @import("unix.zig");
+
+pub const run = @import("run.zig").run;
+pub const Options = @import("run.zig").Options;
 
 test "cli sees protocol and client" {
     try std.testing.expectEqualStrings("protocol", protocol.module_name);
     try std.testing.expectEqualStrings("0.0.0", client.version);
+}
+
+test {
+    _ = @import("test-server.zig");
+    _ = @import("run-test.zig");
 }

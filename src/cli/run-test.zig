@@ -1,0 +1,402 @@
+//! End-to-end CLI tests: real argument parsing, real control frames and a
+//! scripted in-memory daemon. Each command has a success and a failure case.
+
+const std = @import("std");
+const protocol = @import("protocol");
+const run_mod = @import("run.zig");
+const commands = @import("commands.zig");
+const connection = @import("connection.zig");
+const Fake = @import("test-server.zig");
+
+const testing = std.testing;
+
+const status_ok =
+    \\{"daemon_id":"00000000000000000000000000000001","revision":7}
+;
+
+const create_ok =
+    \\{"window_id":"11111111111111111111111111111111","tab_id":"22222222222222222222222222222222","pane_id":"33333333333333333333333333333333","revision":8}
+;
+
+const list_one =
+    \\{"revision":7,"windows":[{"window_id":"11111111111111111111111111111111","title":"work","tabs":[{"tab_id":"22222222222222222222222222222222","panes":[{"pane_id":"33333333333333333333333333333333","kind":"terminal"}]}]}]}
+;
+
+const list_empty =
+    \\{"revision":1,"windows":[]}
+;
+
+const list_two_panes =
+    \\{"revision":7,"windows":[{"window_id":"11111111111111111111111111111111","title":"work","tabs":[{"tab_id":"22222222222222222222222222222222","panes":[{"pane_id":"33333333333333333333333333333333","kind":"terminal"},{"pane_id":"3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"terminal"}]}]}]}
+;
+
+const list_page_one =
+    \\{"revision":7,"windows":[{"window_id":"11111111111111111111111111111111","title":"work","tabs":[{"tab_id":"22222222222222222222222222222222","panes":[{"pane_id":"33333333333333333333333333333333","kind":"terminal"}]}]}],"next_offset":1}
+;
+
+const list_page_two =
+    \\{"revision":7,"windows":[{"window_id":"55555555555555555555555555555555","title":"more","tabs":[{"tab_id":"66666666666666666666666666666666","panes":[{"pane_id":"77777777777777777777777777777777","kind":"terminal"}]}]}]}
+;
+
+const split_ok =
+    \\{"pane_id":"44444444444444444444444444444444","revision":9}
+;
+
+const attach_ok =
+    \\{"stream_id":1,"epoch":3}
+;
+
+const undo_ok =
+    \\{"restored_id":"33333333333333333333333333333333","kind":"pane","revision":9}
+;
+
+const close_ok =
+    \\{"revision":9}
+;
+
+const stop_ok = "{}";
+
+const Outcome = struct {
+    code: u8,
+    out: []u8,
+    err: []u8,
+
+    fn deinit(self: Outcome, allocator: std.mem.Allocator) void {
+        allocator.free(self.out);
+        allocator.free(self.err);
+    }
+};
+
+fn runWith(
+    allocator: std.mem.Allocator,
+    argv: []const []const u8,
+    script: *Fake.Script,
+    welcome: ?[]const u8,
+) !Outcome {
+    var fake = Fake.Fake.init(allocator, script);
+    defer fake.deinit();
+    if (welcome) |value| fake.welcome = value;
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(allocator);
+    defer err.deinit();
+
+    const code = run_mod.run(allocator, argv, .{ .connector = fake.connector() }, &out.writer, &err.writer);
+    return .{
+        .code = code,
+        .out = try allocator.dupe(u8, out.written()),
+        .err = try allocator.dupe(u8, err.written()),
+    };
+}
+
+fn timeoutConnect(context: *anyopaque, allocator: std.mem.Allocator, timeout_ms: u64) connection.Error!connection.Stream {
+    _ = context;
+    _ = allocator;
+    _ = timeout_ms;
+    return error.Timeout;
+}
+
+test "help is one screen and does not connect" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{"davinci"}, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "Usage: davinci") != null);
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}
+
+test "new creates a window" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .result = create_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "new", "--title", "work" }, &script, null);
+    defer result.deinit(testing.allocator);
+
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "11111111111111111111111111111111") != null);
+    try testing.expectEqual(@as(usize, 1), script.calls.items.len);
+    try testing.expectEqual(protocol.control.Method.@"window.create", script.calls.items[0]);
+}
+
+test "new --json prints the result object" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .result = create_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "new", "--json" }, &script, null);
+    defer result.deinit(testing.allocator);
+
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "\"pane_id\":\"33333333333333333333333333333333\"") != null);
+}
+
+test "new failure maps invalid_params to usage" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .failure = .{ .code = "invalid_params", .message = "bad title" } } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "new", "--title", "x" }, &script, null);
+    defer result.deinit(testing.allocator);
+
+    try testing.expectEqual(commands.exit_usage, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.err, "invalid_params") != null);
+}
+
+test "ls prints a tree and json" {
+    var tree: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_one } }} };
+    defer tree.deinit(testing.allocator);
+    const human = try runWith(testing.allocator, &.{ "davinci", "ls" }, &tree, null);
+    defer human.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, human.code);
+    try testing.expect(std.mem.indexOf(u8, human.out, "work") != null);
+    try testing.expect(std.mem.indexOf(u8, human.out, "terminal") != null);
+    try testing.expect(std.mem.indexOf(u8, human.out, "11111111") != null);
+
+    var json: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_one } }} };
+    defer json.deinit(testing.allocator);
+    const machine = try runWith(testing.allocator, &.{ "davinci", "ls", "--json" }, &json, null);
+    defer machine.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, machine.code);
+    try testing.expect(std.mem.indexOf(u8, machine.out, "\"revision\":7") != null);
+    try testing.expect(std.mem.indexOf(u8, machine.out, "\"windows\":[") != null);
+}
+
+test "ls paginates and an empty list is valid" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_page_one } },
+        .{ .method = .@"window.list", .reply = .{ .result = list_page_two } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "ls" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqual(@as(usize, 2), script.calls.items.len);
+    try testing.expect(std.mem.indexOf(u8, result.out, "work") != null);
+    try testing.expect(std.mem.indexOf(u8, result.out, "more") != null);
+
+    var empty: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_empty } }} };
+    defer empty.deinit(testing.allocator);
+    const none = try runWith(testing.allocator, &.{ "davinci", "ls", "--json" }, &empty, null);
+    defer none.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, none.code);
+    try testing.expectEqualStrings("{\"revision\":1,\"windows\":[]}\n", none.out);
+}
+
+test "ls failure is an error" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .failure = .{ .code = "internal", .message = "boom" } } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "ls" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.err, "internal") != null);
+}
+
+test "attach resolves a short prefix and attaches" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.attach", .reply = .{ .result = attach_ok } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "attach", "3333" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "attached pane 33333333333333333333333333333333") != null);
+    try testing.expectEqual(@as(usize, 2), script.calls.items.len);
+    try testing.expectEqual(protocol.control.Method.@"pane.attach", script.calls.items[1]);
+}
+
+test "attach reports an unknown prefix as not found" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_one } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "attach", "ffff" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_not_found, result.code);
+    try testing.expectEqual(@as(usize, 1), script.calls.items.len);
+}
+
+test "attach failure maps not_found" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.attach", .reply = .{ .failure = .{ .code = "not_found", .message = "gone" } } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "attach", "3333" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_not_found, result.code);
+}
+
+test "split resolves a pane and prints the new one" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.split", .reply = .{ .result = split_ok } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "split", "3333", "down" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "new pane 44444444444444444444444444444444") != null);
+    try testing.expectEqual(protocol.control.Method.@"pane.split", script.calls.items[1]);
+}
+
+test "split rejects an ambiguous prefix as usage" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_two_panes } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "split", "3" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_usage, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.err, "more than one") != null);
+}
+
+test "split failure maps a daemon error" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.split", .reply = .{ .failure = .{ .code = "limit_exceeded", .message = "too deep" } } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "split", "3333" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+}
+
+test "close uses the observed revision" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.close", .reply = .{ .result = close_ok } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "close", "3333" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "closed pane 33333333333333333333333333333333") != null);
+    try testing.expectEqual(protocol.control.Method.@"pane.close", script.calls.items[1]);
+}
+
+test "close a window and a revision conflict" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"window.close", .reply = .{ .result = close_ok } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "close", "--window", "1111" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+
+    var conflict: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.close", .reply = .{ .failure = .{ .code = "revision_conflict", .message = "stale" } } },
+    } };
+    defer conflict.deinit(testing.allocator);
+    const stale = try runWith(testing.allocator, &.{ "davinci", "close", "3333" }, &conflict, null);
+    defer stale.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, stale.code);
+}
+
+test "undo emits the restored kind" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"pane.undo", .reply = .{ .result = undo_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "undo" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "restored pane 33333333333333333333333333333333") != null);
+}
+
+test "undo failure maps not_found" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"pane.undo", .reply = .{ .failure = .{ .code = "not_found", .message = "nothing" } } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "undo" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_not_found, result.code);
+}
+
+test "open creates a browser window" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .result = create_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "open", "http://localhost:3000" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqual(protocol.control.Method.@"window.create", script.calls.items[0]);
+}
+
+test "open failure maps invalid_params" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .failure = .{ .code = "invalid_params", .message = "bad url" } } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "open", "http://localhost" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_usage, result.code);
+}
+
+test "status prints the daemon and revision" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"server.status", .reply = .{ .result = status_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "status" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "00000000000000000000000000000001") != null);
+    try testing.expect(std.mem.indexOf(u8, result.out, "revision 7") != null);
+}
+
+test "status failure maps a daemon error" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"server.status", .reply = .{ .failure = .{ .code = "internal", .message = "boom" } } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "status" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+}
+
+test "stop reads status then stops that daemon" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"server.status", .reply = .{ .result = status_ok } },
+        .{ .method = .@"server.stop", .reply = .{ .result = stop_ok } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "stop" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "stopped daemon 00000000000000000000000000000001") != null);
+    try testing.expectEqual(protocol.control.Method.@"server.stop", script.calls.items[1]);
+}
+
+test "stop failure maps a daemon error" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"server.status", .reply = .{ .result = status_ok } },
+        .{ .method = .@"server.stop", .reply = .{ .failure = .{ .code = "unsupported", .message = "no" } } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "stop" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+}
+
+test "a connection timeout is exit 4" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer err.deinit();
+
+    const code = run_mod.run(testing.allocator, &.{ "davinci", "status" }, .{
+        .connector = .{ .ctx = undefined, .connectFn = timeoutConnect },
+        .timeout_ms = 10,
+    }, &out.writer, &err.writer);
+    try testing.expectEqual(commands.exit_timeout, code);
+    try testing.expect(std.mem.indexOf(u8, err.written(), "timed out") != null);
+}
+
+test "a rejected handshake is exit 1" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(
+        testing.allocator,
+        &.{ "davinci", "status" },
+        &script,
+        "{\"version\":0,\"daemon_id\":\"00000000000000000000000000000000\",\"engine_build_id\":\"x\",\"limits\":{}}",
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.err, "handshake") != null);
+}
+
+test "usage errors do not connect" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "wat" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_usage, result.code);
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}

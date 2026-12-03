@@ -1,0 +1,538 @@
+//! Command execution against the documented control API.
+
+const std = @import("std");
+const protocol = @import("protocol");
+const args = @import("args.zig");
+const connection = @import("connection.zig");
+const help = @import("help.zig");
+
+pub const exit_ok: u8 = 0;
+pub const exit_error: u8 = 1;
+pub const exit_usage: u8 = 2;
+pub const exit_not_found: u8 = 3;
+pub const exit_timeout: u8 = 4;
+
+const IdText = [32]u8;
+
+const Resolved = struct {
+    id: IdText,
+    revision: u64,
+};
+
+pub const Runner = struct {
+    allocator: std.mem.Allocator,
+    client: *connection.Client,
+    out: *std.Io.Writer,
+    err: *std.Io.Writer,
+    json: bool,
+    exit: u8 = exit_ok,
+
+    pub fn execute(self: *Runner, command: args.Command) u8 {
+        switch (command) {
+            .help => help.write(self.out) catch {},
+            .new => |options| return self.createWindow(options, null),
+            .ls => return self.list(),
+            .attach => |value| return self.attach(value.pane),
+            .split => |value| return self.split(value.pane, value.direction),
+            .close => |value| return self.close(value.id, value.target),
+            .undo => |value| return self.undo(value.closed_id),
+            .open => |value| return self.createWindow(.{ .title = value.title }, value.url),
+            .status => return self.status(),
+            .stop => return self.stop(),
+        }
+        return exit_ok;
+    }
+
+    fn createWindow(self: *Runner, options: args.NewOptions, url: ?[]const u8) u8 {
+        const params = self.newParams(options, url) orelse return self.exit;
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"window.create", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+            return exit_ok;
+        }
+
+        const window_id = readString(result, "window_id") orelse return self.internal();
+        const tab_id = readString(result, "tab_id") orelse return self.internal();
+        const pane_id = readString(result, "pane_id") orelse return self.internal();
+        self.emitf("window {s} tab {s} pane {s}\n", .{ window_id, tab_id, pane_id });
+        return exit_ok;
+    }
+
+    fn list(self: *Runner) u8 {
+        var serialized: std.ArrayList(u8) = .empty;
+        defer serialized.deinit(self.allocator);
+
+        var offset: u32 = 0;
+        var revision: u64 = 0;
+        var first = true;
+        while (true) {
+            const params = self.offsetParams(offset) orelse return self.exit;
+            defer self.allocator.free(params);
+
+            var response = self.request(.@"window.list", params) orelse return self.exit;
+            defer response.deinit();
+            const result = resultObject(response) orelse return self.internal();
+            if (offset == 0) revision = readU64(result, "revision") orelse return self.internal();
+
+            const windows = arrayFieldObject(result, "windows") orelse return self.internal();
+            for (windows) |window| {
+                if (self.json) {
+                    const text = std.json.Stringify.valueAlloc(self.allocator, window, .{}) catch return self.internal();
+                    defer self.allocator.free(text);
+                    if (!first) serialized.append(self.allocator, ',') catch return self.internal();
+                    serialized.appendSlice(self.allocator, text) catch return self.internal();
+                    first = false;
+                } else {
+                    self.writeWindow(window) catch return self.writeFailed();
+                }
+            }
+
+            const next = result.get("next_offset") orelse break;
+            offset = readU32(next) orelse break;
+        }
+
+        if (self.json) {
+            self.emitf("{{\"revision\":{d},\"windows\":[", .{revision});
+            self.emit(serialized.items);
+            self.emit("]}\n");
+        }
+        return exit_ok;
+    }
+
+    fn attach(self: *Runner, prefix: []const u8) u8 {
+        const target = self.resolve(prefix, .pane) orelse return self.exit;
+        const params = std.fmt.allocPrint(
+            self.allocator,
+            "{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":0,\"cell_h\":0}}}}",
+            .{target.id},
+        ) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.attach", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            self.emitf("attached pane {s}\n", .{target.id});
+        }
+        return exit_ok;
+    }
+
+    fn split(self: *Runner, prefix: []const u8, direction: args.Direction) u8 {
+        const target = self.resolve(prefix, .pane) orelse return self.exit;
+        const params = std.fmt.allocPrint(
+            self.allocator,
+            "{{\"pane_id\":\"{s}\",\"direction\":\"{s}\"}}",
+            .{ target.id, @tagName(direction) },
+        ) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.split", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            const pane_id = readString(result, "pane_id") orelse return self.internal();
+            self.emitf("new pane {s}\n", .{pane_id});
+        }
+        return exit_ok;
+    }
+
+    fn close(self: *Runner, prefix: []const u8, target: args.Target) u8 {
+        const kind: Kind = switch (target) {
+            .pane => .pane,
+            .tab => .tab,
+            .window => .window,
+        };
+        const resolved = self.resolve(prefix, kind) orelse return self.exit;
+        const method: protocol.control.Method = switch (target) {
+            .pane => .@"pane.close",
+            .tab => .@"tab.close",
+            .window => .@"window.close",
+        };
+        const field = switch (target) {
+            .pane => "pane_id",
+            .tab => "tab_id",
+            .window => "window_id",
+        };
+        const params = std.fmt.allocPrint(
+            self.allocator,
+            "{{\"{s}\":\"{s}\",\"expected_revision\":{d}}}",
+            .{ field, resolved.id, resolved.revision },
+        ) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(method, params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            self.emitf("closed {s} {s}\n", .{ @tagName(target), resolved.id });
+        }
+        return exit_ok;
+    }
+
+    fn undo(self: *Runner, closed_id: ?[]const u8) u8 {
+        const params = if (closed_id) |id|
+            std.fmt.allocPrint(self.allocator, "{{\"closed_id\":\"{s}\"}}", .{id}) catch return self.internal()
+        else
+            self.allocator.dupe(u8, "{}") catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.undo", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            const restored = readString(result, "restored_id") orelse return self.internal();
+            const kind = readString(result, "kind") orelse return self.internal();
+            self.emitf("restored {s} {s}\n", .{ kind, restored });
+        }
+        return exit_ok;
+    }
+
+    fn status(self: *Runner) u8 {
+        var response = self.request(.@"server.status", "{}") orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            const daemon_id = readString(result, "daemon_id") orelse return self.internal();
+            const revision = readU64(result, "revision") orelse return self.internal();
+            self.emitf("daemon {s} revision {d}\n", .{ daemon_id, revision });
+        }
+        return exit_ok;
+    }
+
+    fn stop(self: *Runner) u8 {
+        var status_reply = self.request(.@"server.status", "{}") orelse return self.exit;
+        const result = resultObject(status_reply) orelse {
+            status_reply.deinit();
+            return self.internal();
+        };
+        const daemon_id = readString(result, "daemon_id") orelse {
+            status_reply.deinit();
+            return self.internal();
+        };
+        const revision = readU64(result, "revision") orelse {
+            status_reply.deinit();
+            return self.internal();
+        };
+        const owned = self.allocator.dupe(u8, daemon_id) catch {
+            status_reply.deinit();
+            return self.internal();
+        };
+        defer self.allocator.free(owned);
+        status_reply.deinit();
+
+        const params = std.fmt.allocPrint(
+            self.allocator,
+            "{{\"daemon_id\":\"{s}\",\"expected_revision\":{d}}}",
+            .{ owned, revision },
+        ) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"server.stop", params) orelse return self.exit;
+        defer response.deinit();
+        const stop_result = resultObject(response) orelse return self.internal();
+        if (self.json) {
+            self.emitResultJson(stop_result);
+        } else {
+            self.emitf("stopped daemon {s}\n", .{owned});
+        }
+        return exit_ok;
+    }
+
+    const Kind = enum { pane, tab, window };
+
+    fn resolve(self: *Runner, prefix: []const u8, kind: Kind) ?Resolved {
+        var lower: [32]u8 = undefined;
+        for (prefix, 0..) |byte, index| lower[index] = std.ascii.toLower(byte);
+        const needle = lower[0..prefix.len];
+
+        var offset: u32 = 0;
+        var found: ?IdText = null;
+        var ambiguous = false;
+        var revision: u64 = 0;
+
+        while (true) {
+            const params = self.offsetParams(offset) orelse return null;
+            defer self.allocator.free(params);
+
+            var response = self.request(.@"window.list", params) orelse return null;
+            defer response.deinit();
+            const result = resultObject(response) orelse return null;
+            if (offset == 0) revision = readU64(result, "revision") orelse 0;
+
+            const windows = arrayFieldObject(result, "windows") orelse return null;
+            for (windows) |window| {
+                const window_object = objectOf(window) orelse continue;
+                if (kind == .window) {
+                    self.matchId(readString(window_object, "window_id"), needle, &found, &ambiguous);
+                }
+                for (arrayField(window, "tabs") orelse &.{}) |tab| {
+                    const tab_object = objectOf(tab) orelse continue;
+                    if (kind == .tab) {
+                        self.matchId(readString(tab_object, "tab_id"), needle, &found, &ambiguous);
+                    }
+                    for (arrayField(tab, "panes") orelse &.{}) |pane| {
+                        if (kind == .pane) {
+                            const pane_object = objectOf(pane) orelse continue;
+                            self.matchId(readString(pane_object, "pane_id"), needle, &found, &ambiguous);
+                        }
+                    }
+                }
+            }
+
+            const next = result.get("next_offset") orelse break;
+            offset = readU32(next) orelse break;
+        }
+
+        if (ambiguous) {
+            self.exit = exit_usage;
+            self.emitError("the ID prefix matches more than one target");
+            return null;
+        }
+        const id = found orelse {
+            self.exit = exit_not_found;
+            self.emitError("no matching target");
+            return null;
+        };
+        return .{ .id = id, .revision = revision };
+    }
+
+    fn matchId(self: *Runner, candidate: ?[]const u8, needle: []const u8, found: *?IdText, ambiguous: *bool) void {
+        _ = self;
+        const text = candidate orelse return;
+        if (text.len != 32 or needle.len > text.len) return;
+        for (needle, text[0..needle.len]) |want, have| {
+            if (std.ascii.toLower(have) != want) return;
+        }
+        if (found.*) |existing| {
+            if (!std.mem.eql(u8, &existing, text)) ambiguous.* = true;
+        } else {
+            var id: IdText = undefined;
+            @memcpy(&id, text[0..32]);
+            found.* = id;
+        }
+    }
+
+    fn newParams(self: *Runner, options: args.NewOptions, url: ?[]const u8) ?[]u8 {
+        const Params = struct {
+            title: ?[]const u8 = null,
+            tab_title: ?[]const u8 = null,
+            pane: ?Pane = null,
+
+            const Pane = struct {
+                kind: ?[]const u8 = null,
+                cwd: ?[]const u8 = null,
+                url: ?[]const u8 = null,
+            };
+        };
+
+        const pane: ?Params.Pane = if (url) |value|
+            .{ .kind = "browser", .url = value }
+        else if (options.cwd) |cwd|
+            .{ .cwd = cwd }
+        else
+            null;
+
+        return std.json.Stringify.valueAlloc(self.allocator, Params{
+            .title = options.title,
+            .tab_title = if (url == null) options.tab_title else null,
+            .pane = pane,
+        }, .{ .emit_null_optional_fields = false }) catch {
+            self.exit = exit_error;
+            self.emitError("out of memory");
+            return null;
+        };
+    }
+
+    fn offsetParams(self: *Runner, offset: u32) ?[]u8 {
+        if (offset == 0) return self.allocator.dupe(u8, "{}") catch {
+            self.exit = exit_error;
+            self.emitError("out of memory");
+            return null;
+        };
+        return std.fmt.allocPrint(self.allocator, "{{\"offset\":{d}}}", .{offset}) catch {
+            self.exit = exit_error;
+            self.emitError("out of memory");
+            return null;
+        };
+    }
+
+    fn request(self: *Runner, method: protocol.control.Method, params: []const u8) ?protocol.control.Response {
+        var response = self.client.call(method, params) catch |failure| {
+            self.reportTransport(failure);
+            return null;
+        };
+        switch (response.outcome) {
+            .result => return response,
+            .failure => |failure| {
+                const code = failure.code;
+                const message = failure.message;
+                self.exit = exitForCode(code);
+                if (message.len == 0) {
+                    self.emitError(@tagName(code orelse .internal));
+                } else {
+                    self.err.print("davinci: {s}: {s}\n", .{ @tagName(code orelse .internal), message }) catch {};
+                }
+                response.deinit();
+                return null;
+            },
+        }
+    }
+
+    fn reportTransport(self: *Runner, failure: connection.Error) void {
+        self.exit = transportExit(failure);
+        self.err.print("davinci: {s}\n", .{transportMessage(failure)}) catch {};
+    }
+
+    fn internal(self: *Runner) u8 {
+        self.exit = exit_error;
+        self.emitError("the daemon returned an incomplete result");
+        return exit_error;
+    }
+
+    fn writeFailed(self: *Runner) u8 {
+        self.exit = exit_error;
+        return exit_error;
+    }
+
+    fn emit(self: *Runner, bytes: []const u8) void {
+        self.out.writeAll(bytes) catch {};
+    }
+
+    fn emitf(self: *Runner, comptime format: []const u8, values: anytype) void {
+        self.out.print(format, values) catch {};
+    }
+
+    fn emitError(self: *Runner, text: []const u8) void {
+        self.err.print("davinci: {s}\n", .{text}) catch {};
+    }
+
+    fn emitResultJson(self: *Runner, result: std.json.ObjectMap) void {
+        const text = std.json.Stringify.valueAlloc(self.allocator, std.json.Value{ .object = result }, .{}) catch return;
+        defer self.allocator.free(text);
+        self.emit(text);
+        self.emit("\n");
+    }
+
+    fn writeWindow(self: *Runner, window: std.json.Value) !void {
+        const window_object = objectOf(window) orelse return error.Incomplete;
+        const window_id = readString(window_object, "window_id") orelse return error.Incomplete;
+        const title = readString(window_object, "title") orelse "";
+        try self.out.print("{s} {s}\n", .{ short(window_id), title });
+        for (arrayField(window, "tabs") orelse &.{}) |tab| {
+            const tab_object = objectOf(tab) orelse return error.Incomplete;
+            const tab_id = readString(tab_object, "tab_id") orelse return error.Incomplete;
+            try self.out.print("  {s}\n", .{short(tab_id)});
+            for (arrayField(tab, "panes") orelse &.{}) |pane| {
+                const pane_object = objectOf(pane) orelse return error.Incomplete;
+                const pane_id = readString(pane_object, "pane_id") orelse return error.Incomplete;
+                const kind = readString(pane_object, "kind") orelse "terminal";
+                try self.out.print("    {s} {s}\n", .{ short(pane_id), kind });
+            }
+        }
+    }
+};
+
+fn resultObject(response: protocol.control.Response) ?std.json.ObjectMap {
+    return switch (response.outcome) {
+        .result => |object| object,
+        .failure => null,
+    };
+}
+
+fn objectOf(value: std.json.Value) ?std.json.ObjectMap {
+    return switch (value) {
+        .object => |object| object,
+        else => null,
+    };
+}
+
+fn readString(object: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+    const value = object.get(key) orelse return null;
+    if (value != .string) return null;
+    return value.string;
+}
+
+fn readU64(object: std.json.ObjectMap, key: []const u8) ?u64 {
+    return readUnsigned(u64, object.get(key) orelse return null);
+}
+
+fn readU32(value: std.json.Value) ?u32 {
+    return readUnsigned(u32, value);
+}
+
+fn readUnsigned(comptime T: type, value: std.json.Value) ?T {
+    if (value != .number_string) return null;
+    const token = value.number_string;
+    if (token.len == 0) return null;
+    for (token) |byte| {
+        if (byte < '0' or byte > '9') return null;
+    }
+    return std.fmt.parseInt(T, token, 10) catch null;
+}
+
+fn arrayFieldObject(object: std.json.ObjectMap, key: []const u8) ?[]const std.json.Value {
+    const value = object.get(key) orelse return null;
+    if (value != .array) return null;
+    return value.array.items;
+}
+
+fn arrayField(object: std.json.Value, key: []const u8) ?[]const std.json.Value {
+    if (object != .object) return null;
+    const value = object.object.get(key) orelse return null;
+    if (value != .array) return null;
+    return value.array.items;
+}
+
+fn exitForCode(code: ?protocol.control.ErrorCode) u8 {
+    const known = code orelse return exit_error;
+    return switch (known) {
+        .not_found => exit_not_found,
+        .invalid_request, .invalid_params, .unknown_method => exit_usage,
+        else => exit_error,
+    };
+}
+
+pub fn transportExit(failure: connection.Error) u8 {
+    return switch (failure) {
+        error.Timeout => exit_timeout,
+        else => exit_error,
+    };
+}
+
+pub fn transportMessage(failure: connection.Error) []const u8 {
+    return switch (failure) {
+        error.Timeout => "timed out waiting for the daemon",
+        error.EndOfStream => "the daemon closed the connection",
+        error.Connect => "could not connect to the daemon",
+        error.Spawn => "could not start the daemon",
+        error.Handshake => "the daemon rejected the handshake",
+        error.Protocol => "the daemon sent an invalid reply",
+        error.Read => "could not read from the daemon",
+        error.Write => "could not write to the daemon",
+        error.OutOfMemory => "out of memory",
+    };
+}
+
+fn short(id: []const u8) []const u8 {
+    return id[0..@min(id.len, 8)];
+}
