@@ -357,7 +357,7 @@ Goal: the small, boring process that never dies.
   - Metrics from CoreText; integer cell size; fallback cache; bold/italic with synthetic last; emoji; user fallback list.
   - Draw box drawing, blocks, Braille and common Powerline shapes procedurally so they join perfectly.
   - Done when: CJK, emoji ZWJ, combining marks, Arabic-shaped runs, Nerd Font symbols and box art have goldens at 1× and 2×.
-- [ ] **P8.2 Atlas.** Needs: P8.1.
+- [x] **P8.2 Atlas.** Needs: P8.1.
   - R8 and BGRA pages, shelf packing, 2048² growing to 4096², bounded with least-recently-used page eviction. Key: font, glyph, scale, style.
   - Done when: a stress page of 20,000 distinct glyphs stays in budget and never shows a wrong glyph.
 - [ ] **P8.3 Draw.** Needs: P8.2.
