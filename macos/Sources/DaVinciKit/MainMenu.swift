@@ -65,6 +65,12 @@ public enum MainMenuBuilder {
             action: #selector(FindBarController.showFind(_:)),
             keyEquivalent: "f"
         )
+        let finder = menu.addItem(
+            withTitle: "Finder…",
+            action: #selector(FinderPanelController.showFinder(_:)),
+            keyEquivalent: "k"
+        )
+        finder.target = FinderPanelController.shared
         item.submenu = menu
         return item
     }
