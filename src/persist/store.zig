@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const decode = @import("decode.zig");
 const snapshot = @import("snapshot.zig");
+const fault = @import("fault.zig");
 
 const state_file: [:0]const u8 = "state.json";
 const state_file_slice = state_file[0..state_file.len];
@@ -58,6 +59,8 @@ pub const Store = struct {
     io: std.Io,
     dir: std.Io.Dir,
     owned: bool,
+    /// Test-only. Null in production and in normal tests.
+    fault: ?fault.Fault = null,
 
     /// Opens `absolute_path` without following its final symlink. The caller
     /// must own the directory and restrict it to the effective user.
@@ -112,7 +115,7 @@ pub const Store = struct {
     /// Writes `bytes` as one atomic replacement of `state.json`. Durability is
     /// only acknowledged after the directory is synced.
     pub fn save(self: *const Store, bytes: []const u8) SaveError!void {
-        return saveSteps(self.dir.handle, bytes, .none);
+        return saveSteps(self.dir.handle, bytes, .none, self.fault);
     }
 
     /// Moves `state.json` to `state.json.corrupt` or a numbered sibling. The
@@ -193,28 +196,29 @@ const Crash = enum {
     after_rename,
 };
 
-fn saveSteps(dir_fd: std.posix.fd_t, bytes: []const u8, crash: Crash) SaveError!void {
+fn saveSteps(dir_fd: std.posix.fd_t, bytes: []const u8, crash: Crash, injected: ?fault.Fault) SaveError!void {
     if (bytes.len > max_file_bytes) return error.TooLarge;
-    const fd = try createTemp(dir_fd);
+    const fd = try createTemp(dir_fd, injected);
     if (crash == .after_temp_create) return;
     if (crash == .after_partial_write) {
-        writeAll(fd, bytes[0 .. bytes.len / 2]) catch |err| {
+        writeAll(fd, bytes[0 .. bytes.len / 2], injected) catch |err| {
             _ = std.c.close(fd);
             return err;
         };
         return;
     }
-    writeAll(fd, bytes) catch |err| {
+    writeAll(fd, bytes, injected) catch |err| {
         _ = std.c.close(fd);
         return err;
     };
-    syncFile(fd) catch |err| {
+    syncFile(fd, injected) catch |err| {
         _ = std.c.close(fd);
         return err;
     };
     _ = std.c.close(fd);
     if (crash == .after_file_sync) return;
 
+    try fault.check(injected, .rename);
     const rc = std.c.renameat(dir_fd, temp_file, dir_fd, state_file);
     switch (std.c.errno(rc)) {
         .SUCCESS => {},
@@ -223,10 +227,11 @@ fn saveSteps(dir_fd: std.posix.fd_t, bytes: []const u8, crash: Crash) SaveError!
         else => return error.Io,
     }
     if (crash == .after_rename) return;
-    try syncDirectorySave(dir_fd);
+    try syncDirectorySave(dir_fd, injected);
 }
 
-fn createTemp(dir_fd: std.posix.fd_t) SaveError!std.posix.fd_t {
+fn createTemp(dir_fd: std.posix.fd_t, injected: ?fault.Fault) SaveError!std.posix.fd_t {
+    try fault.check(injected, .create_temp);
     const fd = openTemp(dir_fd) catch |err| switch (err) {
         // A previous writer died before rename. The leftover is disposable.
         error.PathAlreadyExists => blk: {
@@ -265,7 +270,8 @@ fn openTemp(dir_fd: std.posix.fd_t) std.Io.File.OpenError!std.posix.fd_t {
     return std.posix.openat(dir_fd, temp_file_slice, flags, required_mode);
 }
 
-fn writeAll(fd: std.posix.fd_t, bytes: []const u8) SaveError!void {
+fn writeAll(fd: std.posix.fd_t, bytes: []const u8, injected: ?fault.Fault) SaveError!void {
+    try fault.check(injected, .write);
     var offset: usize = 0;
     while (offset < bytes.len) {
         const rc = std.c.write(fd, bytes[offset..].ptr, bytes.len - offset);
@@ -283,7 +289,8 @@ fn writeAll(fd: std.posix.fd_t, bytes: []const u8) SaveError!void {
     }
 }
 
-fn syncFile(fd: std.posix.fd_t) SaveError!void {
+fn syncFile(fd: std.posix.fd_t, injected: ?fault.Fault) SaveError!void {
+    try fault.check(injected, .sync_file);
     switch (std.c.errno(std.c.fsync(fd))) {
         .SUCCESS => {},
         .NOSPC, .DQUOT => return error.NoSpaceLeft,
@@ -300,7 +307,8 @@ fn syncDirectoryLoad(dir_fd: std.posix.fd_t) LoadError!void {
     }
 }
 
-fn syncDirectorySave(dir_fd: std.posix.fd_t) SaveError!void {
+fn syncDirectorySave(dir_fd: std.posix.fd_t, injected: ?fault.Fault) SaveError!void {
+    try fault.check(injected, .sync_dir);
     switch (std.c.errno(std.c.fsync(dir_fd))) {
         .SUCCESS => {},
         .ACCES, .PERM => return error.AccessDenied,
@@ -323,7 +331,7 @@ const fixtures = @import("test-fixtures.zig");
 fn runCrash(dir: std.Io.Dir, bytes: []const u8, crash: Crash) !void {
     const pid = fork();
     if (pid == 0) {
-        saveSteps(dir.handle, bytes, crash) catch {};
+        saveSteps(dir.handle, bytes, crash, null) catch {};
         std.c._exit(0);
     }
     if (pid < 0) return error.ForkFailed;

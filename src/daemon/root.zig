@@ -49,6 +49,7 @@ test {
     _ = saved_history;
     _ = @import("event-loop-test.zig");
     _ = @import("active-size-test.zig");
+    _ = @import("fault-injection-test.zig");
 }
 
 test "daemon sees every module it owns" {
