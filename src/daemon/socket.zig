@@ -66,14 +66,8 @@ pub const Listener = struct {
 
     /// Opens the listener at the account home of the calling process.
     pub fn openAccount(backlog: u32) !Listener {
-        var record: c.passwd = undefined;
         var buffer: [4096]u8 = undefined;
-        var result: ?*c.passwd = null;
-        const rc = c.getpwuid_r(c.getuid(), &record, &buffer, buffer.len, &result);
-        if (rc != 0) return error.AccountLookup;
-        const account = result orelse return error.AccountNotFound;
-        const home = account.dir orelse return error.AccountLookup;
-        return open(std.mem.span(home), backlog);
+        return open(try accountHome(&buffer), backlog);
     }
 
     /// Unwatch the listener and close its accepted peers before calling close.
@@ -115,6 +109,26 @@ pub const Listener = struct {
     }
 };
 
+/// Reads the calling user's home directory into `buffer`.
+pub fn accountHome(buffer: []u8) ![]const u8 {
+    var record: c.passwd = undefined;
+    var result: ?*c.passwd = null;
+    const rc = c.getpwuid_r(c.getuid(), &record, buffer.ptr, buffer.len, &result);
+    if (rc != 0) return error.AccountLookup;
+    const account = result orelse return error.AccountNotFound;
+    const home = account.dir orelse return error.AccountLookup;
+    return std.mem.span(home);
+}
+
+/// Writes the local socket path for `home` into `buffer`. The bridge and the
+/// daemon must agree on this path, so both derive it here.
+pub fn pathForHome(home: []const u8, buffer: []u8) ![:0]const u8 {
+    if (home.len < 2 or home[0] != '/' or std.mem.indexOfScalar(u8, home, 0) != null)
+        return error.InvalidHome;
+    return std.fmt.bufPrintSentinel(buffer, "{s}/Library/Application Support/daVinci/run/" ++ socket_name, .{home}, 0) catch
+        return error.SocketPathTooLong;
+}
+
 pub fn ignoreSigpipe() !void {
     const action: c.Sigaction = .{
         .handler = .{ .handler = c.SIG.IGN },
@@ -125,11 +139,8 @@ pub fn ignoreSigpipe() !void {
 }
 
 fn socketAddress(home: []const u8) !c.sockaddr.un {
-    if (home.len < 2 or home[0] != '/' or std.mem.indexOfScalar(u8, home, 0) != null)
-        return error.InvalidHome;
     var address: c.sockaddr.un = .{ .path = @splat(0) };
-    const path = std.fmt.bufPrintSentinel(&address.path, "{s}/Library/Application Support/daVinci/run/" ++ socket_name, .{home}, 0) catch
-        return error.SocketPathTooLong;
+    const path = try pathForHome(home, &address.path);
     address.len = @intCast(@offsetOf(c.sockaddr.un, "path") + path.len);
     return address;
 }
