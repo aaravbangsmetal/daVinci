@@ -123,7 +123,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
   - Fetch the official libghostty-vt 1.0.2 XCFramework (`sha256 15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6`). Verify the hash in the build; verify the publisher signature when updating.
   - Use only the macOS static library and headers. Include license texts for the engine and everything compiled into it, from the source release's manifest; the binary archive does not contain them.
   - Done when: a wrong hash fails the build, a test calls the engine, and notices are complete.
-- [ ] **P0.3 App shell.** Needs: P0.1. Paths: `macos/`.
+- [x] (#77) **P0.3 App shell.** Needs: P0.1. Paths: `macos/`.
   - SwiftPM package, Swift 6 mode, AppKit entry point, empty native window, standard menu bar. Link `libdavinci_client.a` through a `CDavinci` target.
   - A `swift` test executable replaces XCTest for now.
   - Done when: the app opens, calls one Zig function, and quits cleanly.
