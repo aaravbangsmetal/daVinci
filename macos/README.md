@@ -59,6 +59,32 @@ scroll state for P7.3:
 The terminal view supplies lines each frame and forwards mouse drags as
 `SelectionPoint` values; the client adapter implements `PasteSink`.
 
+### Keyboard selection
+
+`KeyboardSelection` is the mouse selection model driven from the keyboard. It
+enters with one chord, Control-Shift-Space, and leaves with Escape; leaving
+keeps the range available to copy. While active it consumes keys so they never
+reach the program.
+
+| Key | Motion |
+|---|---|
+| Arrows | one cell, or one visual row for up/down |
+| Option-Left/Right | previous/next word end |
+| Option-Up/Down | previous/next logical line start |
+| Command-Left/Right | logical line start/end |
+| Command-Up/Down | start/end of retained content |
+| Home/End | visual line start/end |
+| Page Up/Down | one viewport, for selecting across scrollback |
+| W | select the word under the focus, then move by words |
+| L | select the logical line under the focus |
+| O | select the command output under the focus |
+| B | toggle a rectangular block selection |
+| Command-A, Command-C | select all, copy |
+
+All motions extend the anchor. Word, line, block and output actions reuse the
+same `SelectionModel` gesture rules as the mouse, so both produce identical
+ranges, including soft wraps, wide cells and live text.
+
 ## Failure states
 
 `Sources/DaVinciKit/Failure` reports a pane that is not simply running (P7.5):
