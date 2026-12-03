@@ -133,9 +133,56 @@ a start method whose update path does not depend on launchd's recorded code
 requirement. The matching `docs/decisions.md` edit is outside this task's
 owned path; carry it with P14.1.
 
+## P0.8 remote-session spike
+
+Measured 3 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1), without
+root and without a second Mac or a VM. The probe was a shell script, not
+`davincid`. Two throwaway `/usr/sbin/sshd` listeners ran on loopback high ports:
+one started from the logged-in Aqua shell with `UsePAM no`, one with `UsePAM yes`
+so `pam_launchd` created the login session the way Remote Login does. A probe
+wrote a heartbeat, `launchctl managername` and a `pbcopy` result every two
+seconds. LaunchAgents were bootstrapped into `gui/$(id -u)` either from the Aqua
+shell or from an SSH session.
+
+| Question | Result | Design effect |
+|---|---|---|
+| What session does an SSH command get? | With PAM, `launchctl managername` was `System`, not `Aqua`. `pbcopy` returned 1 and left the Aqua clipboard unchanged. `screencapture` failed with `could not create image from display`. `open -a TextEdit` returned 0 but no app appeared. | SSH commands cannot rely on the GUI session's clipboard, screen or LaunchServices. |
+| Does an SSH-started foreground process survive disconnect? | Without a TTY it kept beating for 15 s after the client was killed; it stopped only on an explicit `SIGTERM`. With `ssh -tt` it died as soon as the client was killed. | SSH survival is inconsistent; do not depend on it. |
+| Can the daemon be loaded into Aqua from SSH? | `launchctl bootstrap gui/$(id -u) …` succeeded from the SSH `System` session. The job ran with `managername=Aqua`, PPID 1 and `pbcopy` round-tripping, and kept beating after that SSH connection closed. A later session could still see and boot it out. | One startup method works from both local and remote. |
+| What can an Aqua LaunchAgent do without a signed identity? | `open -a TextEdit` launched a visible app and `pbcopy`/`pbpaste` round-tripped. A bounded Apple Events query to System Events timed out after 4 s with no output, consistent with a pending TCC authorization prompt. `screencapture` still failed with `could not create image from display`. | The Aqua domain supplies GUI services, but privacy prompts need a real signed identity (P0.7, P14.2). |
+| Keychain while logged in | `security` read the login keychain from both the Aqua agent and the SSH `System` session, because login had unlocked it. | Unlocked-login access is not the hard case; locked and nobody-logged-in cases are unmeasured. |
+
+Decision basis: use one per-user LaunchAgent in the `gui/$UID` (Aqua) domain for
+local and remote. Locally the app registers it (`SMAppService`, D5); remotely the
+SSH bridge installs the same plist and runs `launchctl bootstrap gui/$UID`. The
+job gets the GUI session's Keychain, clipboard and privacy identity, and launchd
+owns it so an SSH disconnect cannot kill it.
+
+The documented difference: this method requires an active GUI login on that
+machine. Logout tears down `gui/$UID`, and with nobody logged in there is no Aqua
+domain to bootstrap into, so remote sessions cannot start then. V1 should state
+that limit rather than promise headless remote start. If headless start is
+required later, it needs a second `LimitLoadToSessionType Background` agent and a
+separate answer for Keychain, clipboard and prompts; that is a decision for P5.8
+and P14.1, not this spike.
+
+Not measured:
+
+- A real second Mac over a network, host keys, agent forwarding and latency.
+  Those belong to P17.
+- GUI logout, nobody logged in and sleep. Each would end or suspend this shared
+  host's console session; no VM is available and there is no root. A sleeping
+  Mac is unreachable and launchd jobs resume with the kernel, and logout destroys
+  `gui/$UID` jobs; both are expected launchd behavior, not measurements here.
+- A locked keychain, and privacy prompts from a signed app identity (P0.7).
+- The real daemon: the probe was a shell script.
+
 ## Unproven release risks
 
-1. Daemon behavior when started over SSH or without a GUI login; no remote or network test has been run. Also resize/output behavior with a real busy full-screen program.
+1. Daemon behavior with no GUI login, GUI logout and sleep; the SSH and Aqua
+   startup paths are measured in P0.8, but no real remote network, logout or
+   nobody-logged-in test has been run. Also resize/output behavior with a real
+   busy full-screen program.
 2. Privacy identity for a signed `SMAppService` agent and its children; P0.7 tested only a self-signed build in a non-clean account, so the clean-account prompt matrix is still unmeasured.
 3. Multi-pane fairness, slow-client recovery and memory under load.
 4. Accurate text, IME, accessibility and low-power rendering.

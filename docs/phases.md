@@ -141,7 +141,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
   - Register a LaunchAgent through `SMAppService` from a properly signed build in a clean account. Record privacy prompts for shells it spawns, environment, SSH agent, Keychain, notifications, clipboard, and what happens after updating the binary.
   - Done when: findings are written down and D5 is confirmed or replaced. **Run this early: it can change P14.**
 
-- [ ] **P0.8 Remote-session spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
+- [x] (#78) **P0.8 Remote-session spike (throwaway).** Needs: P0.4. Paths: `docs/evidence.md` only.
   - Two Macs or a Mac and a macOS VM. Start a per-user daemon over SSH and from launchd; record survival across SSH disconnect, GUI logout, nobody logged in, and sleep; Keychain, privacy prompts, clipboard and GUI tools.
   - Done when: one startup method works for local and remote use, or the difference is documented in a decision. **Run this early: it can change P5.8 and P14.**
 
