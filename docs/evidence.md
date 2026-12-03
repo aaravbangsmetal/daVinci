@@ -74,10 +74,69 @@ The shared host's one-minute load averages before the three runs were
 measurements cover the VT engine and socket transport in isolation.
 Repeat under controlled host load before deriving performance gates.
 
+## P0.7 signed-agent spike
+
+Measured 3 Dec 2026 on the same Mac (macOS 26.5.1, 25F80, arm64), in the
+logged-in user's GUI session, with a throwaway app bundle built for this
+probe. The host had no Apple-issued code-signing identity
+(`security find-identity -v -p codesigning` returned 0) and no
+noninteractive admin access, so neither a clean account nor a Developer ID
+build was available. I made local self-signed code-signing certificates in
+temporary keychains instead. `codesign` accepted them and `SMAppService`
+accepted the app, but `spctl` rejected it as not notarized. The
+clean-account and privacy-identity rows below are therefore not
+measurements of a properly signed release build; they are limits this
+spike could not close.
+
+The app bundle contained `Contents/Library/LaunchAgents/<label>.plist`
+with `Label`, `BundleProgram=Contents/MacOS/<agent>` and `RunAtLoad`, and
+called `SMAppService.agent(plistName:).register()`. A minimal plist and
+`ProcessType=Interactive` plus `AssociatedBundleIdentifiers` both
+registered; a plist missing its closing `</plist>` failed with
+`SMAppServiceErrorDomain Code=109 "plist content is invalid"`. The agent
+started immediately after registration. `launchctl print` reported the
+parent bundle identifier and version, `state = running`, and PID 1 as the
+parent. The bundle ran from a temporary directory, so an SMAppService
+agent did not need `/Applications`.
+
+| Probe | Observed | Design effect |
+|---|---|---|
+| Environment | 11 variables. `HOME`, `TMPDIR`, `SHELL`, `USER`, `LOGNAME`, `PATH`, `SSH_AUTH_SOCK` and `XPC_*` were present; `LANG`, `LC_ALL`, `TERM`, `TERM_PROGRAM`, `SSH_AGENT_PID` and the dev profile variable were absent. `PATH` was launchd's default, not the user's login `PATH`. Working directory was `/`. | Apply P1.5 rules; never inherit the launchd environment as the user's shell environment. |
+| Shell spawn | `/bin/zsh -lc` exited 0 with no controlling terminal. | Interactive shells must get their PTY from the daemon, not from launchd. |
+| SSH agent | `SSH_AUTH_SOCK` was present but belonged to launchd; `SSH_AGENT_PID` was absent; `ssh-add -l` exited 1 and found no identities. | Pass the user's agent socket from the app. Do not treat launchd's inherited variable as a working agent. |
+| Keychain | Adding, reading and deleting a generic-password test item all exited 0 without a prompt; the login keychain was already unlocked. | Works in this session. Locked-keychain and clean-account prompts remain unmeasured. |
+| Notifications | `UNUserNotificationCenter.requestAuthorization` returned granted=false with `UNErrorDomain Code=1`; `osascript display notification` exited 0 but is attributed to `osascript`, not daVinci. | Notification identity needs a bundled, LaunchServices-registered, properly signed app; unverified here. |
+| Clipboard | `pbcopy` then `pbpaste` round-tripped a sentinel, and the original clipboard was restored, without a prompt. | Works in this session. Paste consent from another app was not tested. |
+| Folder privacy | Access to `Documents`, `Desktop` and `Downloads` created TCC rows with `auth_value=2` (allowed) and no dialog appeared in System Events polling; one first `Documents` access timed out at 8 s. The account was not clean. | Prompt text, identity and clean-account behavior remain unverified; P14.2 must measure them. |
+| Binary update | Replacing the registered agent executable changed its signature. The job then reported `last exit reason = OS_REASON_CODESIGNING`, `job state = spawn failed`, `properties = ... needs LWCR update`, and `last exit code = 78: EX_CONFIG`. `SMAppService.unregister()` plus `register()` did not repair it. `launchctl bootout gui/$UID/<label>` followed by re-registration repaired one attempt; a repeat under a fresh label failed again. The throwaway certificate has `TeamIdentifier=not set`, so launchd pins the exact code hash. | Developer ID team signing is the production fix. Without it, every update needs an explicit bootout/re-register and stale-job handling. |
+
+**D5 outcome: replaced.** D5 is not confirmed as written. Launch through
+`SMAppService` works, and environment, Keychain, clipboard and shells are
+usable with the P1.5 rules. But update behavior failed for every identity
+available to this spike, and privacy identity could not be measured in a
+clean account. For v1, depend on D5 only in this narrower form:
+
+- P14.1 registers the agent from the app bundle and treats the plist as
+  packaging input; a malformed plist is a hard registration error.
+- P14.3 must produce a Developer ID-signed, notarized app before P14.1 and
+  P14.5 rely on in-place helper updates. Until then, an update must boot
+  the job out and re-register it, and must handle the stale
+  `needs LWCR update` / `OS_REASON_CODESIGNING` state without assuming
+  `unregister()` alone repairs it.
+- P14.2 must record the clean-account prompt matrix on a Developer ID
+  build. It remains unverified here, including notification identity.
+- The daemon must receive the user's SSH agent and shell environment from
+  the app; launchd's inherited `SSH_AUTH_SOCK` is not enough.
+
+If P14.3 cannot guarantee Developer ID signing, replace `SMAppService` with
+a start method whose update path does not depend on launchd's recorded code
+requirement. The matching `docs/decisions.md` edit is outside this task's
+owned path; carry it with P14.1.
+
 ## Unproven release risks
 
 1. Daemon behavior when started over SSH or without a GUI login; no remote or network test has been run. Also resize/output behavior with a real busy full-screen program.
-2. Privacy identity for a signed `SMAppService` agent and its children.
+2. Privacy identity for a signed `SMAppService` agent and its children; P0.7 tested only a self-signed build in a non-clean account, so the clean-account prompt matrix is still unmeasured.
 3. Multi-pane fairness, slow-client recovery and memory under load.
 4. Accurate text, IME, accessibility and low-power rendering.
 5. Browser-pane compatibility, memory and permission behavior; only page loading was probed.
