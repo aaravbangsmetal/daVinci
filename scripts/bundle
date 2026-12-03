@@ -117,6 +117,14 @@ plist="$bundle/Contents/Info.plist"
   printf '\t<key>CFBundleVersion</key><string>1</string>\n'
   printf '\t<key>LSMinimumSystemVersion</key><string>14.0</string>\n'
   printf '\t<key>NSHighResolutionCapable</key><true/>\n'
+  # Plain HTTP is a browser-pane concern. Native loads keep App Transport
+  # Security's TLS defaults; only web content may load HTTP, and the pane
+  # labels such pages "Not secure".
+  printf '\t<key>NSAppTransportSecurity</key>\n'
+  printf '\t<dict>\n'
+  printf '\t\t<key>NSAllowsArbitraryLoads</key><false/>\n'
+  printf '\t\t<key>NSAllowsArbitraryLoadsInWebContent</key><true/>\n'
+  printf '\t</dict>\n'
   printf '\t<key>NSPrincipalClass</key><string>NSApplication</string>\n'
   printf '\t<key>LSEnvironment</key>\n'
   printf '\t<dict>\n'
