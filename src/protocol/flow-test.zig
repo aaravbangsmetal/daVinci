@@ -76,6 +76,29 @@ test "the prefix-only flag is confined to snapshot_begin and carries its length"
     try testing.expect(!(try frame.decodeHeader(&full, limits.frame_payload_max)).prefixOnly());
 }
 
+test "prefix-only snapshots bound the empty and maximum declared length" {
+    for ([_]u64{ 0, std.math.maxInt(u64) }) |length| {
+        var payload: [20]u8 = undefined;
+        const encoded = try binary.encode(&payload, .{ .snapshot_begin = .{
+            .epoch = 0,
+            .size = size,
+            .length = length,
+        } });
+        var buffer: [limits.frame_payload_max]u8 = undefined;
+        const wire = try encoder.encode(&buffer, .{
+            .message_type = .snapshot_begin,
+            .flags = frame.snapshot_prefix_only,
+            .stream_id = 1,
+            .sequence = 0,
+            .payload = encoded,
+        });
+        const header = try frame.decodeHeader(wire[0..frame.header_len], limits.frame_payload_max);
+        try testing.expect(header.prefixOnly());
+        const decoded = (try binary.decode(.snapshot_begin, wire[frame.header_len..])).snapshot_begin;
+        try testing.expectEqual(length, decoded.length);
+    }
+}
+
 test "output acknowledgments require a nonzero stream and zero sequence" {
     const ack: binary.OutputAck = .{ .highest_sequence_applied = 9, .total_output_bytes_consumed = 4096 };
     var payload: [16]u8 = undefined;
