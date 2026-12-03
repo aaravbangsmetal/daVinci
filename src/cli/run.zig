@@ -30,12 +30,19 @@ pub fn run(
         return commands.exit_ok;
     }
 
-    const stream = options.connector.connect(allocator, options.timeout_ms) catch |failure| {
+    // A wait request keeps the connection open until its own deadline, so the
+    // client read timeout must outlive the requested wait plus network slack.
+    const timeout_ms = switch (parsed.command) {
+        .wait => |value| @max(options.timeout_ms, @as(u64, value.timeout_ms) + 5 * std.time.ms_per_s),
+        else => options.timeout_ms,
+    };
+
+    const stream = options.connector.connect(allocator, timeout_ms) catch |failure| {
         err.print("davinci: {s}\n", .{commands.transportMessage(failure)}) catch {};
         return commands.transportExit(failure);
     };
 
-    var control = connection.Client.init(allocator, stream, options.timeout_ms);
+    var control = connection.Client.init(allocator, stream, timeout_ms);
     defer control.deinit();
     control.handshake() catch |failure| {
         err.print("davinci: {s}\n", .{commands.transportMessage(failure)}) catch {};

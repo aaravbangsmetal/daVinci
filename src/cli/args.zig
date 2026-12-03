@@ -2,6 +2,8 @@
 
 const std = @import("std");
 const protocol = @import("protocol");
+const key = @import("key.zig");
+const scripting = @import("scripting.zig");
 
 pub const Direction = enum {
     left,
@@ -22,6 +24,25 @@ pub const NewOptions = struct {
     cwd: ?[]const u8 = null,
 };
 
+pub const SendOptions = struct {
+    pane: []const u8,
+    text: ?[]const u8 = null,
+    key: ?[]const u8 = null,
+};
+
+pub const ReadOptions = struct {
+    pane: []const u8,
+    source: scripting.Source = .screen,
+    limit_bytes: ?u32 = null,
+};
+
+pub const WaitOptions = struct {
+    pane: []const u8,
+    kind: scripting.WaitKind,
+    text: ?[]const u8 = null,
+    timeout_ms: u32 = scripting.default_wait_timeout_ms,
+};
+
 pub const Command = union(enum) {
     help,
     new: NewOptions,
@@ -31,6 +52,9 @@ pub const Command = union(enum) {
     close: struct { id: []const u8, target: Target },
     undo: struct { closed_id: ?[]const u8 },
     open: struct { url: []const u8, title: ?[]const u8 = null },
+    send: SendOptions,
+    read: ReadOptions,
+    wait: WaitOptions,
     status,
     stop,
 };
@@ -50,6 +74,7 @@ pub const ParseError = error{
     InvalidId,
     InvalidUrl,
     InvalidValue,
+    MissingWaitCondition,
 };
 
 pub fn message(err: ParseError) []const u8 {
@@ -62,7 +87,8 @@ pub fn message(err: ParseError) []const u8 {
         error.InvalidDirection => "direction must be left, right, up or down",
         error.InvalidId => "an ID is 1 to 32 hexadecimal digits",
         error.InvalidUrl => "invalid URL",
-        error.InvalidValue => "value is too long or contains a NUL byte",
+        error.InvalidValue => "value is invalid for this option",
+        error.MissingWaitCondition => "wait needs --exit, --text or --prompt",
     };
 }
 
@@ -239,6 +265,101 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         return .{ .command = .{ .open = .{ .url = value, .title = title } }, .json = json };
     }
 
+    if (std.mem.eql(u8, command, "send")) {
+        var pane: ?[]const u8 = null;
+        var text: ?[]const u8 = null;
+        var key_spec: ?[]const u8 = null;
+        while (cursor.next()) |token| {
+            if (std.mem.eql(u8, token, "--json")) {
+                json = true;
+            } else if (std.mem.eql(u8, token, "--key")) {
+                key_spec = try cursor.value();
+            } else if (std.mem.eql(u8, token, "--text")) {
+                text = try cursor.value();
+            } else if (std.mem.startsWith(u8, token, "-")) {
+                return error.UnknownOption;
+            } else if (pane == null) {
+                pane = token;
+            } else if (text == null and key_spec == null) {
+                text = token;
+            } else return error.UnexpectedArgument;
+        }
+        const target = pane orelse return error.MissingArgument;
+        try validIdPrefix(target);
+        if ((text == null) == (key_spec == null)) return error.InvalidValue;
+        if (text) |value| try validText(value, protocol.limits.control_json_max);
+        if (key_spec) |value| {
+            _ = key.parse(value) catch return error.InvalidValue;
+        }
+        return .{ .command = .{ .send = .{ .pane = target, .text = text, .key = key_spec } }, .json = json };
+    }
+
+    if (std.mem.eql(u8, command, "read")) {
+        var pane: ?[]const u8 = null;
+        var source: scripting.Source = .screen;
+        var saw_source = false;
+        var limit: ?u32 = null;
+        while (cursor.next()) |token| {
+            if (std.mem.eql(u8, token, "--json")) {
+                json = true;
+            } else if (std.mem.eql(u8, token, "--screen") or std.mem.eql(u8, token, "--history")) {
+                const next: scripting.Source = if (std.mem.eql(u8, token, "--screen")) .screen else .history;
+                if (saw_source and source != next) return error.InvalidValue;
+                source = next;
+                saw_source = true;
+            } else if (std.mem.eql(u8, token, "--limit")) {
+                limit = try parseU32(try cursor.value());
+            } else if (std.mem.startsWith(u8, token, "-")) {
+                return error.UnknownOption;
+            } else if (pane == null) {
+                pane = token;
+            } else return error.UnexpectedArgument;
+        }
+        const target = pane orelse return error.MissingArgument;
+        try validIdPrefix(target);
+        return .{ .command = .{ .read = .{
+            .pane = target,
+            .source = source,
+            .limit_bytes = limit,
+        } }, .json = json };
+    }
+
+    if (std.mem.eql(u8, command, "wait")) {
+        var pane: ?[]const u8 = null;
+        var kind: ?scripting.WaitKind = null;
+        var text: ?[]const u8 = null;
+        var timeout: u32 = scripting.default_wait_timeout_ms;
+        while (cursor.next()) |token| {
+            if (std.mem.eql(u8, token, "--json")) {
+                json = true;
+            } else if (std.mem.eql(u8, token, "--exit") or std.mem.eql(u8, token, "--prompt")) {
+                const next: scripting.WaitKind = if (std.mem.eql(u8, token, "--exit")) .exit else .prompt;
+                if (kind != null and kind.? != next) return error.InvalidValue;
+                kind = next;
+            } else if (std.mem.eql(u8, token, "--text")) {
+                if (kind != null and kind.? != .text) return error.InvalidValue;
+                kind = .text;
+                text = try cursor.value();
+            } else if (std.mem.eql(u8, token, "--timeout")) {
+                timeout = try parseU32(try cursor.value());
+            } else if (std.mem.startsWith(u8, token, "-")) {
+                return error.UnknownOption;
+            } else if (pane == null) {
+                pane = token;
+            } else return error.UnexpectedArgument;
+        }
+        const target = pane orelse return error.MissingArgument;
+        try validIdPrefix(target);
+        const wait_kind = kind orelse return error.MissingWaitCondition;
+        if (wait_kind == .text and (text == null or text.?.len == 0)) return error.InvalidValue;
+        return .{ .command = .{ .wait = .{
+            .pane = target,
+            .kind = wait_kind,
+            .text = text,
+            .timeout_ms = timeout,
+        } }, .json = json };
+    }
+
     return error.UnknownCommand;
 }
 
@@ -269,6 +390,11 @@ fn onlyJson(cursor: *Cursor, json: *bool) ParseError!void {
 
 fn validText(text: []const u8, max: usize) ParseError!void {
     if (text.len > max or std.mem.indexOfScalar(u8, text, 0) != null) return error.InvalidValue;
+}
+
+fn parseU32(text: []const u8) ParseError!u32 {
+    if (text.len == 0) return error.InvalidValue;
+    return std.fmt.parseInt(u32, text, 10) catch error.InvalidValue;
 }
 
 fn validIdPrefix(text: []const u8) ParseError!void {
@@ -344,4 +470,57 @@ test "usage failures" {
     try testing.expectError(error.InvalidDirection, parseArgs(&.{ "davinci", "split", "abc", "sideways" }));
     try testing.expectError(error.InvalidUrl, parseArgs(&.{ "davinci", "open", "" }));
     try testing.expectError(error.MissingArgument, parseArgs(&.{ "davinci", "open" }));
+}
+
+test "send parses literal text or a key, never both" {
+    const text = try parseArgs(&.{ "davinci", "send", "abcd", "echo hi", "--json" });
+    try testing.expect(text.json);
+    try testing.expectEqualStrings("abcd", text.command.send.pane);
+    try testing.expectEqualStrings("echo hi", text.command.send.text.?);
+    try testing.expect(text.command.send.key == null);
+
+    const chord = try parseArgs(&.{ "davinci", "send", "--key", "C-c", "abcd" });
+    try testing.expectEqualStrings("C-c", chord.command.send.key.?);
+    try testing.expect(chord.command.send.text == null);
+
+    const named = try parseArgs(&.{ "davinci", "send", "--text", "x", "abcd" });
+    try testing.expectEqualStrings("x", named.command.send.text.?);
+
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "send", "abcd" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "send", "abcd", "x", "--key", "Enter" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "send", "abcd", "--key", "NotAKey" }));
+    try testing.expectError(error.MissingArgument, parseArgs(&.{ "davinci", "send", "--key", "Enter" }));
+}
+
+test "read selects a source and byte limit" {
+    const screen = try parseArgs(&.{ "davinci", "read", "abcd" });
+    try testing.expectEqual(scripting.Source.screen, screen.command.read.source);
+    try testing.expect(screen.command.read.limit_bytes == null);
+
+    const history = try parseArgs(&.{ "davinci", "read", "abcd", "--history", "--limit", "8" });
+    try testing.expectEqual(scripting.Source.history, history.command.read.source);
+    try testing.expectEqual(@as(u32, 8), history.command.read.limit_bytes.?);
+
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "read", "abcd", "--screen", "--history" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "read", "abcd", "--limit", "x" }));
+    try testing.expectError(error.MissingArgument, parseArgs(&.{ "davinci", "read", "--history" }));
+}
+
+test "wait needs exactly one condition and parses a timeout" {
+    const exit = try parseArgs(&.{ "davinci", "wait", "abcd", "--exit", "--timeout", "250" });
+    try testing.expectEqual(scripting.WaitKind.exit, exit.command.wait.kind);
+    try testing.expectEqual(@as(u32, 250), exit.command.wait.timeout_ms);
+    try testing.expect(exit.command.wait.text == null);
+
+    const text = try parseArgs(&.{ "davinci", "wait", "abcd", "--text", "ready" });
+    try testing.expectEqual(scripting.WaitKind.text, text.command.wait.kind);
+    try testing.expectEqualStrings("ready", text.command.wait.text.?);
+
+    const prompt = try parseArgs(&.{ "davinci", "wait", "--prompt", "abcd" });
+    try testing.expectEqual(scripting.WaitKind.prompt, prompt.command.wait.kind);
+
+    try testing.expectError(error.MissingWaitCondition, parseArgs(&.{ "davinci", "wait", "abcd" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--exit", "--prompt" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--text", "" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--timeout", "x", "--exit" }));
 }

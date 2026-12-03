@@ -8,6 +8,8 @@ const help = @import("help.zig");
 const attach_mod = @import("attach.zig");
 const unix = @import("unix.zig");
 const client = @import("client");
+const key_mod = @import("key.zig");
+const scripting = @import("scripting.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_error: u8 = 1;
@@ -46,6 +48,9 @@ pub const Runner = struct {
             .close => |value| return self.close(value.id, value.target),
             .undo => |value| return self.undo(value.closed_id),
             .open => |value| return self.createWindow(.{ .title = value.title }, value.url),
+            .send => |value| return self.send(value),
+            .read => |value| return self.read(value),
+            .wait => |value| return self.wait(value),
             .status => return self.status(),
             .stop => return self.stop(),
         }
@@ -255,6 +260,84 @@ pub const Runner = struct {
             self.emitResultJson(stop_result);
         } else {
             self.emitf("stopped daemon {s}\n", .{owned});
+        }
+        return exit_ok;
+    }
+
+    fn send(self: *Runner, options: args.SendOptions) u8 {
+        const target = self.resolve(options.pane, .pane) orelse return self.exit;
+
+        const value: scripting.Send = if (options.key) |spec| blk: {
+            const event = key_mod.parse(spec) catch {
+                self.exit = exit_usage;
+                self.emitError("invalid key spelling");
+                return self.exit;
+            };
+            break :blk .{ .key = event };
+        } else .{ .text = options.text.? };
+
+        const params = scripting.sendParams(self.allocator, &target.id, value) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.send", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+        if (self.json) self.emitResultJson(result);
+        return exit_ok;
+    }
+
+    fn read(self: *Runner, options: args.ReadOptions) u8 {
+        const target = self.resolve(options.pane, .pane) orelse return self.exit;
+        const params = scripting.readParams(self.allocator, &target.id, .{
+            .source = options.source,
+            .limit_bytes = options.limit_bytes,
+        }) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.read", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+        const decoded = scripting.readResult(result) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            self.emit(decoded.text);
+            if (decoded.truncated) self.emitError("the requested text was truncated");
+        }
+        return exit_ok;
+    }
+
+    fn wait(self: *Runner, options: args.WaitOptions) u8 {
+        const target = self.resolve(options.pane, .pane) orelse return self.exit;
+        const params = scripting.waitParams(self.allocator, &target.id, .{
+            .kind = options.kind,
+            .text = options.text,
+            .timeout_ms = options.timeout_ms,
+        }) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.wait", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+        const decoded = scripting.waitResult(result, options.kind) orelse return self.internal();
+
+        if (self.json) self.emitResultJson(result);
+        if (!decoded.matched) {
+            self.exit = exit_timeout;
+            if (!self.json) self.emitError("wait timed out");
+            return self.exit;
+        }
+
+        if (!self.json) {
+            switch (options.kind) {
+                .exit => {
+                    const exit_status = decoded.exit orelse return self.internal();
+                    self.emitf("{s} {d}\n", .{ @tagName(exit_status.kind), exit_status.code });
+                },
+                .text => self.emit("matched\n"),
+                .prompt => self.emit("prompt\n"),
+            }
         }
         return exit_ok;
     }

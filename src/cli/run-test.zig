@@ -410,3 +410,140 @@ test "usage errors do not connect" {
     try testing.expectEqual(commands.exit_usage, result.code);
     try testing.expectEqual(@as(usize, 0), script.calls.items.len);
 }
+
+const send_ok = "{}";
+
+const read_ok =
+    \\{"text":"hello\nworld","truncated":false}
+;
+
+const read_truncated =
+    \\{"text":"sample","truncated":true}
+;
+
+const wait_exit_ok =
+    \\{"matched":true,"exit":{"kind":"exit","code":3}}
+;
+
+const wait_prompt_ok =
+    \\{"matched":true}
+;
+
+const wait_timeout = "{\"matched\":false}";
+
+test "send writes literal text and a key through pane.send" {
+    var literal: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.send", .reply = .{ .result = send_ok } },
+    } };
+    defer literal.deinit(testing.allocator);
+    const text = try runWith(testing.allocator, &.{ "davinci", "send", "3333", "echo hi\n" }, &literal, null);
+    defer text.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, text.code);
+    try testing.expectEqual(@as(usize, 2), literal.calls.items.len);
+    try testing.expectEqual(protocol.control.Method.@"pane.send", literal.calls.items[1]);
+
+    var chord: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.send", .reply = .{ .result = send_ok } },
+    } };
+    defer chord.deinit(testing.allocator);
+    const key = try runWith(testing.allocator, &.{ "davinci", "send", "--key", "C-c", "3333" }, &chord, null);
+    defer key.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, key.code);
+}
+
+test "send failure maps not_found to exit 3" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.send", .reply = .{ .failure = .{ .code = "not_found", .message = "Pane not found." } } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "send", "3333", "x" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_not_found, result.code);
+}
+
+test "read writes the returned text and json" {
+    var plain: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.read", .reply = .{ .result = read_ok } },
+    } };
+    defer plain.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "read", "3333", "--screen" }, &plain, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqualStrings("hello\nworld", result.out);
+
+    var machine: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.read", .reply = .{ .result = read_truncated } },
+    } };
+    defer machine.deinit(testing.allocator);
+    const json = try runWith(testing.allocator, &.{ "davinci", "read", "3333", "--history", "--limit", "8", "--json" }, &machine, null);
+    defer json.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, json.code);
+    try testing.expect(std.mem.indexOf(u8, json.out, "\"truncated\":true") != null);
+    try testing.expect(std.mem.indexOf(u8, json.out, "\"text\":\"sample\"") != null);
+}
+
+test "read reports truncation without changing exit code" {
+    var script: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.read", .reply = .{ .result = read_truncated } },
+    } };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "read", "3333" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqualStrings("sample", result.out);
+    try testing.expect(std.mem.indexOf(u8, result.err, "truncated") != null);
+}
+
+test "wait matches exit, text and prompt, and times out with exit 4" {
+    var exit: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.wait", .reply = .{ .result = wait_exit_ok } },
+    } };
+    defer exit.deinit(testing.allocator);
+    const exited = try runWith(testing.allocator, &.{ "davinci", "wait", "3333", "--exit", "--timeout", "5" }, &exit, null);
+    defer exited.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, exited.code);
+    try testing.expectEqualStrings("exit 3\n", exited.out);
+
+    var prompt: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.wait", .reply = .{ .result = wait_prompt_ok } },
+    } };
+    defer prompt.deinit(testing.allocator);
+    const ready = try runWith(testing.allocator, &.{ "davinci", "wait", "3333", "--prompt", "--json" }, &prompt, null);
+    defer ready.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, ready.code);
+    try testing.expect(std.mem.indexOf(u8, ready.out, "\"matched\":true") != null);
+
+    var timeout: Fake.Script = .{ .steps = &.{
+        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
+        .{ .method = .@"pane.wait", .reply = .{ .result = wait_timeout } },
+    } };
+    defer timeout.deinit(testing.allocator);
+    const late = try runWith(testing.allocator, &.{ "davinci", "wait", "3333", "--text", "never", "--timeout", "0" }, &timeout, null);
+    defer late.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_timeout, late.code);
+    try testing.expect(std.mem.indexOf(u8, late.err, "timed out") != null);
+}
+
+test "scripting usage failures never connect" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    for ([_][]const []const u8{
+        &.{ "davinci", "send", "3333" },
+        &.{ "davinci", "send", "3333", "--key", "NotAKey" },
+        &.{ "davinci", "wait", "3333" },
+        &.{ "davinci", "read", "3333", "--limit", "x" },
+    }) |argv| {
+        const result = try runWith(testing.allocator, argv, &script, null);
+        defer result.deinit(testing.allocator);
+        try testing.expectEqual(commands.exit_usage, result.code);
+    }
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}
