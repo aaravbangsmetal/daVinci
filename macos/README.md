@@ -55,6 +55,17 @@ scroll state for P7.3:
   chunks to a `PasteSink`. The daemon decides bracketed paste and owns the
   escape sequences.
 - `Clipboard` is the AppKit glue for Command-C and Command-V.
+- `CommandBlocks` groups the prompt, input and output lines that shell
+  integration marks into command blocks (P11.4). Prompt navigation returns a
+  block and its prompt `SelectionPoint`, output selection reuses the P9.1
+  output rules, and `outputText(for:in:)` returns one command's output without
+  touching the pasteboard when there is none. Multi-line prompts stay in one
+  block, and a clear or scrollback eviction drops stale blocks and metadata.
+- A command block keeps a stable `CommandID`. The view captures
+  `activeCommandID` when output starts, measures the duration between the
+  output-start and command-end marks, and calls `finish` with the exit status.
+  `summary` gives the quiet `1.2s` / `340ms · exit 1` suffix and its VoiceOver
+  text; running, missing and invalid durations produce no misleading suffix.
 
 The terminal view supplies lines each frame and forwards mouse drags as
 `SelectionPoint` values; the client adapter implements `PasteSink`.
