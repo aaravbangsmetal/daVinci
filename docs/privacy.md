@@ -66,11 +66,10 @@ secrets that appeared on screen, such as a token echoed by a command. Treat the
 `history/` directory like a shell history file:
 
 - A private window never saves history.
-- A global switch and a per-window switch can disable saving. The config file
-  is `config.toml` in the same directory (see [macOS](../macos/README.md#configuration)),
-  but the history switches land with the settings work in P13; until then every
-  non-private pane is saved, so delete the directory after stopping the daemon
-  if you need it gone.
+- The global switch is `history.save` in `config.toml`, which the **Settings…**
+  window and a text editor both edit. A per-window switch is separate. Turn the
+  global switch off and remove the directory after stopping the daemon if you
+  need existing files gone.
 - Removing a pane removes its saved file; stale files for dead panes are pruned.
 - Browser panes never keep terminal-style history here.
 
