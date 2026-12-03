@@ -181,6 +181,25 @@ enum WindowsChecks {
                 "windows: moving to a window uses its selected tab",
                 toWindow.isEmpty && fixture.scene.paneTab(fixture.pane1) == fixture.tab3
             )
+
+            let emptyWindow = fixture.scene.createWindow(title: "New")
+            let intoEmpty = try fixture.scene.movePane(fixture.pane3, toWindow: emptyWindow)
+            check(
+                "windows: moving into an empty window creates its tab",
+                fixture.scene.pane(fixture.pane3) != nil
+                    && fixture.scene.window(emptyWindow)?.tabIDs.count == 1
+                    && fixture.scene.paneTab(fixture.pane3)
+                        == fixture.scene.window(emptyWindow)?.selectedTabID
+                    && intoEmpty.contains(.paneMoved(
+                        fixture.pane3,
+                        from: fixture.tab3,
+                        to: fixture.scene.window(emptyWindow)!.tabIDs[0]
+                    ))
+            )
+            check(
+                "windows: moving into an empty window stays sound",
+                fixture.scene.invariantViolations().isEmpty
+            )
         } catch {
             check("windows: move fixture built", false)
         }
@@ -436,6 +455,10 @@ enum WindowsChecks {
         check(
             "windows: hiding an unknown window fails",
             sceneError { try scene.hideWindow(unknownWindow) } == .unknownWindow(unknownWindow)
+        )
+        check(
+            "windows: closing an unknown window fails",
+            sceneError { try scene.closeWindow(unknownWindow) } == .unknownWindow(unknownWindow)
         )
         check(
             "windows: creating a tab in an unknown window fails",
