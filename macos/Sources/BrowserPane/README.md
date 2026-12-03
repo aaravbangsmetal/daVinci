@@ -37,6 +37,19 @@ WebKit runs page content out of process. When that process terminates,
 full-pane **Reload** overlay and keeps its URL; every other pane is untouched.
 The overlay exposes the failure text to VoiceOver and binds Return to Reload.
 
+## Retry
+
+When a loopback page (P12.5) fails with `NSURLErrorCannotConnectToHost`, the
+controller assumes a development server is restarting. It retries the same URL
+with exponential backoff, starting at 0.5 s and capped at 15 s, until a
+navigation succeeds or the user reloads, stops, or navigates elsewhere. Remote
+hosts and other navigation errors are never retried.
+
+Retries run only while `isVisible` is true. Hiding the pane cancels the pending
+timer but keeps the URL; showing it again retries immediately. `isRetrying`
+exposes the waiting state, and the timer lives behind `BrowserReloadScheduling`
+so the app test runner can fire it without waiting.
+
 `BrowserPaneChecks.run` covers address parsing, zoom bounds, lazy creation,
-navigation, find, inspector, external opening, crash isolation, reload and
-restore in the app test runner.
+navigation, find, inspector, external opening, crash isolation, reload,
+restore, and retry success, failure and visibility in the app test runner.

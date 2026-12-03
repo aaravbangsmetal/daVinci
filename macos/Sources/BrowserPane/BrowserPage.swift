@@ -1,6 +1,38 @@
 import AppKit
 import WebKit
 
+/// A navigation that failed before a page could be shown.
+public struct BrowserNavigationFailure: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// The host refused the connection. A stopped development server is
+        /// the common case and is safe to retry quietly.
+        case connectionRefused
+        case other
+    }
+
+    public let url: URL?
+    public let kind: Kind
+
+    public init(url: URL?, kind: Kind) {
+        self.url = url
+        self.kind = kind
+    }
+
+    public init(url: URL?, error: Error) {
+        self.init(url: url, kind: Self.kind(for: error))
+    }
+
+    public static func kind(for error: Error) -> Kind {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain,
+              error.code == NSURLErrorCannotConnectToHost
+        else {
+            return .other
+        }
+        return .connectionRefused
+    }
+}
+
 /// The page operations a browser pane needs, kept behind a small protocol so
 /// the pane's address, find, zoom, crash and restore behavior can be checked
 /// without a network or a live web process.
@@ -16,6 +48,8 @@ public protocol BrowserPage: AnyObject {
     var isInspectable: Bool { get set }
     var onStateChange: (() -> Void)? { get set }
     var onProcessTerminated: (() -> Void)? { get set }
+    var onNavigationFailure: ((BrowserNavigationFailure) -> Void)? { get set }
+    var onNavigationSuccess: (() -> Void)? { get set }
 
     func load(_ url: URL)
     func goBack()
@@ -41,9 +75,12 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
 
     private var webView: WKWebView?
     private let configuration: WKWebViewConfiguration
+    private var requestedURL: URL?
 
     public var onStateChange: (() -> Void)?
     public var onProcessTerminated: (() -> Void)?
+    public var onNavigationFailure: ((BrowserNavigationFailure) -> Void)?
+    public var onNavigationSuccess: (() -> Void)?
 
     /// True once the lazy web view has been constructed.
     public var hasCreatedWebView: Bool { webView != nil }
@@ -77,6 +114,7 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     }
 
     public func load(_ url: URL) {
+        requestedURL = url
         makeWebView().load(URLRequest(url: url))
         onStateChange?()
     }
@@ -92,7 +130,11 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     }
 
     public func reload() {
-        makeWebView().reload()
+        let webView = makeWebView()
+        if let url = webView.url {
+            requestedURL = url
+        }
+        webView.reload()
         onStateChange?()
     }
 
@@ -137,6 +179,7 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        onNavigationSuccess?()
         onStateChange?()
     }
 
@@ -145,7 +188,7 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         didFail navigation: WKNavigation?,
         withError error: Error
     ) {
-        onStateChange?()
+        reportFailure(error, webView: webView)
     }
 
     public func webView(
@@ -153,6 +196,12 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         didFailProvisionalNavigation navigation: WKNavigation?,
         withError error: Error
     ) {
+        reportFailure(error, webView: webView)
+    }
+
+    private func reportFailure(_ error: Error, webView: WKWebView) {
+        let url = requestedURL ?? webView.url
+        onNavigationFailure?(BrowserNavigationFailure(url: url, error: error))
         onStateChange?()
     }
 
