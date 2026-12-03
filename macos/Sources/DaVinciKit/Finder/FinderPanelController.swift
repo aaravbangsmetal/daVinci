@@ -15,6 +15,12 @@ public final class FinderPanelController: NSWindowController {
         didSet { reloadItems() }
     }
 
+    /// The live bindings the command rows display. Assigning a new registry
+    /// refreshes the snapshot so a rebind cannot leave the old chord on screen.
+    public var shortcuts: ShortcutRegistry = .defaults {
+        didSet { reloadItems() }
+    }
+
     public private(set) var model = FinderModel(items: FinderCommandCatalog.items)
 
     private let searchField = NSSearchField()
@@ -80,7 +86,7 @@ public final class FinderPanelController: NSWindowController {
 
     /// Ask the source for a snapshot, clear the field and select the first row.
     public func reloadItems() {
-        model.setItems(source?.finderItems() ?? FinderCommandCatalog.items)
+        model.setItems(source?.finderItems() ?? FinderCommandCatalog.items(shortcuts: shortcuts))
         model.setQuery("")
         searchField.stringValue = ""
         reload()

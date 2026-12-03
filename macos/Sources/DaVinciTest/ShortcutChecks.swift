@@ -12,6 +12,7 @@ enum ShortcutChecks {
         conflictChecks(check)
         fileChecks(check)
         configChecks(check)
+        finderChecks(check)
         dispatcherChecks(check)
     }
 
@@ -328,6 +329,53 @@ enum ShortcutChecks {
         } catch {
             check("shortcut config: bad escape is rejected", false)
         }
+    }
+
+    // MARK: Finder rows
+
+    private static func finderChecks(_ check: (String, Bool) -> Void) {
+        let defaults = FinderCommandCatalog.items
+        check(
+            "shortcut finder: default rows match the registry",
+            defaults.allSatisfy { item in
+                guard case .runCommand(let name) = item.action,
+                      let action = ShortcutAction(rawValue: name)
+                else {
+                    return false
+                }
+                return item.shortcut == action.defaultBinding.finderShortcut
+            }
+        )
+        check(
+            "shortcut finder: new tab shows Command-T",
+            defaults.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2318}T"
+        )
+
+        let rebound = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(
+                line: 1,
+                action: .newTab,
+                binding: try? ShortcutBinding.parse("ctrl+1")
+            ),
+            ShortcutOverride(line: 2, action: .find, binding: nil),
+        ]).registry
+        let rows = FinderCommandCatalog.items(shortcuts: rebound)
+        check(
+            "shortcut finder: a rebind updates the row",
+            rows.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2303}1"
+        )
+        check(
+            "shortcut finder: a freed action has no row shortcut",
+            rows.first { $0.id == .command("find") }?.shortcut == nil
+        )
+
+        let panel = FinderPanelController()
+        panel.shortcuts = rebound
+        check(
+            "shortcut finder: assigning a registry refreshes the panel",
+            panel.model.results.first { $0.item.id == .command("new-tab") }?.item.shortcut?.display
+                == "\u{2303}1"
+        )
     }
 
     // MARK: Dispatcher

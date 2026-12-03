@@ -62,28 +62,33 @@ public enum FinderCommand: String, CaseIterable, Sendable {
         }
     }
 
+    /// The shortcut currently bound to this command. A device-bound action
+    /// has one at all times; the optional result keeps the row honest if a
+    /// future command has no default.
+    public func shortcut(using registry: ShortcutRegistry) -> FinderShortcut? {
+        guard let action = ShortcutAction(rawValue: rawValue) else { return nil }
+        return registry.binding(for: action)?.finderShortcut
+    }
+
+    /// The default catalog row. Kept for callers that only need the built-in
+    /// chord table.
     public var shortcut: FinderShortcut {
-        switch self {
-        case .newTab: FinderShortcut("t", .command)
-        case .newWindow: FinderShortcut("n", .command)
-        case .splitRight: FinderShortcut("d", .command)
-        case .splitDown: FinderShortcut("d", .shift, .command)
-        case .closePane: FinderShortcut("w", .command)
-        case .nextTab: FinderShortcut("tab", .control)
-        case .previousTab: FinderShortcut("tab", .control, .shift)
-        case .find: FinderShortcut("f", .command)
-        case .finder: FinderShortcut("k", .command)
-        case .toggleFullScreen: FinderShortcut("f", .control, .command)
-        }
+        shortcut(using: .defaults)
+            ?? ShortcutAction(rawValue: rawValue)?.defaultBinding.finderShortcut
+            ?? FinderShortcut("", .command)
     }
 
     public var item: FinderItem {
+        item(shortcuts: .defaults)
+    }
+
+    public func item(shortcuts: ShortcutRegistry) -> FinderItem {
         FinderItem(
             id: .command(rawValue),
             kind: .command,
             title: title,
             detail: detail,
-            shortcut: shortcut,
+            shortcut: shortcut(using: shortcuts),
             keywords: keywords,
             action: .runCommand(rawValue)
         )
@@ -93,6 +98,12 @@ public enum FinderCommand: String, CaseIterable, Sendable {
 /// The built-in command rows, in catalog order.
 public enum FinderCommandCatalog {
     public static var items: [FinderItem] {
-        FinderCommand.allCases.map(\.item)
+        items(shortcuts: .defaults)
+    }
+
+    /// Rows that show the user's live bindings, so a rebound or freed action
+    /// is reflected the next time the Finder opens.
+    public static func items(shortcuts: ShortcutRegistry) -> [FinderItem] {
+        FinderCommand.allCases.map { $0.item(shortcuts: shortcuts) }
     }
 }

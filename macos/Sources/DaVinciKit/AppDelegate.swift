@@ -74,9 +74,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dispatcher.start()
         shortcuts = dispatcher
+        FinderPanelController.shared.shortcuts = store.config.shortcuts
         store.onChange = { [weak self] config in
             NSApp.appearance = config.appearance.nsAppearance
             self?.shortcuts?.registry = config.shortcuts
+            FinderPanelController.shared.shortcuts = config.shortcuts
         }
         store.onError = { error in
             guard let error else { return }
