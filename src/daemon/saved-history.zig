@@ -265,3 +265,29 @@ test "a failed privacy delete is reported instead of hidden" {
     };
     try testing.expect(failed);
 }
+
+const CaptureExercise = struct {
+    handle: *terminal.Authority,
+
+    fn run(allocator: std.mem.Allocator, self: @This()) !void {
+        const bytes = try capture(self.handle, allocator);
+        allocator.free(bytes);
+    }
+};
+
+test "capture releases every allocation failure and keeps the terminal usable" {
+    const gpa = testing.allocator;
+    const handle = try newAuthority(gpa);
+    defer handle.deinit();
+    for (0..20) |row| {
+        var line: [48]u8 = undefined;
+        try handle.write(try std.fmt.bufPrint(&line, "row-{d:0>2} colored text\r\n", .{row}));
+    }
+
+    try testing.checkAllAllocationFailures(gpa, CaptureExercise.run, .{CaptureExercise{ .handle = handle }});
+
+    try handle.write("after failure");
+    const plain = try handle.formatText(gpa, .{ .format = .plain, .max_bytes = 64 * 1024 });
+    defer gpa.free(plain);
+    try testing.expect(std.mem.indexOf(u8, plain, "after failure") != null);
+}

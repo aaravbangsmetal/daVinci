@@ -477,3 +477,58 @@ test "raiseFdLimit lifts a launchd-style soft limit and never lowers it" {
         try testing.expectEqual(original.cur, kept.after);
     }
 }
+
+extern "c" fn fork() c.pid_t;
+
+test "spawn: descriptor exhaustion is reported without leaking a child or descriptor" {
+    const pid = fork();
+    if (pid == 0) {
+        var lim: c.rlimit = undefined;
+        if (c.getrlimit(.NOFILE, &lim) != 0) c._exit(1);
+        const original = lim.cur;
+        lim.cur = @min(original, 64);
+        if (c.setrlimit(.NOFILE, &lim) != 0) c._exit(2);
+
+        var held: [256]c.fd_t = undefined;
+        var count: usize = 0;
+        while (count < held.len) {
+            const fd = c.open("/dev/null", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+            if (fd < 0) break;
+            held[count] = fd;
+            count += 1;
+        }
+        if (count == 0) c._exit(3);
+
+        const before = openFdCount();
+        var diag: Diagnostic = undefined;
+        const result = spawn(testing.allocator, .{
+            .argv = &.{"/usr/bin/true"},
+            .env = &test_env,
+            .size = default_size,
+        }, &diag);
+        if (result) |child| {
+            _ = c.kill(child.pid, .KILL);
+            _ = c.waitpid(child.pid, null, 0);
+            c._exit(4);
+        } else |_| {}
+        if (openFdCount() != before) c._exit(5);
+        if (c.waitpid(-1, null, c.W.NOHANG) != -1) c._exit(6);
+
+        for (held[0..count]) |fd| _ = c.close(fd);
+        lim.cur = original;
+        if (c.setrlimit(.NOFILE, &lim) != 0) c._exit(7);
+
+        var buf: [64]u8 = undefined;
+        const run = runToExit(.{
+            .argv = &.{"/usr/bin/true"},
+            .env = &test_env,
+            .size = default_size,
+        }, &buf) catch c._exit(8);
+        if (!c.W.IFEXITED(run.status) or c.W.EXITSTATUS(run.status) != 0) c._exit(9);
+        c._exit(0);
+    }
+    if (pid < 0) return error.ForkFailed;
+    var status: c_int = 0;
+    if (c.waitpid(pid, &status, 0) != pid) return error.WaitFailed;
+    try testing.expectEqual(@as(c_int, 0), status);
+}

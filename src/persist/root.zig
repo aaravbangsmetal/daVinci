@@ -35,5 +35,6 @@ test {
     _ = debounce;
     _ = store;
     _ = history;
+    _ = @import("fault.zig");
     _ = @import("decode-test.zig");
 }

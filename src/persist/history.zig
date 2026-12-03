@@ -9,6 +9,7 @@
 const std = @import("std");
 const model = @import("model");
 const Allocator = std.mem.Allocator;
+const fault = @import("fault.zig");
 
 /// Fixed limit from docs/phases.md: saved history per pane, text only.
 pub const max_bytes: usize = 2 * 1024 * 1024;
@@ -74,6 +75,8 @@ pub const Store = struct {
     io: std.Io,
     dir: std.Io.Dir,
     owned: bool,
+    /// Test-only. Null in production and in normal tests.
+    fault: ?fault.Fault = null,
 
     /// Creates or opens `history` below `base`. The directory must remain
     /// private to the effective user; a different mode is corrected to 0700.
@@ -112,6 +115,7 @@ pub const Store = struct {
     /// disk. A crash leaves the previous complete history or the new one.
     pub fn save(self: *const Store, pane: model.Id, bytes: []const u8) SaveError!void {
         if (bytes.len > max_bytes) return error.TooLarge;
+        try fault.check(self.fault, .create_temp);
         const name = fileName(pane);
         const temp = tempName(pane);
 
@@ -129,15 +133,20 @@ pub const Store = struct {
                 .permissions = .fromMode(required_mode),
             }) catch |err| return mapCreate(err);
             defer file.close(self.io);
+            try fault.check(self.fault, .write);
             file.writeStreamingAll(self.io, magic) catch |err| return mapWrite(err);
+            try fault.check(self.fault, .write_body);
             file.writeStreamingAll(self.io, bytes) catch |err| return mapWrite(err);
+            try fault.check(self.fault, .sync_file);
             file.sync(self.io) catch |err| return mapSync(err);
         }
+        try fault.check(self.fault, .rename);
         self.dir.rename(&temp, self.dir, &name, self.io) catch |err| switch (err) {
             error.AccessDenied, error.PermissionDenied => return error.AccessDenied,
             error.NoSpaceLeft, error.DiskQuota => return error.NoSpaceLeft,
             else => return error.Io,
         };
+        try fault.check(self.fault, .sync_dir);
         syncDirectory(self.dir.handle) catch return error.Io;
     }
 
@@ -353,6 +362,7 @@ fn contains(ids: []const model.Id, want: model.Id) bool {
 
 const testing = std.testing;
 const test_io = std.testing.io;
+extern "c" fn fork() std.c.pid_t;
 
 fn testStore(tmp: *std.testing.TmpDir) !Store {
     return Store.open(test_io, tmp.dir);
@@ -544,4 +554,120 @@ test "a symlink in the history slot is rejected" {
     target.close(test_io);
     try store.dir.symLink(test_io, "../outside", &name, .{});
     try testing.expectError(error.UnsafeFile, store.load(gpa, pane));
+}
+
+fn expectedFaultError(kind: fault.Kind) anyerror {
+    return switch (kind) {
+        .io => error.Io,
+        .disk_full => error.NoSpaceLeft,
+        .access_denied => error.AccessDenied,
+    };
+}
+
+fn expectHistory(store: *const Store, pane: model.Id, want: ?[]const u8) !void {
+    const loaded = try store.load(testing.allocator, pane);
+    defer if (loaded) |bytes| testing.allocator.free(bytes);
+    if (want) |text| {
+        try testing.expect(loaded != null);
+        try testing.expectEqualStrings(text, loaded.?);
+    } else {
+        try testing.expect(loaded == null);
+    }
+}
+
+const history_points = [_]fault.Point{
+    .create_temp,
+    .write,
+    .write_body,
+    .sync_file,
+    .rename,
+    .sync_dir,
+};
+
+test "an injected replacement history save keeps one complete file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try testStore(&tmp);
+    defer store.deinit();
+    const pane = model.Id.fromInt(0x5151);
+    try store.save(pane, "old history");
+
+    for (history_points) |point| {
+        for (fault.all_kinds) |kind| {
+            store.fault = .{ .point = point, .kind = kind };
+            try testing.expectError(expectedFaultError(kind), store.save(pane, "new history"));
+            store.fault = null;
+
+            // Before rename the previous file survives; after rename the new
+            // file is already complete.
+            try expectHistory(&store, pane, if (point == .sync_dir) "new history" else "old history");
+
+            try store.save(pane, "recovered");
+            try expectHistory(&store, pane, "recovered");
+            try store.save(pane, "old history");
+        }
+    }
+}
+
+test "an injected first history save never leaves a partial file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try testStore(&tmp);
+    defer store.deinit();
+    const pane = model.Id.fromInt(0x5252);
+
+    for (history_points) |point| {
+        for (fault.all_kinds) |kind| {
+            store.fault = .{ .point = point, .kind = kind };
+            try testing.expectError(expectedFaultError(kind), store.save(pane, "new history"));
+            store.fault = null;
+
+            try expectHistory(&store, pane, if (point == .sync_dir) "new history" else null);
+
+            try store.save(pane, "recovered");
+            try expectHistory(&store, pane, "recovered");
+            try store.delete(pane);
+        }
+    }
+}
+
+test "descriptor exhaustion fails a history save and keeps the previous file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try testStore(&tmp);
+    defer store.deinit();
+    const pane = model.Id.fromInt(0x5353);
+    try store.save(pane, "old history");
+
+    const pid = fork();
+    if (pid == 0) {
+        var lim: std.c.rlimit = undefined;
+        if (std.c.getrlimit(.NOFILE, &lim) != 0) std.c._exit(1);
+        const original = lim.cur;
+        lim.cur = @min(original, 64);
+        if (std.c.setrlimit(.NOFILE, &lim) != 0) std.c._exit(2);
+
+        var held: [256]std.c.fd_t = undefined;
+        var count: usize = 0;
+        while (count < held.len) {
+            const fd = std.c.open("/dev/null", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+            if (fd < 0) break;
+            held[count] = fd;
+            count += 1;
+        }
+        if (count == 0) std.c._exit(3);
+
+        if (store.save(pane, "new history")) |_| std.c._exit(4) else |_| {}
+
+        for (held[0..count]) |fd| _ = std.c.close(fd);
+        lim.cur = original;
+        if (std.c.setrlimit(.NOFILE, &lim) != 0) std.c._exit(5);
+        store.save(pane, "new history") catch std.c._exit(6);
+        std.c._exit(0);
+    }
+    if (pid < 0) return error.ForkFailed;
+    var status: c_int = 0;
+    if (std.c.waitpid(pid, &status, 0) != pid) return error.WaitFailed;
+    try testing.expectEqual(@as(c_int, 0), status);
+    try expectHistory(&store, pane, "new history");
 }
