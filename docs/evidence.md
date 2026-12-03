@@ -190,3 +190,24 @@ Not measured:
 6. Reliable daemon upgrade with live sessions.
 
 Primary references: local `launchd.plist(5)`, [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice), [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview), [engine documentation](https://lib.ghostty.org/).
+
+## P9.3 incremental find
+
+Measured 3 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1,
+arm64) with the debug `davinci-app-test` binary built by
+`swift build --package-path macos`. The probe built 10 MiB of retained text as
+10,240 rows of 1,024 characters with the needle only in the last row, then ran
+`FindSession` with a 4 ms per-slice budget. The test measured process CPU time,
+not wall time, so a shared host preempting the process does not look like
+blocking.
+
+| Probe | Result | Design effect |
+|---|---|---|
+| Change the query over 10 MiB | 4 µs and zero rows scanned | Typing only resets the scan cursor |
+| Search the whole 10 MiB | 723 slices, longest CPU slice 4.4 ms | Scan work is spread across run-loop turns |
+| Match result | one match, in the final row | The scan reaches the newest row |
+| Appended rows after a partial scan | scanned prefix kept, new rows searched | Live output does not restart the whole search |
+
+The same probe in a release build passed with the same checks. These numbers
+cover literal find over retained rows; they do not include rendering the
+highlights or drawing a real pane.

@@ -69,6 +69,7 @@ struct DaVinciTestMain {
         DragDropChecks.run(check)
         UndoChecks.run(check)
         DirectoryChecks.run(check)
+        FindChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
