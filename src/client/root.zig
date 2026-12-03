@@ -10,7 +10,6 @@ const protocol = @import("protocol");
 pub const abi = @import("abi.zig");
 pub const core = @import("client.zig");
 pub const Client = core.Client;
-pub const Session = core.Session;
 
 pub const version = "0.0.0";
 pub const machine = @import("id.zig");
@@ -53,12 +52,9 @@ export fn davinci_client_free(client: ?*Client) void {
 
 export fn davinci_client_connect(client: ?*Client, socket_path: ?[*:0]const u8) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value;
     const path = socket_path orelse return .invalid_argument;
-    if (std.mem.span(path).len == 0) return .invalid_argument;
-    // P6.1 owns the transport. The ABI is fixed first so the app can build
-    // and the frame path can be tested without a daemon.
-    return .unavailable;
+    value.connect(std.mem.span(path)) catch |err| return statusFor(err);
+    return .ok;
 }
 
 export fn davinci_client_request(
@@ -89,16 +85,15 @@ export fn davinci_client_attach(
     const out = out_stream_id orelse return .invalid_argument;
     if (requested.size < @sizeOf(abi.ViewSize)) return .invalid_argument;
 
-    var pane: [16]u8 = undefined;
-    @memcpy(&pane, id[0..16]);
-    const session = value.attach(pane, requested.*) catch |err| return statusFor(err);
-    out.* = session.stream_id;
+    const pane = std.mem.readInt(u128, id[0..16], .big);
+    if (pane == 0) return .invalid_argument;
+    out.* = value.attach(pane, requested.*) catch |err| return statusFor(err);
     return .ok;
 }
 
 export fn davinci_client_detach(client: ?*Client, stream_id: u64) abi.Status {
     const value = client orelse return .invalid_argument;
-    if (!value.detach(stream_id)) return .not_found;
+    value.detach(stream_id) catch |err| return statusFor(err);
     return .ok;
 }
 
@@ -109,8 +104,7 @@ export fn davinci_client_set_view_size(
 ) abi.Status {
     const value = client orelse return .invalid_argument;
     const requested = size orelse return .invalid_argument;
-    const session = value.find(stream_id) orelse return .not_found;
-    session.resize(requested.*) catch |err| return statusFor(err);
+    value.setViewSize(stream_id, requested.*) catch |err| return statusFor(err);
     return .ok;
 }
 
@@ -120,11 +114,12 @@ export fn davinci_client_send_key(
     key: ?*const abi.Key,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value.find(stream_id) orelse return .not_found;
+    _ = value;
+    _ = stream_id;
     const event = key orelse return .invalid_argument;
     if (event.size < @sizeOf(abi.Key)) return .invalid_argument;
     if (event.text == null and event.text_len != 0) return .invalid_argument;
-    return .not_connected;
+    return .unavailable;
 }
 
 export fn davinci_client_send_mouse(
@@ -133,11 +128,12 @@ export fn davinci_client_send_mouse(
     mouse: ?*const abi.Mouse,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value.find(stream_id) orelse return .not_found;
+    _ = value;
+    _ = stream_id;
     const event = mouse orelse return .invalid_argument;
     if (event.size < @sizeOf(abi.Mouse)) return .invalid_argument;
     if (!std.math.isFinite(event.x) or !std.math.isFinite(event.y)) return .invalid_argument;
-    return .not_connected;
+    return .unavailable;
 }
 
 export fn davinci_client_send_paste(
@@ -149,11 +145,12 @@ export fn davinci_client_send_paste(
     len: usize,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value.find(stream_id) orelse return .not_found;
+    _ = value;
+    _ = stream_id;
     _ = paste_id;
     _ = last;
     if (bytes == null and len != 0) return .invalid_argument;
-    return .not_connected;
+    return .unavailable;
 }
 
 export fn davinci_client_send_text(
@@ -163,9 +160,9 @@ export fn davinci_client_send_text(
     len: usize,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value.find(stream_id) orelse return .not_found;
     if (bytes == null and len != 0) return .invalid_argument;
-    return .not_connected;
+    value.sendText(stream_id, if (len == 0) &.{} else bytes.?[0..len]) catch |err| return statusFor(err);
+    return .ok;
 }
 
 export fn davinci_client_acquire_frame(
@@ -175,8 +172,7 @@ export fn davinci_client_acquire_frame(
 ) abi.Status {
     const value = client orelse return .invalid_argument;
     const out = out_frame orelse return .invalid_argument;
-    const session = value.find(stream_id) orelse return .not_found;
-    const frame = session.acquireFrame(value.allocator) catch |err| return statusFor(err);
+    const frame = value.acquireFrame(stream_id, value.allocator) catch |err| return statusFor(err);
     out.* = &frame.abi;
     return .ok;
 }
@@ -195,9 +191,8 @@ export fn davinci_client_set_selection(
     selection: ?*const abi.Selection,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    const session = value.find(stream_id) orelse return .not_found;
     const requested = selection orelse return .invalid_argument;
-    session.setSelection(requested.*) catch |err| return statusFor(err);
+    value.setSelection(stream_id, requested.*) catch |err| return statusFor(err);
     return .ok;
 }
 
@@ -209,9 +204,8 @@ export fn davinci_client_selection_text(
     out_len: ?*usize,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    const session = value.find(stream_id) orelse return .not_found;
     const length = out_len orelse return .invalid_argument;
-    const bytes = session.selectionText(value.allocator) catch |err| return statusFor(err);
+    const bytes = value.selectionText(stream_id, value.allocator) catch |err| return statusFor(err);
     defer value.allocator.free(bytes);
     length.* = bytes.len;
     if (buffer == null) return .ok;
@@ -229,11 +223,10 @@ export fn davinci_client_search(
     out_result: ?*abi.SearchResult,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    const session = value.find(stream_id) orelse return .not_found;
     const text = needle orelse return .invalid_argument;
     const out = out_result orelse return .invalid_argument;
     if (needle_len == 0) return .invalid_argument;
-    out.* = session.search(value.allocator, text[0..needle_len], flags) catch |err| return statusFor(err);
+    out.* = value.search(stream_id, value.allocator, text[0..needle_len], flags) catch |err| return statusFor(err);
     return .ok;
 }
 
@@ -244,22 +237,22 @@ export fn davinci_client_scroll(
     value: i32,
 ) abi.Status {
     const client_value = client orelse return .invalid_argument;
-    const session = client_value.find(stream_id) orelse return .not_found;
-    session.scroll(kind, value) catch |err| return statusFor(err);
+    client_value.scroll(stream_id, kind, value) catch |err| return statusFor(err);
     return .ok;
 }
 
 fn statusFor(err: anyerror) abi.Status {
     return switch (err) {
-        error.InvalidArgument, error.InvalidValue => .invalid_argument,
+        error.InvalidArgument, error.InvalidViewSize, error.InvalidPaneId => .invalid_argument,
         error.OutOfMemory => .out_of_memory,
-        error.NotFound => .not_found,
+        error.NotFound, error.NotAttached => .not_found,
+        error.NotConnected, error.AlreadyConnected => .not_connected,
+        error.Unavailable, error.Unsupported => .unavailable,
         error.LimitExceeded, error.OutOfSpace => .limit_exceeded,
         error.TerminalFailed, error.ProcessingFailed => .protocol_error,
         else => .io_error,
     };
 }
-
 
 test {
     std.testing.refAllDecls(@This());
@@ -271,7 +264,6 @@ test {
     _ = app;
     _ = machine;
     _ = @import("client.zig");
-    _ = @import("frame-test.zig");
 }
 
 test "version is exported as a C string" {
@@ -290,36 +282,4 @@ test "client sees terminal and protocol" {
 test "the client engine build matches the daemon's pinned identifier" {
     try std.testing.expect(protocol.handshake.validEngineId(connection.engine_build_id));
     try std.testing.expectEqualStrings("libghostty-vt-1.0.2", connection.engine_build_id);
-}
-
-test "C ABI symbols drive a local session end to end" {
-    const testing = std.testing;
-    const client = davinci_client_new(null, null) orelse return error.OutOfMemory;
-    defer davinci_client_free(client);
-
-    var pane: [16]u8 = @splat(0);
-    pane[15] = 1;
-    var requested = abi.ViewSize{
-        .size = @sizeOf(abi.ViewSize),
-        .cols = 16,
-        .rows = 2,
-        .cell_width = 8,
-        .cell_height = 16,
-    };
-    var stream_id: u64 = 0;
-    try testing.expectEqual(abi.Status.ok, davinci_client_attach(client, &pane, &requested, &stream_id));
-    try testing.expect(stream_id != 0);
-
-    const session = client.find(stream_id).?;
-    try session.write("c abi");
-
-    var out: ?*const abi.Frame = null;
-    try testing.expectEqual(abi.Status.ok, davinci_client_acquire_frame(client, stream_id, &out));
-    const frame = out.?;
-    try testing.expectEqual(@as(u32, 'c'), frame.cells[0].text);
-    try testing.expectEqual(@as(u32, 16), frame.cols);
-    davinci_client_release_frame(client, @constCast(frame));
-
-    try testing.expectEqual(abi.Status.ok, davinci_client_detach(client, stream_id));
-    try testing.expectEqual(abi.Status.not_found, davinci_client_detach(client, stream_id));
 }

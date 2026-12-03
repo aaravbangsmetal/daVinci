@@ -47,7 +47,9 @@ uint32_t davinci_client_abi_version(void);
 davinci_client *davinci_client_new(davinci_wake_callback wake, void *context);
 void davinci_client_free(davinci_client *client);
 
-/* Connection and control. */
+/* Connection and control. One client drives one machine connection; call
+ * connect once. The client owns an I/O thread and invokes the wake callback
+ * when the drawable mirror changes. */
 davinci_status davinci_client_connect(davinci_client *client, const char *socket_path);
 davinci_status davinci_client_request(davinci_client *client,
                                       uint64_t request_id,
@@ -63,6 +65,8 @@ typedef struct davinci_view_size {
     uint16_t cell_height;
 } davinci_view_size;
 
+/* `out_stream_id` is a client-local view handle, not the daemon's stream ID.
+ * It is stable until detach and is what the pane calls use below. */
 davinci_status davinci_client_attach(davinci_client *client,
                                      const uint8_t pane_id[16],
                                      const davinci_view_size *size,
