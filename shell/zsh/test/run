@@ -1,0 +1,337 @@
+#!/bin/zsh
+# Exercises the zsh integration with a temporary HOME and ZDOTDIR.
+#
+# Usage: shell/zsh/test/run
+#
+# Covers startup order, restoring the user's ZDOTDIR and history, prompt and
+# preexec hook compatibility, OSC 133/7 marks, and the normal-shell fallbacks.
+
+emulate -R zsh
+set -u
+
+root=$(CDPATH= cd -- "${0:A:h}/.." && pwd -P) || exit 1
+launch=$root/launch
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-zsh-test.XXXXXX") || exit 1
+trap 'rm -rf -- "$tmp"' EXIT INT TERM
+
+pass=0
+fail=0
+
+note() {
+  print -r -- "ok: $1"
+  pass=$(( pass + 1 ))
+}
+
+bad() {
+  print -u2 -r -- "FAIL: $1"
+  fail=$(( fail + 1 ))
+}
+
+assert_eq() {
+  if [[ $1 == $2 ]]; then
+    note "$3"
+  else
+    bad "$3 (want [$2], got [$1])"
+  fi
+}
+
+assert_contains() {
+  if [[ $1 == *"$2"* ]]; then
+    note "$3"
+  else
+    bad "$3 (missing [$2])"
+  fi
+}
+
+assert_not_contains() {
+  if [[ $1 == *"$2"* ]]; then
+    bad "$3 (found [$2])"
+  else
+    note "$3"
+  fi
+}
+
+assert_no_runtime_dirs() {
+  local dir=$1 found
+  found=$(find "$dir" -maxdepth 1 -name 'davinci-zsh.*' -print -quit 2>/dev/null)
+  assert_eq "$found" "" "$2"
+}
+
+esc=$'\e'
+st="$esc\\"
+mark_a="$esc]133;A$st"
+mark_b="$esc]133;B$st"
+mark_c="$esc]133;C$st"
+mark_d0="$esc]133;D;0$st"
+mark_d1="$esc]133;D;1$st"
+osc7="$esc]7;file://"
+
+pos() {
+  local hay=$1 needle=$2 pre
+  [[ $hay == *"$needle"* ]] || { print -r -- -1; return 1 }
+  pre=${hay%%"$needle"*}
+  print -r -- ${#pre}
+  return 0
+}
+
+# A user startup file writes ordered markers so every wrapper can be checked.
+startup_file() {
+  local path=$1 name=$2
+  print -r -- "print -r -- \"$name:\${ZDOTDIR-<unset>}\" >> \"\$TEST_ORDER\"" > "$path"
+}
+
+# 1. Login startup order with a custom ZDOTDIR, then the user's value restored.
+work=$tmp/startup
+mkdir -p "$work/home" "$work/zd" "$work/runtime"
+order=$work/order
+for name in zshenv zprofile zshrc zlogin; do
+  startup_file "$work/zd/.$name" "$name"
+done
+printf '%s\n' 'print -r -- "after:${ZDOTDIR-<unset>}" >> "$TEST_ORDER"' 'exit 0' |
+  HOME="$work/home" ZDOTDIR="$work/zd" TEST_ORDER="$order" TMPDIR="$work/runtime" \
+    "$launch" -l -i > "$work/out" 2>&1
+rc=$?
+assert_eq "$rc" 0 "login shell exits cleanly"
+lines=("${(@f)$(<"$order")}")
+assert_eq "${lines[1]}" "zshenv:$work/zd" "user .zshenv runs first with the user ZDOTDIR"
+assert_eq "${lines[2]}" "zprofile:$work/zd" "user .zprofile runs second"
+assert_eq "${lines[3]}" "zshrc:$work/zd" "user .zshrc runs third"
+assert_eq "${lines[4]}" "zlogin:$work/zd" "user .zlogin runs last"
+assert_eq "${lines[5]}" "after:$work/zd" "ZDOTDIR is restored after startup"
+assert_no_runtime_dirs "$work/runtime" "temporary ZDOTDIR is removed on exit"
+
+# 2. Interactive non-login startup, history and the default HISTFILE.
+work=$tmp/history
+mkdir -p "$work/home" "$work/runtime"
+printf ': 1700000000:0;HISTORY-OLD\n' > "$work/home/.zsh_history"
+print -r -- 'print -r -- "USER-ZSHENV"' > "$work/home/.zshenv"
+cat > "$work/home/.zshrc" <<'EOF'
+print -r -- "USER-ZSHRC"
+HISTSIZE=100
+SAVEHIST=100
+PROMPT='history> '
+EOF
+printf '%s\n' 'print -r -- "HISTFILE=$HISTFILE"' 'fc -l 1' 'echo HISTORY-NEW' 'exit 0' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "interactive shell exits cleanly"
+assert_contains "$out" "USER-ZSHENV" "user .zshenv still runs"
+assert_contains "$out" "USER-ZSHRC" "user .zshrc still runs"
+assert_contains "$out" "HISTFILE=$work/home/.zsh_history" "default HISTFILE follows the user's home"
+assert_contains "$out" "HISTORY-OLD" "existing history is read from the user's file"
+saved_history=$(<"$work/home/.zsh_history")
+assert_contains "$saved_history" "HISTORY-OLD" "existing history survives the session"
+assert_contains "$saved_history" "HISTORY-NEW" "new history is saved to the user's file"
+assert_no_runtime_dirs "$work/runtime" "history shell removes its temporary ZDOTDIR"
+
+# 2b. A login shell reads and saves history from the user's directory too.
+work=$tmp/login-history
+mkdir -p "$work/home" "$work/runtime"
+printf ': 1700000000:0;LOGIN-HISTORY-OLD\n' > "$work/home/.zsh_history"
+cat > "$work/home/.zshrc" <<'EOF'
+HISTSIZE=100
+SAVEHIST=100
+EOF
+printf '%s\n' 'print -r -- "LOGIN-HISTFILE=$HISTFILE"' 'fc -l 1' 'echo LOGIN-HISTORY-NEW' 'exit 0' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -l -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "login history shell exits cleanly"
+assert_contains "$out" "LOGIN-HISTFILE=$work/home/.zsh_history" "login HISTFILE follows the user's home"
+assert_contains "$out" "LOGIN-HISTORY-OLD" "login shell reads the user's history"
+saved_history=$(<"$work/home/.zsh_history")
+assert_contains "$saved_history" "LOGIN-HISTORY-NEW" "login shell saves to the user's history"
+assert_no_runtime_dirs "$work/runtime" "login history shell removes its temporary ZDOTDIR"
+
+# 3. Prompt frameworks that use direct hooks, hook arrays and zle widgets.
+work=$tmp/framework
+mkdir -p "$work/home" "$work/runtime"
+cat > "$work/home/.zshrc" <<'EOF'
+PROMPT='framework> '
+RPROMPT='side'
+autoload -Uz add-zsh-hook add-zle-hook-widget
+_fw_precmd() { print -r -- 'USER-PRECMD'; }
+_fw_preexec() { print -r -- "USER-PREEXEC:$1"; }
+_fw_line_init() { :; }
+add-zsh-hook precmd _fw_precmd
+add-zsh-hook preexec _fw_preexec
+add-zle-hook-widget line-init _fw_line_init
+precmd() { PROMPT='direct> '; }
+EOF
+printf '%s\n' \
+  'print -r -- "PROMPT=$PROMPT"' \
+  'print -r -- "RPROMPT=$RPROMPT"' \
+  'print -r -- "PRECMD=${(j:,:)precmd_functions}"' \
+  'print -r -- "PREEXEC=${(j:,:)preexec_functions}"' \
+  'add-zle-hook-widget -L line-init' \
+  'echo FRAMEWORK-COMMAND' \
+  'print -r -- "GUARD=$_DAVINCI_SHELL_INTEGRATION"' \
+  'exit 0' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "framework shell exits cleanly"
+assert_contains "$out" "PROMPT=direct> " "the user's prompt is preserved"
+assert_contains "$out" "RPROMPT=side" "the user's right prompt is preserved"
+assert_contains "$out" "_fw_precmd,_davinci_precmd" "precmd hooks chain in order"
+assert_contains "$out" "_fw_preexec,_davinci_preexec" "preexec hooks chain in order"
+assert_contains "$out" "_fw_line_init 2:_davinci_line_init" "zle line-init widgets chain in order"
+assert_contains "$out" "USER-PRECMD" "the framework precmd still runs"
+assert_contains "$out" "USER-PREEXEC:echo FRAMEWORK-COMMAND" "the framework preexec still runs"
+assert_contains "$out" "$mark_a" "prompt start is still marked"
+assert_contains "$out" "$mark_c" "command output start is still marked"
+assert_contains "$out" "GUARD=zsh" "the integration exports its guard"
+assert_no_runtime_dirs "$work/runtime" "framework shell removes its temporary ZDOTDIR"
+
+# 4. OSC 133 marks, exit status and an OSC 7 directory with a space in it.
+work=$tmp/marks
+mkdir -p "$work/home" "$work/runtime" "$work/dir with space"
+print -r -- "PROMPT='marks> '" > "$work/home/.zshrc"
+printf '%s\n' \
+  'cd "$TEST_DIR"' \
+  'echo COMMAND-ONE' \
+  'false' \
+  'echo COMMAND-TWO' \
+  'exit 0' |
+  HOME="$work/home" TEST_DIR="$work/dir with space" TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "marks shell exits cleanly"
+assert_contains "$out" "$mark_a" "OSC 133;A marks the prompt"
+assert_contains "$out" "$mark_b" "OSC 133;B marks the command start"
+assert_contains "$out" "$mark_c" "OSC 133;C marks the output start"
+assert_contains "$out" "$mark_d0" "OSC 133;D reports a successful command"
+assert_contains "$out" "$mark_d1" "OSC 133;D reports a failed command"
+assert_contains "$out" "$osc7" "OSC 7 reports the directory"
+assert_contains "$out" "dir%20with%20space" "OSC 7 percent-encodes the path"
+pa=$(pos "$out" "$mark_a")
+pb=$(pos "$out" "$mark_b")
+pc=$(pos "$out" "$mark_c")
+pd=$(pos "$out" "$mark_d0")
+if (( pa >= 0 && pa < pb && pb < pc && pc < pd )); then
+  note "OSC 133 marks arrive in prompt, command and output order"
+else
+  bad "OSC 133 marks arrive out of order (A=$pa B=$pb C=$pc D=$pd)"
+fi
+assert_no_runtime_dirs "$work/runtime" "marks shell removes its temporary ZDOTDIR"
+
+# 4b. OSC 7 encodes every byte of a multi-byte path.
+work=$tmp/utf8
+mkdir -p "$work/home" "$work/runtime" "$work/dir é"
+print -r -- "PROMPT='utf8> '" > "$work/home/.zshrc"
+printf '%s\n' 'cd "$TEST_DIR"' 'echo UTF8-DONE' 'exit 0' |
+  HOME="$work/home" TEST_DIR="$work/dir é" TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "UTF-8 shell exits cleanly"
+assert_contains "$out" "dir%20%C3%A9" "OSC 7 percent-encodes multi-byte characters"
+assert_no_runtime_dirs "$work/runtime" "UTF-8 shell removes its temporary ZDOTDIR"
+
+# 5. A launch that cannot stage its wrappers still starts an ordinary shell.
+work=$tmp/fallback
+mkdir -p "$work/home" "$work/only" "$work/runtime"
+cp "$launch" "$work/only/launch"
+print -r -- 'print -r -- USER-FALLBACK-RC' > "$work/home/.zshrc"
+printf '%s\n' 'echo FALLBACK-VISIBLE' 'exit 3' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$work/only/launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 3 "wrapper failure preserves the shell exit status"
+assert_contains "$out" "USER-FALLBACK-RC" "wrapper failure still sources the user .zshrc"
+assert_contains "$out" "FALLBACK-VISIBLE" "wrapper failure still runs commands"
+assert_not_contains "$out" "$mark_a" "wrapper failure emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "wrapper failure removes its temporary directory"
+
+# 6. A broken integration file likewise leaves an ordinary working shell.
+work=$tmp/broken
+mkdir -p "$work/home" "$work/runtime"
+cp -R "$root" "$work/broken"
+print -r -- 'this is ( not valid zsh' > "$work/broken/davinci.zsh"
+print -r -- 'print -r -- USER-BROKEN-RC' > "$work/home/.zshrc"
+printf '%s\n' 'echo BROKEN-VISIBLE' 'exit 4' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$work/broken/launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 4 "broken integration preserves the shell exit status"
+assert_contains "$out" "USER-BROKEN-RC" "broken integration still sources the user .zshrc"
+assert_contains "$out" "BROKEN-VISIBLE" "broken integration still runs commands"
+assert_not_contains "$out" "$mark_a" "broken integration emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "broken integration removes its temporary directory"
+
+# 6b. A broken user .zshrc still leaves a usable shell.
+work=$tmp/broken-user
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'this is ( not valid zsh' > "$work/home/.zshrc"
+printf '%s\n' 'echo BROKEN-USER-VISIBLE' 'exit 5' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 5 "broken user .zshrc preserves the shell exit status"
+assert_contains "$out" "BROKEN-USER-VISIBLE" "broken user .zshrc still runs commands"
+assert_no_runtime_dirs "$work/runtime" "broken user .zshrc removes its temporary directory"
+
+# 7. DAVINCI_ZSH_DISABLE starts the shell untouched.
+work=$tmp/disabled
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'print -r -- USER-DISABLED-RC' > "$work/home/.zshrc"
+printf '%s\n' 'print -r -- "ZDOTDIR=${ZDOTDIR-<unset>}"' 'echo DISABLED-VISIBLE' 'exit 6' |
+  HOME="$work/home" DAVINCI_ZSH_DISABLE=1 TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 6 "disabled shell preserves the exit status"
+assert_contains "$out" "USER-DISABLED-RC" "disabled shell still sources the user .zshrc"
+assert_contains "$out" "DISABLED-VISIBLE" "disabled shell still runs commands"
+assert_contains "$out" "ZDOTDIR=<unset>" "disabled shell leaves ZDOTDIR untouched"
+assert_not_contains "$out" "$mark_a" "disabled shell emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "disabled shell creates no temporary directory"
+
+# 7b. An inherited integration guard starts an ordinary shell untouched.
+work=$tmp/nested
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'print -r -- USER-NESTED-RC' > "$work/home/.zshrc"
+printf '%s\n' 'print -r -- "NESTED-ZDOTDIR=${ZDOTDIR-<unset>}"' 'echo NESTED-VISIBLE' 'exit 7' |
+  HOME="$work/home" _DAVINCI_SHELL_INTEGRATION=bash TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 7 "nested shell preserves the exit status"
+assert_contains "$out" "USER-NESTED-RC" "nested shell still sources the user .zshrc"
+assert_contains "$out" "NESTED-VISIBLE" "nested shell still runs commands"
+assert_contains "$out" "NESTED-ZDOTDIR=<unset>" "nested shell leaves ZDOTDIR untouched"
+assert_not_contains "$out" "$mark_a" "nested shell emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "nested shell creates no temporary directory"
+
+# 8. A non-interactive shell reads .zshenv only and emits no marks.
+work=$tmp/noninteractive
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'print -r -- USER-NONINT-ENV' > "$work/home/.zshenv"
+print -r -- 'print -r -- USER-NONINT-RC' > "$work/home/.zshrc"
+HOME="$work/home" TMPDIR="$work/runtime" "$launch" -c \
+  'print -r -- USER-NONINT-CMD; exit 9' > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 9 "non-interactive shell preserves the exit status"
+assert_contains "$out" "USER-NONINT-ENV" "non-interactive shell reads the user .zshenv"
+assert_not_contains "$out" "USER-NONINT-RC" "non-interactive shell skips the user .zshrc"
+assert_contains "$out" "USER-NONINT-CMD" "non-interactive shell runs its command"
+assert_not_contains "$out" "$mark_a" "non-interactive shell emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "non-interactive shell removes its temporary ZDOTDIR"
+
+# 9. A user startup file that exits early still cleans up the temporary ZDOTDIR.
+work=$tmp/early-exit
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'exit 8' > "$work/home/.zshrc"
+printf '%s\n' 'echo NEVER-RUNS' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 8 "early exit preserves the user's status"
+assert_not_contains "$out" "NEVER-RUNS" "early exit stops before later commands"
+assert_no_runtime_dirs "$work/runtime" "early exit removes its temporary directory"
+
+print -r -- "checks: $pass passed, $fail failed"
+(( fail == 0 ))

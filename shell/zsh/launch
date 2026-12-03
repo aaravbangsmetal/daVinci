@@ -1,0 +1,66 @@
+#!/bin/sh
+# Launch zsh with daVinci shell integration.
+#
+# Usage: shell/zsh/launch [zsh arguments]
+#
+# The launcher creates a temporary ZDOTDIR containing startup wrappers. Each
+# wrapper sources the matching file from the user's original ZDOTDIR in zsh's
+# normal order. Set DAVINCI_ZSH_DISABLE=1 to launch an ordinary, unintegrated
+# shell. DAVINCI_ZSH_SHELL selects a different zsh executable for tests.
+
+set -u
+
+shell=${DAVINCI_ZSH_SHELL:-/bin/zsh}
+if [ ! -x "$shell" ]; then
+  printf 'daVinci zsh integration: %s is not executable\n' "$shell" >&2
+  exit 1
+fi
+
+if [ "${DAVINCI_ZSH_DISABLE:-0}" = 1 ]; then
+  exec "$shell" "$@"
+fi
+
+# A shell started from an integrated shell inherits the exported guard. Stay
+# out of the way so the outermost shell reports the one command that is
+# running, and leave the inherited shell's ZDOTDIR alone.
+if [ -n "${_DAVINCI_SHELL_INTEGRATION:-}" ]; then
+  exec "$shell" "$@"
+fi
+
+self_dir=${DAVINCI_ZSH_ROOT-}
+if [ -z "$self_dir" ]; then
+  self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exec "$shell" "$@"
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-zsh.XXXXXX" 2>/dev/null) ||
+  exec "$shell" "$@"
+
+copied=1
+for file in .zshenv .zprofile .zshrc .zlogin; do
+  cp "$self_dir/wrappers/$file" "$tmp/$file" 2>/dev/null || { copied=0; break; }
+done
+if [ "$copied" = 1 ]; then
+  cp "$self_dir/zdotdir.zsh" "$tmp/zdotdir.zsh" 2>/dev/null || copied=0
+fi
+if [ "$copied" = 1 ]; then
+  cp "$self_dir/davinci.zsh" "$tmp/davinci.zsh" 2>/dev/null || copied=0
+fi
+if [ "$copied" != 1 ]; then
+  rm -rf -- "$tmp" 2>/dev/null || true
+  exec "$shell" "$@"
+fi
+
+if [ "${ZDOTDIR+x}" = x ]; then
+  DAVINCI_ZSH_USER_ZDOTDIR=$ZDOTDIR
+  export DAVINCI_ZSH_USER_ZDOTDIR
+else
+  unset DAVINCI_ZSH_USER_ZDOTDIR
+fi
+
+DAVINCI_ZSH_TMPDIR=$tmp
+DAVINCI_ZSH_TMPDIR_OWNER=$$
+export DAVINCI_ZSH_TMPDIR DAVINCI_ZSH_TMPDIR_OWNER
+ZDOTDIR=$tmp
+export ZDOTDIR
+
+exec "$shell" "$@"
