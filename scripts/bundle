@@ -9,6 +9,9 @@
 #   --cli <path>       davinci to place in Contents/Resources/bin (an app and a
 #                      CLI named daVinci/davinci collide on a case-insensitive
 #                      volume, so they cannot share Contents/MacOS).
+#   --launch-agent     Add the per-user agent plist from
+#                      macos/LaunchAgents/agent.plist.in. The dev bundle leaves
+#                      this off so it never registers a login item.
 #   --output <dir>     Bundle parent directory (default: zig-out/dev).
 #   --name <name>      App name without .app (default: daVinci Dev).
 #   --bundle-id <id>   Bundle identifier (default: com.davinci.app.dev).
@@ -28,6 +31,7 @@ root=$(pwd)
 app=
 daemon=
 cli=
+launch_agent=0
 output=${DAVINCI_BUNDLE_DIR:-"$root/zig-out/dev"}
 name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
 bundle_id=${DAVINCI_DEV_BUNDLE_ID:-com.davinci.app.dev}
@@ -47,6 +51,7 @@ while [ $# -gt 0 ]; do
     --app) [ $# -ge 2 ] || die "--app needs a value"; app=$2; shift 2 ;;
     --daemon) [ $# -ge 2 ] || die "--daemon needs a value"; daemon=$2; shift 2 ;;
     --cli) [ $# -ge 2 ] || die "--cli needs a value"; cli=$2; shift 2 ;;
+    --launch-agent) launch_agent=1; shift ;;
     --output) [ $# -ge 2 ] || die "--output needs a value"; output=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || die "--name needs a value"; name=$2; shift 2 ;;
     --bundle-id) [ $# -ge 2 ] || die "--bundle-id needs a value"; bundle_id=$2; shift 2 ;;
@@ -98,6 +103,20 @@ if [ -n "$cli" ]; then
   mkdir -p "$bundle/Contents/Resources/bin"
   cp "$cli" "$bundle/Contents/Resources/bin/davinci"
   chmod 755 "$bundle/Contents/Resources/bin/davinci"
+fi
+
+if [ "$launch_agent" = 1 ]; then
+  [ -n "$daemon" ] || die "--launch-agent needs --daemon"
+  case $bundle_id in
+    *[!A-Za-z0-9.-]*|.*|*.) die "invalid bundle identifier for a launch agent: $bundle_id" ;;
+  esac
+  template="$root/macos/LaunchAgents/agent.plist.in"
+  agent_dir="$bundle/Contents/Library/LaunchAgents"
+  agent_plist="$agent_dir/$bundle_id.agent.plist"
+  [ -f "$template" ] || die "launch agent template is missing: $template"
+  mkdir -p "$agent_dir"
+  sed -e "s|@BUNDLE_ID@|$bundle_id|g" "$template" >"$agent_plist"
+  plutil -lint "$agent_plist" >/dev/null
 fi
 
 plist="$bundle/Contents/Info.plist"

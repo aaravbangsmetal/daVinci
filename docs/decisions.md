@@ -22,7 +22,7 @@ To update the pin, verify the publisher signature on `SHA256SUMS` and the archiv
 
 ## D5 — launchd through SMAppService
 
-**Accepted pending signed-build spike.** The app should not parent user work. Revisit if privacy identity, environment or update tests fail.
+**Accepted for v1, narrowed by P0.7.** The app should not parent user work, so a release app registers its bundled daemon as a per-user agent in the `Aqua` session. The agent runs with `ProcessType=Interactive`, starts at login, and restarts only after a failed exit with a throttle. The plist is packaging input: the app validates it before registering and re-registers when the app moves or the daemon file changes. Environment comes from P1.5, never from an agent plist. Until P14.3 ships a stable Developer ID identity, an update may leave launchd's recorded code requirement stale; an update must boot the job out and re-register rather than assume `unregister()` repairs it. Revisit if signing, privacy identity or environment tests fail.
 
 ## D6 — Explicit resync instead of unlimited buffering
 

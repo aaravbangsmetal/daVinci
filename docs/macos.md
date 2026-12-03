@@ -53,11 +53,25 @@ Use `WKWebView` for the page and AppKit for controls. Create it lazily; releasin
 ## Daemon lifecycle
 
 Bundle `davincid` and register a per-user `LaunchAgent` through `SMAppService`.
+A release app bundle registers on launch; `scripts/dev`, `DAVINCI_PROFILE=dev`
+and a `.dev` bundle skip registration so the development loop never creates a
+login item. The packaged `Contents/Library/LaunchAgents/<bundle-id>.agent.plist`
+is packaging input: the app validates it before calling launchd and treats a
+malformed file as a hard failure.
 
-- `ProcessType=Interactive`; unset jobs can be resource-throttled, which would affect useful work.
-- `KeepAlive` restarts unexpected failure, not an intentional successful stop.
+- `ProcessType=Interactive` and `LimitLoadToSessionType=Aqua`; unset jobs can be
+  resource-throttled, and the Aqua session supplies the GUI services a local
+  daemon needs.
+- `RunAtLoad` restores the agent after logout/login.
+- `KeepAlive` with `SuccessfulExit=false` restarts an unexpected failure but not
+  an intentional clean stop. The daemon exits nonzero only when it fails, so a
+  `ThrottleInterval=10` keeps a crash loop from spinning.
+- The app records the bundle path and the daemon's file identity. On launch it
+  registers when launchd reports no item, and it unregisters then re-registers
+  when the app moved, the recorded bundle disappeared, or the daemon was
+  replaced in place. An uninstall removes the item and its record.
 - Discover a healthy socket first. Use a lock to prevent two daemons.
-- Start login shells with a deliberate environment. Never assume launchd supplied the user's terminal environment.
+- Start login shells with a deliberate environment. Never assume launchd supplied the user's terminal environment; P1.5 strips launchd variables and does not take an environment from the agent plist.
 - Do not persist the complete environment.
 - Write structured logs beside the socket. A record contains a level, static event name, PID, clocks and numeric or boolean fields; there is no string field, so terminal contents, input, environment values and tokens cannot enter a log. Rotate at a fixed size with a fixed number of backups, and drop rather than block when the disk is full.
 - Keep a crash marker and a small `status.json` beside the socket. A marker left by a previous process is reported at the next start; a clean stop removes it and replaces the status atomically.
