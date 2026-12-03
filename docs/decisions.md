@@ -126,7 +126,7 @@ layout size or save time makes full replacement impractical.
 styled VT text with no extras, at most 2 MiB of text per pane, in a private
 `history/` directory beside `state.json`. A short version header lets a later
 binary reject an incompatible file instead of feeding it to a shell. Saves use
-the same same-directory atomic replacement as the layout and repeat at most
+the same-directory atomic replacement as the layout and repeat at most
 every 30 seconds after output changes and on a clean stop. A private window and
 a disabled global or per-window switch never write history and remove an
 older file. Restore writes the text into a fresh terminal before the new shell

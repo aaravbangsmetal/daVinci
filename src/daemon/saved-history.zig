@@ -70,7 +70,7 @@ pub fn lastLineTail(bytes: []const u8, limit: usize) []const u8 {
 pub fn restore(handle: *terminal.Authority, bytes: []const u8) Error!void {
     if (bytes.len == 0) return;
     try handle.write(bytes);
-    try handle.write("\r\n\x1b[0m");
+    try handle.write("\x1b[0m\r\n");
 }
 
 /// Convenience for the pane owner: save only a terminal pane in a window that
@@ -83,7 +83,7 @@ pub fn savePane(
     policy: persist.HistoryPolicy,
 ) !void {
     if (!policy.allows()) {
-        store.delete(pane) catch {};
+        try store.delete(pane);
         return;
     }
     const bytes = try capture(handle, allocator);
@@ -237,4 +237,31 @@ test "restore ignores corrupt history and leaves the terminal fresh" {
     const plain = try handle.formatText(gpa, .{ .format = .plain, .max_bytes = 64 });
     defer gpa.free(plain);
     try testing.expectEqualStrings("fresh", plain);
+}
+
+test "the saved-history bound matches the shared protocol limit" {
+    try testing.expectEqual(@import("protocol").limits.saved_history_per_pane_max, max_bytes);
+}
+
+test "a failed privacy delete is reported instead of hidden" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try persist.HistoryStore.open(testing.io, tmp.dir);
+    defer store.deinit();
+    const pane = model.Id.fromInt(0xf00);
+
+    var name: [36]u8 = undefined;
+    const hex = pane.toHex();
+    @memcpy(name[0..32], &hex);
+    @memcpy(name[32..], ".txt");
+    try store.dir.createDir(testing.io, &name, .fromMode(0o700));
+    defer store.dir.deleteTree(testing.io, &name) catch {};
+
+    const handle = try newAuthority(testing.allocator);
+    defer handle.deinit();
+    var failed = false;
+    savePane(&store, testing.allocator, handle, pane, .{ .window_private = true }) catch {
+        failed = true;
+    };
+    try testing.expect(failed);
 }
