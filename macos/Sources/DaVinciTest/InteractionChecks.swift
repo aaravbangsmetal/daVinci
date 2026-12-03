@@ -11,6 +11,7 @@ enum InteractionChecks {
         selectionScrollbackChecks(check)
         scrollChecks(check)
         pasteChecks(check)
+        pasteSafetyChecks(check)
         scrollKeepsSelectionChecks(check)
         commandChecks(check)
     }
@@ -771,6 +772,202 @@ enum InteractionChecks {
         let sent = Paste.send(ascii, to: sink, startingAt: 4, maxBytes: 4)
         check("paste: sends each chunk to the sink", sent == 3 && sink.chunks.map(\.id) == [4, 5, 6])
         check("paste: sink receives the final flag", sink.chunks.last?.isLast == true)
+    }
+
+    private static func pasteSafetyChecks(_ check: (String, Bool) -> Void) {
+        let safe = PasteSafety.assess("hello", bracketedPaste: false)
+        check(
+            "paste safety: single safe line sends directly",
+            !safe.requiresPreview && safe.lineCount == 1 && safe.byteCount == 5
+        )
+
+        let bracketed = PasteSafety.assess("a\nb", bracketedPaste: true)
+        check(
+            "paste safety: bracketed multiline needs no preview",
+            !bracketed.requiresPreview && bracketed.isMultiline
+        )
+
+        let multiline = PasteSafety.assess("a\nb", bracketedPaste: false)
+        check(
+            "paste safety: raw multiline asks for a preview",
+            multiline.requiresPreview && multiline.lineCount == 2
+        )
+
+        let control = PasteSafety.assess("a\u{1b}b", bracketedPaste: false)
+        check(
+            "paste safety: raw control characters ask for a preview",
+            control.requiresPreview && control.controlCharacterCount == 1
+        )
+
+        let bracketedControl = PasteSafety.assess("a\u{1b}b", bracketedPaste: true)
+        check(
+            "paste safety: bracketed control paste needs no preview",
+            !bracketedControl.requiresPreview
+        )
+
+        let empty = PasteSafety.assess("", bracketedPaste: false)
+        check(
+            "paste safety: empty paste is direct",
+            !empty.requiresPreview && empty.lineCount == 0 && !empty.isLarge
+        )
+
+        let large = PasteSafety.assess("abcd", bracketedPaste: false, largeAt: 4)
+        check("paste safety: size threshold is inclusive", large.isLarge)
+
+        let preview = PasteSafety.preview(of: "a\nb\tc\u{1b}d", maxCharacters: 64)
+        check("paste safety: preview replaces newlines and controls", preview.text == "a⏎b⇥c␛d")
+        check(
+            "paste safety: preview has no raw control bytes",
+            preview.text.unicodeScalars.allSatisfy {
+                $0.value >= 0x20 && !(0x7F...0x9F).contains($0.value)
+            }
+        )
+        check(
+            "paste safety: preview summary counts lines and controls",
+            preview.lineCount == 2
+                && preview.controlCharacterCount == 2
+                && preview.summary == "7 B · 2 lines · 2 control characters"
+        )
+
+        let truncated = PasteSafety.preview(of: "abcdef", maxCharacters: 4)
+        check(
+            "paste safety: preview truncates with an ellipsis",
+            truncated.text == "abcd…" && truncated.isTruncated
+        )
+        check("paste safety: short preview is not truncated", !preview.isTruncated)
+        check("paste safety: byte counts are compact", PasteSafety.byteCount(1024) == "1.0 KiB")
+
+        let riskySink = FakePasteSink()
+        let risky = PasteSession(text: "a\nb", bracketedPaste: false, to: riskySink, maxBytes: 2)
+        check(
+            "paste safety: risky paste waits for confirmation",
+            risky.state == .awaitingConfirmation && risky.preview != nil
+        )
+        check(
+            "paste safety: no chunk leaves before confirmation",
+            risky.sendNext() == 0 && riskySink.chunks.isEmpty
+        )
+        check(
+            "paste safety: Escape cancels the preview",
+            risky.handleEscape() && risky.state == .cancelled && riskySink.chunks.isEmpty
+        )
+        check("paste safety: Escape after cancel reaches the terminal", !risky.handleEscape())
+
+        let confirmedSink = FakePasteSink()
+        let confirmed = PasteSession(text: "a\nb", bracketedPaste: false, to: confirmedSink, maxBytes: 1)
+        check("paste safety: confirm starts sending", confirmed.confirm() && confirmed.state == .sending)
+        check(
+            "paste safety: one chunk per UI turn",
+            confirmed.sendNext() == 1 && confirmedSink.chunks.map(\.id) == [1]
+        )
+        check("paste safety: progress follows sent bytes", approx(confirmed.progress.fractionCompleted, 1.0 / 3.0))
+        _ = confirmed.sendNext()
+        let unsent = confirmed.cancel()
+        check(
+            "paste safety: Escape cancels only the unsent rest",
+            unsent == 1
+                && confirmed.state == .cancelled
+                && confirmedSink.chunks.map(\.text) == ["a", "\n"]
+        )
+        check("paste safety: cancel sends no further chunks", confirmed.sendNext() == 0)
+
+        let huge = String(repeating: "x", count: 10 * 1024 * 1024)
+        let largeSink = FakePasteSink()
+        let largeSession = PasteSession(text: huge, bracketedPaste: true, to: largeSink)
+        check(
+            "paste safety: large bracketed paste sends directly",
+            largeSession.state == .sending
+                && largeSession.preview == nil
+                && largeSession.progress.isLarge
+        )
+        check(
+            "paste safety: large paste exposes progress",
+            largeSession.sendNext() == 1
+                && approx(
+                    largeSession.progress.fractionCompleted,
+                    Double(PasteChunker.maxChunkBytes) / Double(huge.utf8.count)
+                )
+        )
+        let largeUnsent = largeSession.cancel()
+        check(
+            "paste safety: large paste cancels the rest",
+            largeUnsent == huge.utf8.count - PasteChunker.maxChunkBytes
+                && largeSession.progress.remainingBytes == largeUnsent
+        )
+
+        let emptySink = FakePasteSink()
+        let emptySession = PasteSession(text: "", bracketedPaste: false, to: emptySink)
+        check(
+            "paste safety: empty session completes at once",
+            emptySession.state == .completed
+                && !emptySession.handleEscape()
+                && emptySink.chunks.isEmpty
+        )
+
+        let delimiter = PasteSafety.assess("a\u{7F}b\u{85}c", bracketedPaste: false)
+        check(
+            "paste safety: DEL and C1 controls are risky",
+            delimiter.requiresPreview && delimiter.controlCharacterCount == 2
+        )
+
+        let separator = PasteSafety.assess("a\u{2028}b", bracketedPaste: false)
+        check(
+            "paste safety: line separator counts as multiline",
+            separator.isMultiline && separator.lineCount == 2 && separator.requiresPreview
+        )
+
+        let previewAtZero = PasteSafety.preview(of: "ab", maxCharacters: 0)
+        check(
+            "paste safety: zero preview width still shows one symbol",
+            previewAtZero.text == "a…" && previewAtZero.isTruncated
+        )
+
+        let emptyPreview = PasteSafety.preview(of: "")
+        check(
+            "paste safety: empty preview has no summary of its own",
+            emptyPreview.text.isEmpty && !emptyPreview.isTruncated && emptyPreview.lineCount == 0
+        )
+
+        let progressSink = FakePasteSink()
+        let progressSession = PasteSession(
+            text: "abc",
+            bracketedPaste: true,
+            to: progressSink,
+            startingAt: 7,
+            maxBytes: 1
+        )
+        let progressFirst = progressSession.sendNext()
+        check(
+            "paste safety: progress names the sent and total bytes",
+            progressFirst == 1
+                && progressSession.progress.percentCompleted == 33
+                && progressSession.progress.displayText == "1 B of 3 B"
+                && progressSession.progress.accessibilityText == "Pasting, 33 percent, 1 B of 3 B"
+        )
+        check(
+            "paste safety: send all preserves starting ids",
+            progressSession.sendAll() == 2
+                && progressSink.chunks.map(\.id) == [7, 8, 9]
+                && progressSession.state == .completed
+                && progressSession.progress.percentCompleted == 100
+        )
+        check(
+            "paste safety: a completed session lets Escape through",
+            !progressSession.handleEscape() && progressSession.cancel() == 0
+        )
+        check(
+            "paste safety: confirming after completion is refused",
+            !progressSession.confirm()
+        )
+
+        let confirmSink = FakePasteSink()
+        let confirmTwice = PasteSession(text: "a\nb", bracketedPaste: false, to: confirmSink)
+        check(
+            "paste safety: confirmation happens once",
+            confirmTwice.confirm() && !confirmTwice.confirm()
+                && confirmTwice.cancel() == 3
+                && confirmSink.chunks.isEmpty
+        )
     }
 
     /// The P7.3 acceptance criterion: a selection anchored to text must not move

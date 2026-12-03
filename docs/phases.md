@@ -381,7 +381,7 @@ Goal: the small, boring process that never dies.
 - [x] (#153) **P9.3 Find.** Needs: P7.1. ⌘F, incremental over screen and history on a time slice, next/previous, count, highlights. Done when: 10 MiB history search never blocks typing.
 - [x] **P9.4 Links.** Needs: P9.1. ⌘-hover shows target; ⌘-click opens. Explicit hyperlinks show the real URL. File paths open in the default editor. Approved schemes only. Done when: spoofed text/URL pairs display the true target.
 - [x] **P9.5 Keyboard selection.** Needs: P9.1, P9.3. A select mode using arrows, word and line motions; one key enters, Escape leaves. Done when: every mouse selection can be done by keyboard.
-- [ ] **P9.6 Paste safety.** Needs: P7.3. Bracketed when the program supports it; a compact preview only for risky multiline or control-character paste into programs that do not. Done when: large paste shows progress and Escape cancels the unsent rest.
+- [x] (#175) **P9.6 Paste safety.** Needs: P7.3. Bracketed when the program supports it; a compact preview only for risky multiline or control-character paste into programs that do not. Done when: large paste shows progress and Escape cancels the unsent rest.
 - [x] **P9.7 Accessibility.** Needs: P7.2. Text ranges, cursor, selection, announcements with rate limiting, pane roles and labels, reduced motion, increased contrast. Done when: a VoiceOver user can run a command, read output and move between panes.
 
 ## P10 — Tabs, splits, windows

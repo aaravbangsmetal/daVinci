@@ -64,6 +64,12 @@ scroll state for P7.3:
 - `PasteChunker` splits clipboard text on grapheme boundaries and hands raw
   chunks to a `PasteSink`. The daemon decides bracketed paste and owns the
   escape sequences.
+- `PasteSafety` assesses a payload before anything is sent (P9.6). Bracketed
+  paste needs no preview; raw multiline or control text gets a compact preview
+  with no escape bytes and waits for confirmation.
+- `PasteSession` sends a safe or confirmed paste one chunk per UI turn, exposes
+  monotonic progress, and treats Escape as cancelling only chunks not yet sent.
+  Once a session finishes or is cancelled, Escape belongs to the program again.
 - `Clipboard` is the AppKit glue for Command-C and Command-V.
 - `CommandBlocks` groups the prompt, input and output lines that shell
   integration marks into command blocks (P11.4). Prompt navigation returns a
