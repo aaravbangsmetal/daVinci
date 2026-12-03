@@ -20,7 +20,7 @@ directory is private to your account.
 | Daemon log | `run/davincid.log` | Mode `0600`, rotated and bounded, containing levels, event names, IDs and numeric or boolean fields. |
 | Status and crash marker | `run/davincid.status.json` | Enough to tell a clean stop from a crash at the next start. |
 | Local control socket and lock | `run/davincid.sock`, `run/davincid.lock` | A Unix socket reachable only by your account. |
-| Browser data | WebKit's website data store | Planned with browser panes (P12). Normal panes share a daVinci profile; private panes use a nonpersistent store. |
+| Browser data | WebKit's website data store | Normal panes use a dedicated daVinci data store; private panes use a nonpersistent store (P12). |
 
 The daemon opens **no network listener**. It does not accept connections from
 the network, and the local socket rejects peers owned by another user.
@@ -30,10 +30,10 @@ the network, and the local socket rejects peers owned by another user.
 daVinci itself sends nothing. Two paths can carry data off the machine, and both
 are things you start:
 
-- **Web pages.** When browser panes land (P12), WebKit makes the same requests
-  to a site that any browser would. That traffic goes to the site you chose,
-  with the cookies and storage of that pane's profile. Page content is not sent
-  to daVinci or to the project.
+- **Web pages.** When a browser pane is in the window (P12), WebKit makes the
+  same requests to a site that any browser would. That traffic goes to the site
+  you chose, with the cookies and storage of that pane's profile. Page content
+  is not sent to daVinci or to the project.
 - **Remote machines.** Remote support (P17) carries the daVinci protocol through
   your own `/usr/bin/ssh` connection to a host you name. There is no relay, no
   cloud account and no project-operated server. A remote daemon is untrusted;
@@ -80,8 +80,9 @@ program.
 
 ## Browser panes
 
-The browser is the system WebKit engine, not a bundled one, and the project
-does not receive what pages do. When the pane lands (P12):
+The browser pane uses the system WebKit engine, not a bundled one, and the
+project does not receive what pages do. The pane code is in place (P12) and
+joins the window with the rest of the UI:
 
 - Normal panes use a dedicated daVinci website data store, separate from your
   default browser.

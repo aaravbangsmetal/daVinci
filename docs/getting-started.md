@@ -50,9 +50,9 @@ swift run --package-path macos daVinci
 ```
 
 The app opens its native window and standard menus. The terminal pane, tabs,
-splits, browser panes and settings are still being wired in (P7–P13); until
-they land, use the CLI below to create and attach to sessions. Quit with
-Command-Q.
+splits, browser panes and settings exist as modules but are not yet wired into
+that window (P7–P13); until they are, use the CLI below to create and attach to
+sessions. Quit with Command-Q.
 
 `swift run --package-path macos daVinci --smoke-test` opens the window, proves
 the Zig client call, and quits, so a script can check the launch path.
