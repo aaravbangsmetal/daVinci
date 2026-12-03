@@ -1,0 +1,240 @@
+#!/bin/sh
+# Build both languages, assemble a signed dev app, and rebuild on save.
+#
+# Usage: scripts/dev [options]
+#
+# Options:
+#   --once           Build, bundle, launch, and stay attached without watching.
+#   --no-launch      Build and bundle only, then exit (useful in checks).
+#   --interval <s>   Poll interval in seconds (default: 0.5).
+#   -h, --help       Show this help.
+#
+# The app runs from zig-out/dev/daVinci Dev.app with an ad hoc signature. It
+# carries its own bundle identifier and gets DAVINCI_PROFILE=dev plus a dev
+# state directory and socket, so it cannot attach to an installed release
+# daemon or read the release state. The daemon is built and bundled; the dev
+# app starts it directly, matching docs/macos.md.
+#
+# Changes under macos/ rebuild and relaunch only the app. Changes under src/,
+# include/, third_party/ or the Zig build files rebuild the daemon and relaunch
+# the app so it starts the new daemon. No release bundle or process is touched.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+interval=${DAVINCI_DEV_INTERVAL:-0.5}
+watch=1
+launch=1
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'dev: %s\n' "$*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --once) watch=0; shift ;;
+    --no-launch) launch=0; watch=0; shift ;;
+    --interval) [ $# -ge 2 ] || die "--interval needs a value"; interval=$2; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+# Dev-only paths. scripts/bundle repeats these guards; keeping them here too
+# means the loop does not depend on the bundle script being correct.
+release_dir="$HOME/Library/Application Support/daVinci"
+state_dir=${DAVINCI_STATE_DIR:-"$HOME/Library/Application Support/daVinci Dev"}
+socket=${DAVINCI_SOCKET:-"$state_dir/run/davincid.sock"}
+case $state_dir in
+  "$release_dir"|"$release_dir"/*) die "refusing release state directory: $state_dir" ;;
+esac
+case $socket in
+  "$release_dir"/*) die "refusing release socket: $socket" ;;
+esac
+export DAVINCI_PROFILE=dev
+export DAVINCI_STATE_DIR=$state_dir
+export DAVINCI_SOCKET=$socket
+
+pkg="$root/macos"
+[ -f "$pkg/Package.swift" ] ||
+  die "macos/Package.swift is missing; P0.4 needs the P0.3 app shell (set DAVINCI_APP_EXECUTABLE only to test the loop)"
+out_dir="${DAVINCI_BUNDLE_DIR:-$root/zig-out/dev}"
+app_name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
+bundle="$out_dir/$app_name.app"
+log_file="$out_dir/dev.log"
+stamp=
+app_pid=
+tail_pid=
+
+stop_app() {
+  if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+  fi
+  app_pid=
+}
+
+cleanup() {
+  trap - EXIT INT TERM
+  stop_app
+  if [ -n "$tail_pid" ] && kill -0 "$tail_pid" 2>/dev/null; then
+    kill "$tail_pid" 2>/dev/null || true
+  fi
+  if [ -n "$stamp" ]; then
+    rm -f "$stamp"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+build_zig() {
+  printf 'dev: zig build\n' >&2
+  zig build
+}
+
+swift_build() {
+  printf 'dev: swift build\n' >&2
+  swift build --package-path "$pkg"
+}
+
+find_app() {
+  if [ -n "${DAVINCI_APP_EXECUTABLE:-}" ]; then
+    [ -x "$DAVINCI_APP_EXECUTABLE" ] || die "DAVINCI_APP_EXECUTABLE is not executable"
+    printf '%s\n' "$DAVINCI_APP_EXECUTABLE"
+    return
+  fi
+
+  bin=$(swift build --package-path "$pkg" --show-bin-path)
+  for candidate in daVinci daVinciApp DaVinci; do
+    if [ -x "$bin/$candidate" ] && [ ! -d "$bin/$candidate" ]; then
+      printf '%s\n' "$bin/$candidate"
+      return
+    fi
+  done
+
+  # A single executable product is unambiguous; more than one needs a name.
+  match=$(find "$bin" -maxdepth 1 -type f -perm -111 ! -name '*.dylib' ! -name '*.a' 2>/dev/null | head -n 2)
+  count=$(printf '%s\n' "$match" | sed '/^$/d' | wc -l | tr -d ' ')
+  if [ "$count" = 1 ]; then
+    printf '%s\n' "$match"
+    return
+  fi
+  die "could not choose an app executable in $bin; set DAVINCI_APP_EXECUTABLE"
+}
+
+bundle_app() {
+  app=$(find_app)
+  scripts/bundle \
+    --app "$app" \
+    --daemon "$root/zig-out/bin/davincid" \
+    --cli "$root/zig-out/bin/davinci" \
+    --output "$out_dir" \
+    --name "$app_name"
+}
+
+launch_app() {
+  [ "$launch" = 1 ] || return 0
+  [ -d "$bundle" ] || die "bundle is missing: $bundle"
+  exe=$(basename "${app:-$(find_app)}")
+  printf 'dev: launching %s\n' "$bundle" >&2
+  "$bundle/Contents/MacOS/$exe" >>"$log_file" 2>&1 &
+  app_pid=$!
+  printf 'dev: app pid %s; logs at %s\n' "$app_pid" "$log_file" >&2
+}
+
+start_logs() {
+  [ "$launch" = 1 ] || return 0
+  printf 'dev: streaming %s\n' "$log_file" >&2
+  tail -n +1 -F "$log_file" >&2 &
+  tail_pid=$!
+}
+
+# Rebuild once. The daemon is built first so the bundle is complete before the
+# app is signed; signing a bundle after copying a binary would invalidate the
+# seal.
+build_all() {
+  build_zig
+  swift_build
+  bundle_app
+}
+
+changed_files() {
+  set -- "$pkg" "$root/src" "$root/build.zig" "$root/build.zig.zon"
+  for extra in "$root/include" "$root/third_party"; do
+    [ -e "$extra" ] && set -- "$@" "$extra"
+  done
+  find "$@" \
+    -type f \
+    ! -path '*/macos/.build/*' \
+    ! -path '*/zig-out/*' \
+    ! -path '*/.context/*' \
+    ! -name '.DS_Store' \
+    -newer "$stamp" -print 2>/dev/null
+}
+
+if [ "$launch" = 1 ]; then
+  mkdir -p "$out_dir"
+  : >"$log_file"
+fi
+
+printf 'dev: profile=%s state=%s socket=%s\n' "$DAVINCI_PROFILE" "$state_dir" "$socket" >&2
+build_all
+launch_app
+start_logs
+
+if [ "$watch" = 0 ]; then
+  if [ "$launch" = 1 ]; then
+    printf 'dev: attached; press Ctrl-C to stop\n' >&2
+    wait "$app_pid" 2>/dev/null || true
+  fi
+  exit 0
+fi
+
+stamp=$(mktemp "${TMPDIR:-/tmp}/davinci-dev.XXXXXX")
+touch "$stamp"
+printf 'dev: watching macos/, src/, include/, third_party/ and build files\n' >&2
+
+while :; do
+  sleep "$interval"
+  list=$(mktemp "${TMPDIR:-/tmp}/davinci-dev-changes.XXXXXX")
+  changed_files >"$list"
+
+  if [ -s "$list" ]; then
+    app_changed=0
+    daemon_changed=0
+    while IFS= read -r file; do
+      case $file in
+        "$pkg"/*) app_changed=1 ;;
+        *) daemon_changed=1 ;;
+      esac
+    done <"$list"
+    rm -f "$list"
+    # Consume these saves before rebuilding; edits during the build stay
+    # newer than the stamp and trigger the next pass.
+    touch "$stamp"
+
+    if [ "$app_changed" = 1 ] && [ "$daemon_changed" = 0 ]; then
+      printf 'dev: app change; rebuilding and relaunching the app only\n' >&2
+      swift_build
+      bundle_app
+    elif [ "$daemon_changed" = 1 ]; then
+      printf 'dev: daemon change; rebuilding both and relaunching\n' >&2
+      build_all
+    else
+      continue
+    fi
+
+    stop_app
+    launch_app
+  else
+    rm -f "$list"
+  fi
+done
