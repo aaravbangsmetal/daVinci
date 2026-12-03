@@ -376,7 +376,7 @@ Goal: the small, boring process that never dies.
 
 ## P9 — Interaction
 
-- [ ] **P9.1 Selection.** Needs: P7.3. Word, line, block, shift-extend, drag-scroll, select command output. Engine gestures provide the rules. Done when: correct across wraps, wide cells, scrollback and live output.
+- [x] **P9.1 Selection.** Needs: P7.3. Word, line, block, shift-extend, drag-scroll, select command output. Engine gestures provide the rules. Done when: correct across wraps, wide cells, scrollback and live output.
 - [ ] **P9.2 Mouse.** Needs: P7.2. All reporting modes via daemon; Shift bypasses to select; momentum scroll; alternate-screen scroll. Done when: a mouse-mode matrix passes.
 - [ ] **P9.3 Find.** Needs: P7.1. ⌘F, incremental over screen and history on a time slice, next/previous, count, highlights. Done when: 10 MiB history search never blocks typing.
 - [x] **P9.4 Links.** Needs: P9.1. ⌘-hover shows target; ⌘-click opens. Explicit hyperlinks show the real URL. File paths open in the default editor. Approved schemes only. Done when: spoofed text/URL pairs display the true target.

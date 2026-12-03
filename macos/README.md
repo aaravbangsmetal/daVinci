@@ -44,6 +44,11 @@ scroll state for P7.3:
 
 - `TerminalLine` and `LineID` model retained content. A line's ID is stable, so
   `SelectionModel` keeps a drag selection on its text while output arrives.
+- `SelectionModel` takes pointer gestures (P9.1): the engine's cell, word and
+  line click table, word and logical-line drag snapping, rectangular block
+  selections, shift extend, edge autoscroll directions and semantic
+  command-output selection. Word boundaries, soft wraps, wide cells and
+  hard breaks follow the engine's rules, and line semantics bound output.
 - `ScrollModel` measures distance from the live bottom, eases toward a target,
   stays pinned at the bottom on output, and jumps there on typing.
 - `PasteChunker` splits clipboard text on grapheme boundaries and hands raw
