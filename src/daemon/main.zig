@@ -18,10 +18,12 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         return 1;
     };
 
-    const listener = daemon.socket.Listener.openAccount(128) catch |err| {
+    var listener = daemon.socket.Listener.openAccount(128) catch |err| {
         std.debug.print("davincid: could not open the local socket ({s})\n", .{@errorName(err)});
         return 1;
     };
+    var listener_owned = true;
+    defer if (listener_owned) listener.close();
     var logger = log.Logger.init(listener.runtime_fd, .{}) catch |err| blk: {
         std.debug.print("davincid: logging unavailable ({s})\n", .{@errorName(err)});
         break :blk log.Logger.disabled();
@@ -33,9 +35,9 @@ pub fn main(init: std.process.Init.Minimal) u8 {
 
     var service = daemon.service.Service.init(std.heap.c_allocator, listener, .{}) catch |err| {
         std.debug.print("davincid: could not start the peer service ({s})\n", .{@errorName(err)});
-        listener.close();
         return 1;
     };
+    listener_owned = false;
     defer service.deinit();
 
     var status: lifecycle.Status = .{
