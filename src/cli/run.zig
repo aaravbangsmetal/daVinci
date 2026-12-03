@@ -1,0 +1,52 @@
+//! Usage parsing, one control connection and exit-code mapping.
+
+const std = @import("std");
+const args = @import("args.zig");
+const commands = @import("commands.zig");
+const connection = @import("connection.zig");
+const help = @import("help.zig");
+
+pub const Options = struct {
+    connector: connection.Connector,
+    timeout_ms: u64 = connection.default_timeout_ms,
+};
+
+pub fn run(
+    allocator: std.mem.Allocator,
+    argv: []const []const u8,
+    options: Options,
+    out: *std.Io.Writer,
+    err: *std.Io.Writer,
+) u8 {
+    const parsed = args.parse(argv) catch |failure| {
+        err.print("davinci: {s}\n", .{args.message(failure)}) catch {};
+        err.print("Try 'davinci help'.\n", .{}) catch {};
+        return commands.exit_usage;
+    };
+
+    if (std.meta.activeTag(parsed.command) == .help) {
+        help.write(out) catch {};
+        return commands.exit_ok;
+    }
+
+    const stream = options.connector.connect(allocator, options.timeout_ms) catch |failure| {
+        err.print("davinci: {s}\n", .{commands.transportMessage(failure)}) catch {};
+        return commands.transportExit(failure);
+    };
+
+    var control = connection.Client.init(allocator, stream, options.timeout_ms);
+    defer control.deinit();
+    control.handshake() catch |failure| {
+        err.print("davinci: {s}\n", .{commands.transportMessage(failure)}) catch {};
+        return commands.transportExit(failure);
+    };
+
+    var runner: commands.Runner = .{
+        .allocator = allocator,
+        .client = &control,
+        .out = out,
+        .err = err,
+        .json = parsed.json,
+    };
+    return runner.execute(parsed.command);
+}

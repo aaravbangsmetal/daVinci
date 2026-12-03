@@ -1,0 +1,40 @@
+//! One-screen help text (`davinci help`).
+
+const std = @import("std");
+
+pub const text =
+    \\daVinci controls sessions that keep running in the background.
+    \\
+    \\Usage: davinci [--json] <command> [options]
+    \\
+    \\Commands:
+    \\  new                 Create a window, tab and terminal pane
+    \\  ls                  List windows, tabs and panes
+    \\  attach <pane>       Attach to a pane's terminal stream
+    \\  split <pane> [dir]  Split a pane (right, down, left, up)
+    \\  close <id>          Close a pane (--tab, --window)
+    \\  undo [id]           Restore the most recent close
+    \\  open <url>          Open a browser pane
+    \\  status              Show the daemon and layout revision
+    \\  stop                Stop the daemon and all sessions
+    \\  help                Show this help
+    \\
+    \\IDs accept any short unambiguous hexadecimal prefix.
+    \\Options:
+    \\  --json              Machine-readable output
+    \\  --title <text>      new, open: window title
+    \\  --tab-title <text>  new: tab title
+    \\  --cwd <path>        new: pane directory
+    \\Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
+    \\
+;
+
+pub fn write(writer: *std.Io.Writer) !void {
+    try writer.writeAll(text);
+}
+
+test "help stays one screen" {
+    const lines = std.mem.count(u8, text, "\n");
+    try std.testing.expect(lines <= 28);
+    try std.testing.expect(std.mem.indexOf(u8, text, "davinci") != null);
+}
