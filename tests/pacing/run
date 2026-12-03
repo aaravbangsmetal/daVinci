@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build and run the P8.4 pacing benchmark.
+#
+# The model drives the real pacer at a virtual 60 or 120 Hz cadence and renders
+# a 120x40 CoreText frame inside the present callback. The offscreen Metal
+# section compares two and three drawables with direct and transaction
+# presentation; it is reported as unavailable when no GPU can be opened.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-pacing.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+swiftc \
+  -swift-version 6 \
+  -O \
+  -parse-as-library \
+  -framework AppKit \
+  -framework Metal \
+  -framework QuartzCore \
+  -o "$tmp/pacing" \
+  "$here/PacingBenchmark.swift" \
+  "$root/macos/Sources/TerminalView"/*.swift \
+  "$root/macos/Sources/Renderer"/*.swift
+
+exec "$tmp/pacing"

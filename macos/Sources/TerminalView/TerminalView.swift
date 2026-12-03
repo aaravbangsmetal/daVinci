@@ -66,6 +66,9 @@ public final class TerminalView: NSView {
 
     private var cursorTimer: Timer?
     private var lastFrameHasBlinkingCursor = false
+    private var pacingDriver: TerminalPacingDriver?
+    private var displayLink: (any TerminalDisplayLink)?
+    private var isAsleep = false
 
     public init(
         frame: NSRect = .zero,
@@ -77,6 +80,20 @@ public final class TerminalView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = renderer.palette.background.cgColor
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(
+            self,
+            selector: #selector(systemWillSleep),
+            name: NSWorkspace.willSleepNotification,
+            object: nil
+        )
+        workspace.addObserver(
+            self,
+            selector: #selector(systemDidWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
     }
 
     @available(*, unavailable)
@@ -86,6 +103,10 @@ public final class TerminalView: NSView {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        MainActor.assumeIsolated {
+            displayLink?.invalidate()
+        }
     }
 
     public override var isFlipped: Bool { false }
@@ -99,14 +120,17 @@ public final class TerminalView: NSView {
         set {
             guard renderGate.isVisible != newValue else { return }
             renderGate.isVisible = newValue
+            if let pacingDriver {
+                _ = pacingDriver.setVisible(newValue)
+            }
             gateDidChange()
         }
     }
 
     public override func draw(_ dirtyRect: NSRect) {
         guard renderGate.allowsDraw else { return }
-        defer { renderGate.didDraw() }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
+        defer { renderGate.didDraw() }
         guard let source = frameSource, let frame = source.acquireFrame() else {
             context.setFillColor(renderer.palette.background.cgColor)
             context.fill(bounds)
@@ -195,9 +219,18 @@ public final class TerminalView: NSView {
 
     /// Request one latest frame after damage. Coalesces with any pending
     /// AppKit display pass; the renderer never builds a frame queue.
+    ///
+    /// Once the view is in a window a paused display link drives presents. If
+    /// it is idle the pacer draws now; while a burst is already in flight the
+    /// latest state waits for the next tick. Damage that arrives before the
+    /// link exists falls back to AppKit's own display pass.
     public func invalidateFrame() {
         renderGate.invalidate()
-        scheduleDrawIfAllowed()
+        if let pacingDriver {
+            _ = pacingDriver.requestFrame()
+        } else {
+            scheduleDrawIfAllowed()
+        }
     }
 
     /// Apply a light or dark theme in one display pass. Repeating the active
@@ -219,7 +252,26 @@ public final class TerminalView: NSView {
     public func setSynchronizedOutput(_ held: Bool) {
         guard renderGate.isSynchronized != held else { return }
         renderGate.isSynchronized = held
+        if let pacingDriver {
+            _ = pacingDriver.setSynchronized(held)
+        }
         gateDidChange()
+    }
+
+    /// Mark the whole system asleep. A sleeping view holds its pending frame
+    /// but keeps the display link paused so no recurring frame reaches the GPU.
+    /// The app calls this from its sleep/wake handling.
+    public func setAsleep(_ asleep: Bool) {
+        guard isAsleep != asleep else { return }
+        isAsleep = asleep
+        if let pacingDriver {
+            _ = pacingDriver.setAsleep(asleep)
+        }
+        if asleep {
+            stopCursorAnimation()
+        } else {
+            updateCursorAnimation()
+        }
     }
 
     /// Advance the cursor phase. Exposed so a test can drive a frame without
@@ -228,19 +280,72 @@ public final class TerminalView: NSView {
     public func advanceCursorBlink() -> Bool {
         guard isCursorAnimationRunning else { return false }
         cursorBlink.advance()
-        renderGate.invalidate()
-        scheduleDrawIfAllowed()
+        invalidateFrame()
         return true
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
+        if window != nil {
+            installDisplayLinkIfNeeded()
+        }
         updateOcclusionObservation()
         refreshVisibility()
         if window != nil {
             imageCache.startMemoryPressureMonitoring()
         }
+    }
+
+    /// Install a substitute link. Tests and the pacing benchmark use this to
+    /// drive the same state machine as production without a display.
+    public func installDisplayLink(_ link: any TerminalDisplayLink) {
+        displayLink?.invalidate()
+        displayLink = link
+        pacingDriver = TerminalPacingDriver(
+            link: link,
+            pacer: TerminalFramePacer(
+                isVisible: renderGate.isVisible,
+                isAsleep: isAsleep,
+                isSynchronized: renderGate.isSynchronized
+            )
+        ) { [weak self] in
+            self?.presentPacedFrame() ?? false
+        }
+    }
+
+    /// The display-link tick. Exposed so a host that owns its own link can
+    /// forward ticks instead of letting the view build one.
+    @discardableResult
+    public func displayLinkFired() -> TerminalFrameAction {
+        guard let pacingDriver else { return .none }
+        return pacingDriver.displayLinkFired()
+    }
+
+    private func installDisplayLinkIfNeeded() {
+        guard pacingDriver == nil else { return }
+        let link = ViewDisplayLink(view: self) { [weak self] in
+            guard let self else { return }
+            _ = self.displayLinkFired()
+        }
+        installDisplayLink(link)
+    }
+
+    /// Draw one frame synchronously for an idle echo. Returning false leaves
+    /// the frame pending when there is no window to draw into yet.
+    private func presentPacedFrame() -> Bool {
+        guard renderGate.allowsDraw else { return false }
+        needsDisplay = true
+        displayIfNeeded()
+        return !renderGate.pending
+    }
+
+    @objc private func systemWillSleep() {
+        setAsleep(true)
+    }
+
+    @objc private func systemDidWake() {
+        setAsleep(false)
     }
 
     public override func viewDidHide() {
@@ -283,7 +388,9 @@ public final class TerminalView: NSView {
 
     private func gateDidChange() {
         if renderGate.allowsDraw {
-            scheduleDrawIfAllowed()
+            if pacingDriver == nil {
+                scheduleDrawIfAllowed()
+            }
         } else {
             stopCursorAnimation()
         }

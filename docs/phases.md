@@ -364,7 +364,7 @@ Goal: the small, boring process that never dies.
   - Instanced quads: background, glyph, decoration, cursor, selection, image. Rebuild dirty rows only, keyed by row ID. Spike: 4,800 instances took 0.03 ms CPU and 0.41 ms GPU offscreen.
   - Ligatures break under the cursor. ASCII rows take a fast path.
   - Done when: pixel comparison against the P7.1 reference passes within a stated tolerance.
-- [ ] **P8.4 Pacing.** Needs: P8.3.
+- [x] **P8.4 Pacing.** Needs: P8.3.
   - Display link paused when idle. An echo arriving while idle draws immediately instead of waiting for the next tick. Latest state wins; no frame queue. Compare 2 vs 3 drawables and transaction presentation by measurement; published results conflict.
   - Done when: zero recurring frames when idle, occluded or asleep; input-to-present numbers recorded at 60 and 120 Hz.
 - [x] **P8.5 Startup.** Needs: P8.3.

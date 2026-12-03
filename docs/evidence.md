@@ -177,6 +177,60 @@ Not measured:
 - A locked keychain, and privacy prompts from a signed app identity (P0.7).
 - The real daemon: the probe was a shell script.
 
+## P8.4 pacing
+
+Measured 4 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
+(25F80), on AC power with Low Power Mode off. The harness is
+[`tests/pacing`](../tests/pacing/README.md); run it with `tests/pacing/run`.
+
+The virtual model drives the real `TerminalPacingDriver` at a 60 Hz and 120 Hz
+cadence. "Input" is one state change delivered to the view's frame request; the
+reported wait is the pacer's coalescing delay before the present callback and
+the present work is a real 120x40 CoreText frame drawn inside that callback.
+The idle case separates every change by at least four frames, so the display
+link is already paused and the callback runs at once. The saturated case sends
+jittered changes faster than the panel. This is frame-request-to-present, not
+key-to-photon.
+
+| Rate | Scenario | Samples | Wait p50 / p95 / p99 (µs) | Present work p50 / p95 / p99 (µs) | Input to present p50 / p95 / p99 (µs) |
+|---:|---|---:|---:|---:|---:|
+| 60 Hz | idle | 400 | 0 / 0 / 0 | 3501 / 3900 / 4449 | 3501 / 3900 / 4449 |
+| 60 Hz | saturated | 92 | 718 / 1879 / 12754 | 3435 / 3549 / 3898 | 4188 / 5301 / 16177 |
+| 120 Hz | idle | 400 | 0 / 0 / 0 | 3479 / 3751 / 4086 | 3479 / 3751 / 4086 |
+| 120 Hz | saturated | 92 | 436 / 853 / 7804 | 3632 / 3870 / 4150 | 4066 / 4640 / 11435 |
+
+Three repeated runs agreed within about 0.1 ms at p50; the saturated wait tail
+and the 120 Hz totals varied by up to 0.5 ms. The idle fast path added no wait
+at either rate. Under saturation the median coalescing wait roughly halved
+from 60 Hz to 120 Hz and the p99 halved with it. The p99 figures are dominated
+by the few changes that arrive just after a tick.
+
+The same run compared two and three drawables with direct and transaction
+presentation on an offscreen `CAMetalLayer` (1,000 frames each). Numbers are
+p50 / p95 / p99 in µs.
+
+| Drawables | Presentation | Acquire drawable | Present call |
+|---:|---|---:|---:|
+| 2 | direct | 8847 / 25323 / 25514 | 10 / 24 / 42 |
+| 2 | transaction | 8625 / 8937 / 8996 | 65 / 162 / 452 |
+| 3 | direct | 8815 / 25213 / 25442 | 15 / 28 / 69 |
+| 3 | transaction | 8737 / 8935 / 8979 | 52 / 154 / 219 |
+
+Two and three drawables did not separate beyond run-to-run noise. Transaction
+presentation cut the drawable-acquire tail from about 25 ms to about 9 ms but
+added roughly 40–400 µs of CPU to each present. The default stays at two
+drawables and direct presentation: memory is lower and the per-present cost is
+smaller, while the acquire tail belongs to an offscreen probe that does not
+model an attached display. This is the "published results conflict" case; the
+measurement is kept rather than treated as a settled universal rule.
+
+Limitations: the pacing numbers use a virtual clock for the cadence, so they
+show the pacer's contribution and the real render cost, not the compositor's
+scanout. The offscreen layer recycles drawables without a window server
+compositor. Neither measures a hidden window, a sleeping display or a real
+keyboard event; those are covered by the state-machine tests and remain to be
+re-run once app terminal attachment (P11.6) lands.
+
 ## P15.6 idle power baseline
 
 Measured 3 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
@@ -189,8 +243,8 @@ The harness is [`tests/power`](../tests/power/README.md). It samples
 smart battery's design capacity and voltage, and projects the measured energy
 to 24 hours. A projection of 1% of the design capacity fails. The daemon had
 no panes because `window.create` is not implemented yet; the app was its empty
-AppKit window. Neither the terminal nor P8.4 pacing is wired into the app yet,
-so these numbers are the pre-renderer baseline, not proof of idle frame pacing.
+AppKit window. The terminal is not attached to the app yet, so these numbers
+are the pre-renderer baseline and do not exercise P8.4 pacing.
 
 ```sh
 zig build -Doptimize=ReleaseFast
@@ -211,8 +265,9 @@ Footprints were 6.24 MB for the daemon and 15.7–15.9 MB for the app.
 `proc_pid_rusage` can report zero for a process that did not run in a short
 window, so these numbers are a lower bound. They cover no visible terminal,
 no display link, no sleep and no occluded window. Re-run the same probe once
-P8.4 and terminal attachment land, and use the result as a P15.1 budget gate;
-a regression there is a pacing regression, not a harness error.
+P8.4 and terminal attachment land in a visible window, and use the result as a
+P15.1 budget gate; a regression there is a pacing regression, not a harness
+error.
 
 ## Unproven release risks
 
