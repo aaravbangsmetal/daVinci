@@ -31,19 +31,46 @@ public final class BrowserPaneController {
     public private(set) var isFindVisible = false
     public private(set) var lastRejectedAddress: String?
 
+    /// Whether the workspace is showing this pane. Retries run only while it is
+    /// visible; hiding cancels the timer and showing resumes immediately.
+    public var isVisible: Bool = true {
+        didSet {
+            guard isVisible != oldValue else { return }
+            if isVisible {
+                resumeRetryIfNeeded()
+            } else {
+                cancelRetryTimer()
+            }
+        }
+    }
+
+    /// True while a loopback load is waiting for the server to return.
+    public var isRetrying: Bool {
+        retryURL != nil
+    }
+
     public var openExternal: (URL) -> Bool
     public var onURLChange: ((URL?) -> Void)?
 
+    private let reloadPolicy: BrowserReloadPolicy
+    private let reloadScheduler: BrowserReloadScheduling
     private var lastURL: URL?
+    private var retryURL: URL?
+    private var retryAttempt = 0
+    private var retryTimer: BrowserReloadTimer?
 
     public init(
         page: BrowserPage = WebKitBrowserPage(),
         view: BrowserPaneView = BrowserPaneView(),
-        openExternal: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        openExternal: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        reloadPolicy: BrowserReloadPolicy = .standard,
+        reloadScheduler: BrowserReloadScheduling = RunLoopReloadScheduler()
     ) {
         self.page = page
         self.view = view
         self.openExternal = openExternal
+        self.reloadPolicy = reloadPolicy
+        self.reloadScheduler = reloadScheduler
 
         page.view.frame = view.contentContainer.bounds
         page.view.autoresizingMask = [.width, .height]
@@ -56,6 +83,12 @@ public final class BrowserPaneController {
         }
         page.onProcessTerminated = { [weak self] in
             self?.handleProcessTermination()
+        }
+        page.onNavigationFailure = { [weak self] failure in
+            self?.handleNavigationFailure(failure)
+        }
+        page.onNavigationSuccess = { [weak self] in
+            self?.handleNavigationSuccess()
         }
         view.onAction = { [weak self] action in
             self?.perform(action)
@@ -81,6 +114,7 @@ public final class BrowserPaneController {
             return false
         }
         lastRejectedAddress = nil
+        clearRetry()
         lastURL = url
         page.load(url)
         refresh()
@@ -96,6 +130,7 @@ public final class BrowserPaneController {
             return false
         }
         lastRejectedAddress = nil
+        clearRetry()
         lastURL = url
         page.load(url)
         refresh()
@@ -103,16 +138,19 @@ public final class BrowserPaneController {
     }
 
     public func goBack() {
+        clearRetry()
         page.goBack()
         refresh()
     }
 
     public func goForward() {
+        clearRetry()
         page.goForward()
         refresh()
     }
 
     public func reload() {
+        clearRetry()
         if failure.isVisible {
             reloadAfterFailure()
         } else {
@@ -122,6 +160,7 @@ public final class BrowserPaneController {
     }
 
     public func stopLoading() {
+        clearRetry()
         page.stopLoading()
         refresh()
     }
@@ -189,6 +228,7 @@ public final class BrowserPaneController {
     }
 
     public func reloadAfterFailure() {
+        clearRetry()
         failure = .none
         view.showFailure(.none)
         page.reload()
@@ -216,9 +256,71 @@ public final class BrowserPaneController {
     }
 
     private func handleProcessTermination() {
+        clearRetry()
         failure = .crashed
         view.showFailure(.crashed)
         refresh()
+    }
+
+    /// A loopback dev server that refuses connections is retried quietly. Any
+    /// other failure clears the retry: remote hosts and real page errors are
+    /// not worth polling.
+    private func handleNavigationFailure(_ failure: BrowserNavigationFailure) {
+        guard failure.kind == .connectionRefused,
+              let url = failure.url ?? lastURL,
+              BrowserAddress.isLoopback(url)
+        else {
+            clearRetry()
+            refresh()
+            return
+        }
+
+        if retryURL != url {
+            retryAttempt = 0
+        }
+        retryURL = url
+        scheduleNextRetry()
+    }
+
+    private func handleNavigationSuccess() {
+        guard retryURL != nil else { return }
+        clearRetry()
+        refresh()
+    }
+
+    private func scheduleNextRetry() {
+        guard retryURL != nil, isVisible, retryTimer == nil else { return }
+        let delay = reloadPolicy.delay(forAttempt: retryAttempt)
+        retryAttempt += 1
+        retryTimer = reloadScheduler.schedule(after: delay) { [weak self] in
+            self?.fireRetry()
+        }
+    }
+
+    private func resumeRetryIfNeeded() {
+        guard retryURL != nil, isVisible, retryTimer == nil else { return }
+        retryTimer = reloadScheduler.schedule(after: 0) { [weak self] in
+            self?.fireRetry()
+        }
+    }
+
+    private func fireRetry() {
+        retryTimer = nil
+        guard let url = retryURL, isVisible else { return }
+        lastURL = url
+        page.load(url)
+        refresh()
+    }
+
+    private func cancelRetryTimer() {
+        retryTimer?.cancel()
+        retryTimer = nil
+    }
+
+    private func clearRetry() {
+        cancelRetryTimer()
+        retryURL = nil
+        retryAttempt = 0
     }
 
     private func perform(_ action: BrowserPaneAction) {

@@ -16,6 +16,10 @@ public enum BrowserPaneChecks {
         externalBrowserChecks(check)
         crashChecks(check)
         restoreChecks(check)
+        reloadPolicyChecks(check)
+        navigationFailureChecks(check)
+        reloadRetryChecks(check)
+        reloadRetryVisibilityChecks(check)
     }
 
     private static func addressChecks(_ check: (String, Bool) -> Void) {
@@ -240,6 +244,188 @@ public enum BrowserPaneChecks {
         check("browser restore: reapplies the zoom", restoredPage.pageZoom == BrowserZoom.step)
         check("browser restore: controller state keeps the zoom", restored.zoom == BrowserZoom.step)
     }
+
+    private static func reloadPolicyChecks(_ check: (String, Bool) -> Void) {
+        let policy = BrowserReloadPolicy.standard
+        check("browser retry: first delay is the initial delay", policy.delay(forAttempt: 0) == 0.5)
+        check("browser retry: second delay doubles", policy.delay(forAttempt: 1) == 1.0)
+        check("browser retry: third delay doubles again", policy.delay(forAttempt: 2) == 2.0)
+        check("browser retry: delay is capped", policy.delay(forAttempt: 20) == policy.maximumDelay)
+        check(
+            "browser retry: a zero delay stays zero",
+            BrowserReloadPolicy(initialDelay: 0).delay(forAttempt: 5) == 0
+        )
+        check(
+            "browser retry: multiplier of one stays flat",
+            BrowserReloadPolicy(initialDelay: 2, maximumDelay: 10, multiplier: 1).delay(forAttempt: 5) == 2
+        )
+        check(
+            "browser retry: maximum is never below the initial delay",
+            BrowserReloadPolicy(initialDelay: 4, maximumDelay: 1).maximumDelay == 4
+        )
+    }
+
+    private static func navigationFailureChecks(_ check: (String, Bool) -> Void) {
+        let refused = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorCannotConnectToHost
+        )
+        check(
+            "browser retry: refused connection is retriable",
+            BrowserNavigationFailure.kind(for: refused) == .connectionRefused
+        )
+        let timedOut = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        check(
+            "browser retry: a timeout is not retried",
+            BrowserNavigationFailure.kind(for: timedOut) == .other
+        )
+        let other = NSError(domain: "BrowserPaneChecks", code: 1)
+        check(
+            "browser retry: a non-network error is not retried",
+            BrowserNavigationFailure.kind(for: other) == .other
+        )
+
+        let url = URL(string: "http://localhost:3000")!
+        let failure = BrowserNavigationFailure(url: url, error: refused)
+        check("browser retry: failure keeps its URL", failure.url == url)
+        check("browser retry: failure maps its kind", failure.kind == .connectionRefused)
+
+        check(
+            "browser retry: localhost is loopback",
+            BrowserAddress.isLoopback(URL(string: "http://localhost:3000")!)
+        )
+        check(
+            "browser retry: 127.0.0.1 is loopback",
+            BrowserAddress.isLoopback(URL(string: "http://127.0.0.1:8080")!)
+        )
+        check(
+            "browser retry: IPv6 loopback is loopback",
+            BrowserAddress.isLoopback(URL(string: "http://[::1]:9000")!)
+        )
+        check(
+            "browser retry: a remote host is not loopback",
+            !BrowserAddress.isLoopback(URL(string: "https://example.com")!)
+        )
+        check(
+            "browser retry: a localhost lookalike is not loopback",
+            !BrowserAddress.isLoopback(URL(string: "https://localhost.example.com")!)
+        )
+    }
+
+    private static func reloadRetryChecks(_ check: (String, Bool) -> Void) {
+        let page = FakeBrowserPage()
+        let scheduler = FakeReloadScheduler()
+        let pane = BrowserPaneController(
+            page: page,
+            openExternal: { _ in true },
+            reloadScheduler: scheduler
+        )
+
+        page.failLoads = true
+        check(
+            "browser retry: loopback refusal begins retrying",
+            pane.load(URL(string: "http://localhost:3000")!) && pane.isRetrying
+        )
+        check("browser retry: one retry is scheduled", scheduler.count == 1)
+        check("browser retry: the first retry waits", scheduler.entries.last?.delay == 0.5)
+        check("browser retry: the first attempt loaded", page.loads.count == 1)
+
+        scheduler.fireLast()
+        check("browser retry: the retry loads again", page.loads.count == 2)
+        check("browser retry: the second delay doubles", scheduler.entries.last?.delay == 1.0)
+        check("browser retry: the pane is still retrying", pane.isRetrying)
+
+        page.failLoads = false
+        scheduler.fireLast()
+        check("browser retry: success stops retrying", !pane.isRetrying)
+        check("browser retry: success schedules nothing", scheduler.activeCount == 0)
+        check(
+            "browser retry: success shows the page",
+            pane.currentURL?.absoluteString == "http://localhost:3000"
+        )
+
+        let remotePage = FakeBrowserPage()
+        let remoteScheduler = FakeReloadScheduler()
+        let remote = BrowserPaneController(
+            page: remotePage,
+            openExternal: { _ in true },
+            reloadScheduler: remoteScheduler
+        )
+        remotePage.failLoads = true
+        _ = remote.load(URL(string: "https://example.com")!)
+        check("browser retry: a remote refusal does not retry", !remote.isRetrying)
+        check("browser retry: a remote refusal schedules nothing", remoteScheduler.count == 0)
+
+        let otherPage = FakeBrowserPage()
+        let otherScheduler = FakeReloadScheduler()
+        let other = BrowserPaneController(
+            page: otherPage,
+            openExternal: { _ in true },
+            reloadScheduler: otherScheduler
+        )
+        otherPage.failLoads = true
+        otherPage.failKind = .other
+        _ = other.load(URL(string: "http://localhost:3000")!)
+        check("browser retry: a non-connection failure does not retry", !other.isRetrying)
+        check("browser retry: a non-connection failure schedules nothing", otherScheduler.count == 0)
+
+        let cancelPage = FakeBrowserPage()
+        let cancelScheduler = FakeReloadScheduler()
+        let cancel = BrowserPaneController(
+            page: cancelPage,
+            openExternal: { _ in true },
+            reloadScheduler: cancelScheduler
+        )
+        cancelPage.failLoads = true
+        _ = cancel.load(URL(string: "http://localhost:3000")!)
+        cancel.reload()
+        check("browser retry: manual reload cancels the pending retry", !cancel.isRetrying)
+        check("browser retry: manual reload cancels the timer", cancelScheduler.activeCount == 0)
+
+        let successPage = FakeBrowserPage()
+        let successScheduler = FakeReloadScheduler()
+        let success = BrowserPaneController(
+            page: successPage,
+            openExternal: { _ in true },
+            reloadScheduler: successScheduler
+        )
+        successPage.failLoads = true
+        _ = success.load(URL(string: "http://localhost:3000")!)
+        successPage.simulateNavigationSuccess()
+        check("browser retry: a later success stops retrying", !success.isRetrying)
+        check("browser retry: a later success cancels the timer", successScheduler.activeCount == 0)
+    }
+
+    private static func reloadRetryVisibilityChecks(_ check: (String, Bool) -> Void) {
+        let page = FakeBrowserPage()
+        let scheduler = FakeReloadScheduler()
+        let pane = BrowserPaneController(
+            page: page,
+            openExternal: { _ in true },
+            reloadScheduler: scheduler
+        )
+
+        page.failLoads = true
+        _ = pane.load(URL(string: "http://localhost:3000")!)
+        check("browser retry: a visible pane has a pending retry", scheduler.activeCount == 1)
+
+        pane.isVisible = false
+        check("browser retry: hiding cancels the timer", scheduler.activeCount == 0)
+        check("browser retry: hiding keeps the pending URL", pane.isRetrying)
+        check("browser retry: hiding does not load again", page.loads.count == 1)
+
+        pane.isVisible = true
+        check("browser retry: showing resumes the retry", scheduler.activeCount == 1)
+        check("browser retry: showing retries immediately", scheduler.entries.last?.delay == 0)
+
+        let loadsBefore = page.loads.count
+        scheduler.fireLast()
+        check("browser retry: the resumed retry loads", page.loads.count == loadsBefore + 1)
+        check("browser retry: a failed resume schedules again", scheduler.activeCount == 1)
+
+        pane.isVisible = false
+        check("browser retry: hiding again cancels the timer", scheduler.activeCount == 0)
+    }
 }
 
 @MainActor
@@ -257,6 +443,8 @@ private final class FakeBrowserPage: BrowserPage {
 
     var onStateChange: (() -> Void)?
     var onProcessTerminated: (() -> Void)?
+    var onNavigationFailure: ((BrowserNavigationFailure) -> Void)?
+    var onNavigationSuccess: (() -> Void)?
 
     var loads: [URL] = []
     var backCount = 0
@@ -265,10 +453,17 @@ private final class FakeBrowserPage: BrowserPage {
     var stopCount = 0
     var findCalls: [(query: String, forward: Bool)] = []
     var findResult = true
+    var failLoads = false
+    var failKind: BrowserNavigationFailure.Kind = .connectionRefused
 
     func load(_ url: URL) {
         loads.append(url)
-        currentURL = url
+        if failLoads {
+            onNavigationFailure?(BrowserNavigationFailure(url: url, kind: failKind))
+        } else {
+            currentURL = url
+            onNavigationSuccess?()
+        }
         onStateChange?()
     }
 
@@ -307,5 +502,60 @@ private final class FakeBrowserPage: BrowserPage {
 
     func simulateProcessTermination() {
         onProcessTerminated?()
+    }
+
+    func simulateNavigationSuccess() {
+        onNavigationSuccess?()
+        onStateChange?()
+    }
+}
+
+@MainActor
+private final class FakeReloadTimer: BrowserReloadTimer {
+    enum State {
+        case pending
+        case fired
+        case cancelled
+    }
+
+    var state: State = .pending
+
+    func cancel() {
+        state = .cancelled
+    }
+}
+
+@MainActor
+private final class FakeReloadScheduler: BrowserReloadScheduling {
+    struct Entry {
+        let delay: TimeInterval
+        let fire: @MainActor () -> Void
+        let timer: FakeReloadTimer
+    }
+
+    private(set) var entries: [Entry] = []
+
+    var count: Int { entries.count }
+
+    var activeCount: Int {
+        entries.filter { $0.timer.state == .pending }.count
+    }
+
+    @discardableResult
+    func schedule(
+        after delay: TimeInterval,
+        fire: @escaping @MainActor () -> Void
+    ) -> BrowserReloadTimer {
+        let timer = FakeReloadTimer()
+        entries.append(Entry(delay: delay, fire: fire, timer: timer))
+        return timer
+    }
+
+    func fireLast() {
+        guard let index = entries.lastIndex(where: { $0.timer.state == .pending }) else {
+            return
+        }
+        entries[index].timer.state = .fired
+        entries[index].fire()
     }
 }

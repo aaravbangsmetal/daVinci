@@ -54,18 +54,29 @@ public enum BrowserAddress {
         url?.absoluteString ?? ""
     }
 
-    private static func isLoopback(_ text: String) -> Bool {
-        guard let host = URL(string: "http://\(text)")?.host?.lowercased() else {
-            return false
+    /// Whether `url` names this machine. A loopback page can use plain HTTP
+    /// and may be retried while its development server restarts.
+    public static func isLoopback(_ url: URL) -> Bool {
+        guard let host = url.host else { return false }
+        return isLoopbackHost(host)
+    }
+
+    public static func isLoopbackHost(_ host: String) -> Bool {
+        var host = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host.removeFirst()
+            host.removeLast()
         }
-        if host == "localhost" || host == "[::1]" || host == "::1" {
+        if host == "localhost" || host == "::1" {
             return true
         }
         let octets = host.split(separator: ".", omittingEmptySubsequences: false)
         guard octets.count == 4, octets[0] == "127" else { return false }
-        return octets.allSatisfy { part in
-            guard let value = Int(part) else { return false }
-            return (0...255).contains(value)
-        }
+        return octets.allSatisfy { UInt8($0) != nil }
+    }
+
+    private static func isLoopback(_ text: String) -> Bool {
+        guard let host = URL(string: "http://\(text)")?.host else { return false }
+        return isLoopbackHost(host)
     }
 }
