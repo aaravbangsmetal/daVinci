@@ -1,0 +1,27 @@
+{
+  "name": "cursor-underline",
+  "frame": {
+    "columns": 2,
+    "rows": 2,
+    "screen_rows": [
+      { "cells": [{ "text": "a" }, { "text": "b" }] },
+      { "cells": [] }
+    ],
+    "cursor": { "column": 1, "row": 0, "shape": "underline" }
+  },
+  "expect": {
+    "text_rows": ["ab", "  "],
+    "first_source_row": 0,
+    "runs": [
+      { "row": 0, "column": 0, "text": "ab", "attributes": [], "font": "regular", "cell_width": 2 }
+    ],
+    "backgrounds": [],
+    "cursor": {
+      "row": 0,
+      "column": 1,
+      "shape": "underline",
+      "stroked": false,
+      "placement": "above-text"
+    }
+  }
+}

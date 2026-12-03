@@ -1,0 +1,28 @@
+{
+  "name": "cursor-block",
+  "frame": {
+    "columns": 2,
+    "rows": 2,
+    "screen_rows": [
+      { "cells": [{ "text": "a" }, { "text": "b" }] },
+      { "cells": [] }
+    ],
+    "cursor": { "column": 1, "row": 0, "shape": "block" }
+  },
+  "expect": {
+    "text_rows": ["ab", "  "],
+    "first_source_row": 0,
+    "runs": [
+      { "row": 0, "column": 0, "text": "a", "attributes": [], "font": "regular" },
+      { "row": 0, "column": 1, "text": "b", "attributes": [], "font": "regular" }
+    ],
+    "backgrounds": [],
+    "cursor": {
+      "row": 0,
+      "column": 1,
+      "shape": "block",
+      "stroked": false,
+      "placement": "behind-text"
+    }
+  }
+}

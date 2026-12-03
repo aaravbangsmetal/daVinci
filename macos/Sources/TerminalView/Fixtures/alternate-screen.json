@@ -1,0 +1,47 @@
+{
+  "name": "alternate-screen",
+  "frame": {
+    "columns": 3,
+    "rows": 2,
+    "screen": "alternate",
+    "history": [
+      { "cells": [{ "text": "O" }, { "text": "L" }, { "text": "D" }] }
+    ],
+    "screen_rows": [
+      { "cells": [{ "text": "N" }, { "text": "E" }, { "text": "W" }] },
+      { "cells": [{ "text": "A" }, { "text": "L" }, { "text": "T" }] }
+    ],
+    "scrollback_offset": 9,
+    "cursor": { "column": 2, "row": 1, "shape": "bar" }
+  },
+  "expect": {
+    "text_rows": ["NEW", "ALT"],
+    "first_source_row": 0,
+    "runs": [
+      {
+        "row": 0,
+        "column": 0,
+        "text": "NEW",
+        "attributes": [],
+        "font": "regular",
+        "cell_width": 3
+      },
+      {
+        "row": 1,
+        "column": 0,
+        "text": "ALT",
+        "attributes": [],
+        "font": "regular",
+        "cell_width": 3
+      }
+    ],
+    "backgrounds": [],
+    "cursor": {
+      "row": 1,
+      "column": 2,
+      "shape": "bar",
+      "stroked": false,
+      "placement": "above-text"
+    }
+  }
+}

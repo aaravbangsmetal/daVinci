@@ -1,0 +1,24 @@
+{
+  "name": "wide-clip",
+  "frame": {
+    "columns": 2,
+    "rows": 1,
+    "screen_rows": [
+      {
+        "cells": [
+          { "text": "a" },
+          { "text": "Ａ", "width": 2 },
+          { "text": "", "width": 0 }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "text_rows": ["a "],
+    "first_source_row": 0,
+    "runs": [
+      { "row": 0, "column": 0, "text": "a", "attributes": [], "font": "regular" }
+    ],
+    "backgrounds": []
+  }
+}
