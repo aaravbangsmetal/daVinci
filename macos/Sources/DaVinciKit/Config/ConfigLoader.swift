@@ -1,0 +1,212 @@
+import Foundation
+
+/// Parses the flat TOML subset that make up `config.toml`: `key = value`
+/// lines, `#` comments, quoted strings, booleans and finite numbers. Anything
+/// else is rejected with its line so a typo cannot silently do nothing.
+public enum ConfigLoader {
+    public static let maxBytes = 64 * 1024
+    public static let maxFontFamilyBytes = 128
+
+    /// Written when the file is absent. Every line a user can change is
+    /// commented with the reason it exists, and the file as written produces
+    /// exactly `AppConfig.default`.
+    public static let defaultFile = """
+    # daVinci configuration
+    #
+    # Every setting is optional. Delete this file to restore all defaults.
+    # A line that cannot be used is reported with its line number; the last
+    # good values stay in effect until the file is fixed.
+
+    # daVinci's own windows and menus. "system" follows macOS (default).
+    # "light" or "dark" pins the app because some users keep one appearance.
+    appearance = "system"
+
+    # Restore each window's size and position from the last run (default true).
+    # Set false when moving between display arrangements and fresh placement
+    # is preferable to an old frame.
+    window.restoreFrames = true
+
+    # The terminal font family. An empty string uses the built-in fixed-pitch
+    # face (default), so no font validation is needed on a clean install.
+    terminal.font.family = ""
+
+    # Terminal font size in points, from 8 through 72 (default 13). The bound
+    # keeps text readable and keeps metrics inside the renderer's budgets.
+    terminal.font.size = 13
+
+    """ + "\n"
+
+    public static func parse(_ data: Data) throws -> AppConfig {
+        guard data.count <= maxBytes else {
+            throw ConfigError(line: 1, reason: "file is larger than \(maxBytes) bytes")
+        }
+        guard var text = String(data: data, encoding: .utf8) else {
+            throw ConfigError(line: 1, reason: "file is not valid UTF-8")
+        }
+        // A byte-order mark is not part of the first setting's name. Some
+        // editors add one, so accept it instead of reporting line 1 forever.
+        if text.hasPrefix("\u{FEFF}") {
+            text.removeFirst()
+        }
+
+        var config = AppConfig.default
+        var seen = Set<String>()
+        // Swift treats CRLF as one grapheme cluster, so split after making the
+        // line endings uniform. Counting stays correct for error line numbers.
+        let normalized =
+            text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+
+        for (offset, rawLine) in lines.enumerated() {
+            let lineNumber = offset + 1
+            let line = String(rawLine).trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") {
+                continue
+            }
+
+            guard let equals = line.firstIndex(of: "=") else {
+                throw ConfigError(line: lineNumber, reason: "expected key = value")
+            }
+            let key = String(line[..<equals]).trimmingCharacters(in: .whitespaces)
+            guard isValidKey(key) else {
+                throw ConfigError(line: lineNumber, reason: "invalid setting name")
+            }
+            guard seen.insert(key).inserted else {
+                throw ConfigError(line: lineNumber, reason: "duplicate setting \"\(key)\"")
+            }
+
+            let rawValue = String(line[line.index(after: equals)...])
+            let value = stripComment(rawValue).trimmingCharacters(in: .whitespaces)
+
+            switch key {
+            case "appearance":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let mode = AppearanceMode(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "appearance must be \"system\", \"light\" or \"dark\""
+                    )
+                }
+                config.appearance = mode
+
+            case "window.restoreFrames":
+                config.restoreWindowFrames = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.font.family":
+                let family = try string(value, key: key, line: lineNumber)
+                guard family.utf8.count <= maxFontFamilyBytes else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.family is longer than \(maxFontFamilyBytes) bytes"
+                    )
+                }
+                guard !family.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+                else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.family contains a control character"
+                    )
+                }
+                config.terminalFontFamily = family
+
+            case "terminal.font.size":
+                guard let size = Double(value), size.isFinite, (8.0...72.0).contains(size) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.size must be a number from 8 through 72"
+                    )
+                }
+                config.terminalFontSize = size
+
+            default:
+                throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
+            }
+        }
+
+        return config
+    }
+
+    private static func isValidKey(_ key: String) -> Bool {
+        let segments = key.split(separator: ".", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return false }
+        for segment in segments {
+            guard !segment.isEmpty else { return false }
+            for scalar in segment.unicodeScalars {
+                let value = scalar.value
+                let isAllowed =
+                    (value >= 0x41 && value <= 0x5A)
+                    || (value >= 0x61 && value <= 0x7A)
+                    || (value >= 0x30 && value <= 0x39)
+                    || value == 0x5F
+                    || value == 0x2D
+                if !isAllowed { return false }
+            }
+        }
+        return true
+    }
+
+    private static func boolean(_ value: String, key: String, line: Int) throws -> Bool {
+        switch value {
+        case "true": return true
+        case "false": return false
+        default:
+            throw ConfigError(line: line, reason: "\(key) must be true or false")
+        }
+    }
+
+    private static func string(_ value: String, key: String, line: Int) throws -> String {
+        guard value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") else {
+            throw ConfigError(line: line, reason: "\(key) must be a quoted string")
+        }
+
+        var result = ""
+        var escaped = false
+        for character in value.dropFirst().dropLast() {
+            if escaped {
+                switch character {
+                case "\\": result.append("\\")
+                case "\"": result.append("\"")
+                default:
+                    throw ConfigError(
+                        line: line,
+                        reason: "\(key) has an unsupported escape sequence"
+                    )
+                }
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "\"" {
+                throw ConfigError(line: line, reason: "\(key) has an unescaped quote")
+            } else {
+                result.append(character)
+            }
+        }
+        guard !escaped else {
+            throw ConfigError(line: line, reason: "\(key) ends with an incomplete escape")
+        }
+        return result
+    }
+
+    private static func stripComment(_ value: String) -> String {
+        var inString = false
+        var escaped = false
+        for (offset, character) in value.enumerated() {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    inString = false
+                }
+            } else if character == "\"" {
+                inString = true
+            } else if character == "#" {
+                return String(value.prefix(offset))
+            }
+        }
+        return value
+    }
+}
