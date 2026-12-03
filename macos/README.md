@@ -33,9 +33,9 @@ then quits, so a script can verify the launch path:
 swift run --package-path macos daVinci --smoke-test
 ```
 
-The bundle, signing and live-reload loop are in `scripts/dev`. Terminal
-rendering is P7, and `Sources/CDavinci/include/davinci_client.h` stays a small
-declaration until the full C ABI in P6.2.
+The bundle, signing and live-reload loop are in `scripts/dev`.
+`davinci_client.h` includes the repository ABI contract in `include/`, and
+terminal rendering is P7.
 
 ## Interaction
 

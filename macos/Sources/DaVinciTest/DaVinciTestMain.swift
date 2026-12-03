@@ -32,6 +32,17 @@ struct DaVinciTestMain {
                 && version.allSatisfy { $0.isNumber || $0 == "." }
         )
 
+        // The third assertion site for the C ABI layout (C, Zig and Swift).
+        check("ABI cell is 16 bytes", MemoryLayout<davinci_cell>.size == 16)
+        check("ABI cell text is first", MemoryLayout<davinci_cell>.offset(of: \.text) == 0)
+        check("ABI cell flags are last", MemoryLayout<davinci_cell>.offset(of: \.flags) == 15)
+        check("ABI row id is 16 bytes", MemoryLayout<davinci_row_id>.size == 16)
+        check("ABI frame size is first", MemoryLayout<davinci_frame>.offset(of: \.size) == 0)
+        check("ABI frame sequence offset", MemoryLayout<davinci_frame>.offset(of: \.sequence) == 64)
+        check("ABI frame cells offset", MemoryLayout<davinci_frame>.offset(of: \.cells) == 88)
+        check("ABI frame is 160 bytes", MemoryLayout<davinci_frame>.size == 160)
+        check("ABI view size is 16 bytes", MemoryLayout<davinci_view_size>.size == 16)
+
         let menu = MainMenuBuilder.make(appName: "daVinci")
         check("main menu has three top-level menus", menu.numberOfItems == 3)
 
