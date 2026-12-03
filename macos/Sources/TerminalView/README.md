@@ -38,6 +38,25 @@ small preview and uses the pointing-hand cursor; Command-click sends it to
 with the user's default application for that file type, which is their editor
 for source files. Only the approved schemes are ever handed to the system.
 
+## P8.6 effects
+
+- Direct inline images travel as placements in `TerminalFrame.images`. The
+  reference renderer clips each rectangle to the viewport and draws it from
+  `TerminalImageCache`; a placement without pixels gets a placeholder instead
+  of disappearing. The cache is byte-bounded, evicts least-recently-used
+  entries and drops half or all of itself on memory pressure.
+- Synchronized output is a view hold. `setSynchronizedOutput(true)` suppresses
+  draws while the program composes a frame; releasing it draws the latest
+  state once. Damage that arrives during the hold is coalesced, never queued.
+- Hyperlink cells carry a flag from the engine and draw an underline of kind
+  `hyperlink`. An explicit underline wins so a cell never paints twice.
+- Cursor styles, explicit cursor colour and blink requests come from the
+  frame. The view owns the blink phase and the mirror stays immutable.
+- Drawing is gated by `TerminalRenderGate`: a hidden, occluded or minimized
+  view acquires no frame and runs no cursor animation. The only recurring
+  animation is cursor blinking, and it stops as soon as the pane is hidden.
+  This is how an animation in a hidden pane uses no GPU.
+
 ## P6.2 adapter
 
 P6.2 (`include/davinci_client.h`) owns `acquire_frame` and `release_frame`.

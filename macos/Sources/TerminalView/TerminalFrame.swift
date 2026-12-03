@@ -242,16 +242,30 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
     public var row: Int
     public var shape: CursorShape
     public var visible: Bool
+    /// The engine may ask the cursor to blink. The view owns the phase; the
+    /// frame only carries the request so a mirror stays a pure value.
+    public var blinking: Bool
+    /// An explicit cursor colour, or nil to use the client's palette.
+    public var color: TerminalColor?
 
-    public init(column: Int, row: Int, shape: CursorShape = .block, visible: Bool = true) {
+    public init(
+        column: Int,
+        row: Int,
+        shape: CursorShape = .block,
+        visible: Bool = true,
+        blinking: Bool = false,
+        color: TerminalColor? = nil
+    ) {
         self.column = column
         self.row = row
         self.shape = shape
         self.visible = visible
+        self.blinking = blinking
+        self.color = color
     }
 
     private enum CodingKeys: String, CodingKey {
-        case column, row, shape, visible
+        case column, row, shape, visible, blinking, color
     }
 
     public init(from decoder: Decoder) throws {
@@ -260,6 +274,72 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
         self.row = try container.decode(Int.self, forKey: .row)
         self.shape = try container.decodeIfPresent(CursorShape.self, forKey: .shape) ?? .block
         self.visible = try container.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        self.blinking = try container.decodeIfPresent(Bool.self, forKey: .blinking) ?? false
+        self.color = try container.decodeIfPresent(TerminalColor.self, forKey: .color)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(column, forKey: .column)
+        try container.encode(row, forKey: .row)
+        try container.encode(shape, forKey: .shape)
+        try container.encode(visible, forKey: .visible)
+        if blinking { try container.encode(blinking, forKey: .blinking) }
+        if let color { try container.encode(color, forKey: .color) }
+    }
+}
+
+/// One direct inline image placement from the mirror. `row` and `column` are
+/// viewport cells; `width` and `height` span grid cells. `data` holds the
+/// encoded pixels when the client could copy them. The ABI may report only the
+/// placement today, in which case the reference renderer draws a placeholder
+/// and the cache has nothing to retain.
+public struct TerminalImage: Equatable, Hashable, Codable, Sendable {
+    public var id: UInt32
+    public var row: Int
+    public var column: Int
+    public var width: Int
+    public var height: Int
+    public var layer: UInt32
+    public var z: Int
+    public var data: Data?
+
+    public init(
+        id: UInt32,
+        row: Int,
+        column: Int,
+        width: Int,
+        height: Int,
+        layer: UInt32 = 0,
+        z: Int = 0,
+        data: Data? = nil
+    ) {
+        self.id = id
+        self.row = row
+        self.column = column
+        self.width = max(0, width)
+        self.height = max(0, height)
+        self.layer = layer
+        self.z = z
+        self.data = data
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, row, column, width, height, layer, z, data
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(UInt32.self, forKey: .id),
+            row: try container.decode(Int.self, forKey: .row),
+            column: try container.decode(Int.self, forKey: .column),
+            width: try container.decodeIfPresent(Int.self, forKey: .width) ?? 0,
+            height: try container.decodeIfPresent(Int.self, forKey: .height) ?? 0,
+            layer: try container.decodeIfPresent(UInt32.self, forKey: .layer) ?? 0,
+            z: try container.decodeIfPresent(Int.self, forKey: .z) ?? 0,
+            data: try container.decodeIfPresent(Data.self, forKey: .data)
+        )
     }
 }
 
@@ -276,6 +356,7 @@ public struct TerminalFrame: Equatable, Sendable {
     public var cursor: TerminalCursor?
     public var defaultForeground: TerminalColor
     public var defaultBackground: TerminalColor
+    public var images: [TerminalImage]
 
     public init(
         columns: Int,
@@ -286,7 +367,8 @@ public struct TerminalFrame: Equatable, Sendable {
         scrollbackOffset: Int = 0,
         cursor: TerminalCursor? = nil,
         defaultForeground: TerminalColor = .defaultForeground,
-        defaultBackground: TerminalColor = .defaultBackground
+        defaultBackground: TerminalColor = .defaultBackground,
+        images: [TerminalImage] = []
     ) {
         self.columns = max(0, columns)
         self.rows = max(0, rows)
@@ -297,6 +379,7 @@ public struct TerminalFrame: Equatable, Sendable {
         self.cursor = cursor
         self.defaultForeground = defaultForeground
         self.defaultBackground = defaultBackground
+        self.images = images
     }
 
     /// The rows the viewport currently shows, top to bottom, plus where the
@@ -385,6 +468,7 @@ extension TerminalFrame: Codable {
         case cursor
         case defaultForeground = "default_foreground"
         case defaultBackground = "default_background"
+        case images
     }
 
     public init(from decoder: Decoder) throws {
@@ -401,7 +485,8 @@ extension TerminalFrame: Codable {
             defaultForeground: try container.decodeIfPresent(TerminalColor.self, forKey: .defaultForeground)
                 ?? .defaultForeground,
             defaultBackground: try container.decodeIfPresent(TerminalColor.self, forKey: .defaultBackground)
-                ?? .defaultBackground
+                ?? .defaultBackground,
+            images: try container.decodeIfPresent([TerminalImage].self, forKey: .images) ?? []
         )
     }
 
@@ -416,6 +501,7 @@ extension TerminalFrame: Codable {
         try container.encodeIfPresent(cursor, forKey: .cursor)
         try container.encode(defaultForeground, forKey: .defaultForeground)
         try container.encode(defaultBackground, forKey: .defaultBackground)
+        if !images.isEmpty { try container.encode(images, forKey: .images) }
     }
 }
 

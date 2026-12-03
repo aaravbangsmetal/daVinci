@@ -353,6 +353,7 @@ struct TerminalViewTestsMain {
 
         drawToBitmap(renderer: renderer, reporter: reporter)
         viewAcquiresAndReleases(renderer: renderer, reporter: reporter)
+        runEffectsTests(renderer: renderer, reporter: reporter)
     }
 
     @MainActor
@@ -470,6 +471,393 @@ struct TerminalViewTestsMain {
         let source = URL(fileURLWithPath: #filePath)
         return source.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures", isDirectory: true)
+    }
+
+    // MARK: - P8.6 effects
+
+    @MainActor
+    private static func runEffectsTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        runHyperlinkTests(renderer: renderer, reporter: reporter)
+        runCursorEffectTests(renderer: renderer, reporter: reporter)
+        runImagePlanTests(renderer: renderer, reporter: reporter)
+        runImageCacheTests(reporter: reporter)
+        runRenderGateTests(reporter: reporter)
+        runHiddenAnimationTests(renderer: renderer, reporter: reporter)
+        runSynchronizedOutputTests(renderer: renderer, reporter: reporter)
+        runEffectRoundTripTests(reporter: reporter)
+    }
+
+    private static func makeFrame(
+        _ row: TerminalRow,
+        columns: Int = 4,
+        images: [TerminalImage] = [],
+        cursor: TerminalCursor? = nil
+    ) -> TerminalFrame {
+        TerminalFrame(
+            columns: columns,
+            rows: 1,
+            screenRows: [row],
+            cursor: cursor,
+            images: images
+        )
+    }
+
+    @MainActor
+    private static func runHyperlinkTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: 4 * renderer.metrics.cellWidth,
+            height: renderer.metrics.cellHeight
+        )
+        let linked = makeFrame(
+            TerminalRow(cells: [TerminalCell(text: "L", isHyperlink: true)]),
+            columns: 1
+        )
+        let linkPlan = renderer.plan(linked, in: bounds)
+        reporter.check("hyperlink cell draws one decoration", linkPlan.decorations.count == 1)
+        reporter.check("hyperlink decoration kind", linkPlan.decorations.first?.kind == .hyperlink)
+
+        let underlinedLink = makeFrame(
+            TerminalRow(cells: [
+                TerminalCell(text: "L", attributes: .underline, isHyperlink: true)
+            ]),
+            columns: 1
+        )
+        let underlinedPlan = renderer.plan(underlinedLink, in: bounds)
+        reporter.check("explicit underline wins over hyperlink", underlinedPlan.decorations.count == 1)
+        reporter.check("explicit underline keeps its kind", underlinedPlan.decorations.first?.kind == .underline)
+
+        let hiddenLink = makeFrame(
+            TerminalRow(cells: [
+                TerminalCell(text: "L", attributes: .hidden, isHyperlink: true)
+            ]),
+            columns: 1
+        )
+        let hiddenPlan = renderer.plan(hiddenLink, in: bounds)
+        reporter.check("hidden hyperlink draws no decoration", hiddenPlan.decorations.isEmpty)
+
+        let plain = makeFrame(TerminalRow(cells: [TerminalCell(text: "P")]), columns: 1)
+        reporter.check("plain cell has no decoration", renderer.plan(plain, in: bounds).decorations.isEmpty)
+    }
+
+    @MainActor
+    private static func runCursorEffectTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: 2 * renderer.metrics.cellWidth,
+            height: renderer.metrics.cellHeight
+        )
+        let color = TerminalColor.rgb(r: 10, g: 20, b: 30)
+        let frame = makeFrame(
+            TerminalRow.blank(columns: 2),
+            columns: 2,
+            cursor: TerminalCursor(
+                column: 0,
+                row: 0,
+                shape: .bar,
+                blinking: true,
+                color: color
+            )
+        )
+        let plan = renderer.plan(frame, in: bounds)
+        let expected = renderer.palette.resolve(
+            color,
+            frameForeground: .defaultForeground,
+            frameBackground: .defaultBackground
+        )
+        reporter.check("frame cursor colour overrides the palette", plan.cursor?.color == expected)
+        reporter.check("blinking cursor still plans a shape", plan.cursor?.shape == .bar)
+        reporter.check("hidden blink phase omits the cursor", renderer.plan(frame, in: bounds, showCursor: false).cursor == nil)
+
+        let defaultCursor = makeFrame(
+            TerminalRow.blank(columns: 2),
+            columns: 2,
+            cursor: TerminalCursor(column: 0, row: 0)
+        )
+        reporter.check(
+            "default cursor uses the palette colour",
+            renderer.plan(defaultCursor, in: bounds).cursor?.color == renderer.palette.cursor
+        )
+    }
+
+    @MainActor
+    private static func runImagePlanTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let columns = 10
+        let rows = 4
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * renderer.metrics.cellWidth,
+            height: CGFloat(rows) * renderer.metrics.cellHeight
+        )
+        let frame = TerminalFrame(
+            columns: columns,
+            rows: rows,
+            images: [
+                TerminalImage(id: 7, row: 1, column: 2, width: 3, height: 2),
+                TerminalImage(id: 8, row: rows, column: 0, width: 1, height: 1),
+            ]
+        )
+        let plan = renderer.plan(frame, in: bounds)
+        reporter.check("only visible images are planned", plan.images.count == 1)
+        guard let image = plan.images.first else { return }
+        reporter.check("image id reaches the plan", image.id == 7)
+        reporter.check(
+            "image x spans its cells",
+            image.rect.minX == bounds.minX + 2 * renderer.metrics.cellWidth
+        )
+        reporter.check(
+            "image y spans its rows",
+            image.rect.maxY == bounds.maxY - 1 * renderer.metrics.cellHeight
+        )
+        reporter.check(
+            "image width spans its cells",
+            image.rect.width == 3 * renderer.metrics.cellWidth
+        )
+        reporter.check(
+            "image height spans its rows",
+            image.rect.height == 2 * renderer.metrics.cellHeight
+        )
+
+        let clipped = TerminalFrame(
+            columns: columns,
+            rows: rows,
+            images: [TerminalImage(id: 9, row: -1, column: -1, width: 3, height: 2)]
+        )
+        let clippedPlan = renderer.plan(clipped, in: bounds)
+        reporter.check("partly visible image is clipped to bounds", clippedPlan.images.count == 1)
+        reporter.check(
+            "clipped image stays inside the view",
+            clippedPlan.images.first.map { bounds.contains($0.rect) } ?? false
+        )
+    }
+
+    private static func makeTestImage(width: Int = 4, height: Int = 4) -> CGImage? {
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
+    @MainActor
+    private static func runImageCacheTests(reporter: Reporter) {
+        guard let first = makeTestImage(), let second = makeTestImage() else {
+            reporter.check("test images exist", false)
+            return
+        }
+        let byteCount = first.height * first.bytesPerRow
+        let cache = TerminalImageCache(byteBudget: byteCount + byteCount / 2)
+        cache.store(first, id: 1)
+        cache.store(second, id: 2)
+        reporter.check("cache evicts the least recently used image", cache.image(for: 1) == nil)
+        reporter.check("cache keeps the newest image", cache.image(for: 2) != nil)
+        reporter.check("cache stays inside its byte budget", cache.stats.bytes <= cache.byteBudget)
+
+        cache.handleMemoryPressure(critical: false)
+        reporter.check("warning pressure trims the cache", cache.stats.bytes <= cache.byteBudget / 2)
+
+        cache.store(first, id: 3)
+        cache.handleMemoryPressure(critical: true)
+        reporter.check("critical pressure drops every image", cache.stats.count == 0)
+
+        let oversized = TerminalImageCache(byteBudget: 1)
+        oversized.store(first, id: 1)
+        reporter.check("an oversized image is rejected", oversized.stats.count == 0)
+
+        let rep = NSBitmapImageRep(cgImage: first)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            reporter.check("test image encodes", false)
+            return
+        }
+        let decoded = TerminalImageCache(byteBudget: 4 * 1024 * 1024)
+        decoded.ingest([TerminalImage(id: 4, row: 0, column: 0, width: 1, height: 1, data: png)])
+        reporter.check("encoded inline image decodes into the cache", decoded.image(for: 4) != nil)
+    }
+
+    @MainActor
+    private static func runRenderGateTests(reporter: Reporter) {
+        var gate = TerminalRenderGate()
+        reporter.check("a visible gate allows drawing", gate.allowsDraw)
+        gate.invalidate()
+        reporter.check("a dirty visible gate requests one draw", gate.displayRequested())
+        gate.didDraw()
+        reporter.check("an idle gate requests no draw", !gate.displayRequested())
+
+        gate.invalidate()
+        gate.isVisible = false
+        reporter.check("a hidden gate blocks drawing", !gate.displayRequested())
+        gate.isVisible = true
+        reporter.check("becoming visible releases the pending frame", gate.displayRequested())
+
+        gate.invalidate()
+        gate.isSynchronized = true
+        reporter.check("synchronized output blocks drawing", !gate.displayRequested())
+        gate.isSynchronized = false
+        reporter.check("release draws the pending frame once", gate.displayRequested())
+        gate.didDraw()
+        reporter.check("release does not schedule recurring frames", !gate.displayRequested())
+    }
+
+    @MainActor
+    private static func draw(_ view: TerminalView, into rep: NSBitmapImageRep) {
+        guard let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        graphics.flushGraphics()
+    }
+
+    @MainActor
+    private static func makeRep(for view: TerminalView) -> NSBitmapImageRep? {
+        let width = max(1, Int(ceil(view.bounds.width)))
+        let height = max(1, Int(ceil(view.bounds.height)))
+        return NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    }
+
+    @MainActor
+    private static func runHiddenAnimationTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let source = FakeFrameSource(
+            frame: makeFrame(
+                TerminalRow.blank(columns: 2),
+                columns: 2,
+                cursor: TerminalCursor(column: 0, row: 0, visible: true, blinking: true)
+            )
+        )
+        let view = TerminalView(
+            frame: NSRect(
+                x: 0,
+                y: 0,
+                width: 2 * renderer.metrics.cellWidth,
+                height: renderer.metrics.cellHeight
+            ),
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        view.frameSource = source
+        guard let rep = makeRep(for: view) else {
+            reporter.check("hidden animation bitmap exists", false)
+            return
+        }
+
+        view.isRenderVisible = false
+        view.invalidateFrame()
+        draw(view, into: rep)
+        reporter.check("a hidden pane acquires no frame", source.acquires == 0)
+        reporter.check("a hidden pane runs no cursor animation", !view.isCursorAnimationRunning)
+
+        view.isRenderVisible = true
+        view.invalidateFrame()
+        draw(view, into: rep)
+        reporter.check("a visible pane acquires one frame", source.acquires == 1)
+        reporter.check("a blinking cursor starts one animation", view.isCursorAnimationRunning)
+
+        view.isRenderVisible = false
+        reporter.check("hiding stops the cursor animation", !view.isCursorAnimationRunning)
+    }
+
+    @MainActor
+    private static func runSynchronizedOutputTests(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let source = FakeFrameSource(
+            frame: makeFrame(TerminalRow.blank(columns: 2), columns: 2)
+        )
+        let view = TerminalView(
+            frame: NSRect(
+                x: 0,
+                y: 0,
+                width: 2 * renderer.metrics.cellWidth,
+                height: renderer.metrics.cellHeight
+            ),
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        view.frameSource = source
+        guard let rep = makeRep(for: view) else {
+            reporter.check("synchronized bitmap exists", false)
+            return
+        }
+
+        view.isRenderVisible = true
+        view.setSynchronizedOutput(true)
+        view.invalidateFrame()
+        draw(view, into: rep)
+        reporter.check("synchronized output suppresses draws", source.acquires == 0)
+
+        view.setSynchronizedOutput(false)
+        draw(view, into: rep)
+        reporter.check("releasing synchronized output draws once", source.acquires == 1)
+
+        reporter.check("a drawn view has no pending frame", !view.renderGate.displayRequested())
+    }
+
+    @MainActor
+    private static func runEffectRoundTripTests(reporter: Reporter) {
+        let frame = TerminalFrame(
+            columns: 2,
+            rows: 1,
+            screenRows: [
+                TerminalRow(cells: [
+                    TerminalCell(text: "L", isHyperlink: true),
+                    TerminalCell(text: "I"),
+                ])
+            ],
+            cursor: TerminalCursor(
+                column: 1,
+                row: 0,
+                shape: .underline,
+                blinking: true,
+                color: .indexed(3)
+            ),
+            images: [
+                TerminalImage(id: 5, row: 0, column: 1, width: 1, height: 1, data: Data([1, 2, 3]))
+            ]
+        )
+        do {
+            let encoded = try JSONEncoder().encode(frame)
+            let decoded = try JSONDecoder().decode(TerminalFrame.self, from: encoded)
+            reporter.check("frames keep hyperlinks, cursor effects and images", decoded == frame)
+        } catch {
+            reporter.check("frames keep hyperlinks, cursor effects and images", false, "\(error)")
+        }
     }
 }
 

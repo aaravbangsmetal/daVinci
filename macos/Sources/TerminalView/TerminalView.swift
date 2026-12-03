@@ -21,9 +21,15 @@ public protocol TerminalLinkSource: AnyObject {
 /// AppKit host for the CoreText reference renderer. It draws one frame per
 /// display pass, never queues frames, and asks the source for a fresh snapshot
 /// each time AppKit needs pixels.
+///
+/// Drawing is gated so a hidden, occluded or synchronized view does no render
+/// work at all. Cursor blinking is the only recurring animation and it runs
+/// only while the view is visible, so an animation in a hidden pane never
+/// reaches the GPU.
 @MainActor
 public final class TerminalView: NSView {
     public let renderer: CoreTextTerminalRenderer
+    public let imageCache: TerminalImageCache
     public weak var frameSource: (any TerminalFrameSource)?
     public weak var linkSource: (any TerminalLinkSource)?
     public var linkResolver = LinkResolver()
@@ -32,12 +38,20 @@ public final class TerminalView: NSView {
     public private(set) var lastPlan: TerminalRenderPlan?
     public private(set) var hoveredLink: TerminalLink?
     private var trackingArea: NSTrackingArea?
+    public private(set) var renderGate = TerminalRenderGate()
+    public private(set) var cursorBlink = TerminalCursorBlink()
+    public private(set) var isCursorAnimationRunning = false
+
+    private var cursorTimer: Timer?
+    private var lastFrameHasBlinkingCursor = false
 
     public init(
         frame: NSRect = .zero,
-        renderer: CoreTextTerminalRenderer = CoreTextTerminalRenderer()
+        renderer: CoreTextTerminalRenderer = CoreTextTerminalRenderer(),
+        imageCache: TerminalImageCache = TerminalImageCache()
     ) {
         self.renderer = renderer
+        self.imageCache = imageCache
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = renderer.palette.background.cgColor
@@ -48,11 +62,28 @@ public final class TerminalView: NSView {
         nil
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     public override var isFlipped: Bool { false }
 
     public override var isOpaque: Bool { true }
 
+    /// The gate value drives tests and window-state changes. Setting it
+    /// coalesces any pending frame and starts or stops cursor animation.
+    public var isRenderVisible: Bool {
+        get { renderGate.isVisible }
+        set {
+            guard renderGate.isVisible != newValue else { return }
+            renderGate.isVisible = newValue
+            gateDidChange()
+        }
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
+        guard renderGate.allowsDraw else { return }
+        defer { renderGate.didDraw() }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         guard let source = frameSource, let frame = source.acquireFrame() else {
             context.setFillColor(renderer.palette.background.cgColor)
@@ -60,21 +91,112 @@ public final class TerminalView: NSView {
             return
         }
         defer { source.releaseFrame() }
-        let plan = renderer.plan(frame, in: bounds)
+
+        imageCache.ingest(frame.images)
+        lastFrameHasBlinkingCursor = frame.cursor?.blinking ?? false
+        if !lastFrameHasBlinkingCursor {
+            cursorBlink.reset()
+        }
+
+        let plan = renderer.plan(frame, in: bounds, showCursor: cursorBlink.isOn)
         lastPlan = plan
-        renderer.draw(frame, in: context, bounds: bounds)
+        renderer.draw(
+            frame,
+            in: context,
+            bounds: bounds,
+            showCursor: cursorBlink.isOn,
+            imageCache: imageCache
+        )
         drawHoverPreview(in: context)
+        updateCursorAnimation()
     }
 
     /// Request one latest frame after damage. Coalesces with any pending
     /// AppKit display pass; the renderer never builds a frame queue.
     public func invalidateFrame() {
-        needsDisplay = true
+        renderGate.invalidate()
+        scheduleDrawIfAllowed()
+    }
+
+    /// Synchronized output holds intermediate frames until the program
+    /// releases the hold, then draws the latest state exactly once.
+    public func setSynchronizedOutput(_ held: Bool) {
+        guard renderGate.isSynchronized != held else { return }
+        renderGate.isSynchronized = held
+        gateDidChange()
+    }
+
+    /// Advance the cursor phase. Exposed so a test can drive a frame without
+    /// waiting on the run loop.
+    @discardableResult
+    public func advanceCursorBlink() -> Bool {
+        guard isCursorAnimationRunning else { return false }
+        cursorBlink.advance()
+        renderGate.invalidate()
+        scheduleDrawIfAllowed()
+        return true
     }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
+        updateOcclusionObservation()
+        refreshVisibility()
+        if window != nil {
+            imageCache.startMemoryPressureMonitoring()
+        }
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        refreshVisibility()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshVisibility()
+    }
+
+    private func updateOcclusionObservation() {
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: nil
+        )
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowOcclusionChanged),
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: window
+        )
+    }
+
+    @objc private func windowOcclusionChanged(_ notification: Notification) {
+        refreshVisibility()
+    }
+
+    /// A view is visible when its window shows it and the system does not
+    /// report the window as occluded or minimized.
+    private func refreshVisibility() {
+        let windowVisible = window.map {
+            !$0.isMiniaturized && $0.occlusionState.contains(.visible)
+        } ?? false
+        isRenderVisible = !isHiddenOrHasHiddenAncestor && windowVisible
+    }
+
+    private func gateDidChange() {
+        if renderGate.allowsDraw {
+            scheduleDrawIfAllowed()
+        } else {
+            stopCursorAnimation()
+        }
+        updateCursorAnimation()
+    }
+
+    private func scheduleDrawIfAllowed() {
+        guard renderGate.displayRequested() else { return }
+        needsDisplay = true
     }
 
     public override func updateTrackingAreas() {
@@ -188,5 +310,40 @@ public final class TerminalView: NSView {
         path.lineWidth = 1
         path.stroke()
         (text as NSString).draw(in: rect.insetBy(dx: inset, dy: inset), withAttributes: attributes)
+    }
+
+    private func updateCursorAnimation() {
+        let wanted = renderGate.allowsDraw && lastFrameHasBlinkingCursor
+        if wanted {
+            startCursorAnimation()
+        } else {
+            stopCursorAnimation()
+        }
+    }
+
+    private func startCursorAnimation() {
+        guard cursorTimer == nil else { return }
+        let timer = Timer(
+            timeInterval: cursorBlink.interval,
+            target: self,
+            selector: #selector(cursorBlinkFired(_:)),
+            userInfo: nil,
+            repeats: true
+        )
+        timer.tolerance = cursorBlink.interval * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        cursorTimer = timer
+        isCursorAnimationRunning = true
+    }
+
+    private func stopCursorAnimation() {
+        cursorTimer?.invalidate()
+        cursorTimer = nil
+        isCursorAnimationRunning = false
+        cursorBlink.reset()
+    }
+
+    @objc private func cursorBlinkFired(_ timer: Timer) {
+        advanceCursorBlink()
     }
 }
