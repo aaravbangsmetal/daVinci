@@ -77,6 +77,16 @@ fn runWith(
     script: *Fake.Script,
     welcome: ?[]const u8,
 ) !Outcome {
+    return runWithOpenPane(allocator, argv, script, welcome, null);
+}
+
+fn runWithOpenPane(
+    allocator: std.mem.Allocator,
+    argv: []const []const u8,
+    script: *Fake.Script,
+    welcome: ?[]const u8,
+    open_pane: ?[]const u8,
+) !Outcome {
     var fake = Fake.Fake.init(allocator, script);
     defer fake.deinit();
     if (welcome) |value| fake.welcome = value;
@@ -91,6 +101,7 @@ fn runWith(
     const code = run_mod.run(allocator, argv, .{
         .connector = fake.connector(),
         .attach_runner = .{ .run = fakeAttach },
+        .open_pane = open_pane,
     }, &out.writer, &err.writer);
     return .{
         .code = code,
@@ -322,6 +333,97 @@ test "open creates a browser window" {
     defer result.deinit(testing.allocator);
     try testing.expectEqual(commands.exit_ok, result.code);
     try testing.expectEqual(protocol.control.Method.@"window.create", script.calls.items[0]);
+}
+
+test "open splits beside the pane named by DAVINCI_PANE" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"pane.split", .reply = .{ .result = split_ok } }} };
+    defer script.deinit(testing.allocator);
+    const pane = "33333333333333333333333333333333";
+    const result = try runWithOpenPane(
+        testing.allocator,
+        &.{ "davinci", "open", "http://localhost:3000" },
+        &script,
+        null,
+        pane,
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqual(@as(usize, 1), script.calls.items.len);
+    try testing.expectEqual(protocol.control.Method.@"pane.split", script.calls.items[0]);
+    try testing.expect(std.mem.indexOf(
+        u8,
+        result.out,
+        "new pane 44444444444444444444444444444444",
+    ) != null);
+}
+
+test "open beside --json prints the split result" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"pane.split", .reply = .{ .result = split_ok } }} };
+    defer script.deinit(testing.allocator);
+    const pane = "33333333333333333333333333333333";
+    const result = try runWithOpenPane(
+        testing.allocator,
+        &.{ "davinci", "open", "http://localhost:3000", "--json" },
+        &script,
+        null,
+        pane,
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(
+        u8,
+        result.out,
+        "\"pane_id\":\"44444444444444444444444444444444\"",
+    ) != null);
+    try testing.expect(std.mem.indexOf(u8, result.out, "new pane") == null);
+}
+
+test "open falls back to a window when DAVINCI_PANE is not a full ID" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .result = create_ok } }} };
+    defer script.deinit(testing.allocator);
+    const result = try runWithOpenPane(
+        testing.allocator,
+        &.{ "davinci", "open", "http://localhost:3000" },
+        &script,
+        null,
+        "not-a-pane-id",
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqual(protocol.control.Method.@"window.create", script.calls.items[0]);
+}
+
+test "open with an explicit title still creates a window" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"window.create", .reply = .{ .result = create_ok } }} };
+    defer script.deinit(testing.allocator);
+    const pane = "33333333333333333333333333333333";
+    const result = try runWithOpenPane(
+        testing.allocator,
+        &.{ "davinci", "open", "http://localhost:3000", "--title", "docs" },
+        &script,
+        null,
+        pane,
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expectEqual(protocol.control.Method.@"window.create", script.calls.items[0]);
+}
+
+test "open beside maps a stale pane to not_found" {
+    var script: Fake.Script = .{ .steps = &.{.{ .method = .@"pane.split", .reply = .{
+        .failure = .{ .code = "not_found", .message = "gone" },
+    } }} };
+    defer script.deinit(testing.allocator);
+    const pane = "33333333333333333333333333333333";
+    const result = try runWithOpenPane(
+        testing.allocator,
+        &.{ "davinci", "open", "http://localhost:3000" },
+        &script,
+        null,
+        pane,
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_not_found, result.code);
 }
 
 test "open failure maps invalid_params" {

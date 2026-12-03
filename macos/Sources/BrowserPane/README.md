@@ -30,6 +30,22 @@ never loads a page; this target is linked only by the app.
 - Undo-close and split commands belong to P10. The pane supplies
   `snapshotState()` / `restore(_:)` so the workspace can restore it.
 
+## Open here
+
+`BrowserOrigin` and `OpenHereCoordinator` route a Command-click or an
+`davinci open` request (P12.4):
+
+- `BrowserOrigin` accepts only HTTP(S), canonicalizes the host (case, trailing
+  dot, numeric IPv4, IPv6 loopback) and resolves the effective port, so
+  `http://localhost` and `http://LOCALHOST:80` are one origin.
+- Loopback means `localhost`, any `.localhost` name, the whole `127.0.0.0/8`
+  range and `::1`. Lookalike names such as `localhost.example.com` are remote.
+- A loopback URL reuses a browser pane already on that origin. Otherwise the
+  coordinator asks the workspace to split the terminal and load the page
+  beside it. Other URLs, files and mail go to the system default application.
+- The workspace supplies open panes and performs placement through
+  `OpenHereHost`. The coordinator only decides; it never owns a pane.
+
 ## Failure
 
 WebKit runs page content out of process. When that process terminates,

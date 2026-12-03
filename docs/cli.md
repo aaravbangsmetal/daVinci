@@ -163,13 +163,20 @@ JSON has `restored_id` and `kind`.
 
 ### `davinci open <url> [--title <text>]`
 
-Create a browser pane. The URL must include a scheme such as `https://`, or be
-an absolute local path beginning with `/`.
+Open a browser pane beside the terminal you are in. The URL must include a
+scheme such as `https://`, or be an absolute local path beginning with `/`.
 
 ```sh
 davinci open http://localhost:3000
 davinci open https://docs.example.com --title docs
 ```
+
+Inside a daemon pane the shell exports `DAVINCI_PANE`, so the browser pane is
+split to the right of that terminal and human output is `new pane <id>`. Run
+outside a pane, or with `--title`, the command creates a window and prints the
+window, tab and pane IDs as before. In the app, Command-click on a loopback
+link does the same and reuses a browser pane already on that origin; other
+links use the default browser.
 
 The app loads the page. The daemon stores the URL, not the page. Plain HTTP is
 shown as **Not secure** in the address field; certificate errors are never
