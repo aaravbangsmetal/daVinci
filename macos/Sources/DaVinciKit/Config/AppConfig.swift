@@ -25,6 +25,7 @@ public struct AppConfig: Equatable, Sendable {
     public var restoreWindowFrames: Bool
     public var terminalFontFamily: String
     public var terminalFontSize: Double
+    public var historySave: Bool
     public var shortcuts: ShortcutRegistry
 
     public static let `default` = AppConfig(
@@ -32,6 +33,7 @@ public struct AppConfig: Equatable, Sendable {
         restoreWindowFrames: true,
         terminalFontFamily: "",
         terminalFontSize: 13,
+        historySave: true,
         shortcuts: .defaults
     )
 
@@ -40,12 +42,14 @@ public struct AppConfig: Equatable, Sendable {
         restoreWindowFrames: Bool = true,
         terminalFontFamily: String = "",
         terminalFontSize: Double = 13,
+        historySave: Bool = true,
         shortcuts: ShortcutRegistry = .defaults
     ) {
         self.appearance = appearance
         self.restoreWindowFrames = restoreWindowFrames
         self.terminalFontFamily = terminalFontFamily
         self.terminalFontSize = terminalFontSize
+        self.historySave = historySave
         self.shortcuts = shortcuts
     }
 }

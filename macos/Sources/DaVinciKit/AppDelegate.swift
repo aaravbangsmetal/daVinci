@@ -10,6 +10,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hideDelegate: WindowHideDelegate?
     private var windowMenuController: WindowMenuController?
     private var shortcuts: ShortcutDispatcher?
+    private var settingsWindow: SettingsWindowController?
 
     public var quitsAfterLaunch = false
     public private(set) var version = ""
@@ -66,6 +67,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
+    @objc public func showSettings(_ sender: Any?) {
+        guard let store = configStore else { return }
+        if settingsWindow == nil {
+            let model = SettingsModel(url: store.fileURL, config: store.config)
+            settingsWindow = SettingsWindowController(model: model)
+        }
+        settingsWindow?.show()
+    }
+
     private func startConfig() {
         let store = ConfigStore(url: ConfigFile.defaultURL())
         let dispatcher = ShortcutDispatcher(registry: store.config.shortcuts)
@@ -79,8 +89,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = config.appearance.nsAppearance
             self?.shortcuts?.registry = config.shortcuts
             FinderPanelController.shared.shortcuts = config.shortcuts
+            self?.settingsWindow?.applyExternal(config)
         }
-        store.onError = { error in
+        store.onError = { [weak self] error in
+            self?.settingsWindow?.applyExternalError(error)
             guard let error else { return }
             // The line is the useful part. Never print setting values, which
             // may become passwords or tokens in a later format.

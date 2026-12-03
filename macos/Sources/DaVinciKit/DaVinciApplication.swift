@@ -10,12 +10,13 @@ public enum DaVinciApplication {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
 
-        let menu = MainMenuBuilder.make(appName: appName)
+        let delegate = AppDelegate()
+        delegate.quitsAfterLaunch = arguments.contains("--smoke-test")
+
+        let menu = MainMenuBuilder.make(appName: appName, settingsTarget: delegate)
         app.mainMenu = menu
         app.windowsMenu = menu.item(at: 2)?.submenu
 
-        let delegate = AppDelegate()
-        delegate.quitsAfterLaunch = arguments.contains("--smoke-test")
         app.delegate = delegate
         app.run()
     }

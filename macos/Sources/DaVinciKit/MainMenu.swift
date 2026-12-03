@@ -5,15 +5,15 @@ import AppKit
 /// NSApplication and edit commands reach the focused view.
 @MainActor
 public enum MainMenuBuilder {
-    public static func make(appName: String) -> NSMenu {
+    public static func make(appName: String, settingsTarget: AnyObject? = nil) -> NSMenu {
         let mainMenu = NSMenu(title: appName)
-        mainMenu.addItem(appMenu(appName: appName))
+        mainMenu.addItem(appMenu(appName: appName, settingsTarget: settingsTarget))
         mainMenu.addItem(editMenu())
         mainMenu.addItem(windowMenu())
         return mainMenu
     }
 
-    private static func appMenu(appName: String) -> NSMenuItem {
+    private static func appMenu(appName: String, settingsTarget: AnyObject?) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: appName)
         menu.addItem(
@@ -21,6 +21,13 @@ public enum MainMenuBuilder {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        menu.addItem(.separator())
+        let settings = menu.addItem(
+            withTitle: "Settings…",
+            action: #selector(AppDelegate.showSettings(_:)),
+            keyEquivalent: ","
+        )
+        settings.target = settingsTarget
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Hide \(appName)",

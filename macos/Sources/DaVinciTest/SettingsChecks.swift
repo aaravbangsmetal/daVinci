@@ -1,0 +1,297 @@
+import DaVinciKit
+import Foundation
+
+@MainActor
+enum SettingsChecks {
+    static func run(_ check: (String, Bool) -> Void) {
+        patchChecks(check)
+        mergeChecks(check)
+        modelChecks(check)
+    }
+
+    private static func patchChecks(_ check: (String, Bool) -> Void) {
+        let text = """
+        # keep this comment
+        appearance = "light"
+        terminal.font.size = 13
+        # and this one
+
+        """
+        let patched = ConfigTextPatch.applying(
+            [.string("appearance", "dark")],
+            to: text
+        )
+        check(
+            "settings patch: an edit keeps comments and other settings",
+            patched.contains("# keep this comment")
+                && patched.contains("# and this one")
+                && patched.contains("terminal.font.size = 13")
+                && patched.contains("appearance = \"dark\"")
+        )
+        check(
+            "settings patch: an edit does not duplicate the line",
+            patched.components(separatedBy: "appearance =").count == 2
+        )
+
+        let added = ConfigTextPatch.applying(
+            [.boolean("history.save", false)],
+            to: "appearance = \"system\"\n"
+        )
+        check(
+            "settings patch: a missing key is appended",
+            added.contains("history.save = false")
+        )
+
+        let removed = ConfigTextPatch.applying(
+            [ConfigEdit(key: "history.save", value: nil)],
+            to: "appearance = \"dark\"\nhistory.save = false\n"
+        )
+        check(
+            "settings patch: a nil edit removes the line",
+            !removed.contains("history.save")
+                && removed.contains("appearance = \"dark\"")
+        )
+
+        let untouched = ConfigTextPatch.applying([], to: text)
+        check("settings patch: no edits leave the text alone", untouched == text)
+    }
+
+    private static func mergeChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { url in
+            write(
+                "# a hand comment\nterminal.font.size = 18\n",
+                to: url
+            )
+            let result = ConfigWriter.write([.string("appearance", "dark")], to: url)
+            guard case .success = result,
+                  let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .utf8),
+                  let config = try? ConfigLoader.parse(data),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue
+            else {
+                check("settings merge: a UI edit keeps a hand edit", false)
+                return
+            }
+            check(
+                "settings merge: a UI edit keeps a hand edit",
+                config.terminalFontSize == 18
+                    && config.appearance == .dark
+                    && text.contains("# a hand comment")
+            )
+            check("settings merge: a UI save is private", mode == 0o600)
+        }
+
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([.string("appearance", "dark")], to: url)
+            // A whole-file save from another editor keeps the setting it did
+            // not touch.
+            write("appearance = \"dark\"\nterminal.font.size = 15\n", to: url)
+            guard let data = try? Data(contentsOf: url),
+                  let config = try? ConfigLoader.parse(data)
+            else {
+                check("settings merge: a hand edit keeps a UI edit", false)
+                return
+            }
+            check(
+                "settings merge: a hand edit keeps a UI edit",
+                config.appearance == .dark && config.terminalFontSize == 15
+            )
+        }
+
+        withTemporaryConfig { url in
+            let original = Data("appearance = \"purple\"\n".utf8)
+            try? original.write(to: url)
+            let result = ConfigWriter.write([.number("terminal.font.size", 16)], to: url)
+            let after = try? Data(contentsOf: url)
+            if case .failure(let error) = result {
+                check(
+                    "settings merge: a broken hand edit is left alone",
+                    after == original
+                        && error == .invalid(
+                            ConfigError(
+                                line: 1,
+                                reason: "appearance must be \"system\", \"light\" or \"dark\""
+                            )
+                        )
+                )
+            } else {
+                check("settings merge: a broken hand edit is left alone", false)
+            }
+        }
+
+        withTemporaryConfig { url in
+            try? FileManager.default.removeItem(at: url)
+            let result = ConfigWriter.write([.string("appearance", "dark")], to: url)
+            guard case .success = result,
+                  let data = try? Data(contentsOf: url),
+                  let text = String(data: data, encoding: .utf8),
+                  let config = try? ConfigLoader.parse(data)
+            else {
+                check("settings merge: a save recreates a deleted file", false)
+                return
+            }
+            check(
+                "settings merge: a save recreates a deleted file",
+                config.appearance == .dark
+                    && config.historySave
+                    && text.contains("daVinci configuration")
+            )
+        }
+
+        withTemporaryConfig { url in
+            write(
+                "shortcut.new-tab = \"cmd+t\"\nshortcut.find = \"cmd+f\"\n",
+                to: url
+            )
+            let result = ConfigWriter.write(
+                [.shortcut(.find, ShortcutBinding(.command, .g))],
+                to: url
+            )
+            guard case .success = result,
+                  let data = try? Data(contentsOf: url),
+                  let config = try? ConfigLoader.parse(data)
+            else {
+                check("settings merge: one shortcut keeps the rest", false)
+                return
+            }
+            check(
+                "settings merge: one shortcut keeps the rest",
+                config.shortcuts.binding(for: .newTab) == ShortcutBinding(.command, .t)
+                    && config.shortcuts.binding(for: .find) == ShortcutBinding(.command, .g)
+            )
+        }
+    }
+
+    private static func modelChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { url in
+            write("appearance = \"light\"\nterminal.font.size = 18\n", to: url)
+            guard let config = try? ConfigLoader.parse(Data(contentsOf: url)) else {
+                check("settings model: external edits reach untouched fields", false)
+                return
+            }
+            let model = SettingsModel(url: url, config: config)
+
+            // A field the user has typed but not committed is a pending edit;
+            // an external change must not replace it.
+            model.fontFamily = "Dirty Mono"
+            write("appearance = \"light\"\nterminal.font.size = 20\n", to: url)
+            // Feed the parsed result the way the config watcher would after a
+            // hand edit.
+            if let next = try? ConfigLoader.parse(Data(contentsOf: url)) {
+                model.applyExternal(next)
+            }
+            check(
+                "settings model: external edits reach untouched fields",
+                model.fontSize == 20
+            )
+            check(
+                "settings model: an external edit keeps a pending field",
+                model.fontFamily == "Dirty Mono"
+            )
+
+            model.appearance = .dark
+            model.commitAppearance()
+            _ = waitUntil(2) { !model.isSaving }
+
+            guard let data = try? Data(contentsOf: url),
+                  let after = try? ConfigLoader.parse(data)
+            else {
+                check("settings model: a UI edit keeps an external edit", false)
+                return
+            }
+            check(
+                "settings model: a UI edit keeps an external edit",
+                after.appearance == .dark && after.terminalFontSize == 20
+            )
+
+            append("history.save = false\n", to: url)
+            if let next = try? ConfigLoader.parse(Data(contentsOf: url)) {
+                model.applyExternal(next)
+            }
+            check(
+                "settings model: an external edit keeps the UI value",
+                model.historySave == false && model.appearance == .dark
+            )
+
+            model.fontSize = 14
+            model.commitFontSize()
+            _ = waitUntil(2) { !model.isSaving }
+            model.commitFontFamily()
+            _ = waitUntil(2) { !model.isSaving }
+            if let data = try? Data(contentsOf: url),
+               let final = try? ConfigLoader.parse(data) {
+                check(
+                    "settings model: both edits survive the next save",
+                    final.appearance == .dark
+                        && final.terminalFontSize == 14
+                        && final.terminalFontFamily == "Dirty Mono"
+                        && final.historySave == false
+                )
+            } else {
+                check("settings model: both edits survive the next save", false)
+            }
+        }
+
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([], to: url)
+            let model = SettingsModel(url: url, config: .default)
+            model.shortcutText[.newTab] = "cmd+n"
+            model.commitShortcut(.newTab)
+            _ = waitUntil(1) { !model.isSaving }
+            check(
+                "settings model: a conflicting shortcut is explained and reverted",
+                model.saveError?.contains("conflicts") == true
+                    && model.shortcutText[.newTab] == "cmd+t"
+            )
+
+            model.fontSize = 100
+            model.commitFontSize()
+            check(
+                "settings model: an out-of-range size is reverted",
+                model.saveError != nil && model.fontSize == 13
+            )
+
+            model.historySave = false
+            model.commitHistorySave()
+            _ = waitUntil(2) { !model.isSaving }
+            if let data = try? Data(contentsOf: url),
+               let config = try? ConfigLoader.parse(data) {
+                check(
+                    "settings model: the history switch is written",
+                    config.historySave == false
+                )
+            } else {
+                check("settings model: the history switch is written", false)
+            }
+        }
+    }
+
+    private static func withTemporaryConfig(_ body: (URL) -> Void) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-settings-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        body(directory.appendingPathComponent(ConfigFile.fileName))
+    }
+
+    private static func write(_ text: String, to url: URL) {
+        try? Data(text.utf8).write(to: url, options: [.atomic])
+    }
+
+    private static func append(_ text: String, to url: URL) {
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(text.utf8))
+    }
+
+    private static func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return condition()
+    }
+}

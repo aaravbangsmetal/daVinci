@@ -34,6 +34,13 @@ public enum ConfigLoader {
     # keeps text readable and keeps metrics inside the renderer's budgets.
     terminal.font.size = 13
 
+    # Save terminal text between runs so a pane can restore its screen and
+    # scrollback (default true). Saved history can contain secrets that were
+    # printed on screen, so turn this off to keep a session out of the
+    # history directory. A private window never saves regardless of this
+    # setting, and turning it off leaves no new files behind.
+    history.save = true
+
     # Shortcuts are named actions, not key positions from one keyboard layout.
     # Write modifiers and the key that a US keyboard prints there; the binding
     # follows the physical key on every layout. Each action can be rebound once.
@@ -137,6 +144,9 @@ public enum ConfigLoader {
                     )
                 }
                 config.terminalFontSize = size
+
+            case "history.save":
+                config.historySave = try boolean(value, key: key, line: lineNumber)
 
             default:
                 guard key.hasPrefix("shortcut.") else {

@@ -41,6 +41,26 @@ when the scheme changes and the program selected mode 2031. A repeated
 appearance notification is ignored, so a switch is one palette change and one
 repaint.
 
+## Settings window
+
+`Sources/DaVinciKit/Settings` is the **Settings…** window (Command-comma). It
+edits the same `config.toml` as a text editor, with sections for appearance,
+the terminal font, history privacy and shortcut bindings.
+
+`ConfigWriter` does not rewrite the whole file from the parsed values. It
+re-reads the current file, replaces only the `key = value` lines the user
+changed and copies every other line, comment and ordering choice unchanged.
+The merged text must parse before it is written, so a broken hand edit is
+reported instead of being repaired over. The write is a same-directory
+temporary file, `fsync`, rename and directory `fsync` with mode `0600`. The
+window also follows the file watcher: a hand edit updates the fields the user
+has not changed, and a later UI save keeps the rest of that hand edit.
+
+The controls are deliberately thin. Shortcut text accepts `cmd+shift+d` or
+`none`; a malformed chord or a conflict names the action and leaves the old
+binding in place. The history switch is `history.save`, and a private window
+never writes history regardless of it.
+
 ## Shortcuts
 
 `Sources/DaVinciKit/Shortcuts` names every rebindable workspace action. The

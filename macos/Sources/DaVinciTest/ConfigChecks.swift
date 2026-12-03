@@ -41,6 +41,7 @@ enum ConfigChecks {
         window.restoreFrames = false
         terminal.font.family = "SF Mono" # spaces are preserved
         terminal.font.size = 15.5
+        history.save = false
 
         """
         do {
@@ -51,6 +52,7 @@ enum ConfigChecks {
                     && config.restoreWindowFrames == false
                     && config.terminalFontFamily == "SF Mono"
                     && config.terminalFontSize == 15.5
+                    && config.historySave == false
             )
         } catch {
             check("config: every setting parses", false)
@@ -103,6 +105,10 @@ enum ConfigChecks {
         check(
             "config: an invalid boolean is rejected",
             parseError("window.restoreFrames = yes\n")?.line == 1
+        )
+        check(
+            "config: an invalid history switch is rejected",
+            parseError("history.save = sometimes\n")?.line == 1
         )
 
         check(
@@ -179,6 +185,7 @@ enum ConfigChecks {
                 && ConfigLoader.defaultFile.contains("window.restoreFrames =")
                 && ConfigLoader.defaultFile.contains("terminal.font.family =")
                 && ConfigLoader.defaultFile.contains("terminal.font.size =")
+                && ConfigLoader.defaultFile.contains("history.save =")
                 && ConfigLoader.defaultFile.contains("#")
         )
     }

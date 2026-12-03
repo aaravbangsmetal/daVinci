@@ -46,6 +46,7 @@ public final class ConfigStore {
 
     public var config: AppConfig { state.config }
     public var lastError: ConfigError? { state.lastError }
+    public var fileURL: URL { url }
 
     private let url: URL
     private let queue = DispatchQueue(label: "davinci.config.load")
