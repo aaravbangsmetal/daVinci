@@ -12,6 +12,7 @@ enum InteractionChecks {
         scrollChecks(check)
         pasteChecks(check)
         scrollKeepsSelectionChecks(check)
+        commandChecks(check)
     }
 
     private static func line(
@@ -801,6 +802,223 @@ enum InteractionChecks {
         back.update(viewportLines: 3, totalLines: 25)
         check("scroll+selection: scrolled viewport keeps its top line", approx(back.topLineIndex, topBefore))
         check("scroll+selection: scrolled viewport is not forced to the bottom", !back.isAtBottom)
+    }
+
+    private static func commandChecks(_ check: (String, Bool) -> Void) {
+        let commandLines = [
+            line(1, "user@host project % ", semantic: .prompt),
+            line(2, "git status", semantic: .input),
+            line(3, "On branch main", semantic: .output),
+            line(4, "nothing to commit", semantic: .output),
+            line(5, "user@host project % ", semantic: .prompt),
+            line(6, "echo hi", semantic: .input),
+            line(7, "hi", semantic: .output),
+        ]
+
+        var blocks = CommandBlocks()
+        blocks.synchronize(with: commandLines)
+        check("commands: groups prompt, input and output", blocks.blocks.count == 2)
+        check(
+            "commands: first block spans its lines",
+            blocks.blocks[0].prompt == [LineID(1)]
+                && blocks.blocks[0].input == [LineID(2)]
+                && blocks.blocks[0].output == [LineID(3), LineID(4)]
+        )
+        check(
+            "commands: second block follows the next prompt",
+            blocks.blocks[1].prompt == [LineID(5)]
+                && blocks.blocks[1].input == [LineID(6)]
+                && blocks.blocks[1].output == [LineID(7)]
+        )
+        check(
+            "commands: lookup by any line in the block",
+            blocks.block(at: LineID(3))?.id == blocks.blocks[0].id
+                && blocks.block(at: LineID(6))?.id == blocks.blocks[1].id
+        )
+
+        check(
+            "commands: previous from inside output reaches its prompt",
+            blocks.block(preceding: LineID(3), in: commandLines)?.id == blocks.blocks[0].id
+        )
+        check(
+            "commands: next from inside output reaches the next prompt",
+            blocks.block(following: LineID(3), in: commandLines)?.id == blocks.blocks[1].id
+        )
+        check(
+            "commands: previous at the first prompt has nowhere to go",
+            blocks.block(preceding: LineID(1), in: commandLines) == nil
+        )
+        check(
+            "commands: next after the last output has nowhere to go",
+            blocks.block(following: LineID(7), in: commandLines) == nil
+        )
+        check(
+            "commands: jump without a line starts at an edge",
+            blocks.jump(from: nil, direction: .previous, in: commandLines)?.id == blocks.blocks[1].id
+                && blocks.jump(from: nil, direction: .next, in: commandLines)?.id == blocks.blocks[0].id
+        )
+        check(
+            "commands: jump from the second prompt reaches the first",
+            blocks.jump(from: LineID(5), direction: .previous, in: commandLines)?.id == blocks.blocks[0].id
+        )
+        check(
+            "commands: prompt point starts at column zero",
+            blocks.promptPoint(for: blocks.blocks[1], in: commandLines) == point(5, 0)
+        )
+
+        let multiLinePrompt = [
+            line(10, "~/src % ", semantic: .prompt),
+            line(11, "| continued > ", semantic: .prompt),
+            line(12, "make test", semantic: .input),
+            line(13, "ok", semantic: .output),
+        ]
+        var promptBlocks = CommandBlocks()
+        promptBlocks.synchronize(with: multiLinePrompt)
+        check("commands: a multi-line prompt is one block", promptBlocks.blocks.count == 1)
+        check("commands: every prompt line stays in the prompt", promptBlocks.blocks[0].prompt == [LineID(10), LineID(11)])
+        check(
+            "commands: prompt point lands on the first prompt line",
+            promptBlocks.promptPoint(for: promptBlocks.blocks[0], in: multiLinePrompt) == point(10, 0)
+        )
+        check(
+            "commands: input after a multi-line prompt is not prompt text",
+            promptBlocks.blocks[0].input == [LineID(12)]
+        )
+
+        let wrappedOutput = [
+            line(20, "$ ", semantic: .prompt),
+            line(21, "print", semantic: .input),
+            line(22, "out one ", wrapped: true, semantic: .output),
+            line(23, "two", semantic: .output),
+            line(24, "$ ", semantic: .prompt),
+        ]
+        var wrapped = CommandBlocks()
+        wrapped.synchronize(with: wrappedOutput)
+        check(
+            "commands: output copy joins a soft wrap",
+            wrapped.outputText(for: wrapped.blocks[0], in: wrappedOutput) == "out one two"
+        )
+
+        let wideOutput = TerminalLine(
+            id: LineID(34),
+            cells: [
+                TerminalCell(text: "a", width: 1),
+                TerminalCell(text: "世", width: 2),
+                .continuation,
+                TerminalCell(text: " ", width: 1),
+                TerminalCell(text: " ", width: 1),
+            ],
+            semantic: .output
+        )
+        let wideLines = [
+            line(30, "$ ", semantic: .prompt),
+            line(31, "echo wide", semantic: .input),
+            wideOutput,
+        ]
+        var wide = CommandBlocks()
+        wide.synchronize(with: wideLines)
+        check(
+            "commands: output copy trims blanks and keeps wide cells whole",
+            wide.outputText(for: wide.blocks[0], in: wideLines) == "a世"
+        )
+
+        var copied = SelectionModel()
+        check("commands: select output reports a selection", wide.selectOutput(of: wide.blocks[0], in: &copied, lines: wideLines))
+        check("commands: select output uses the output range", copied.text(in: wideLines) == "a世")
+
+        let noOutput = [
+            line(40, "$ ", semantic: .prompt),
+            line(41, "true", semantic: .input),
+            line(42, "$ ", semantic: .prompt),
+        ]
+        var empty = CommandBlocks()
+        empty.synchronize(with: noOutput)
+        check("commands: a command without output copies nothing", empty.outputText(for: empty.blocks[0], in: noOutput) == nil)
+        var noSelection = SelectionModel()
+        check(
+            "commands: a command without output does not select",
+            !empty.selectOutput(of: empty.blocks[0], in: &noSelection, lines: noOutput) && noSelection.isEmpty
+        )
+
+        check(
+            "commands: earlier unfinished command becomes unknown",
+            blocks.blocks[0].status == .unknown && blocks.blocks[1].status == .running
+        )
+        check("commands: active command is the newest running one", blocks.activeCommandID == blocks.blocks[1].id)
+
+        let second = blocks.blocks[1].id
+        check("commands: finish a captured id", blocks.finish(second, exitCode: 0, duration: 1.24))
+        check("commands: success shows only a duration", blocks.block(with: second)?.summary?.text == "1.2s")
+        check(
+            "commands: success is subtle and accessible",
+            blocks.block(with: second)?.summary?.emphasis == .subtle
+                && blocks.block(with: second)?.summary?.accessibilityText == "Command succeeded in 1.2 seconds."
+        )
+
+        let first = blocks.blocks[0].id
+        check("commands: finish an older block", blocks.finish(first, exitCode: 1, duration: 0.34))
+        check("commands: failure shows duration and exit code", blocks.block(with: first)?.summary?.text == "340ms · exit 1")
+        check(
+            "commands: failure is marked but readable",
+            blocks.block(with: first)?.summary?.emphasis == .failure
+                && blocks.block(with: first)?.summary?.accessibilityText
+                    == "Command failed with exit code 1 after 340 milliseconds."
+        )
+        check("commands: an unknown id is ignored", !blocks.finish(CommandID(999), exitCode: 0, duration: 0))
+        check("commands: finishActive after a result does nothing", !blocks.finishActive(exitCode: 0, duration: 0))
+
+        check("commands: failure without a duration keeps the exit code", blocks.finish(second, exitCode: 2, duration: nil))
+        check("commands: failure without a duration has no invented time", blocks.block(with: second)?.summary?.text == "exit 2")
+
+        check("commands: a negative duration is discarded", blocks.finish(second, exitCode: 0, duration: -1))
+        check("commands: no duration means no summary", blocks.block(with: second)?.summary == nil)
+        check("commands: an infinite duration is discarded", blocks.finish(second, exitCode: 0, duration: .infinity))
+        check("commands: infinite duration means no summary", blocks.block(with: second)?.summary == nil)
+        check("commands: a NaN duration is discarded", blocks.finish(second, exitCode: 0, duration: .nan))
+        check("commands: NaN duration means no summary", blocks.block(with: second)?.summary == nil)
+        check("commands: zero duration is shown", blocks.finish(second, exitCode: 0, duration: 0))
+        check("commands: zero duration text", blocks.block(with: second)?.summary?.text == "0ms")
+
+        check("commands: finish accepts a missing exit status", blocks.finish(second, exitCode: nil, duration: 2))
+        check(
+            "commands: unknown status still reports duration quietly",
+            blocks.block(with: second)?.summary?.text == "2.0s"
+                && blocks.block(with: second)?.summary?.emphasis == .subtle
+        )
+
+        var stale = CommandBlocks()
+        stale.synchronize(with: commandLines)
+        guard let staleID = stale.block(at: LineID(2))?.id else {
+            check("commands: stale setup produced a block", false)
+            return
+        }
+        check("commands: stale block starts", stale.finish(staleID, exitCode: 0, duration: 9.9))
+        let clearedLines = [
+            line(100, "after clear % ", semantic: .prompt),
+            line(101, "ls", semantic: .input),
+            line(102, "file", semantic: .output),
+        ]
+        stale.synchronize(with: clearedLines)
+        check("commands: a clear drops the old blocks", stale.blocks.count == 1)
+        check("commands: a clear does not move old status to the new prompt", stale.blocks[0].summary == nil)
+        check("commands: a clear keeps the new output", stale.outputText(for: stale.blocks[0], in: clearedLines) == "file")
+
+        var retained = CommandBlocks()
+        retained.synchronize(with: commandLines)
+        guard let retainedID = retained.block(at: LineID(2))?.id else {
+            check("commands: retained setup produced a block", false)
+            return
+        }
+        check("commands: retained block finishes", retained.finish(retainedID, exitCode: 1, duration: 3))
+        retained.synchronize(with: commandLines + [line(8, "next % ", semantic: .prompt)])
+        check("commands: older blocks survive while retained", retained.blocks.count == 3)
+        check(
+            "commands: a retained block keeps its result",
+            retained.block(with: retainedID)?.summary?.text == "3.0s · exit 1"
+        )
+
+        retained.reset()
+        check("commands: reset drops every block", retained.isEmpty)
     }
 
     private final class FakePasteSink: PasteSink {
