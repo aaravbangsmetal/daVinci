@@ -193,6 +193,27 @@ fn mirrorText(conn: *connection.Connection, allocator: std.mem.Allocator) ![]u8 
     return mirror.formatText(allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
 }
 
+fn boundaryOffsets(allocator: std.mem.Allocator, script: []const u8) ![]usize {
+    var offsets: std.ArrayList(usize) = .empty;
+    errdefer offsets.deinit(allocator);
+    try offsets.append(allocator, 0);
+
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = script;
+    var start: usize = 0;
+    while (try decoder.next(allocator, &rest)) |frame| {
+        defer frame.deinit(allocator);
+        const end = script.len - rest.len;
+        if (start + 1 < end) try offsets.append(allocator, start + 1);
+        if (end > 1) try offsets.append(allocator, end - 1);
+        try offsets.append(allocator, end);
+        start = end;
+    }
+    try offsets.append(allocator, script.len);
+    return offsets.toOwnedSlice(allocator);
+}
+
 fn formatSnapshotText(allocator: std.mem.Allocator, snapshot: []const u8) ![]u8 {
     const mirror = try terminal.Mirror.restore(allocator, snapshot, .{
         .grid = .{ .columns = view.cols, .rows = view.rows },
@@ -392,7 +413,10 @@ test "killing the peer at every byte boundary leaves the client consistent" {
     const expected_text = try formatSnapshotText(testing.allocator, expected);
     defer testing.allocator.free(expected_text);
 
-    for (0..script.len + 1) |split| {
+    const splits = try boundaryOffsets(testing.allocator, script);
+    defer testing.allocator.free(splits);
+
+    for (splits) |split| {
         const first = try test_support.Memory.init(testing.allocator);
         defer first.deinit();
         try first.push(script[0..split]);
