@@ -328,6 +328,20 @@ pub const Client = struct {
         })) orelse error.NotFound;
     }
 
+    /// Read the explicit OSC 8 URI at one viewport cell. A cell with no link
+    /// returns null; the app never guesses a target from displayed text.
+    pub fn hyperlinkUri(
+        self: *Client,
+        stream_id: u64,
+        allocator: std.mem.Allocator,
+        column: u16,
+        row: u32,
+    ) !?[]u8 {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        return try connection.hyperlinkUri(allocator, column, row);
+    }
+
     pub fn search(
         self: *Client,
         stream_id: u64,

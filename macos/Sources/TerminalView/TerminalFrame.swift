@@ -130,19 +130,24 @@ public struct TerminalCell: Equatable, Hashable, Sendable {
     public var foreground: TerminalColor
     public var background: TerminalColor
     public var attributes: CellAttributes
+    /// True for an explicit OSC 8 hyperlink. The visible text is not the
+    /// target: the URI comes from the mirror's hyperlink lookup.
+    public var isHyperlink: Bool
 
     public init(
         text: String = " ",
         width: UInt8 = 1,
         foreground: TerminalColor = .defaultForeground,
         background: TerminalColor = .defaultBackground,
-        attributes: CellAttributes = []
+        attributes: CellAttributes = [],
+        isHyperlink: Bool = false
     ) {
         self.text = text
         self.width = width
         self.foreground = foreground
         self.background = background
         self.attributes = attributes
+        self.isHyperlink = isHyperlink
     }
 
     public static let blank = TerminalCell()
@@ -157,6 +162,7 @@ public struct TerminalCell: Equatable, Hashable, Sendable {
 extension TerminalCell: Codable {
     private enum CodingKeys: String, CodingKey {
         case text, width, foreground, background, attributes
+        case isHyperlink = "is_hyperlink"
     }
 
     public init(from decoder: Decoder) throws {
@@ -168,6 +174,7 @@ extension TerminalCell: Codable {
         self.background = try container.decodeIfPresent(TerminalColor.self, forKey: .background)
             ?? .defaultBackground
         self.attributes = try container.decodeIfPresent(CellAttributes.self, forKey: .attributes) ?? []
+        self.isHyperlink = try container.decodeIfPresent(Bool.self, forKey: .isHyperlink) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -177,6 +184,7 @@ extension TerminalCell: Codable {
         if foreground != .defaultForeground { try container.encode(foreground, forKey: .foreground) }
         if background != .defaultBackground { try container.encode(background, forKey: .background) }
         if !attributes.isEmpty { try container.encode(attributes, forKey: .attributes) }
+        if isHyperlink { try container.encode(true, forKey: .isHyperlink) }
     }
 }
 
