@@ -7,7 +7,7 @@ import Darwin
 @main
 struct DaVinciTestMain {
     @MainActor
-    static func main() {
+    static func main() async {
         // AppKit needs the shared application before menus and windows exist.
         _ = NSApplication.shared
 
@@ -73,6 +73,7 @@ struct DaVinciTestMain {
         ConfigChecks.run(check)
         ThemeChecks.run(check)
         InteractionChecks.run(check)
+        await NotificationChecks.run(check)
         FailureChecks.run(check)
         RestoreChecks.run(check)
         TabChecks.run(check)

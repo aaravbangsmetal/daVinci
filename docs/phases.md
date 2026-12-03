@@ -399,7 +399,7 @@ Goal: the small, boring process that never dies.
 - [x] **P11.2 Fish and bash.** Needs: P11.1. Fish through its vendor configuration directory. macOS bash is 3.2: support an explicit one-line source rather than fragile injection. Done when: nested shells and `exec` degrade cleanly.
 - [x] **P11.3 Directory.** Needs: P11.1, P1.6. New tabs and splits open where you are. Accept OSC 7 only for this host. Done when: deleted directories fall back to the nearest parent.
 - [x] **P11.4 Commands.** Needs: P11.1. Jump between prompts, select or copy one command's output, show failure and duration subtly. Done when: multi-line prompts and screen clears stay correct.
-- [ ] **P11.5 Finished notice.** Needs: P11.4. Notify only when a command over 10 s finishes while its pane is not visible, or a program explicitly asks. No inbox. Done when: notifications focus the exact pane and respect system settings.
+- [x] **P11.5 Finished notice.** Needs: P11.4. Notify only when a command over 10 s finishes while its pane is not visible, or a program explicitly asks. No inbox. Done when: notifications focus the exact pane and respect system settings.
 - [ ] **P11.6 Milestone C dogfood.** Needs: P8.4, P9.4, P9.7, P10.5, P11.5. Done when: five developers use it full time for two weeks; every "went back to another terminal" reason is an issue and all blockers are fixed.
 
 ---
