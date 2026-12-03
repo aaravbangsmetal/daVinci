@@ -21,6 +21,7 @@ pub const subscriptions = @import("subscriptions.zig");
 pub const attach = @import("attach.zig");
 pub const active_size = @import("active-size.zig");
 pub const slow_clients = @import("slow-clients.zig");
+pub const scripting = @import("scripting.zig");
 pub const peer = @import("peer.zig");
 pub const service = @import("service.zig");
 pub const log = @import("log.zig");
@@ -41,6 +42,7 @@ test {
     _ = attach;
     _ = active_size;
     _ = slow_clients;
+    _ = scripting;
     _ = peer;
     _ = service;
     _ = log;
