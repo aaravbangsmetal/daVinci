@@ -34,6 +34,23 @@ public enum ConfigLoader {
     # keeps text readable and keeps metrics inside the renderer's budgets.
     terminal.font.size = 13
 
+    # Shortcuts are named actions, not key positions from one keyboard layout.
+    # Write modifiers and the key that a US keyboard prints there; the binding
+    # follows the physical key on every layout. Each action can be rebound once.
+    # Conflicting chords are rejected with both action names, and "none" frees
+    # a chord so the program receives it again.
+    #
+    # shortcut.new-tab = "cmd+t"
+    # shortcut.new-window = "cmd+n"
+    # shortcut.split-right = "cmd+d"
+    # shortcut.split-down = "cmd+shift+d"
+    # shortcut.close-pane = "cmd+w"
+    # shortcut.next-tab = "ctrl+tab"
+    # shortcut.previous-tab = "ctrl+shift+tab"
+    # shortcut.find = "cmd+f"
+    # shortcut.finder = "cmd+k"
+    # shortcut.toggle-full-screen = "ctrl+cmd+f"
+
     """ + "\n"
 
     public static func parse(_ data: Data) throws -> AppConfig {
@@ -50,6 +67,7 @@ public enum ConfigLoader {
         }
 
         var config = AppConfig.default
+        var shortcuts = ShortcutRegistry.defaults
         var seen = Set<String>()
         // Swift treats CRLF as one grapheme cluster, so split after making the
         // line endings uniform. Counting stays correct for error line numbers.
@@ -121,10 +139,33 @@ public enum ConfigLoader {
                 config.terminalFontSize = size
 
             default:
-                throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
+                guard key.hasPrefix("shortcut.") else {
+                    throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
+                }
+                let name = String(key.dropFirst("shortcut.".count))
+                guard let action = ShortcutAction(rawValue: name) else {
+                    throw ConfigError(line: lineNumber, reason: "unknown action \"\(name)\"")
+                }
+                let binding: ShortcutBinding?
+                do {
+                    binding = try ShortcutFile.binding(from: value)
+                } catch let error as ShortcutBindingError {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "shortcut.\(name) \(error.description)"
+                    )
+                }
+                let load = shortcuts.applying([
+                    ShortcutOverride(line: lineNumber, action: action, binding: binding)
+                ])
+                if let error = load.errors.first {
+                    throw ConfigError(line: lineNumber, reason: error.reason)
+                }
+                shortcuts = load.registry
             }
         }
 
+        config.shortcuts = shortcuts
         return config
     }
 

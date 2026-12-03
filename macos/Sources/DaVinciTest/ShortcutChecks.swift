@@ -11,6 +11,7 @@ enum ShortcutChecks {
         rebindChecks(check)
         conflictChecks(check)
         fileChecks(check)
+        configChecks(check)
         dispatcherChecks(check)
     }
 
@@ -248,6 +249,73 @@ enum ShortcutChecks {
             "shortcut file: invalid UTF-8 is rejected",
             ShortcutFile.parse(badBytes).errors.first?.reason.contains("UTF-8") == true
         )
+    }
+
+    // MARK: Shared config file
+
+    private static func configChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "shortcut config: the default file parses to the defaults",
+            (try? ConfigLoader.parse(Data(ConfigLoader.defaultFile.utf8)))?.shortcuts
+                == ShortcutRegistry.defaults
+        )
+        check(
+            "shortcut config: the default file documents every action",
+            ShortcutAction.allCases.allSatisfy {
+                ConfigLoader.defaultFile.contains("# shortcut.\($0.rawValue) =")
+            }
+        )
+
+        let text = """
+        appearance = "dark"
+        shortcut.new-tab = "ctrl+1"
+        shortcut.find = "none"
+        """
+        check(
+            "shortcut config: rebinds parse with other settings",
+            (try? ConfigLoader.parse(Data(text.utf8)))?.shortcuts.binding(for: .newTab)?.description
+                == "ctrl+1"
+        )
+        check(
+            "shortcut config: none unbinds in the shared file",
+            (try? ConfigLoader.parse(Data(text.utf8)))?.shortcuts.binding(for: .find) == nil
+        )
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.not-an-action = \"cmd+x\"\n".utf8))
+            check("shortcut config: unknown action is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: unknown action names the line and action",
+                error.line == 1 && error.reason.contains("unknown action \"not-an-action\"")
+            )
+        } catch {
+            check("shortcut config: unknown action is rejected", false)
+        }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = \"cmd+d\"\n".utf8))
+            check("shortcut config: conflict is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: conflict names both actions",
+                error.reason.contains("New Tab") && error.reason.contains("Split Right")
+            )
+        } catch {
+            check("shortcut config: conflict is rejected", false)
+        }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = cmd+t\n".utf8))
+            check("shortcut config: unquoted chord is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: unquoted chord names the line",
+                error.line == 1 && error.reason.contains("quoted string")
+            )
+        } catch {
+            check("shortcut config: unquoted chord is rejected", false)
+        }
     }
 
     // MARK: Dispatcher

@@ -114,10 +114,10 @@ public enum ShortcutFile {
         return (load, result.errors + load.errors)
     }
 
-    private static func binding(from value: String) throws -> ShortcutBinding? {
+    public static func binding(from value: String) throws -> ShortcutBinding? {
         if value.lowercased() == "none" { return nil }
         guard value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") else {
-            throw ShortcutBindingError.empty
+            throw ShortcutBindingError.notAString
         }
         let text = try unquote(value)
         if text.isEmpty || text.lowercased() == "none" { return nil }
