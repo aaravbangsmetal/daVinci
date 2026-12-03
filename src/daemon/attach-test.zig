@@ -38,11 +38,12 @@ const FakePane = struct {
     applied: ?terminal.Size = null,
     apply_calls: usize = 0,
     snapshot_calls: usize = 0,
+    ready_calls: usize = 0,
     last_step: Step = .none,
     snapshot_sequence: u64 = 0,
     snapshot_log_len: usize = 0,
 
-    const Step = enum { none, size, snapshot };
+    const Step = enum { none, size, snapshot, ready };
 
     fn deinit(self: *FakePane) void {
         self.log.deinit(self.allocator);
@@ -55,6 +56,7 @@ const FakePane = struct {
             .sequence = lastSequence,
             .epoch = currentEpoch,
             .encodeSnapshot = encodeSnapshot,
+            .encodeReadySnapshot = encodeReadySnapshot,
         };
     }
 
@@ -90,6 +92,18 @@ const FakePane = struct {
         self.snapshot_log_len = self.log.items.len;
         if (self.log.items.len > max_bytes) return error.LimitExceeded;
         return encodedBytes(allocator, self.log.items);
+    }
+
+    fn encodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!Snapshot.Encoded {
+        const self: *FakePane = @ptrCast(@alignCast(context));
+        self.ready_calls += 1;
+        self.last_step = .ready;
+        self.snapshot_sequence = self.sequence;
+        self.snapshot_log_len = self.log.items.len;
+        if (self.log.items.len > max_bytes) return error.LimitExceeded;
+        // Stand in for a READY prefix: always shorter than the full log.
+        const prefix = self.log.items[0..@min(self.log.items.len, 3)];
+        return encodedBytes(allocator, prefix);
     }
 };
 
@@ -230,12 +244,66 @@ test "invalid requests never resize the pane or consume a stream" {
         testing.allocator,
         pane.pane(),
         good,
-        .{ .opted_in = true, .window = subscriptions.min_window, .screen_only = true },
+        .{ .screen_only = true },
         &table,
         max_snapshot,
     ));
     try testing.expectEqual(@as(usize, 0), pane.apply_calls);
     try testing.expectEqual(@as(usize, 0), pane.snapshot_calls);
+    try testing.expectEqual(@as(usize, 0), table.count);
+}
+
+test "screen-only attach uses the READY prefix and publishes a windowed stream" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+    _ = try pane.writeEvent(" more");
+    pane.epoch = 9;
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 100, .rows = 30, .cell_w = 9, .cell_h = 18 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .screen_only = true,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expectEqual(FakePane.Step.ready, pane.last_step);
+    try testing.expectEqual(@as(usize, 1), pane.apply_calls);
+    try testing.expectEqual(@as(usize, 1), pane.ready_calls);
+    try testing.expectEqual(@as(usize, 0), pane.snapshot_calls);
+    try testing.expect(attachment.prefix_only);
+    try testing.expectEqual(pane.sequence, attachment.sequence);
+
+    const bytes = try joinEncoded(testing.allocator, &attachment.snapshot);
+    defer testing.allocator.free(bytes);
+    try testing.expectEqualStrings(pane.log.items[0..3], bytes);
+    try testing.expectEqual(@as(usize, 1), table.count);
+}
+
+test "a pane without a READY encoder rejects screen-only attach before resizing" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    var unsupported = pane.pane();
+    unsupported.encodeReadySnapshot = null;
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    try testing.expectError(error.ScreenOnlyUnsupported, attach.begin(
+        testing.allocator,
+        unsupported,
+        view,
+        .{ .opted_in = true, .window = subscriptions.min_window, .screen_only = true },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectEqual(@as(usize, 0), pane.apply_calls);
     try testing.expectEqual(@as(usize, 0), table.count);
 }
 
@@ -416,6 +484,7 @@ const RealPane = struct {
             .sequence = lastSequence,
             .epoch = currentEpoch,
             .encodeSnapshot = encodeSnapshot,
+            .encodeReadySnapshot = encodeReadySnapshot,
         };
     }
 
@@ -444,6 +513,11 @@ const RealPane = struct {
     fn encodeSnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!Snapshot.Encoded {
         const self: *RealPane = @ptrCast(@alignCast(context));
         return self.authority.encodeSnapshot(allocator, max_bytes);
+    }
+
+    fn encodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!Snapshot.Encoded {
+        const self: *RealPane = @ptrCast(@alignCast(context));
+        return self.authority.encodeReadySnapshot(allocator, max_bytes);
     }
 };
 
@@ -525,4 +599,117 @@ test "a real terminal snapshot is captured at the attaching view's size and live
         defer testing.allocator.free(actual);
         try testing.expectEqualStrings(expected, actual);
     }
+}
+
+fn plainScreen(target: anytype, allocator: std.mem.Allocator) ![]u8 {
+    return target.formatText(allocator, .{ .format = .plain, .max_bytes = 1 << 20 });
+}
+
+test "a 1 MB/s windowed client keeps a current screen and recovers history" {
+    var sink: u8 = 0;
+    const authority = try terminal.Authority.init(testing.allocator, test_size, test_limits, .{
+        .context = &sink,
+        .reply = NoCallbacks.reply,
+        .effect = NoCallbacks.effect,
+    });
+    defer authority.deinit();
+    var pane: RealPane = .{ .authority = authority };
+
+    const alphabet = "0123456789abcdef";
+    var prng = std.Random.DefaultPrng.init(0x63617463687570);
+    const random = prng.random();
+    var token: [24]u8 = undefined;
+    for (0..4000) |_| {
+        for (&token) |*byte| byte.* = alphabet[random.uintLessThan(usize, alphabet.len)];
+        _ = try pane.writeEvent("flood ");
+        _ = try pane.writeEvent(&token);
+        _ = try pane.writeEvent("\r\n");
+    }
+    _ = try pane.writeEvent("prompt$ ");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 9, .cell_h = 18 };
+
+    const frames_per_second = 4;
+    const seconds = 2;
+    var delivered: usize = 0;
+    var catch_ups: usize = 0;
+    for (0..frames_per_second * seconds) |_| {
+        for (0..40) |_| {
+            for (&token) |*byte| byte.* = alphabet[random.uintLessThan(usize, alphabet.len)];
+            _ = try pane.writeEvent("live ");
+            _ = try pane.writeEvent(&token);
+            _ = try pane.writeEvent("\r\n");
+        }
+
+        var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+            .opted_in = true,
+            .window = subscriptions.min_window,
+            .screen_only = true,
+        }, &table, max_snapshot);
+        defer attachment.deinit();
+        try testing.expect(attachment.prefix_only);
+        try testing.expectEqual(pane.sequence, attachment.sequence);
+
+        const prefix = try joinEncoded(testing.allocator, &attachment.snapshot);
+        defer testing.allocator.free(prefix);
+        delivered += prefix.len;
+
+        var full = try authority.encodeSnapshot(testing.allocator, max_snapshot);
+        defer full.deinit();
+        const full_bytes = try joinEncoded(testing.allocator, &full);
+        defer testing.allocator.free(full_bytes);
+        try testing.expect(prefix.len * 3 < full_bytes.len);
+
+        const ready_mirror = try terminal.Mirror.restore(testing.allocator, prefix, .{
+            .grid = view.terminalSize().grid,
+            .limits = test_limits,
+            .max_encoded_bytes = prefix.len,
+            .max_working_bytes = 16 * 1024 * 1024,
+        });
+        defer ready_mirror.deinit();
+        const full_mirror = try terminal.Mirror.restore(testing.allocator, full_bytes, .{
+            .grid = view.terminalSize().grid,
+            .limits = test_limits,
+            .max_encoded_bytes = full_bytes.len,
+            .max_working_bytes = 16 * 1024 * 1024,
+        });
+        defer full_mirror.deinit();
+
+        try testing.expectEqual(try full_mirror.cursor(), try ready_mirror.cursor());
+        const expected = try plainScreen(full_mirror, testing.allocator);
+        defer testing.allocator.free(expected);
+        const actual = try plainScreen(ready_mirror, testing.allocator);
+        defer testing.allocator.free(actual);
+        try testing.expectEqualStrings(expected, actual);
+
+        catch_ups += 1;
+    }
+
+    try testing.expectEqual(@as(usize, frames_per_second * seconds), catch_ups);
+    // Eight complete current-screen refreshes in two seconds fit well inside
+    // a 1 MB/s connection.
+    try testing.expect(delivered <= 1_000_000 * seconds);
+
+    // A fresh full attach afterward restores the history that the catch-up
+    // prefixes deliberately omitted.
+    var full = try authority.encodeSnapshot(testing.allocator, max_snapshot);
+    defer full.deinit();
+    const full_bytes = try joinEncoded(testing.allocator, &full);
+    defer testing.allocator.free(full_bytes);
+    const mirror = try terminal.Mirror.restore(testing.allocator, full_bytes, .{
+        .grid = view.terminalSize().grid,
+        .limits = test_limits,
+        .max_encoded_bytes = full_bytes.len,
+        .max_working_bytes = 32 * 1024 * 1024,
+    });
+    defer mirror.deinit();
+    var history_rows: usize = 0;
+    while (true) switch (try mirror.restoreNext()) {
+        .history_page => |rows| history_rows += rows,
+        .image_pixels => return error.UnexpectedImage,
+        .finished => break,
+    };
+    try testing.expect(history_rows > 0);
 }

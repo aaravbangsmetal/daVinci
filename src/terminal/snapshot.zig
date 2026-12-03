@@ -30,6 +30,31 @@ pub const Encoded = struct {
         const length = @min(self.len - offset, chunk_bytes);
         return self.chunks.items[index][0..length];
     }
+
+    /// Drop everything after the first `length` bytes. The retained chunks
+    /// keep their allocation, so a READY prefix costs only the bytes sent.
+    pub fn keepPrefix(self: *Encoded, length: usize) void {
+        std.debug.assert(length <= self.len);
+        const retained = if (length == 0) 0 else (length - 1) / chunk_bytes + 1;
+        for (self.chunks.items[retained..]) |buffer| self.allocator.free(buffer);
+        self.chunks.shrinkRetainingCapacity(retained);
+        self.len = length;
+    }
+
+    /// Copy the encoded stream into one contiguous caller-owned buffer so a
+    /// decoder can borrow it.
+    pub fn flatten(self: *const Encoded, allocator: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
+        const bytes = try allocator.alloc(u8, self.len);
+        errdefer allocator.free(bytes);
+        var end: usize = 0;
+        for (0..self.chunkCount()) |index| {
+            const part = self.chunk(index);
+            @memcpy(bytes[end..][0..part.len], part);
+            end += part.len;
+        }
+        std.debug.assert(end == bytes.len);
+        return bytes;
+    }
 };
 
 pub const Step = union(enum) {
@@ -147,3 +172,24 @@ pub const Decoder = struct {
         return value;
     }
 };
+
+/// Length of the renderable prefix of a complete snapshot. The decoder
+/// validates the bytes through READY and reports how many source bytes it
+/// consumed, so the boundary is a verified decode of the pinned format rather
+/// than a layout assumption.
+pub fn readyLength(
+    allocator: *const c.GhosttyAllocator,
+    bytes: []const u8,
+    continuation_bytes: usize,
+    image_bytes_per_screen: u64,
+) Error!usize {
+    if (bytes.len == 0) return error.InvalidValue;
+    var decoder = try Decoder.init(allocator, bytes, continuation_bytes, image_bytes_per_screen);
+    defer decoder.deinit();
+    var terminal: c.GhosttyTerminal = null;
+    defer if (terminal != null) c.ghostty_terminal_free(terminal);
+    try decoder.ready(&terminal);
+    const consumed = try decoder.get(usize, c.GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET);
+    if (consumed == 0 or consumed > bytes.len) return error.InvalidValue;
+    return consumed;
+}

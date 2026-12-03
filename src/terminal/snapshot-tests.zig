@@ -190,3 +190,93 @@ test "snapshot wrapper releases encode and restore allocations at failure sites"
     rejected.limits.continuation_bytes = 1;
     try testing.expectError(error.LimitExceeded, decode(testing.allocator, bytes, rejected));
 }
+
+fn screenText(target: anytype, allocator: std.mem.Allocator) ![]u8 {
+    return target.formatText(allocator, .{ .format = .plain, .max_bytes = 1024 * 1024 });
+}
+
+test "READY-only prefix carries the current screen without history" {
+    const source = try authority();
+    defer source.deinit();
+
+    const alphabet = "0123456789abcdef";
+    var prng = std.Random.DefaultPrng.init(0x7265616479707265);
+    const random = prng.random();
+    var token: [32]u8 = undefined;
+    for (0..3000) |_| {
+        for (&token) |*byte| byte.* = alphabet[random.uintLessThan(usize, alphabet.len)];
+        try source.write("history ");
+        try source.write(&token);
+        try source.write("\r\n");
+    }
+    try source.write("\x1b[1;31mready screen\x1b[0m Ａ");
+
+    var full = try source.encodeSnapshot(testing.allocator, options.max_encoded_bytes);
+    defer full.deinit();
+    const full_bytes = try join(&full);
+    defer testing.allocator.free(full_bytes);
+
+    var ready = try source.encodeReadySnapshot(testing.allocator, options.max_encoded_bytes);
+    defer ready.deinit();
+    const ready_bytes = try join(&ready);
+    defer testing.allocator.free(ready_bytes);
+
+    try testing.expect(ready_bytes.len < full_bytes.len);
+    try testing.expect(ready_bytes.len * 4 < full_bytes.len);
+
+    // The prefix alone must decode to the same renderable screen, with no
+    // history records left to apply.
+    const ready_mirror = try terminal.Mirror.restore(testing.allocator, ready_bytes, options);
+    defer ready_mirror.deinit();
+    try testing.expectEqual(try source.cursor(), try ready_mirror.cursor());
+    // A prefix is not a complete snapshot: there is no FINISH marker to
+    // apply. The client keeps only the READY screen and asks for history
+    // through a later full attach.
+    try ready_mirror.cancelRestore();
+
+    const full_mirror = try terminal.Mirror.restore(testing.allocator, full_bytes, options);
+    defer full_mirror.deinit();
+    try testing.expectEqual(try source.cursor(), try full_mirror.cursor());
+
+    // Both decodes stop at READY, so their renderable screens must match.
+    const ready_screen = try screenText(ready_mirror, testing.allocator);
+    defer testing.allocator.free(ready_screen);
+    const full_screen = try screenText(full_mirror, testing.allocator);
+    defer testing.allocator.free(full_screen);
+    try testing.expectEqualStrings(full_screen, ready_screen);
+
+    // History is still recoverable from a fresh full snapshot afterward.
+    var history_rows: usize = 0;
+    while (true) switch (try full_mirror.restoreNext()) {
+        .history_page => |rows| history_rows += rows,
+        .image_pixels => return error.UnexpectedImage,
+        .finished => break,
+    };
+    try testing.expect(history_rows > 0);
+    try testing.expectEqual(try source.cursor(), try full_mirror.cursor());
+}
+
+fn encodeReadyWithAllocator(allocator: std.mem.Allocator, source: *terminal.Authority) !void {
+    var encoded = try source.encodeReadySnapshot(allocator, options.max_encoded_bytes);
+    defer encoded.deinit();
+}
+
+test "READY prefix encode releases allocations at every failure site" {
+    const source = try authority();
+    defer source.deinit();
+    for (0..80) |row| {
+        try source.write("synthetic history row ");
+        try source.write(if (row % 2 == 0) "even" else "odd");
+        try source.write("\r\n");
+    }
+    try source.write("ready");
+    try testing.checkAllAllocationFailures(testing.allocator, encodeReadyWithAllocator, .{source});
+}
+
+test "READY prefix rejects zero-length and undersized snapshots" {
+    const source = try authority();
+    defer source.deinit();
+    try source.write("ready");
+    try testing.expectError(error.LimitExceeded, source.encodeReadySnapshot(testing.allocator, 0));
+    try testing.expectError(error.LimitExceeded, source.encodeReadySnapshot(testing.allocator, 4));
+}

@@ -57,10 +57,14 @@ pub const Options = struct {
     screen_only: bool = false,
 
     fn validate(self: Options) Error!void {
-        if (!self.opted_in) return;
+        if (!self.opted_in) {
+            // A screen-only snapshot is a catch-up attach, so it always
+            // belongs to an opted-in, windowed subscription.
+            if (self.screen_only) return error.ScreenOnlyUnsupported;
+            return;
+        }
         if (self.window < subscriptions.min_window or self.window > subscriptions.max_window)
             return error.InvalidWindow;
-        if (self.screen_only) return error.ScreenOnlyUnsupported;
     }
 };
 
@@ -80,6 +84,13 @@ pub const Pane = struct {
         allocator: std.mem.Allocator,
         max_bytes: usize,
     ) PaneError!terminal.Snapshot.Encoded,
+    /// Capture only the renderable prefix through READY. A pane that cannot
+    /// produce one leaves screen-only attach unsupported.
+    encodeReadySnapshot: ?*const fn (
+        context: *anyopaque,
+        allocator: std.mem.Allocator,
+        max_bytes: usize,
+    ) PaneError!terminal.Snapshot.Encoded = null,
 
     fn apply(self: Pane, size: terminal.Size) PaneError!void {
         return self.applyViewSize(self.context, size);
@@ -96,6 +107,11 @@ pub const Pane = struct {
     fn snapshot(self: Pane, allocator: std.mem.Allocator, max_bytes: usize) PaneError!terminal.Snapshot.Encoded {
         return self.encodeSnapshot(self.context, allocator, max_bytes);
     }
+
+    fn readySnapshot(self: Pane, allocator: std.mem.Allocator, max_bytes: usize) Error!terminal.Snapshot.Encoded {
+        const encode_ready = self.encodeReadySnapshot orelse return error.ScreenOnlyUnsupported;
+        return encode_ready(self.context, allocator, max_bytes);
+    }
 };
 
 /// One accepted attach: the snapshot boundary and the chunks to send.
@@ -108,6 +124,8 @@ pub const Attachment = struct {
     sequence: u64,
     size: ViewSize,
     snapshot: terminal.Snapshot.Encoded,
+    /// The transfer carries only the renderable prefix through READY.
+    prefix_only: bool = false,
     next_chunk: usize = 0,
 
     pub fn deinit(self: *Attachment) void {
@@ -170,6 +188,7 @@ pub fn begin(
     // pane, so an invalid request never resizes an existing view.
     try view_size.validate();
     try options.validate();
+    if (options.screen_only and pane.encodeReadySnapshot == null) return error.ScreenOnlyUnsupported;
 
     // Order matters (docs/architecture.md, "Mirroring invariants"):
     // 1. The attaching view's size becomes authoritative.
@@ -181,7 +200,11 @@ pub fn begin(
     if (sequence == std.math.maxInt(u64)) return error.SequenceExhausted;
     const epoch = pane.currentEpoch();
 
-    var snapshot = try pane.snapshot(allocator, max_snapshot_bytes);
+    const prefix_only = options.screen_only;
+    var snapshot = if (prefix_only)
+        try pane.readySnapshot(allocator, max_snapshot_bytes)
+    else
+        try pane.snapshot(allocator, max_snapshot_bytes);
     errdefer snapshot.deinit();
     if (snapshot.len == 0) return error.SnapshotTooSmall;
 
@@ -194,6 +217,7 @@ pub fn begin(
         .sequence = sequence,
         .size = view_size,
         .snapshot = snapshot,
+        .prefix_only = prefix_only,
     };
 }
 
