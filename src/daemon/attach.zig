@@ -1,0 +1,202 @@
+//! Attach transaction and snapshot boundary for one pane.
+//!
+//! P5.3 owns the authoritative pane. This module owns the ordering that makes
+//! attach safe: apply the attaching view's size, capture the snapshot at the
+//! pane's current sequence N, then publish the subscription so the first live
+//! event is N+1. All three steps run in one owner-thread turn; the caller must
+//! not yield to PTY reads between them.
+
+const std = @import("std");
+const terminal = @import("terminal");
+const protocol = @import("protocol");
+const limits = protocol.limits;
+const subscriptions = @import("subscriptions.zig");
+
+/// Errors a pane may return while applying a size or capturing a snapshot.
+/// P5.3 maps its PTY resize failure (`InvalidSize` or `Winsize`) into this set.
+pub const PaneError = terminal.Error || error{ InvalidSize, Winsize };
+
+pub const Error = error{
+    InvalidViewSize,
+    ScreenOnlyUnsupported,
+    SnapshotTooSmall,
+    SequenceExhausted,
+} || PaneError || subscriptions.Error || std.mem.Allocator.Error;
+
+/// A view's pixel and grid size as it arrives on the wire.
+pub const ViewSize = struct {
+    cols: u16,
+    rows: u16,
+    cell_w: u16,
+    cell_h: u16,
+
+    pub fn validate(self: ViewSize) error{InvalidViewSize}!void {
+        if (self.cols < limits.columns_min or self.cols > limits.columns_max or
+            self.rows < limits.rows_min or self.rows > limits.rows_max)
+            return error.InvalidViewSize;
+    }
+
+    pub fn terminalSize(self: ViewSize) terminal.Size {
+        return .{
+            .grid = .{ .columns = self.cols, .rows = self.rows },
+            .cell_width_px = self.cell_w,
+            .cell_height_px = self.cell_h,
+        };
+    }
+
+    pub fn wire(self: ViewSize) protocol.binary.Size {
+        return .{ .cols = self.cols, .rows = self.rows, .cell_w = self.cell_w, .cell_h = self.cell_h };
+    }
+};
+
+/// Attach options documented in "Flow control". Legacy attach keeps the
+/// existing no-window behavior; an opt-in attach needs a window in range.
+pub const Options = struct {
+    opted_in: bool = false,
+    window: u32 = subscriptions.default_window,
+    screen_only: bool = false,
+
+    fn validate(self: Options) Error!void {
+        if (!self.opted_in) return;
+        if (self.window < subscriptions.min_window or self.window > subscriptions.max_window)
+            return error.InvalidWindow;
+        if (self.screen_only) return error.ScreenOnlyUnsupported;
+    }
+};
+
+/// The pane operations attach needs. P5.3 supplies the concrete pane.
+pub const Pane = struct {
+    context: *anyopaque,
+    /// Apply the attaching view's size to the authoritative terminal and the
+    /// kernel PTY. This must happen before the snapshot is captured.
+    applyViewSize: *const fn (context: *anyopaque, size: terminal.Size) PaneError!void,
+    /// Last sequence assigned to this pane's ordered output stream.
+    sequence: *const fn (context: *anyopaque) u64,
+    /// Bumped whenever pane history or sequence continuity is reset.
+    epoch: *const fn (context: *anyopaque) u32,
+    /// Capture the authoritative terminal after the size is applied.
+    encodeSnapshot: *const fn (
+        context: *anyopaque,
+        allocator: std.mem.Allocator,
+        max_bytes: usize,
+    ) PaneError!terminal.Snapshot.Encoded,
+
+    fn apply(self: Pane, size: terminal.Size) PaneError!void {
+        return self.applyViewSize(self.context, size);
+    }
+
+    fn lastSequence(self: Pane) u64 {
+        return self.sequence(self.context);
+    }
+
+    fn currentEpoch(self: Pane) u32 {
+        return self.epoch(self.context);
+    }
+
+    fn snapshot(self: Pane, allocator: std.mem.Allocator, max_bytes: usize) PaneError!terminal.Snapshot.Encoded {
+        return self.encodeSnapshot(self.context, allocator, max_bytes);
+    }
+};
+
+/// One accepted attach: the snapshot boundary and the chunks to send.
+/// `sequence` is N; live events start at N+1. The snapshot and subscription
+/// become visible together, so no caller can observe one without the other.
+pub const Attachment = struct {
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    epoch: u32,
+    sequence: u64,
+    size: ViewSize,
+    snapshot: terminal.Snapshot.Encoded,
+    next_chunk: usize = 0,
+
+    pub fn deinit(self: *Attachment) void {
+        self.snapshot.deinit();
+        self.* = undefined;
+    }
+
+    pub fn chunkCount(self: *const Attachment) usize {
+        return self.snapshot.chunkCount();
+    }
+
+    pub fn finished(self: *const Attachment) bool {
+        return self.next_chunk >= self.snapshot.chunkCount();
+    }
+
+    /// Borrow the chunk the owner should send next. The cursor advances only
+    /// through `advanceChunk`, so a full connection queue can retry the same
+    /// chunk on a later turn without losing it.
+    pub fn peekChunk(self: *const Attachment) ?[]const u8 {
+        if (self.finished()) return null;
+        return self.snapshot.chunk(self.next_chunk);
+    }
+
+    pub fn advanceChunk(self: *Attachment) void {
+        if (!self.finished()) self.next_chunk += 1;
+    }
+
+    pub fn nextChunk(self: *Attachment) ?[]const u8 {
+        const chunk = self.peekChunk() orelse return null;
+        self.advanceChunk();
+        return chunk;
+    }
+
+    /// Encode the SNAPSHOT_BEGIN payload. The caller sends it with the
+    /// attachment's sequence before any chunk, then sends live events at
+    /// `sequence + 1`.
+    pub fn encodeBegin(self: *const Attachment, buffer: *[20]u8) (protocol.binary.EncodeError || error{NoSpaceLeft})![]const u8 {
+        return protocol.binary.encode(buffer, .{
+            .snapshot_begin = .{
+                .epoch = self.epoch,
+                .size = self.size.wire(),
+                .length = self.snapshot.len,
+            },
+        });
+    }
+};
+
+/// Apply the view size, capture the snapshot, then publish the subscription.
+/// The three steps run without yielding, so a PTY cannot deliver output
+/// between the snapshot boundary and the subscription's first live event.
+pub fn begin(
+    allocator: std.mem.Allocator,
+    pane: Pane,
+    view_size: ViewSize,
+    options: Options,
+    table: *subscriptions.Table,
+    max_snapshot_bytes: usize,
+) Error!Attachment {
+    // Validate everything that can reject the attach before touching the
+    // pane, so an invalid request never resizes an existing view.
+    try view_size.validate();
+    try options.validate();
+
+    // Order matters (docs/architecture.md, "Mirroring invariants"):
+    // 1. The attaching view's size becomes authoritative.
+    // 2. The snapshot is captured at the size the view will draw.
+    // 3. The subscription is published at that same sequence.
+    try pane.apply(view_size.terminalSize());
+
+    const sequence = pane.lastSequence();
+    if (sequence == std.math.maxInt(u64)) return error.SequenceExhausted;
+    const epoch = pane.currentEpoch();
+
+    var snapshot = try pane.snapshot(allocator, max_snapshot_bytes);
+    errdefer snapshot.deinit();
+    if (snapshot.len == 0) return error.SnapshotTooSmall;
+
+    const window = if (options.opted_in) options.window else 0;
+    const stream_id = try table.allocate(options.opted_in, window, sequence);
+    return .{
+        .allocator = allocator,
+        .stream_id = stream_id,
+        .epoch = epoch,
+        .sequence = sequence,
+        .size = view_size,
+        .snapshot = snapshot,
+    };
+}
+
+test {
+    _ = @import("attach-test.zig");
+}

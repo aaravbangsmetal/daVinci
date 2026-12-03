@@ -1,0 +1,528 @@
+const std = @import("std");
+const terminal = @import("terminal");
+const attach = @import("attach.zig");
+const subscriptions = @import("subscriptions.zig");
+
+const testing = std.testing;
+const Snapshot = terminal.Snapshot;
+
+const test_size: terminal.Size = .{ .grid = .{ .columns = 80, .rows = 24 } };
+const test_limits: terminal.Limits = .{
+    .continuation_bytes = 1024 * 1024,
+    .scrollback_bytes = 10 * 1024 * 1024,
+    .image_bytes = 64 * 1024 * 1024,
+};
+const max_snapshot = 4 * 1024 * 1024;
+
+fn encodedBytes(allocator: std.mem.Allocator, bytes: []const u8) !Snapshot.Encoded {
+    var encoded: Snapshot.Encoded = .{ .allocator = allocator };
+    errdefer encoded.deinit();
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const length = @min(Snapshot.chunk_bytes, bytes.len - offset);
+        const chunk = try allocator.alloc(u8, length);
+        errdefer allocator.free(chunk);
+        @memcpy(chunk, bytes[offset..][0..length]);
+        try encoded.chunks.append(allocator, chunk);
+        encoded.len += length;
+        offset += length;
+    }
+    return encoded;
+}
+
+const FakePane = struct {
+    allocator: std.mem.Allocator,
+    log: std.ArrayList(u8) = .empty,
+    sequence: u64 = 0,
+    epoch: u32 = 1,
+    applied: ?terminal.Size = null,
+    apply_calls: usize = 0,
+    snapshot_calls: usize = 0,
+    last_step: Step = .none,
+    snapshot_sequence: u64 = 0,
+    snapshot_log_len: usize = 0,
+
+    const Step = enum { none, size, snapshot };
+
+    fn deinit(self: *FakePane) void {
+        self.log.deinit(self.allocator);
+    }
+
+    fn pane(self: *FakePane) attach.Pane {
+        return .{
+            .context = self,
+            .applyViewSize = applyViewSize,
+            .sequence = lastSequence,
+            .epoch = currentEpoch,
+            .encodeSnapshot = encodeSnapshot,
+        };
+    }
+
+    /// Record one live output event and advance the contiguous sequence.
+    fn writeEvent(self: *FakePane, bytes: []const u8) !u64 {
+        try self.log.appendSlice(self.allocator, bytes);
+        self.sequence += 1;
+        return self.sequence;
+    }
+
+    fn applyViewSize(context: *anyopaque, size: terminal.Size) attach.PaneError!void {
+        const self: *FakePane = @ptrCast(@alignCast(context));
+        self.applied = size;
+        self.apply_calls += 1;
+        self.last_step = .size;
+    }
+
+    fn lastSequence(context: *anyopaque) u64 {
+        const self: *FakePane = @ptrCast(@alignCast(context));
+        return self.sequence;
+    }
+
+    fn currentEpoch(context: *anyopaque) u32 {
+        const self: *FakePane = @ptrCast(@alignCast(context));
+        return self.epoch;
+    }
+
+    fn encodeSnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!Snapshot.Encoded {
+        const self: *FakePane = @ptrCast(@alignCast(context));
+        self.snapshot_calls += 1;
+        self.last_step = .snapshot;
+        self.snapshot_sequence = self.sequence;
+        self.snapshot_log_len = self.log.items.len;
+        if (self.log.items.len > max_bytes) return error.LimitExceeded;
+        return encodedBytes(allocator, self.log.items);
+    }
+};
+
+const Client = struct {
+    allocator: std.mem.Allocator,
+    snapshot: std.ArrayList(u8) = .empty,
+    live: std.ArrayList(u8) = .empty,
+    next_sequence: u64,
+    ended: bool = false,
+    chunks: usize = 0,
+    live_events: usize = 0,
+
+    fn init(allocator: std.mem.Allocator, attachment: *const attach.Attachment) Client {
+        return .{ .allocator = allocator, .next_sequence = attachment.sequence + 1 };
+    }
+
+    fn deinit(self: *Client) void {
+        self.snapshot.deinit(self.allocator);
+        self.live.deinit(self.allocator);
+    }
+
+    fn onChunk(self: *Client, chunk: []const u8) !void {
+        try testing.expect(!self.ended);
+        try self.snapshot.appendSlice(self.allocator, chunk);
+        self.chunks += 1;
+    }
+
+    fn onLive(self: *Client, sequence: u64, bytes: []const u8) !void {
+        try testing.expectEqual(self.next_sequence, sequence);
+        try self.live.appendSlice(self.allocator, bytes);
+        self.next_sequence += 1;
+        self.live_events += 1;
+    }
+
+    fn onEnd(self: *Client) !void {
+        try testing.expect(!self.ended);
+        self.ended = true;
+    }
+};
+
+fn joinEncoded(allocator: std.mem.Allocator, encoded: *const Snapshot.Encoded) ![]u8 {
+    const bytes = try allocator.alloc(u8, encoded.len);
+    errdefer allocator.free(bytes);
+    var offset: usize = 0;
+    for (0..encoded.chunkCount()) |index| {
+        const chunk = encoded.chunk(index);
+        @memcpy(bytes[offset..][0..chunk.len], chunk);
+        offset += chunk.len;
+    }
+    try testing.expectEqual(bytes.len, offset);
+    return bytes;
+}
+
+fn randomViewSize(random: std.Random) attach.ViewSize {
+    return .{
+        .cols = random.intRangeAtMost(u16, 2, 200),
+        .rows = random.intRangeAtMost(u16, 1, 100),
+        .cell_w = random.intRangeAtMost(u16, 0, 20),
+        .cell_h = random.intRangeAtMost(u16, 0, 40),
+    };
+}
+
+test "attach applies the view size before capturing the snapshot and starting N+1" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+    _ = try pane.writeEvent(" more");
+    pane.epoch = 9;
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 100, .rows = 30, .cell_w = 9, .cell_h = 18 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expectEqual(FakePane.Step.snapshot, pane.last_step);
+    try testing.expectEqual(@as(usize, 1), pane.apply_calls);
+    try testing.expectEqual(@as(usize, 1), pane.snapshot_calls);
+    try testing.expectEqual(@as(?terminal.Size, view.terminalSize()), pane.applied);
+    try testing.expectEqual(pane.sequence, pane.snapshot_sequence);
+    try testing.expectEqual(@as(u64, 2), attachment.sequence);
+    try testing.expectEqual(@as(u32, 9), attachment.epoch);
+    try testing.expectEqual(@as(u64, 1), attachment.stream_id);
+    try testing.expectEqual(@as(usize, 1), table.count);
+
+    const stream = table.get(attachment.stream_id).?;
+    try testing.expectEqual(attachment.sequence, stream.sent_sequence);
+    try testing.expectEqual(attachment.sequence, stream.acked_sequence);
+    try testing.expectEqual(@as(u64, attachment.sequence + 1), pane.writeEvent("live"));
+}
+
+test "invalid requests never resize the pane or consume a stream" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const good: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    try testing.expectError(error.InvalidViewSize, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        .{ .cols = 1, .rows = 24, .cell_w = 8, .cell_h = 16 },
+        .{},
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectError(error.InvalidViewSize, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        .{ .cols = 80, .rows = 0, .cell_w = 8, .cell_h = 16 },
+        .{},
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectError(error.InvalidWindow, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        good,
+        .{ .opted_in = true, .window = subscriptions.min_window - 1 },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectError(error.InvalidWindow, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        good,
+        .{ .opted_in = true, .window = subscriptions.max_window + 1 },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectError(error.ScreenOnlyUnsupported, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        good,
+        .{ .opted_in = true, .window = subscriptions.min_window, .screen_only = true },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectEqual(@as(usize, 0), pane.apply_calls);
+    try testing.expectEqual(@as(usize, 0), pane.snapshot_calls);
+    try testing.expectEqual(@as(usize, 0), table.count);
+}
+
+test "a failed snapshot or exhausted table leaves the size applied and no stream" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 90, .rows = 20, .cell_w = 8, .cell_h = 16 };
+    try testing.expectError(error.LimitExceeded, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        view,
+        .{},
+        &table,
+        1,
+    ));
+    try testing.expectEqual(@as(usize, 1), pane.apply_calls);
+    try testing.expectEqual(@as(usize, 1), pane.snapshot_calls);
+    try testing.expectEqual(@as(usize, 0), table.count);
+
+    for (0..subscriptions.max_streams) |_| {
+        _ = try table.allocate(false, 0, 0);
+    }
+    try testing.expectError(error.StreamLimit, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        view,
+        .{},
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectEqual(subscriptions.max_streams, table.count);
+}
+
+test "begin releases its snapshot at every allocation failure site" {
+    try testing.checkAllAllocationFailures(testing.allocator, exerciseBeginAllocations, .{});
+}
+
+fn exerciseBeginAllocations(allocator: std.mem.Allocator) !void {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("some history that spans more than one chunk when it grows");
+    _ = try pane.writeEvent(" and more");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 120, .rows = 40, .cell_w = 0, .cell_h = 0 };
+    var attachment = attach.begin(allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.default_window,
+    }, &table, max_snapshot) catch |err| {
+        try testing.expectEqual(@as(usize, 0), table.count);
+        return err;
+    };
+    defer attachment.deinit();
+    try testing.expectEqual(@as(usize, 1), table.count);
+}
+
+test "legacy and opt-in attach keep their separate stream id classes" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    var legacy = try attach.begin(testing.allocator, pane.pane(), view, .{}, &table, max_snapshot);
+    defer legacy.deinit();
+    var opted = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+    }, &table, max_snapshot);
+    defer opted.deinit();
+
+    try testing.expectEqual(@as(u64, 2), legacy.stream_id);
+    try testing.expectEqual(@as(u64, 1), opted.stream_id);
+    try testing.expectEqual(@as(usize, 2), table.count);
+}
+
+test "attach during a flood has no gap, duplicate or lost history in 10,000 trials" {
+    var prng = std.Random.DefaultPrng.init(0x50352e34);
+    const random = prng.random();
+
+    for (0..10_000) |trial| {
+        var pane: FakePane = .{ .allocator = testing.allocator };
+        defer pane.deinit();
+        pane.epoch = random.uintAtMost(u32, 100);
+
+        const pre_writes = random.intRangeAtMost(usize, 1, 12);
+        for (0..pre_writes) |_| {
+            var buffer: [300]u8 = undefined;
+            const length = random.intRangeAtMost(usize, 1, buffer.len);
+            random.bytes(buffer[0..length]);
+            _ = try pane.writeEvent(buffer[0..length]);
+        }
+
+        var table: subscriptions.Table = .{};
+        defer table.deinit(testing.allocator);
+
+        const opted_in = random.boolean();
+        var attachment = try attach.begin(testing.allocator, pane.pane(), randomViewSize(random), .{
+            .opted_in = opted_in,
+            .window = subscriptions.min_window,
+        }, &table, max_snapshot);
+        defer attachment.deinit();
+
+        try testing.expectEqual(FakePane.Step.snapshot, pane.last_step);
+        try testing.expectEqual(pane.sequence, attachment.sequence);
+        try testing.expectEqual(pane.snapshot_sequence, attachment.sequence);
+        try testing.expectEqual(@as(usize, 1), table.count);
+
+        var client = Client.init(testing.allocator, &attachment);
+        defer client.deinit();
+
+        const live_after = random.intRangeAtMost(usize, 1, 12);
+        var generated: usize = 0;
+        var chunks_before_live = random.boolean();
+
+        while (!attachment.finished() or generated < live_after) {
+            if (!attachment.finished() and (chunks_before_live or random.boolean())) {
+                const chunk = attachment.nextChunk().?;
+                try client.onChunk(chunk);
+                if (attachment.finished()) {
+                    chunks_before_live = false;
+                    try client.onEnd();
+                }
+                continue;
+            }
+            if (!client.ended) {
+                // Force progress to END even when the trial prefers live-first.
+                if (attachment.finished()) try client.onEnd();
+            }
+            if (generated < live_after) {
+                var buffer: [300]u8 = undefined;
+                const length = random.intRangeAtMost(usize, 1, buffer.len);
+                random.bytes(buffer[0..length]);
+                const sequence = try pane.writeEvent(buffer[0..length]);
+                try client.onLive(sequence, buffer[0..length]);
+                generated += 1;
+                continue;
+            }
+            if (!attachment.finished()) continue;
+        }
+
+        if (!client.ended) try client.onEnd();
+        try testing.expectEqual(@as(usize, attachment.chunkCount()), client.chunks);
+        try testing.expectEqual(live_after, client.live_events);
+        try testing.expectEqual(pane.sequence + 1, client.next_sequence);
+        try testing.expectEqual(pane.snapshot_log_len, client.snapshot.items.len);
+        try testing.expectEqualSlices(u8, pane.log.items[0..pane.snapshot_log_len], client.snapshot.items);
+        try testing.expectEqualSlices(u8, pane.log.items[pane.snapshot_log_len..], client.live.items);
+        try testing.expectEqual(pane.log.items.len, client.snapshot.items.len + client.live.items.len);
+
+        if (trial == 0) try testing.expect(attachment.chunkCount() >= 1);
+    }
+}
+
+const NoCallbacks = struct {
+    fn reply(_: *anyopaque, _: []const u8) void {}
+    fn effect(_: *anyopaque, _: terminal.Effect) void {}
+};
+
+const RealPane = struct {
+    authority: *terminal.Authority,
+    sequence: u64 = 0,
+    epoch: u32 = 3,
+    applied: ?terminal.Size = null,
+
+    fn pane(self: *RealPane) attach.Pane {
+        return .{
+            .context = self,
+            .applyViewSize = applyViewSize,
+            .sequence = lastSequence,
+            .epoch = currentEpoch,
+            .encodeSnapshot = encodeSnapshot,
+        };
+    }
+
+    fn writeEvent(self: *RealPane, bytes: []const u8) !u64 {
+        try self.authority.write(bytes);
+        self.sequence += 1;
+        return self.sequence;
+    }
+
+    fn applyViewSize(context: *anyopaque, size: terminal.Size) attach.PaneError!void {
+        const self: *RealPane = @ptrCast(@alignCast(context));
+        self.applied = size;
+        try self.authority.resize(size);
+    }
+
+    fn lastSequence(context: *anyopaque) u64 {
+        const self: *RealPane = @ptrCast(@alignCast(context));
+        return self.sequence;
+    }
+
+    fn currentEpoch(context: *anyopaque) u32 {
+        const self: *RealPane = @ptrCast(@alignCast(context));
+        return self.epoch;
+    }
+
+    fn encodeSnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!Snapshot.Encoded {
+        const self: *RealPane = @ptrCast(@alignCast(context));
+        return self.authority.encodeSnapshot(allocator, max_bytes);
+    }
+};
+
+test "a real terminal snapshot is captured at the attaching view's size and live pages interleave" {
+    var prng = std.Random.DefaultPrng.init(0x41545443);
+    const random = prng.random();
+
+    for (0..20) |_| {
+        var sink: u8 = 0;
+        const authority = try terminal.Authority.init(testing.allocator, test_size, test_limits, .{
+            .context = &sink,
+            .reply = NoCallbacks.reply,
+            .effect = NoCallbacks.effect,
+        });
+        defer authority.deinit();
+        var pane: RealPane = .{ .authority = authority };
+
+        const history_rows = random.intRangeAtMost(usize, 1, 120);
+        for (0..history_rows) |row| {
+            const line = try std.fmt.allocPrint(testing.allocator, "\x1b[3{d}mhistory {d}\x1b[0m\r\n", .{ row % 8, row });
+            defer testing.allocator.free(line);
+            _ = try pane.writeEvent(line);
+        }
+        const ready = "prompt$ ";
+        _ = try pane.writeEvent(ready);
+
+        var table: subscriptions.Table = .{};
+        defer table.deinit(testing.allocator);
+
+        const view: attach.ViewSize = .{
+            .cols = random.intRangeAtMost(u16, 60, 140),
+            .rows = random.intRangeAtMost(u16, 16, 50),
+            .cell_w = 9,
+            .cell_h = 18,
+        };
+        var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+            .opted_in = true,
+            .window = subscriptions.min_window,
+        }, &table, max_snapshot);
+        defer attachment.deinit();
+        try testing.expectEqual(@as(?terminal.Size, view.terminalSize()), pane.applied);
+
+        const bytes = try joinEncoded(testing.allocator, &attachment.snapshot);
+        defer testing.allocator.free(bytes);
+        const mirror = try terminal.Mirror.restore(testing.allocator, bytes, .{
+            .grid = view.terminalSize().grid,
+            .limits = test_limits,
+            .max_encoded_bytes = bytes.len,
+            .max_working_bytes = 32 * 1024 * 1024,
+        });
+        defer mirror.deinit();
+
+        // Live output may arrive between history pages. Apply it to the
+        // authoritative terminal and the restoring mirror in the same order.
+        var live_events: usize = 0;
+        while (true) {
+            const writes = random.intRangeAtMost(usize, 0, 3);
+            for (0..writes) |_| {
+                var buffer: [160]u8 = undefined;
+                const line = try std.fmt.bufPrint(&buffer, "\x1b[32mlive {d}\x1b[0m\r\n", .{live_events});
+                _ = try pane.writeEvent(line);
+                try mirror.write(line);
+                live_events += 1;
+            }
+            if (try mirror.restoreNext() == .finished) break;
+        }
+        for (0..random.intRangeAtMost(usize, 1, 10)) |_| {
+            var buffer: [160]u8 = undefined;
+            const line = try std.fmt.bufPrint(&buffer, "\x1b[32mlive {d}\x1b[0m\r\n", .{live_events});
+            _ = try pane.writeEvent(line);
+            try mirror.write(line);
+            live_events += 1;
+        }
+
+        try testing.expectEqual(try authority.cursor(), try mirror.cursor());
+        const expected = try authority.formatText(testing.allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
+        defer testing.allocator.free(expected);
+        const actual = try mirror.formatText(testing.allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
+        defer testing.allocator.free(actual);
+        try testing.expectEqualStrings(expected, actual);
+    }
+}
