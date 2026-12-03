@@ -52,6 +52,15 @@ pub const Exit = struct {
     pub const Kind = enum(u8) { exit = 0, signal = 1 };
 };
 
+/// Cumulative credit return for an opted-in subscription. The header carries
+/// the stream ID and a zero sequence; the payload fields are plain counters.
+pub const OutputAck = struct {
+    highest_sequence_applied: u64,
+    total_output_bytes_consumed: u64,
+
+    const wire_len = 16;
+};
+
 pub const Key = struct {
     action: u8,
     flags: u8,
@@ -165,6 +174,7 @@ pub const Payload = union(enum) {
     exit: Exit,
     resync: u32,
     input_ack: u64,
+    output_ack: OutputAck,
     key: Key,
     mouse: Mouse,
     paste: Paste,
@@ -205,6 +215,7 @@ pub fn encodedLen(payload: Payload) ValidationError!usize {
         },
         .reset, .resync, .focus => 4,
         .exit, .input_ack => 8,
+        .output_ack => OutputAck.wire_len,
         .key => |value| blk: {
             if (value.text.len > Key.text_max) return error.PayloadTooLarge;
             break :blk Key.prefix_len + value.text.len;
@@ -241,6 +252,10 @@ pub fn encode(buffer: []u8, payload: Payload) EncodeError![]u8 {
             std.mem.writeInt(i32, out[4..8], value.code, .little);
         },
         .input_ack => |last| std.mem.writeInt(u64, out[0..8], last, .little),
+        .output_ack => |value| {
+            std.mem.writeInt(u64, out[0..8], value.highest_sequence_applied, .little);
+            std.mem.writeInt(u64, out[8..16], value.total_output_bytes_consumed, .little);
+        },
         .key => |value| value.encode(out),
         .mouse => |value| value.encode(out[0..Mouse.wire_len]),
         .paste => |value| value.encode(out),
@@ -290,6 +305,13 @@ pub fn decode(message_type: frame.MessageType, bytes: []const u8) DecodeError!Pa
         .input_ack => blk: {
             if (bytes.len != 8) return error.InvalidLength;
             break :blk .{ .input_ack = std.mem.readInt(u64, bytes[0..8], .little) };
+        },
+        .output_ack => blk: {
+            if (bytes.len != OutputAck.wire_len) return error.InvalidLength;
+            break :blk .{ .output_ack = .{
+                .highest_sequence_applied = std.mem.readInt(u64, bytes[0..8], .little),
+                .total_output_bytes_consumed = std.mem.readInt(u64, bytes[8..16], .little),
+            } };
         },
         .key => .{ .key = try Key.decode(bytes) },
         .mouse => blk: {

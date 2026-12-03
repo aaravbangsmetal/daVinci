@@ -26,6 +26,7 @@ const minimum = [_]Vector{
     .{ .value = .{ .resync = 0 }, .bytes = zeros4 },
     .{ .value = .{ .exit = .{ .kind = .exit, .code = -2147483648 } }, .bytes = zeros4 ++ "\x00\x00\x00\x80" },
     .{ .value = .{ .input_ack = 0 }, .bytes = zeros4 ++ zeros4 },
+    .{ .value = .{ .output_ack = .{ .highest_sequence_applied = 0, .total_output_bytes_consumed = 0 } }, .bytes = zeros4 ++ zeros4 ++ zeros4 ++ zeros4 },
     .{ .value = .{ .key = .{
         .action = 0,
         .flags = 0,
@@ -48,6 +49,7 @@ const maximum = [_]Vector{
     .{ .value = .{ .resync = 0xffffffff }, .bytes = ones4 },
     .{ .value = .{ .exit = .{ .kind = .signal, .code = 2147483647 } }, .bytes = "\x01\x00\x00\x00\xff\xff\xff\x7f" },
     .{ .value = .{ .input_ack = 0xffffffffffffffff }, .bytes = ones4 ++ ones4 },
+    .{ .value = .{ .output_ack = .{ .highest_sequence_applied = 0xffffffffffffffff, .total_output_bytes_consumed = 0xffffffffffffffff } }, .bytes = ones4 ++ ones4 ++ ones4 ++ ones4 },
     .{ .value = .{ .mouse = .{ .action = 255, .button = 255, .mods = 65535, .x = mouse_max, .y = mouse_max } }, .bytes = ones4 ++ "\xff\xff\x7f\x7f\xff\xff\x7f\x7f" },
     .{ .value = .{ .focus = true }, .bytes = "\x01\x00\x00\x00" },
     .{ .value = .{ .view_size = max_size }, .bytes = max_size_bytes },
@@ -62,6 +64,10 @@ const mixed = [_]Vector{
     .{ .value = .{ .reset = 0xfedcba98 }, .bytes = "\x98\xba\xdc\xfe" },
     .{ .value = .{ .exit = .{ .kind = .exit, .code = -7 } }, .bytes = zeros4 ++ "\xf9\xff\xff\xff" },
     .{ .value = .{ .input_ack = 0x1122334455667788 }, .bytes = "\x88\x77\x66\x55\x44\x33\x22\x11" },
+    .{ .value = .{ .output_ack = .{
+        .highest_sequence_applied = 0x0123456789abcdef,
+        .total_output_bytes_consumed = 0xfedcba9876543210,
+    } }, .bytes = "\xef\xcd\xab\x89\x67\x45\x23\x01\x10\x32\x54\x76\x98\xba\xdc\xfe" },
     .{ .value = .{ .key = .{
         .action = 2,
         .flags = 4,
@@ -221,8 +227,8 @@ fn expectEncodeFailure(expected: binary.EncodeError, value: binary.Payload) !voi
 
 test "binary decode rejects types owned by other codecs and unknown IDs" {
     for ([_]protocol.MessageType{
-        .hello,  .welcome, .request,    .response,            .event, .snapshot_chunk, .snapshot_end,
-        .output, .input,   .output_ack, @fromBackingInt(255),
+        .hello,  .welcome, .request,             .response, .event, .snapshot_chunk, .snapshot_end,
+        .output, .input,   @fromBackingInt(255),
     }) |message_type| {
         try testing.expectError(error.UnsupportedType, binary.decode(message_type, ""));
     }
@@ -236,10 +242,11 @@ test "typed payloads compose with byte-by-byte framing in both directions" {
         var payload_storage: [32]u8 = undefined;
         var frame_storage: [protocol.header_len + 32]u8 = undefined;
         const message_type = vector.value.messageType();
+        const sequence: u64 = if (message_type == .output_ack) 0 else counter;
         const wire = try protocol.encode(&frame_storage, .{
             .message_type = message_type,
             .stream_id = 7,
-            .sequence = counter,
+            .sequence = sequence,
             .payload = try binary.encode(&payload_storage, vector.value),
         });
         for (0..wire.len) |index| {
@@ -250,7 +257,7 @@ test "typed payloads compose with byte-by-byte framing in both directions" {
                 defer frame.deinit(gpa);
                 try testing.expectEqual(message_type, frame.header.message_type);
                 try testing.expectEqual(@as(u64, 7), frame.header.stream_id);
-                try testing.expectEqual(@as(u64, counter), frame.header.sequence);
+                try testing.expectEqual(sequence, frame.header.sequence);
                 try testing.expectEqualDeep(vector.value, try binary.decode(frame.header.message_type, frame.payload));
             } else {
                 try testing.expectEqual(null, next);

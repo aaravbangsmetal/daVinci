@@ -7,6 +7,26 @@ pub const Value = std.json.Value;
 pub const Object = std.json.ObjectMap;
 pub const WaitKind = enum { exit, text, prompt };
 
+/// Attach-time opt-in. An absent object is a legacy attach: no credit.
+pub const SubscriptionOptions = struct {
+    initial_window_bytes: u32 = limits.remote_output_window_max,
+    screen_only: bool = false,
+};
+
+/// Reads valid subscription options, or null when a field has the wrong type
+/// or a window is outside the contract's range.
+pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
+    if (!fields(object, &.{ optional("initial_window_bytes", .window_bytes), optional("screen_only", .boolean) }))
+        return null;
+    return .{
+        .initial_window_bytes = if (object.get("initial_window_bytes")) |value|
+            readInt(u32, value).?
+        else
+            limits.remote_output_window_max,
+        .screen_only = if (object.get("screen_only")) |value| value.bool else false,
+    };
+}
+
 pub const Method = enum {
     @"server.status",
     @"window.list",
@@ -44,7 +64,8 @@ pub fn validParams(method: Method, params: Object) bool {
         .@"pane.split" => fields(params, &.{ pane_id, required("direction", .direction), optional("new_pane", .new_pane) }),
         .@"pane.close" => fields(params, &.{ pane_id, expected_revision }),
         .@"pane.undo" => fields(params, &.{optional("closed_id", .id)}),
-        .@"pane.resize", .@"pane.attach" => fields(params, &.{ pane_id, required("view_size", .view_size) }),
+        .@"pane.resize" => fields(params, &.{ pane_id, required("view_size", .view_size) }),
+        .@"pane.attach" => fields(params, &.{ pane_id, required("view_size", .view_size), optional("subscription", .subscription_options) }),
         .@"pane.read" => fields(params, &.{ pane_id, required("source", .read_source), optional("limit_bytes", .uint32) }),
         .@"pane.send" => fields(params, &.{ pane_id, optional("text", .text), optional("key", .key) }) and
             ((params.get("text") != null) != (params.get("key") != null)),
@@ -67,7 +88,7 @@ pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
         .@"pane.resize", .@"pane.send", .@"pane.detach", .@"server.stop" => true,
         .@"pane.read" => fields(result, &.{ required("text", .text), required("truncated", .boolean) }),
         .@"pane.wait" => validWaitResult(result, wait_kind orelse return false),
-        .@"pane.attach" => fields(result, &.{ stream_id, required("epoch", .uint32) }),
+        .@"pane.attach" => fields(result, &.{ stream_id, required("epoch", .uint32), optional("output_window_bytes", .window_bytes) }),
     };
 }
 
@@ -163,6 +184,7 @@ const Kind = enum {
     uint16,
     uint32,
     uint64,
+    window_bytes,
     int32,
     stream_id,
     boolean,
@@ -180,6 +202,7 @@ const Kind = enum {
     exit_kind,
     new_pane,
     view_size,
+    subscription_options,
     key,
     exit_status,
 };
@@ -225,6 +248,7 @@ fn matches(value: Value, kind: Kind) bool {
         .uint16 => readInt(u16, value) != null,
         .uint32 => readInt(u32, value) != null,
         .uint64 => readInt(u64, value) != null,
+        .window_bytes => validWindowBytes(value),
         .int32 => readInt(i32, value) != null,
         .stream_id => (readInt(u64, value) orelse 0) != 0,
         .boolean => value == .bool,
@@ -242,9 +266,15 @@ fn matches(value: Value, kind: Kind) bool {
         .exit_kind => oneOf(value, &.{ "exit", "signal" }),
         .new_pane => validNewPane(value),
         .view_size => validViewSize(value),
+        .subscription_options => value == .object and readSubscriptionOptions(value.object) != null,
         .key => validKey(value),
         .exit_status => value == .object and fields(value.object, &.{ required("kind", .exit_kind), required("code", .int32) }),
     };
+}
+
+fn validWindowBytes(value: Value) bool {
+    const bytes = readInt(u32, value) orelse return false;
+    return bytes >= limits.remote_output_window_min and bytes <= limits.remote_output_window_max;
 }
 
 fn validId(text: []const u8) bool {

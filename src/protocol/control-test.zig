@@ -5,6 +5,7 @@ const frame = @import("frame.zig");
 const decoder = @import("decoder.zig");
 const encoder = @import("encoder.zig");
 const limits = @import("limits.zig");
+const control_schema = @import("control-schema.zig");
 
 const testing = std.testing;
 const gpa = testing.allocator;
@@ -494,4 +495,51 @@ test "control text limits count decoded UTF-8 bytes" {
         defer gpa.free(oversized);
         try expectRequest(example.method, oversized, false);
     }
+}
+
+test "attach subscription options enforce bounds, types and the legacy default" {
+    const view = "{\"pane_id\":" ++ pane_id ++ ",\"view_size\":{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}";
+    // No subscription object is legacy attach and stays accepted.
+    try expectRequest("pane.attach", view ++ "}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":65536}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":4194304}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":65535}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":4194305}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":-1}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":65536.0}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":\"65536\"}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":null}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":true}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":false}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":0}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":null}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":null}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":[]}", false);
+    // Unknown fields are ignored, as the control JSON contract requires.
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"initial_window_bytes\":65536,\"future\":true}}", true);
+}
+
+test "attach echoes a valid window and omits it for legacy replies" {
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0}", true);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":65536}", true);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":4194304}", true);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":65535}", false);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":4194305}", false);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":\"65536\"}", false);
+    try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":null}", false);
+}
+
+test "subscription option helper supplies the contract default" {
+    const empty = try control.parseObject(gpa, "{}");
+    defer empty.deinit();
+    const defaults = control_schema.readSubscriptionOptions(empty.value.object).?;
+    try testing.expectEqual(limits.remote_output_window_max, defaults.initial_window_bytes);
+    try testing.expect(!defaults.screen_only);
+
+    const chosen = try control.parseObject(gpa, "{\"initial_window_bytes\":65536,\"screen_only\":true}");
+    defer chosen.deinit();
+    const options = control_schema.readSubscriptionOptions(chosen.value.object).?;
+    try testing.expectEqual(@as(u32, 65536), options.initial_window_bytes);
+    try testing.expect(options.screen_only);
 }

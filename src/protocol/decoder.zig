@@ -128,7 +128,7 @@ const sample = [_]encoder.Outgoing{
     .{ .message_type = .hello, .payload = "{\"a\":1}" },
     .{ .message_type = .snapshot_end, .stream_id = 5, .sequence = 6 },
     .{ .message_type = .output, .stream_id = 5, .sequence = 7, .payload = "x" },
-    .{ .message_type = .output_ack, .stream_id = 5, .sequence = 7, .payload = &@as([16]u8, @splat(0xFF)) },
+    .{ .message_type = .output_ack, .stream_id = 5, .sequence = 0, .payload = &@as([16]u8, @splat(0xFF)) },
 };
 
 test "decodes back-to-back frames from one buffer" {

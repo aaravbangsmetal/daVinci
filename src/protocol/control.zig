@@ -11,6 +11,8 @@ pub const v0: u32 = 0;
 pub const Method = schema.Method;
 pub const WaitKind = schema.WaitKind;
 pub const Object = schema.Object;
+pub const SubscriptionOptions = schema.SubscriptionOptions;
+pub const readSubscriptionOptions = schema.readSubscriptionOptions;
 
 /// Shared object grammar for every JSON control payload. The handshake and
 /// event producers select their own field schemas.

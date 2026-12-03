@@ -57,22 +57,46 @@ pub const MessageType = enum(u8) {
     };
 };
 
+/// `SNAPSHOT_BEGIN` bit 0: the transfer carries only the renderable prefix.
+pub const snapshot_prefix_only: u8 = 0x01;
+
 pub const Header = struct {
     message_type: MessageType,
     payload_len: u32,
+    /// Only `SNAPSHOT_BEGIN` defines a flag (bit 0, prefix-only).
+    flags: u8 = 0,
     /// Zero for control messages.
     stream_id: u64 = 0,
     /// Zero when the type carries no sequence.
     sequence: u64 = 0,
 
     pub fn validateControlFields(self: Header) ControlHeaderError!void {
-        if (self.message_type != .request and self.message_type != .response) return;
-        if (self.stream_id != 0) return error.InvalidStreamId;
-        if (self.sequence != 0) return error.InvalidSequence;
+        switch (self.message_type) {
+            .request, .response => {
+                if (self.stream_id != 0) return error.InvalidStreamId;
+                if (self.sequence != 0) return error.InvalidSequence;
+            },
+            .output_ack => {
+                if (self.stream_id == 0) return error.InvalidStreamId;
+                if (self.sequence != 0) return error.InvalidSequence;
+            },
+            else => {},
+        }
+    }
+
+    pub fn prefixOnly(self: Header) bool {
+        return self.message_type == .snapshot_begin and
+            self.flags & snapshot_prefix_only != 0;
     }
 };
 
 pub const ControlHeaderError = error{ InvalidStreamId, InvalidSequence };
+
+/// Unknown bits are protocol violations; bit 0 belongs only to `SNAPSHOT_BEGIN`.
+pub fn validateFlags(message_type: MessageType, flags: u8) error{NonzeroFlags}!void {
+    const allowed: u8 = if (message_type == .snapshot_begin) snapshot_prefix_only else 0;
+    if (flags & ~allowed != 0) return error.NonzeroFlags;
+}
 
 pub const HeaderError = error{
     UnknownType,
@@ -92,13 +116,14 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
     const sequence = std.mem.readInt(u64, bytes[16..24], .little);
 
     if (!message_type.isKnown()) return error.UnknownType;
-    if (flags != 0) return error.NonzeroFlags;
+    try validateFlags(message_type, flags);
     if (reserved != 0) return error.NonzeroReserved;
     if (payload_len > @min(max_payload, message_type.payloadLimit())) return error.PayloadTooLarge;
 
     const header: Header = .{
         .message_type = message_type,
         .payload_len = payload_len,
+        .flags = flags,
         .stream_id = stream_id,
         .sequence = sequence,
     };
@@ -109,7 +134,7 @@ pub fn decodeHeader(bytes: *const [header_len]u8, max_payload: u32) HeaderError!
 pub fn encodeHeader(header: Header, out: *[header_len]u8) void {
     std.mem.writeInt(u32, out[0..4], header.payload_len, .little);
     out[4] = @backingInt(header.message_type);
-    out[5] = 0;
+    out[5] = header.flags;
     std.mem.writeInt(u16, out[6..8], 0, .little);
     std.mem.writeInt(u64, out[8..16], header.stream_id, .little);
     std.mem.writeInt(u64, out[16..24], header.sequence, .little);
