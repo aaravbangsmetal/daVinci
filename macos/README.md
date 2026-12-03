@@ -63,6 +63,8 @@ the menu title and the Finder row can change without breaking a user's file.
 
 `ShortcutDispatcher` installs a local event monitor, so a physical binding
 wins before AppKit turns the event into a layout-dependent menu equivalent.
+The app posts `.davinciShortcutAction` with the action; the workspace owner
+performs it, so this module never reaches into a pane or tab.
 
 ## Run
 

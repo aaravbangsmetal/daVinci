@@ -64,3 +64,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         }
     }
 }
+
+public extension Notification.Name {
+    /// Posted when a bound shortcut fires. Workspace code observes this and
+    /// performs the action; the shortcut module owns no panes or tabs.
+    static let davinciShortcutAction = Notification.Name("davinci.shortcut.action")
+}

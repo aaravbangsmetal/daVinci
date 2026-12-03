@@ -144,6 +144,8 @@ public enum ShortcutBindingError: Error, Equatable, Sendable, CustomStringConver
     case missingKey
     case missingModifier
     case notAString
+    case invalidEscape(String)
+    case trailingEscape
     case invalidModifier(String)
     case unknownKey(String)
 
@@ -157,6 +159,10 @@ public enum ShortcutBindingError: Error, Equatable, Sendable, CustomStringConver
             "a shortcut must include Command, Control or Option"
         case .notAString:
             "a shortcut must be a quoted string or \"none\""
+        case .invalidEscape(let name):
+            "unsupported escape sequence \"\\\(name)\""
+        case .trailingEscape:
+            "ends with an incomplete escape"
         case .invalidModifier(let name):
             "unknown modifier \"\(name)\""
         case .unknownKey(let name):

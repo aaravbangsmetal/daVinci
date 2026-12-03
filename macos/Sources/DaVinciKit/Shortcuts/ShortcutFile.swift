@@ -132,17 +132,18 @@ public enum ShortcutFile {
                 switch character {
                 case "\\": result.append("\\")
                 case "\"": result.append("\"")
-                default: continue
+                default: throw ShortcutBindingError.invalidEscape(String(character))
                 }
                 escaped = false
             } else if character == "\\" {
                 escaped = true
             } else if character == "\"" {
-                continue
+                throw ShortcutBindingError.notAString
             } else {
                 result.append(character)
             }
         }
+        guard !escaped else { throw ShortcutBindingError.trailingEscape }
         return result
     }
 

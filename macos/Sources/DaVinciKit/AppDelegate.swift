@@ -9,6 +9,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
     private var windowMenuController: WindowMenuController?
+    private var shortcuts: ShortcutDispatcher?
 
     public var quitsAfterLaunch = false
     public private(set) var version = ""
@@ -67,8 +68,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startConfig() {
         let store = ConfigStore(url: ConfigFile.defaultURL())
-        store.onChange = { config in
+        let dispatcher = ShortcutDispatcher(registry: store.config.shortcuts)
+        dispatcher.handler = { action in
+            NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
+        }
+        dispatcher.start()
+        shortcuts = dispatcher
+        store.onChange = { [weak self] config in
             NSApp.appearance = config.appearance.nsAppearance
+            self?.shortcuts?.registry = config.shortcuts
         }
         store.onError = { error in
             guard let error else { return }

@@ -316,6 +316,18 @@ enum ShortcutChecks {
         } catch {
             check("shortcut config: unquoted chord is rejected", false)
         }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = \"cmd+\\q\"\n".utf8))
+            check("shortcut config: bad escape is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: bad escape names the line",
+                error.line == 1 && error.reason.contains("escape")
+            )
+        } catch {
+            check("shortcut config: bad escape is rejected", false)
+        }
     }
 
     // MARK: Dispatcher
