@@ -96,6 +96,22 @@ All motions extend the anchor. Word, line, block and output actions reuse the
 same `SelectionModel` gesture rules as the mouse, so both produce identical
 ranges, including soft wraps, wide cells and live text.
 
+## Directory
+
+`Sources/DaVinciKit/Directory` chooses where a new tab or split starts (P11.3):
+
+- `DirectoryReport` parses an OSC 7 payload (`file://host/path`) and
+  percent-decodes the path. `HostIdentity` decides whether the reported host
+  names this machine; a report from anywhere else is ignored.
+- `PaneDirectory` prefers the shell report, falls back to the on-demand
+  process cwd from P1.6, and exposes the result for a new tab or split.
+- `DirectoryFallback` walks from the selected path to the nearest surviving
+  directory, so a directory deleted since the last prompt still opens a pane
+  next to where the user was working.
+
+The P10 workspace passes the active pane's directory when it creates a tab or
+split. Selection only reads the file system; it never creates directories.
+
 ## Failure states
 
 `Sources/DaVinciKit/Failure` reports a pane that is not simply running (P7.5):
