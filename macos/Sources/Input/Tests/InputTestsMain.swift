@@ -255,6 +255,22 @@ struct InputTestsMain {
         forwarding.keyDown(with: event(keyCode: 0x24, characters: "\r"))
         check("input view forwards key events", forwardingSink.events.last == .key(TerminalKeyEvent(action: .press, key: 58)))
 
+        let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+        let hostedSink = RecordingSink()
+        let host = TerminalInputView(
+            frame: NSRect(x: 0, y: 0, width: 200, height: 120),
+            sink: hostedSink,
+            contentView: terminal
+        )
+        window.contentView = host
+        window.makeFirstResponder(host)
+        check("host fills its content view", terminal.frame == host.bounds)
+        host.keyDown(with: event(keyCode: 0x00, characters: "a", windowNumber: window.windowNumber))
+        check(
+            "host forwards keys through the real terminal view",
+            hostedSink.events.last == .key(TerminalKeyEvent(action: .press, key: 20, unshifted: 97, text: "a"))
+        )
+
         if failures == 0 {
             print("all input tests passed")
             exit(0)

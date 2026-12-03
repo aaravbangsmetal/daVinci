@@ -10,11 +10,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-input.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+set -- "$here"/*.swift "$here"/Tests/*.swift
+# P7.1 owns the drawing view. Compile it in when present so the host test
+# exercises the real TerminalView rather than a stand-in.
+if [ -d "$here/../TerminalView" ]; then
+  set -- "$@" "$here"/../TerminalView/*.swift
+fi
+
 swiftc \
   -swift-version 6 \
   -O \
   -o "$tmp/tests" \
-  "$here"/*.swift \
-  "$here"/Tests/*.swift
+  "$@"
 
 exec "$tmp/tests"

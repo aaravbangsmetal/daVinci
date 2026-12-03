@@ -25,11 +25,13 @@ method output into the v0 `pane.send` shape.
 
 ## Integration
 
-P7.1's `TerminalView` owns drawing. To add input, give it a controller, accept
-first responder, forward the three key methods, and set `caretRectProvider`
-from the cursor cell. Nothing in this directory edits `macos/Package.swift`;
-the parent manifest belongs to P0.3, so the tests compile with `swiftc` until
-the app integration adds the target, exactly as `TerminalView` does.
+P7.1's `TerminalView` owns drawing. Put it in `TerminalInputView` as
+`contentView`; the host stays first responder and forwards key events, so the
+drawing view needs no edit. Set `caretRectProvider` from the cursor cell and
+connect `sink` to the client. A view that cannot be wrapped embeds a
+`TerminalInputController` and forwards the same three methods. Nothing in
+this directory edits `macos/Package.swift`; the parent manifest belongs to
+P0.3, so the tests compile with `swiftc`, including P7.1's view when present.
 
 ## Test
 
