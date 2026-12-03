@@ -6,6 +6,8 @@ const log = daemon.log;
 
 pub fn main(init: std.process.Init.Minimal) u8 {
     const args = init.args.vector;
+    if (args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), "bridge"))
+        return daemon.bridge.run(init);
     if (args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), daemon.pty.launcher_argument))
         daemon.pty.runLauncher(args);
 

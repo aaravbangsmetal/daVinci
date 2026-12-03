@@ -294,7 +294,7 @@ Goal: the small, boring process that never dies.
   - Structured logs without content, rotation, `status`, clean stop (save → terminate → exit), crash marker, SIGTERM handling, sleep/wake clock changes.
   - Done when: stop during flood, full disk and pending undo all finish within 10 s.
 
-- [ ] **P5.9 Bridge.** Needs: P5.2.
+- [x] **P5.9 Bridge.** Needs: P5.2.
   - `davincid bridge`: connect stdin/stdout to the local socket, starting the daemon if needed. Half-close, backpressure and exit codes correct; nothing else on stdout.
   - Done when: the full protocol suite passes through it.
 - [ ] **P5.10 Catch-up.** Needs: P3.5, P5.5.
