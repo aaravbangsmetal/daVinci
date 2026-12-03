@@ -415,7 +415,7 @@ Scope: localhost and docs beside your terminal, and little else.
 - [x] **P12.3 Isolation.** Needs: P12.1. Separate data store; nonpersistent private panes; no native message handlers; block `file:`; confirm external schemes; per-site camera, microphone and location. Done when: a hostile test page reaches no native capability.
 - [x] **P12.4 Open here.** Needs: P12.1, P9.4. `davinci open` and ⌘-click on loopback links open beside the terminal; other links use the default browser. Reuse a pane already on that origin. Done when: dev-server workflow takes one click.
 - [x] (#195) **P12.5 Reload on restart.** Needs: P12.1. When a loopback page refuses connection, retry quietly with backoff while visible and load when the server returns. Done when: restarting a dev server needs no manual reload and hidden panes do not poll.
-- [ ] **P12.6 Downloads, popups, sign-in.** Needs: P12.3. Visible destination; popups become tabs after a user gesture; HTTP auth sheet. Passkeys in embedded views are limited: offer the default browser. Done when: limits are explained in the pane, not discovered.
+- [x] **P12.6 Downloads, popups, sign-in.** Needs: P12.3. Visible destination; popups become tabs after a user gesture; HTTP auth sheet. Passkeys in embedded views are limited: offer the default browser. Done when: limits are explained in the pane, not discovered.
 - [ ] **P12.7 Memory.** Needs: P12.1. Suspend long-hidden pages under pressure, restoring the URL; never discard a page with unsaved form input without showing it. Done when: ten pages plus ten terminals meet the recorded baseline budget.
 
 ## P13 — Settings

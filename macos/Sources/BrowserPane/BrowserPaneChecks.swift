@@ -20,6 +20,11 @@ public enum BrowserPaneChecks {
         navigationFailureChecks(check)
         reloadRetryChecks(check)
         reloadRetryVisibilityChecks(check)
+        downloadDestinationChecks(check)
+        downloadModelChecks(check)
+        popupChecks(check)
+        authenticationChecks(check)
+        limitsChecks(check)
     }
 
     private static func addressChecks(_ check: (String, Bool) -> Void) {
@@ -225,6 +230,374 @@ public enum BrowserPaneChecks {
         check("browser crash: Reload clears this pane's overlay", first.view.failureOverlay.isHidden)
         check("browser crash: Reload leaves other pane alone", second.view.failureOverlay.isHidden)
         check("browser crash: reload keeps the URL", first.currentURL?.absoluteString == "http://localhost:3000")
+    }
+
+    private static func downloadDestinationChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "browser downloads: strips a parent directory",
+            BrowserDownloadDestination.sanitizedFilename("../evil.txt") == "evil.txt"
+        )
+        check(
+            "browser downloads: strips an absolute path",
+            BrowserDownloadDestination.sanitizedFilename("/etc/passwd") == "passwd"
+        )
+        check(
+            "browser downloads: a dot name falls back",
+            BrowserDownloadDestination.sanitizedFilename("..") == BrowserDownloadDestination.fallbackFilename
+        )
+        check(
+            "browser downloads: an empty name falls back",
+            BrowserDownloadDestination.sanitizedFilename("   ") == BrowserDownloadDestination.fallbackFilename
+        )
+        check(
+            "browser downloads: a hidden name loses its dot",
+            BrowserDownloadDestination.sanitizedFilename(".hidden") == "hidden"
+        )
+        check(
+            "browser downloads: a control character is removed",
+            !BrowserDownloadDestination.sanitizedFilename("a\u{0}b").contains("\u{0}")
+        )
+
+        let directory = URL(fileURLWithPath: "/tmp/daVinci-download-checks", isDirectory: true)
+        let free = BrowserDownloadDestination(directory: directory, fileExists: { _ in false })
+        check(
+            "browser downloads: the destination stays in the folder",
+            free.fileURL(forSuggestedFilename: "report.pdf").deletingLastPathComponent() == directory
+        )
+        check(
+            "browser downloads: keeps the offered name when free",
+            free.fileURL(forSuggestedFilename: "report.pdf").lastPathComponent == "report.pdf"
+        )
+        check(
+            "browser downloads: keeps a name without an extension",
+            free.fileURL(forSuggestedFilename: "notes").lastPathComponent == "notes"
+        )
+
+        let taken: Set<String> = ["report.pdf", "report 2.pdf"]
+        let busy = BrowserDownloadDestination(
+            directory: directory,
+            fileExists: { taken.contains($0.lastPathComponent) }
+        )
+        check(
+            "browser downloads: numbers a taken name",
+            busy.fileURL(forSuggestedFilename: "report.pdf").lastPathComponent == "report 3.pdf"
+        )
+        check(
+            "browser downloads: numbers a taken name without an extension",
+            BrowserDownloadDestination(
+                directory: directory,
+                fileExists: { $0.lastPathComponent == "notes" }
+            ).fileURL(forSuggestedFilename: "notes").lastPathComponent == "notes 2"
+        )
+
+        let exhausted = BrowserDownloadDestination(
+            directory: directory,
+            fileExists: { $0.lastPathComponent == "report.pdf" }
+        )
+        let fallback = exhausted.fileURL(forSuggestedFilename: "report.pdf", maximumAttempts: 1)
+        check(
+            "browser downloads: an exhausted name gets a unique fallback",
+            fallback != directory.appendingPathComponent("report.pdf")
+                && fallback.deletingLastPathComponent() == directory
+                && fallback.lastPathComponent.hasPrefix("report-")
+        )
+
+        check(
+            "browser downloads: a long name is bounded",
+            BrowserDownloadDestination.sanitizedFilename(String(repeating: "a", count: 500)).count == 200
+        )
+
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        do {
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        } catch {
+            check("browser downloads: temp directory is created", false)
+            return
+        }
+
+        let blockedByFile = root.appendingPathComponent("blocker", isDirectory: false)
+        check(
+            "browser downloads: creates a placeholder file",
+            fileManager.createFile(atPath: blockedByFile.path, contents: Data())
+        )
+        check(
+            "browser downloads: a file in the way fails cleanly",
+            !BrowserDownloadDestination(directory: blockedByFile).ensureDirectory()
+        )
+
+        let writable = BrowserDownloadDestination(
+            directory: root.appendingPathComponent("saved", isDirectory: true)
+        )
+        check("browser downloads: creates a missing folder", writable.ensureDirectory())
+        check(
+            "browser downloads: the folder exists afterwards",
+            fileManager.fileExists(atPath: writable.directory.path)
+        )
+        check("browser downloads: an existing folder is accepted", writable.ensureDirectory())
+    }
+
+    private static func downloadModelChecks(_ check: (String, Bool) -> Void) {
+        let directory = URL(fileURLWithPath: "/tmp/daVinci-download-model", isDirectory: true)
+        let model = BrowserDownloadsModel(
+            destination: BrowserDownloadDestination(directory: directory, fileExists: { _ in false })
+        )
+        var changes = 0
+        model.onChange = { changes += 1 }
+
+        check("browser downloads: a pane starts with no downloads", !model.isVisible)
+        check("browser downloads: a pane starts with no summary", model.summary == nil)
+
+        let first = model.begin(
+            filename: "report.pdf",
+            destination: directory.appendingPathComponent("report.pdf")
+        )
+        check("browser downloads: beginning makes the bar visible", model.isVisible)
+        check("browser downloads: the newest download is first", model.latest?.id == first)
+        check("browser downloads: progress is named", model.summary == "Downloading report.pdf")
+        check("browser downloads: beginning notifies once", changes == 1)
+
+        model.finish(first)
+        check("browser downloads: finished state", model.latest?.state == .finished)
+        check("browser downloads: finished summary", model.summary == "report.pdf saved")
+        check("browser downloads: finishing notifies", changes == 2)
+
+        let second = model.begin(
+            filename: "large.zip",
+            destination: directory.appendingPathComponent("large.zip")
+        )
+        model.fail(second, message: "No space left")
+        check("browser downloads: failed state", model.latest?.state == .failed)
+        check(
+            "browser downloads: failure explains itself",
+            model.summary == "large.zip failed: No space left"
+        )
+
+        model.cancel(second)
+        check("browser downloads: cancelled state", model.latest?.state == .cancelled)
+        check("browser downloads: cancelled summary", model.summary == "large.zip cancelled")
+
+        let notifications = changes
+        model.finish(UUID())
+        check("browser downloads: an unknown id changes nothing", changes == notifications)
+        check("browser downloads: records stay ordered", model.records.map(\.filename) == ["report.pdf", "large.zip"])
+    }
+
+    private static func popupChecks(_ check: (String, Bool) -> Void) {
+        guard let child = URL(string: "https://example.com/child") else {
+            check("browser popup: test URL parses", false)
+            return
+        }
+
+        check(
+            "browser popup: a script popup is not a request",
+            BrowserPopupPolicy.request(url: child, userInitiated: false) == nil
+        )
+        check(
+            "browser popup: a clicked popup is a request",
+            BrowserPopupPolicy.request(url: child, userInitiated: true)?.url == child
+        )
+        check(
+            "browser popup: a non-web popup is not a tab",
+            BrowserPopupPolicy.request(url: URL(string: "mailto:dev@example.com"), userInitiated: true) == nil
+        )
+        check(
+            "browser popup: a hostless popup is not a tab",
+            BrowserPopupPolicy.request(url: URL(string: "https:///path"), userInitiated: true) == nil
+        )
+
+        let page = FakeBrowserPage()
+        var tabbed: [URL] = []
+        var fellBack: [URL] = []
+        let pane = BrowserPaneController(page: page, openExternal: { url in
+            fellBack.append(url)
+            return true
+        })
+        pane.onOpenInNewTab = { url in
+            tabbed.append(url)
+            return true
+        }
+
+        page.simulatePopup(child, userInitiated: false)
+        check("browser popup: a script popup opens nothing", tabbed.isEmpty && fellBack.isEmpty)
+
+        page.simulatePopup(child, userInitiated: true)
+        check("browser popup: a click becomes a tab", tabbed == [child])
+        check("browser popup: the tab needs no fallback", fellBack.isEmpty)
+
+        pane.onOpenInNewTab = { _ in false }
+        page.simulatePopup(child, userInitiated: true)
+        check("browser popup: a refused tab falls back to the browser", fellBack == [child])
+    }
+
+    private static func authenticationChecks(_ check: (String, Bool) -> Void) {
+        let space = URLProtectionSpace(
+            host: "dev.example.com",
+            port: 80,
+            protocol: "http",
+            realm: "Development",
+            authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+        )
+        let proposed = URLCredential(user: "dev", password: "", persistence: .forSession)
+        let challenge = BrowserHTTPAuthPolicy.challenge(
+            from: space,
+            previousFailureCount: 1,
+            proposedCredential: proposed
+        )
+        check("browser auth: a basic challenge is offered", challenge != nil)
+        check("browser auth: the host is kept", challenge?.host == "dev.example.com")
+        check("browser auth: the realm is kept", challenge?.realm == "Development")
+        check("browser auth: a retry is marked", challenge?.isRetry == true)
+        check("browser auth: the proposed username is prefilled", challenge?.proposedUsername == "dev")
+        check("browser auth: the sheet title names the retry", challenge?.title == "Sign in to dev.example.com again")
+
+        let trust = URLProtectionSpace(
+            host: "dev.example.com",
+            port: 443,
+            protocol: "https",
+            realm: nil,
+            authenticationMethod: NSURLAuthenticationMethodServerTrust
+        )
+        check("browser auth: a certificate is not a credential prompt", !BrowserHTTPAuthPolicy.isCredentialChallenge(trust))
+        check(
+            "browser auth: a certificate keeps default handling",
+            BrowserHTTPAuthPolicy.challenge(from: trust, previousFailureCount: 0, proposedCredential: nil) == nil
+        )
+
+        let cancel = BrowserHTTPAuthPolicy.disposition(.cancel)
+        check("browser auth: cancel rejects the challenge", cancel.0 == .cancelAuthenticationChallenge)
+        check("browser auth: cancel sends no credential", cancel.1 == nil)
+
+        let accepted = BrowserHTTPAuthPolicy.disposition(.credential(username: "  dev  ", password: "pw"))
+        check("browser auth: a credential is used", accepted.0 == .useCredential)
+        check("browser auth: the username is trimmed", accepted.1?.user == "dev")
+        check("browser auth: the password is kept", accepted.1?.password == "pw")
+        check("browser auth: a session credential is not persisted", accepted.1?.persistence == .forSession)
+
+        let blank = BrowserHTTPAuthPolicy.disposition(.credential(username: "   ", password: "pw"))
+        check("browser auth: a blank username cancels", blank.0 == .cancelAuthenticationChallenge)
+        check("browser auth: a blank username sends nothing", blank.1 == nil)
+
+        guard let prompt = challenge else {
+            check("browser auth: the sheet gets a challenge", false)
+            return
+        }
+        let sheet = BrowserHTTPAuthSheet(prompt: prompt)
+        sheet.usernameField.stringValue = "dev"
+        sheet.passwordField.stringValue = "pw"
+        check(
+            "browser auth: Sign In returns the credential",
+            sheet.decision(for: .alertFirstButtonReturn) == .credential(username: "dev", password: "pw")
+        )
+        check(
+            "browser auth: Cancel returns cancel",
+            sheet.decision(for: .alertSecondButtonReturn) == .cancel
+        )
+        sheet.usernameField.stringValue = "   "
+        check(
+            "browser auth: Sign In without a username cancels",
+            sheet.decision(for: .alertFirstButtonReturn) == .cancel
+        )
+
+        let page = FakeBrowserPage()
+        let pane = BrowserPaneController(page: page, openExternal: { _ in true })
+        var presented: [BrowserHTTPAuthChallenge] = []
+        var pending: (@MainActor @Sendable (BrowserHTTPAuthDecision) -> Void)?
+        pane.authenticationPresenter = { offered, completion in
+            presented.append(offered)
+            pending = completion
+        }
+        var decided: BrowserHTTPAuthDecision?
+        page.simulateAuthentication(prompt) { decided = $0 }
+        check("browser auth: the pane presents the challenge", presented == [prompt])
+        check("browser auth: the challenge stays pending", pane.lastAuthenticationChallenge == prompt)
+
+        pending?(.credential(username: "dev", password: "pw"))
+        check("browser auth: the answer reaches WebKit", decided == .credential(username: "dev", password: "pw"))
+        check("browser auth: answering clears the pending challenge", pane.lastAuthenticationChallenge == nil)
+
+        let detached = BrowserPaneController(page: FakeBrowserPage(), openExternal: { _ in true })
+        var cancelled: BrowserHTTPAuthDecision?
+        FakeBrowserPage().simulateAuthentication(prompt) { cancelled = $0 }
+        check("browser auth: a detached pane without a presenter waits", cancelled == nil)
+        detached.page.onAuthenticationRequest?(prompt) { cancelled = $0 }
+        check("browser auth: a detached pane cancels", cancelled == .cancel)
+    }
+
+    private static func limitsChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "browser limits: downloads are explained",
+            BrowserLimitations.detail.contains("Downloads folder")
+        )
+        check(
+            "browser limits: popups are explained",
+            BrowserLimitations.detail.contains("click")
+        )
+        check(
+            "browser limits: passkeys are explained",
+            BrowserLimitations.detail.contains("passkeys")
+        )
+        check(
+            "browser limits: the default browser is offered",
+            BrowserLimitations.openExternalTitle.contains("Default Browser")
+        )
+
+        let page = FakeBrowserPage()
+        let directory = URL(fileURLWithPath: "/tmp/daVinci-download-ui", isDirectory: true)
+        let model = BrowserDownloadsModel(
+            destination: BrowserDownloadDestination(directory: directory, fileExists: { _ in false })
+        )
+        var revealed: [URL] = []
+        let pane = BrowserPaneController(
+            page: page,
+            openExternal: { _ in true },
+            revealInFinder: { urls in
+                revealed = urls
+                return true
+            },
+            downloads: model
+        )
+
+        check("browser limits: the notice starts visible", pane.isLimitsNoticeVisible)
+        check("browser limits: the notice is in the pane", !pane.view.limitsBar.isHidden)
+        check(
+            "browser limits: the pane shows the text",
+            pane.view.limitsLabel.stringValue == BrowserLimitations.detail
+        )
+        check("browser limits: no download bar before a download", pane.view.downloadsBar.isHidden)
+
+        let id = model.begin(
+            filename: "report.pdf",
+            destination: directory.appendingPathComponent("report.pdf")
+        )
+        check("browser limits: a download shows the bar", !pane.view.downloadsBar.isHidden)
+        check(
+            "browser limits: the destination is visible",
+            pane.view.downloadsDestinationLabel.stringValue == model.destination.displayPath
+        )
+        check(
+            "browser limits: the download summary is visible",
+            pane.view.downloadsSummaryLabel.stringValue == "Downloading report.pdf"
+        )
+
+        check("browser limits: reveal reaches the folder while downloading", pane.revealDownloads())
+        check("browser limits: reveal uses the folder while downloading", revealed == [directory])
+
+        model.finish(id)
+        check(
+            "browser limits: the finished summary is visible",
+            pane.view.downloadsSummaryLabel.stringValue == "report.pdf saved"
+        )
+        check("browser limits: reveal reaches the finished file", pane.revealDownloads())
+        check(
+            "browser limits: reveal uses the finished file",
+            revealed == [directory.appendingPathComponent("report.pdf")]
+        )
+
+        pane.dismissLimitsNotice()
+        check("browser limits: dismiss hides the notice", !pane.isLimitsNoticeVisible)
+        check("browser limits: dismiss hides the bar", pane.view.limitsBar.isHidden)
     }
 
     private static func restoreChecks(_ check: (String, Bool) -> Void) {
@@ -445,6 +818,10 @@ private final class FakeBrowserPage: BrowserPage {
     var onProcessTerminated: (() -> Void)?
     var onNavigationFailure: ((BrowserNavigationFailure) -> Void)?
     var onNavigationSuccess: (() -> Void)?
+    var onPopupRequest: ((BrowserPopupRequest) -> Void)?
+    var onAuthenticationRequest:
+        ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)?
+    var downloadHandler: BrowserDownloadHandler?
 
     var loads: [URL] = []
     var backCount = 0
@@ -507,6 +884,24 @@ private final class FakeBrowserPage: BrowserPage {
     func simulateNavigationSuccess() {
         onNavigationSuccess?()
         onStateChange?()
+    }
+
+    func simulatePopup(_ url: URL, userInitiated: Bool) {
+        guard let request = BrowserPopupPolicy.request(
+            url: url,
+            userInitiated: userInitiated,
+            sourceHost: currentURL?.host
+        ) else {
+            return
+        }
+        onPopupRequest?(request)
+    }
+
+    func simulateAuthentication(
+        _ prompt: BrowserHTTPAuthChallenge,
+        completion: @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void
+    ) {
+        onAuthenticationRequest?(prompt, completion)
     }
 }
 
