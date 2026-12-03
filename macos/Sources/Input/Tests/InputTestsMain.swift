@@ -271,6 +271,8 @@ struct InputTestsMain {
             hostedSink.events.last == .key(TerminalKeyEvent(action: .press, key: 20, unshifted: 97, text: "a"))
         )
 
+        MouseChecks.run(check)
+
         if failures == 0 {
             print("all input tests passed")
             exit(0)

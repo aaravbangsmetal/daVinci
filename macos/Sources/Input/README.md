@@ -22,6 +22,24 @@ method output into the v0 `pane.send` shape.
   `TerminalInputController` and forwards `keyDown`, `keyUp` and
   `flagsChanged`; call `activateInputContext()` and `deactivateInputContext()`
   with focus changes. Do not send the preedit to the daemon.
+- `TerminalMouseController` turns AppKit pointer and wheel events into the v0
+  `MOUSE` shape. It sends raw surface coordinates and buttons to the client;
+  the daemon reads its authoritative tracking mode and output format. Its
+  copy of the tracking mode only chooses between program reporting, local
+  selection and scrollback. X10 reports presses, normal adds releases,
+  button-event adds drags and any-event adds bare motion. Shift bypasses
+  reporting for selection.
+- `TerminalMouseGeometry` converts the view's y-up points to the engine's
+  top-left pixel surface and clamps to the visible cell grid. Fractional
+  trackpad and momentum deltas are kept across calls, so a slow fling never
+  loses sub-line motion. With no scrollback, alternate-screen wheel events go
+  to the daemon as cursor keys instead.
+
+`TerminalInputView` also forwards `mouseDown`, `mouseUp`, drags, right and
+other buttons, `mouseMoved` and `scrollWheel` to the mouse controller. Set
+`mouseGeometryProvider` from the drawing view's measured metrics and connect
+`mouseSink`, `selectionSink` and `scrollSink` to the client and interaction
+layers.
 
 ## Integration
 
@@ -41,9 +59,13 @@ macos/Sources/Input/run-tests.sh
 
 The runner covers key mapping, modifier sides, Option-as-Alt by side, repeat
 and release, dead-key-style composition, marked text and candidate geometry,
-the interpret path through `NSTextInputContext`, and commits for Japanese,
-Chinese, Korean, Vietnamese and emoji. The system input menu cannot be driven
-from CI, so the manual matrix is:
+the interpret path through `NSTextInputContext`, commits for Japanese,
+Chinese, Korean, Vietnamese and emoji, and the mouse-mode matrix. The matrix
+covers reporting off, X10, normal, button-event and any-event, Shift bypass,
+momentum fractions, alternate-screen cursor keys and the `TerminalInputView`
+forwarding path. The daemon's encoder test separately covers X10, UTF-8, SGR,
+URXVT and SGR-pixels output. The system input menu cannot be driven from CI,
+so the manual matrix is:
 
 1. Add each of Japanese, Chinese, Korean, Vietnamese, US International and
    Emoji in System Settings → Keyboard → Input Sources.
