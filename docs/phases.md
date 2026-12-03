@@ -360,7 +360,7 @@ Goal: the small, boring process that never dies.
 - [x] **P8.2 Atlas.** Needs: P8.1.
   - R8 and BGRA pages, shelf packing, 2048² growing to 4096², bounded with least-recently-used page eviction. Key: font, glyph, scale, style.
   - Done when: a stress page of 20,000 distinct glyphs stays in budget and never shows a wrong glyph.
-- [ ] **P8.3 Draw.** Needs: P8.2.
+- [x] **P8.3 Draw.** Needs: P8.2.
   - Instanced quads: background, glyph, decoration, cursor, selection, image. Rebuild dirty rows only, keyed by row ID. Spike: 4,800 instances took 0.03 ms CPU and 0.41 ms GPU offscreen.
   - Ligatures break under the cursor. ASCII rows take a fast path.
   - Done when: pixel comparison against the P7.1 reference passes within a stated tolerance.

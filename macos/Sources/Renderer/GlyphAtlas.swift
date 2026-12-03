@@ -125,6 +125,20 @@ public struct AtlasGlyphSnapshot: Equatable, Sendable {
     public let pixels: [UInt8]
 }
 
+/// A copy of one whole page. `revision` changes whenever the page's pixels
+/// change, so a GPU upload can skip a page that is already current. The
+/// renderer reads this instead of reaching into the atlas cache.
+public struct AtlasPageSnapshot: Sendable {
+    public let id: Int
+    public let format: AtlasFormat
+    public let width: Int
+    public let height: Int
+    public let revision: UInt64
+    public let pixels: [UInt8]
+
+    public var byteCount: Int { width * height * format.bytesPerPixel }
+}
+
 /// A bounded CPU glyph atlas.
 ///
 /// Pages are square and start at `initialPageSize` (2048). A full page grows
@@ -193,6 +207,41 @@ public final class GlyphAtlas {
                     glyphCount: $0.keys.count
                 )
             }
+    }
+
+    /// Live page IDs in creation order. The GPU upload uses this to drop
+    /// textures whose page was evicted.
+    public func pageIDs() -> [Int] {
+        pages.keys.sorted()
+    }
+
+    public func pageRevision(id: Int) -> UInt64? {
+        pages[id]?.revision
+    }
+
+    public func pageInfo(id: Int) -> AtlasPageInfo? {
+        guard let page = pages[id] else { return nil }
+        return AtlasPageInfo(
+            id: page.id,
+            format: page.format,
+            width: page.width,
+            height: page.height,
+            glyphCount: page.keys.count
+        )
+    }
+
+    /// Copy one page out for upload. Returns nil once the page has been
+    /// evicted; a later lookup re-rasterizes into a new page.
+    public func pageSnapshot(id: Int) -> AtlasPageSnapshot? {
+        guard let page = pages[id] else { return nil }
+        return AtlasPageSnapshot(
+            id: page.id,
+            format: page.format,
+            width: page.width,
+            height: page.height,
+            revision: page.revision,
+            pixels: page.pixels
+        )
     }
 
     /// Whether the key currently has a live placement. Does not count as use.
@@ -446,6 +495,7 @@ public final class GlyphAtlas {
         var shelves: [Shelf] = []
         var nextShelfY = 0
         var lastUsed: UInt64 = 0
+        var revision: UInt64 = 1
         var keys: Set<GlyphKey> = []
 
         init(id: Int, format: AtlasFormat, width: Int, height: Int) {
@@ -531,6 +581,7 @@ public final class GlyphAtlas {
             pixels = grown
             width = size
             height = size
+            revision &+= 1
         }
 
         func write(bitmap: GlyphBitmap, x: Int, y: Int) {
@@ -545,6 +596,7 @@ public final class GlyphAtlas {
                     with: bitmap.pixels[source..<(source + glyphRow)]
                 )
             }
+            revision &+= 1
         }
     }
 }

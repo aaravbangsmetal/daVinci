@@ -90,6 +90,7 @@ enum AtlasTests {
         runEvictionTests(reporter: reporter)
         runFailureTests(reporter: reporter)
         runCoreTextTests(catalog: catalog, reporter: reporter)
+        runPageSnapshotTests(reporter: reporter)
         runStressTest(reporter: reporter)
     }
 
@@ -444,6 +445,64 @@ enum AtlasTests {
         let resolved = CTFontGetGlyphsForCharacters(font, utf16, &glyphs, utf16.count)
         guard resolved, let first = glyphs.first, first != 0 else { return nil }
         return first
+    }
+
+    // MARK: - Page snapshots
+
+    private static func runPageSnapshotTests(reporter: Reporter) {
+        let raster = PatternRasterizer()
+        let atlas = GlyphAtlas(rasterizer: raster, maxBytes: 16 * 1024 * 1024)
+        let plain = key(5)
+        guard let entry = atlas.entry(for: plain) else {
+            reporter.check("snapshot: atlas places a glyph", false)
+            return
+        }
+        reporter.check(
+            "snapshot: live page id is listed",
+            atlas.pageIDs().contains(entry.pageID)
+        )
+        guard let snapshot = atlas.pageSnapshot(id: entry.pageID) else {
+            reporter.check("snapshot: page pixels are readable", false)
+            return
+        }
+        reporter.check("snapshot: page format matches the entry", snapshot.format == entry.format)
+        reporter.check(
+            "snapshot: page buffer is tightly sized",
+            snapshot.pixels.count == snapshot.width * snapshot.height * snapshot.format.bytesPerPixel
+        )
+        reporter.check(
+            "snapshot: revision is reported for the live page",
+            atlas.pageRevision(id: entry.pageID) == snapshot.revision
+        )
+
+        if let glyph = atlas.glyph(for: plain) {
+            let bytesPerPixel = snapshot.format.bytesPerPixel
+            let pageRow = snapshot.width * bytesPerPixel
+            let glyphRow = glyph.entry.width * bytesPerPixel
+            var matches = true
+            for row in 0..<glyph.entry.height {
+                let source = (glyph.entry.y + row) * pageRow + glyph.entry.x * bytesPerPixel
+                let expected = row * glyphRow
+                for column in 0..<glyphRow
+                where snapshot.pixels[source + column] != glyph.pixels[expected + column] {
+                    matches = false
+                }
+            }
+            reporter.check("snapshot: page contains the glyph at its placement", matches)
+        } else {
+            reporter.check("snapshot: glyph pixels are readable", false)
+        }
+
+        let before = snapshot.revision
+        _ = atlas.entry(for: key(6))
+        reporter.check(
+            "snapshot: revision advances when the page changes",
+            (atlas.pageRevision(id: entry.pageID) ?? before) > before
+        )
+        reporter.check(
+            "snapshot: an unknown page has no pixels",
+            atlas.pageSnapshot(id: 9_999) == nil && atlas.pageRevision(id: 9_999) == nil
+        )
     }
 
     // MARK: - Stress
