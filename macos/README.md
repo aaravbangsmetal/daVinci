@@ -53,3 +53,22 @@ scroll state for P7.3:
 
 The terminal view supplies lines each frame and forwards mouse drags as
 `SelectionPoint` values; the client adapter implements `PasteSink`.
+
+## Failure states
+
+`Sources/DaVinciKit/Failure` reports a pane that is not simply running (P7.5):
+
+- `PaneFailureState` says whether the program exited, the daemon was lost or
+  the pane is live. An exited program keeps its final output under a bottom
+  banner with the exit status and a **Return to restart** button. A lost
+  daemon fills the pane with **Sessions ended** and **Restore Layout**, because
+  there is no live screen left to keep. Every failure has visible text, so a
+  pane is never blank.
+- `PaneFailureOverlay` applies the state to an AppKit view and mirrors it into
+  accessibility label, value and help text. The restart button binds Return.
+- `PaneFailureController` installs the overlay above the existing terminal
+  view, so final output is not replaced, and calls `onRestart` or
+  `onRestoreLayout` for the offered action. The restore callback is the seam
+  for P7.4's launch path.
+- `PaneFailureTestHook` reaches every state from the app test runner without
+  killing a child or a daemon.

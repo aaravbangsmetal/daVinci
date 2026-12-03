@@ -51,6 +51,7 @@ struct DaVinciTestMain {
         check("window is resizable", window.styleMask.contains(.resizable))
 
         InteractionChecks.run(check)
+        FailureChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
