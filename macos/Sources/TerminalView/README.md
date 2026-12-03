@@ -45,6 +45,36 @@ per channel; CoreText's subpixel glyph rasterization and the cached atlas
 differ by design at thin stems. A machine without a Metal device reports the
 comparison as unavailable instead of failing.
 
+## P8.4 pacing
+
+`TerminalPacing.swift` owns the pacing state machine and `TerminalDisplayLink.swift`
+supplies the production vsync source.
+
+- `TerminalFramePacer` decides whether a state change draws now or waits for a
+  tick. When the link is paused (idle) the first request returns `presentNow`,
+  so an echo arriving while idle draws immediately. Further requests during
+  the same burst return `waitForDisplayLink`; only the latest state is kept,
+  never a frame queue. A present carries the generation it started with, so
+  damage that arrived during drawing survives to the next tick.
+- The link runs only while a frame is pending or an animation is active. An
+  empty tick stops it, which bounds the tail of a burst to one extra tick.
+  Hidden, occluded and sleeping views keep the link paused and hold their
+  pending frame; becoming visible or waking presents it at once.
+- `TerminalView` installs a `ViewDisplayLink` when it moves into a window and
+  forwards `invalidateFrame`, visibility, sleep and synchronized-output changes
+  to the driver. `setAsleep` is also called from the workspace sleep
+  notifications. Cursor blinking still invalidates at its own cadence instead
+  of drawing every vsync.
+- `TerminalPacingPresentation.swift` applies two or three drawables and direct
+  or transaction presentation to a `CAMetalLayer`. The benchmark in
+  `tests/pacing` compares them by measurement; the recorded results are in
+  [evidence](../../../docs/evidence.md).
+
+`PacingChecks` proves the idle fast path, burst coalescing, stale-generation
+retention, skipped-present retry, hidden/sleeping/synchronized pauses and the
+view's link transitions. The benchmark is the source of the 60 Hz and 120 Hz
+input-to-present numbers.
+
 ## Links
 
 P9.4 adds `Links.swift`. `LinkResolver` validates the target under a cell:
