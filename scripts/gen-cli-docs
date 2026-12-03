@@ -1,0 +1,92 @@
+#!/bin/sh
+# Regenerate docs/cli.md from the shipped command's own help text.
+#
+# Usage: scripts/gen-cli-docs [--check]
+#
+# The block between the davinci-help markers is generated from
+# `davinci help`, so the command list cannot drift from the binary. The script
+# also fails when a `--option` in src/cli/args.zig is missing from the page.
+# With --check it changes nothing and exits nonzero when the page is stale.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+doc="$root/docs/cli.md"
+begin_marker='<!-- BEGIN davinci help -->'
+end_marker='<!-- END davinci help -->'
+check=0
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'gen-cli-docs: %s\n' "$*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --check) check=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -f "$doc" ] || die "missing $doc"
+grep -Fq "$begin_marker" "$doc" || die "missing generated-block start marker in $doc"
+grep -Fq "$end_marker" "$doc" || die "missing generated-block end marker in $doc"
+
+printf 'gen-cli-docs: zig build\n' >&2
+zig build
+
+bin="$root/zig-out/bin/davinci"
+[ -x "$bin" ] || die "missing $bin; did the build run?"
+
+temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/davinci-cli-docs.XXXXXX")
+trap 'rm -rf "$temp_dir"' EXIT INT TERM
+help_file="$temp_dir/help.txt"
+out_file="$temp_dir/cli.md"
+
+"$bin" help >"$help_file"
+
+begin=$(grep -n -F "$begin_marker" "$doc" | head -n 1 | cut -d: -f1)
+end=$(grep -n -F "$end_marker" "$doc" | head -n 1 | cut -d: -f1)
+[ "$begin" -lt "$end" ] || die "generated-block markers are out of order in $doc"
+
+{
+  head -n "$begin" "$doc"
+  printf '```text\n'
+  cat "$help_file"
+  # The shipped help may not end with a newline; the closing fence needs one.
+  [ -z "$(tail -c 1 "$help_file")" ] || printf '\n'
+  printf '```\n'
+  tail -n "+$end" "$doc"
+} >"$out_file"
+
+# Only the parser counts. Test cases below `const testing` contain malformed
+# options on purpose and must not be treated as interface.
+flags=$(sed '/^const testing = /,$d' "$root/src/cli/args.zig" |
+  grep -oE '"--[a-z][a-z-]*"' | tr -d '"' | sort -u)
+missing=0
+for flag in $flags; do
+  if ! grep -Fq -- "$flag" "$out_file"; then
+    printf 'gen-cli-docs: %s appears in src/cli/args.zig but not in docs/cli.md\n' "$flag" >&2
+    missing=1
+  fi
+done
+[ "$missing" = 0 ] || exit 1
+
+if [ "$check" = 1 ]; then
+  if cmp -s "$doc" "$out_file"; then
+    printf 'gen-cli-docs: docs/cli.md is current\n'
+    exit 0
+  fi
+  printf 'gen-cli-docs: docs/cli.md is stale; run scripts/gen-cli-docs\n' >&2
+  diff -u "$doc" "$out_file" >&2 || true
+  exit 1
+fi
+
+cp "$out_file" "$doc"
+printf 'gen-cli-docs: wrote docs/cli.md\n'
