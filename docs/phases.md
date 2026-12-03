@@ -320,7 +320,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P6.5 Scripting.** Needs: P6.3.
   - `send` (literal text, `--key`), `read` (screen, history), `wait` (`--exit`, `--text`, `--prompt`, `--timeout`). No sleep-and-poll.
   - Done when: a script can start, drive, wait on and read a program deterministically.
-- [ ] **P6.6 Milestone A test.** Needs: P6.4.
+- [x] **P6.6 Milestone A test.** Needs: P6.4.
   - Done when: an automated test starts a build, kills the CLI at random times, reattaches, and matches screen and history; 1,000 runs.
 
 ---

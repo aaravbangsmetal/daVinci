@@ -1,0 +1,62 @@
+#!/bin/sh
+# Milestone A: kill the attached viewer at random points, reattach, and check
+# that the mirror's screen and history still match the authoritative terminal.
+#
+# Usage: tests/integration/milestone-a [--runs N] [--seed S]
+#
+# Default is 1,000 runs. Run from the repository root on macOS 14 or later with
+# the Zig version in .zig-version. The runner fetches the pinned engine through
+# the existing Zig manifest, translates its C header, and builds the harness in
+# a temporary directory so the repository build files stay untouched.
+
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0
+fi
+
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/integration/milestone-a requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/integration/milestone-a requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+# Resolve the pinned engine the same way the project build does.
+pkg_dir=${ZIG_LOCAL_PKG_DIR:-"$PWD/zig-pkg"}
+engine_hash=$(awk '
+    /[.]ghostty_vt[[:space:]]*=/ { engine = 1; next }
+    engine && /^[[:space:]]*},/ { exit }
+    engine && /[.]hash[[:space:]]*=/ { split($0, fields, "\""); print fields[2]; exit }
+' build.zig.zon)
+if [ -z "$engine_hash" ]; then
+    echo "tests/integration/milestone-a could not read the ghostty_vt pin" >&2
+    exit 1
+fi
+ZIG_LOCAL_PKG_DIR="$pkg_dir" zig build --fetch >&2
+engine="$pkg_dir/$engine_hash/macos-arm64_x86_64"
+if [ ! -f "$engine/libghostty-vt.a" ]; then
+    echo "tests/integration/milestone-a is missing the engine archive" >&2
+    exit 1
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-milestone-a.XXXXXX")
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+zig translate-c -I"$engine/Headers" src/terminal/engine.h >"$work/engine_c.zig"
+
+zig build-exe -O ReleaseFast \
+    --dep terminal --dep protocol -Mroot="$PWD/tests/integration/milestone-a.zig" \
+    --dep engine_c -Mterminal="$PWD/src/terminal/root.zig" \
+    -Mengine_c="$work/engine_c.zig" \
+    -Mprotocol="$PWD/src/protocol/root.zig" \
+    "$engine/libghostty-vt.a" -lc -femit-bin="$work/milestone-a" >&2
+
+exec "$work/milestone-a" "$@"
