@@ -119,3 +119,18 @@ The layout is cheap to inspect and can evolve by forward migration. An
 interrupted save preserves one complete layout. Keep unknown versions on
 disk so older binaries do not discard newer state. Revisit if measured
 layout size or save time makes full replacement impractical.
+
+## D26 — Saved history is bounded styled text
+
+**Accepted for v1.** Save each terminal pane's active screen and scrollback as
+styled VT text with no extras, at most 2 MiB of text per pane, in a private
+`history/` directory beside `state.json`. A short version header lets a later
+binary reject an incompatible file instead of feeding it to a shell. Saves use
+the same-directory atomic replacement as the layout and repeat at most
+every 30 seconds after output changes and on a clean stop. A private window and
+a disabled global or per-window switch never write history and remove an
+older file. Restore writes the text into a fresh terminal before the new shell
+starts, so saved modes and cursor state can never reach a new program. This
+costs styled history after a restart but not exact visual state or process
+resumption. Revisit the encoding if measured history size or replay time makes
+text files impractical.
