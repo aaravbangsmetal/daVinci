@@ -1,0 +1,33 @@
+{
+  "name": "wide-text",
+  "frame": {
+    "columns": 5,
+    "rows": 1,
+    "screen_rows": [
+      {
+        "cells": [
+          { "text": "Ａ", "width": 2 },
+          { "text": "", "width": 0 },
+          { "text": "中", "width": 2 },
+          { "text": "", "width": 0 },
+          { "text": "a" }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "text_rows": ["Ａ中a"],
+    "first_source_row": 0,
+    "runs": [
+      {
+        "row": 0,
+        "column": 0,
+        "text": "Ａ中a",
+        "attributes": [],
+        "font": "regular",
+        "cell_width": 5
+      }
+    ],
+    "backgrounds": []
+  }
+}

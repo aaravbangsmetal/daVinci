@@ -1,0 +1,34 @@
+{
+  "name": "scrollback-live",
+  "frame": {
+    "columns": 2,
+    "rows": 2,
+    "history": [
+      { "cells": [{ "text": "H" }, { "text": "1" }] },
+      { "cells": [{ "text": "H" }, { "text": "2" }] },
+      { "cells": [{ "text": "H" }, { "text": "3" }] }
+    ],
+    "screen_rows": [
+      { "cells": [{ "text": "S" }, { "text": "1" }] },
+      { "cells": [{ "text": "S" }, { "text": "2" }] }
+    ],
+    "scrollback_offset": -4,
+    "cursor": { "column": 0, "row": 0, "shape": "underline" }
+  },
+  "expect": {
+    "text_rows": ["S1", "S2"],
+    "first_source_row": 3,
+    "runs": [
+      { "row": 0, "column": 0, "text": "S1", "attributes": [], "font": "regular", "cell_width": 2 },
+      { "row": 1, "column": 0, "text": "S2", "attributes": [], "font": "regular", "cell_width": 2 }
+    ],
+    "backgrounds": [],
+    "cursor": {
+      "row": 0,
+      "column": 0,
+      "shape": "underline",
+      "stroked": false,
+      "placement": "above-text"
+    }
+  }
+}

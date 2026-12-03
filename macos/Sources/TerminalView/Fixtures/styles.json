@@ -1,0 +1,59 @@
+{
+  "name": "styles",
+  "frame": {
+    "columns": 9,
+    "rows": 1,
+    "screen_rows": [
+      {
+        "cells": [
+          { "text": "A" },
+          { "text": "B", "attributes": ["bold"] },
+          { "text": "I", "attributes": ["italic"] },
+          { "text": "U", "attributes": ["underline"] },
+          { "text": "S", "attributes": ["strikethrough"] },
+          { "text": "D", "attributes": ["dim"] },
+          {
+            "text": "X",
+            "foreground": "indexed:4",
+            "background": "indexed:1",
+            "attributes": ["inverse"]
+          },
+          { "text": "H", "attributes": ["hidden"] },
+          { "text": "N", "foreground": "indexed:1", "background": "indexed:0" }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "text_rows": ["ABIUSDX N"],
+    "first_source_row": 0,
+    "runs": [
+      { "row": 0, "column": 0, "text": "A", "attributes": [], "font": "regular" },
+      { "row": 0, "column": 1, "text": "B", "attributes": ["bold"], "font": "bold" },
+      { "row": 0, "column": 2, "text": "I", "attributes": ["italic"], "font": "italic" },
+      { "row": 0, "column": 3, "text": "U", "attributes": ["underline"], "font": "regular" },
+      { "row": 0, "column": 4, "text": "S", "attributes": ["strikethrough"], "font": "regular" },
+      { "row": 0, "column": 5, "text": "D", "attributes": ["dim"], "font": "regular" },
+      {
+        "row": 0,
+        "column": 6,
+        "text": "X",
+        "attributes": [],
+        "font": "regular",
+        "foreground": "indexed:1"
+      },
+      {
+        "row": 0,
+        "column": 8,
+        "text": "N",
+        "attributes": [],
+        "font": "regular",
+        "foreground": "indexed:1"
+      }
+    ],
+    "backgrounds": [
+      { "row": 0, "column": 6, "width": 1, "color": "indexed:4" },
+      { "row": 0, "column": 8, "width": 1, "color": "indexed:0" }
+    ]
+  }
+}

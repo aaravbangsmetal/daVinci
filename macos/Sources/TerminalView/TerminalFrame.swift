@@ -1,0 +1,439 @@
+import CoreGraphics
+import Foundation
+
+/// A colour as the mirror reports it. `defaultForeground` and
+/// `defaultBackground` resolve against the viewing client's palette; a mirror
+/// never embeds the client's theme in the frame.
+public enum TerminalColor: Equatable, Hashable, Sendable {
+    case defaultForeground
+    case defaultBackground
+    case indexed(UInt8)
+    case rgb(r: UInt8, g: UInt8, b: UInt8)
+}
+
+extension TerminalColor: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        switch value {
+        case "default-fg":
+            self = .defaultForeground
+        case "default-bg":
+            self = .defaultBackground
+        default:
+            let parts = value.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "unknown terminal colour \(value)"
+                )
+            }
+            if parts[0] == "indexed", let index = UInt8(parts[1]) {
+                self = .indexed(index)
+                return
+            }
+            if parts[0] == "rgb" {
+                let components = parts[1].split(separator: ",", omittingEmptySubsequences: false)
+                if components.count == 3,
+                   let r = UInt8(components[0]),
+                   let g = UInt8(components[1]),
+                   let b = UInt8(components[2]) {
+                    self = .rgb(r: r, g: g, b: b)
+                    return
+                }
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "unknown terminal colour \(value)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .defaultForeground:
+            try container.encode("default-fg")
+        case .defaultBackground:
+            try container.encode("default-bg")
+        case .indexed(let index):
+            try container.encode("indexed:\(index)")
+        case .rgb(let r, let g, let b):
+            try container.encode("rgb:\(r),\(g),\(b)")
+        }
+    }
+}
+
+/// Cell decorations that the reference renderer understands. Unknown engine
+/// attributes are dropped rather than guessed; P8 adds the rest with goldens.
+public struct CellAttributes: OptionSet, Equatable, Hashable, Sendable {
+    public let rawValue: UInt16
+
+    public init(rawValue: UInt16) {
+        self.rawValue = rawValue
+    }
+
+    public static let bold = CellAttributes(rawValue: 1 << 0)
+    public static let italic = CellAttributes(rawValue: 1 << 1)
+    public static let underline = CellAttributes(rawValue: 1 << 2)
+    public static let strikethrough = CellAttributes(rawValue: 1 << 3)
+    public static let dim = CellAttributes(rawValue: 1 << 4)
+    public static let inverse = CellAttributes(rawValue: 1 << 5)
+    public static let hidden = CellAttributes(rawValue: 1 << 6)
+    public static let blink = CellAttributes(rawValue: 1 << 7)
+}
+
+extension CellAttributes: Codable {
+    private static let names: [(String, CellAttributes)] = [
+        ("bold", .bold),
+        ("italic", .italic),
+        ("underline", .underline),
+        ("strikethrough", .strikethrough),
+        ("dim", .dim),
+        ("inverse", .inverse),
+        ("hidden", .hidden),
+        ("blink", .blink),
+    ]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = []
+            return
+        }
+        let values = try container.decode([String].self)
+        var attributes: CellAttributes = []
+        for value in values {
+            guard let match = Self.names.first(where: { $0.0 == value }) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "unknown cell attribute \(value)"
+                )
+            }
+            attributes.insert(match.1)
+        }
+        self = attributes
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(Self.names.filter { contains($0.1) }.map(\.0))
+    }
+}
+
+/// One cell of a mirror row. `width` is 2 for a wide glyph and 0 for the
+/// continuation cell that follows it. `text` holds a whole grapheme cluster so
+/// combining marks and emoji stay attached to their base.
+public struct TerminalCell: Equatable, Hashable, Sendable {
+    public var text: String
+    public var width: UInt8
+    public var foreground: TerminalColor
+    public var background: TerminalColor
+    public var attributes: CellAttributes
+
+    public init(
+        text: String = " ",
+        width: UInt8 = 1,
+        foreground: TerminalColor = .defaultForeground,
+        background: TerminalColor = .defaultBackground,
+        attributes: CellAttributes = []
+    ) {
+        self.text = text
+        self.width = width
+        self.foreground = foreground
+        self.background = background
+        self.attributes = attributes
+    }
+
+    public static let blank = TerminalCell()
+    public static let continuation = TerminalCell(
+        text: "",
+        width: 0
+    )
+
+    public var isContinuation: Bool { width == 0 }
+}
+
+extension TerminalCell: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case text, width, foreground, background, attributes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.text = try container.decodeIfPresent(String.self, forKey: .text) ?? " "
+        self.width = try container.decodeIfPresent(UInt8.self, forKey: .width) ?? 1
+        self.foreground = try container.decodeIfPresent(TerminalColor.self, forKey: .foreground)
+            ?? .defaultForeground
+        self.background = try container.decodeIfPresent(TerminalColor.self, forKey: .background)
+            ?? .defaultBackground
+        self.attributes = try container.decodeIfPresent(CellAttributes.self, forKey: .attributes) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if text != " " { try container.encode(text, forKey: .text) }
+        if width != 1 { try container.encode(width, forKey: .width) }
+        if foreground != .defaultForeground { try container.encode(foreground, forKey: .foreground) }
+        if background != .defaultBackground { try container.encode(background, forKey: .background) }
+        if !attributes.isEmpty { try container.encode(attributes, forKey: .attributes) }
+    }
+}
+
+public struct TerminalRow: Equatable, Hashable, Sendable {
+    public var cells: [TerminalCell]
+    public var softWrapped: Bool
+
+    public init(cells: [TerminalCell] = [], softWrapped: Bool = false) {
+        self.cells = cells
+        self.softWrapped = softWrapped
+    }
+
+    /// A row of `columns` blank cells. Fixtures and the C adapter both need a
+    /// deterministic short-row policy: pad on the right, never invent content.
+    public static func blank(columns: Int, softWrapped: Bool = false) -> TerminalRow {
+        TerminalRow(
+            cells: Array(repeating: .blank, count: max(0, columns)),
+            softWrapped: softWrapped
+        )
+    }
+}
+
+extension TerminalRow: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case cells, softWrapped = "soft_wrapped"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.cells = try container.decodeIfPresent([TerminalCell].self, forKey: .cells) ?? []
+        self.softWrapped = try container.decodeIfPresent(Bool.self, forKey: .softWrapped) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(cells, forKey: .cells)
+        if softWrapped { try container.encode(softWrapped, forKey: .softWrapped) }
+    }
+}
+
+public enum TerminalScreenMode: String, Codable, Sendable {
+    case primary
+    case alternate
+}
+
+public enum CursorShape: String, Codable, Sendable {
+    case block
+    case bar
+    case underline
+    case hollowBlock = "hollow-block"
+}
+
+public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
+    public var column: Int
+    public var row: Int
+    public var shape: CursorShape
+    public var visible: Bool
+
+    public init(column: Int, row: Int, shape: CursorShape = .block, visible: Bool = true) {
+        self.column = column
+        self.row = row
+        self.shape = shape
+        self.visible = visible
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case column, row, shape, visible
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.column = try container.decode(Int.self, forKey: .column)
+        self.row = try container.decode(Int.self, forKey: .row)
+        self.shape = try container.decodeIfPresent(CursorShape.self, forKey: .shape) ?? .block
+        self.visible = try container.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+    }
+}
+
+/// One immutable frame acquired from the mirror. The frame includes the live
+/// screen and any history already restored behind it; the view resolves the
+/// visible window so scrolling never mutates the mirror.
+public struct TerminalFrame: Equatable, Sendable {
+    public var columns: Int
+    public var rows: Int
+    public var screen: TerminalScreenMode
+    public var history: [TerminalRow]
+    public var screenRows: [TerminalRow]
+    public var scrollbackOffset: Int
+    public var cursor: TerminalCursor?
+    public var defaultForeground: TerminalColor
+    public var defaultBackground: TerminalColor
+
+    public init(
+        columns: Int,
+        rows: Int,
+        screen: TerminalScreenMode = .primary,
+        history: [TerminalRow] = [],
+        screenRows: [TerminalRow] = [],
+        scrollbackOffset: Int = 0,
+        cursor: TerminalCursor? = nil,
+        defaultForeground: TerminalColor = .defaultForeground,
+        defaultBackground: TerminalColor = .defaultBackground
+    ) {
+        self.columns = max(0, columns)
+        self.rows = max(0, rows)
+        self.screen = screen
+        self.history = history
+        self.screenRows = screenRows
+        self.scrollbackOffset = scrollbackOffset
+        self.cursor = cursor
+        self.defaultForeground = defaultForeground
+        self.defaultBackground = defaultBackground
+    }
+
+    /// The rows the viewport currently shows, top to bottom, plus where the
+    /// cursor lands after scrollback resolution. Alternate screen has no
+    /// history by construction, so an offset is ignored there.
+    public func resolve() -> ResolvedFrame {
+        guard columns > 0, rows > 0 else {
+            return ResolvedFrame(rows: [], cursorRow: nil, firstSourceRow: 0)
+        }
+
+        let combined: [TerminalRow]
+        let requestedOffset: Int
+        switch screen {
+        case .alternate:
+            combined = screenRows
+            requestedOffset = 0
+        case .primary:
+            combined = history + screenRows
+            requestedOffset = scrollbackOffset
+        }
+
+        let total = combined.count
+        let maximumOffset = max(0, total - rows)
+        let offset = min(max(0, requestedOffset), maximumOffset)
+        let end = total - offset
+        let start = end - rows
+
+        var visible: [TerminalRow] = []
+        visible.reserveCapacity(rows)
+        for index in 0..<rows {
+            let source = start + index
+            if source >= 0, source < total {
+                visible.append(normalized(combined[source]))
+            } else {
+                visible.append(.blank(columns: columns))
+            }
+        }
+
+        var cursorRow: Int?
+        if let cursor, cursor.visible, observedColumn(cursor.column) {
+            let sourceRow = screen == .alternate ? cursor.row : history.count + cursor.row
+            let row = sourceRow - start
+            if row >= 0, row < rows {
+                cursorRow = row
+            }
+        }
+        return ResolvedFrame(rows: visible, cursorRow: cursorRow, firstSourceRow: start)
+    }
+
+    private func observedColumn(_ column: Int) -> Bool {
+        column >= 0 && column < columns
+    }
+
+    /// Clip or pad a source row to exactly `columns`. A wide glyph that cannot
+    /// fit is omitted rather than split into a dangling continuation cell.
+    private func normalized(_ row: TerminalRow) -> TerminalRow {
+        var cells = [TerminalCell](repeating: .blank, count: columns)
+        var column = 0
+        var index = 0
+        while index < row.cells.count, column < columns {
+            let cell = row.cells[index]
+            index += 1
+            if cell.isContinuation { continue }
+
+            let width = max(1, Int(cell.width))
+            guard column + width <= columns else { break }
+            cells[column] = cell
+            if width == 2 {
+                cells[column + 1] = .continuation
+            }
+            column += width
+
+            while index < row.cells.count, row.cells[index].isContinuation {
+                index += 1
+            }
+        }
+        return TerminalRow(cells: cells, softWrapped: row.softWrapped)
+    }
+}
+
+extension TerminalFrame: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case columns, rows, screen, history
+        case screenRows = "screen_rows"
+        case scrollbackOffset = "scrollback_offset"
+        case cursor
+        case defaultForeground = "default_foreground"
+        case defaultBackground = "default_background"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            columns: try container.decode(Int.self, forKey: .columns),
+            rows: try container.decode(Int.self, forKey: .rows),
+            screen: try container.decodeIfPresent(TerminalScreenMode.self, forKey: .screen)
+                ?? .primary,
+            history: try container.decodeIfPresent([TerminalRow].self, forKey: .history) ?? [],
+            screenRows: try container.decodeIfPresent([TerminalRow].self, forKey: .screenRows) ?? [],
+            scrollbackOffset: try container.decodeIfPresent(Int.self, forKey: .scrollbackOffset) ?? 0,
+            cursor: try container.decodeIfPresent(TerminalCursor.self, forKey: .cursor),
+            defaultForeground: try container.decodeIfPresent(TerminalColor.self, forKey: .defaultForeground)
+                ?? .defaultForeground,
+            defaultBackground: try container.decodeIfPresent(TerminalColor.self, forKey: .defaultBackground)
+                ?? .defaultBackground
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(columns, forKey: .columns)
+        try container.encode(rows, forKey: .rows)
+        try container.encode(screen, forKey: .screen)
+        try container.encode(history, forKey: .history)
+        try container.encode(screenRows, forKey: .screenRows)
+        try container.encode(scrollbackOffset, forKey: .scrollbackOffset)
+        try container.encodeIfPresent(cursor, forKey: .cursor)
+        try container.encode(defaultForeground, forKey: .defaultForeground)
+        try container.encode(defaultBackground, forKey: .defaultBackground)
+    }
+}
+
+/// A frame after scrollback and alternate-screen resolution. `firstSourceRow`
+/// is the source index of the top visible row; it is negative when the screen
+/// is taller than the available rows and the top is padded.
+public struct ResolvedFrame: Equatable, Sendable {
+    public var rows: [TerminalRow]
+    public var cursorRow: Int?
+    public var firstSourceRow: Int
+
+    public init(rows: [TerminalRow], cursorRow: Int?, firstSourceRow: Int) {
+        self.rows = rows
+        self.cursorRow = cursorRow
+        self.firstSourceRow = firstSourceRow
+    }
+
+    /// Visible text as rows of grapheme clusters. Wide continuation cells are
+    /// skipped, which is also the only form that can be compared portably.
+    public var textRows: [String] {
+        rows.map { row in
+            var text = ""
+            for cell in row.cells where !cell.isContinuation {
+                text += cell.attributes.contains(.hidden) ? " " : cell.text
+            }
+            return text
+        }
+    }
+}
