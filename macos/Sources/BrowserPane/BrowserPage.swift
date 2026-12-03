@@ -50,6 +50,10 @@ public protocol BrowserPage: AnyObject {
     var onProcessTerminated: (() -> Void)? { get set }
     var onNavigationFailure: ((BrowserNavigationFailure) -> Void)? { get set }
     var onNavigationSuccess: (() -> Void)? { get set }
+    var onPopupRequest: ((BrowserPopupRequest) -> Void)? { get set }
+    var onAuthenticationRequest:
+        ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)? { get set }
+    var downloadHandler: BrowserDownloadHandler? { get set }
 
     func load(_ url: URL)
     func goBack()
@@ -70,7 +74,7 @@ public protocol BrowserPage: AnyObject {
 /// page. Moving the pane moves the same view and keeps the live page; it never
 /// builds a second one.
 @MainActor
-public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegate {
+public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegate, WKUIDelegate {
     public let view: NSView
 
     private var webView: WKWebView?
@@ -81,6 +85,10 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     public var onProcessTerminated: (() -> Void)?
     public var onNavigationFailure: ((BrowserNavigationFailure) -> Void)?
     public var onNavigationSuccess: (() -> Void)?
+    public var onPopupRequest: ((BrowserPopupRequest) -> Void)?
+    public var onAuthenticationRequest:
+        ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)?
+    public var downloadHandler: BrowserDownloadHandler?
 
     /// True once the lazy web view has been constructed.
     public var hasCreatedWebView: Bool { webView != nil }
@@ -164,6 +172,7 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         let webView = WKWebView(frame: view.bounds, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.isInspectable = true
         view.addSubview(webView)
         self.webView = webView
@@ -207,5 +216,88 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         onProcessTerminated?()
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        let userInitiated = navigationAction.navigationType == .linkActivated
+        if let request = BrowserPopupPolicy.request(
+            url: navigationAction.request.url,
+            userInitiated: userInitiated,
+            sourceHost: webView.url?.host
+        ) {
+            onPopupRequest?(request)
+        }
+        return nil
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard let prompt = BrowserHTTPAuthPolicy.challenge(
+            from: challenge.protectionSpace,
+            previousFailureCount: challenge.previousFailureCount,
+            proposedCredential: challenge.proposedCredential
+        ), let onAuthenticationRequest else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        onAuthenticationRequest(prompt) { decision in
+            let (disposition, credential) = BrowserHTTPAuthPolicy.disposition(decision)
+            completionHandler(disposition, credential)
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+    ) {
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+        if let response = navigationResponse.response as? HTTPURLResponse,
+           let disposition = response.value(forHTTPHeaderField: "Content-Disposition"),
+           disposition.range(of: "attachment", options: .caseInsensitive) != nil {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        navigationAction: WKNavigationAction,
+        didBecome download: WKDownload
+    ) {
+        attach(download)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        attach(download)
+    }
+
+    private func attach(_ download: WKDownload) {
+        guard let downloadHandler else { return }
+        download.delegate = downloadHandler
     }
 }

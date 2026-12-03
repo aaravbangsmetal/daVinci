@@ -29,6 +29,16 @@ never loads a page; this target is linked only by the app.
 - Moving a pane moves the same `NSView`; the live page and URL stay.
 - Undo-close and split commands belong to P10. The pane supplies
   `snapshotState()` / `restore(_:)` so the workspace can restore it.
+- Downloads get a unique, sanitized file in `~/Downloads`. The pane shows the
+  folder, the current file and its result, and can reveal the finished file.
+- A popup becomes a tab only when a link click caused it. The pane hands the
+  request to `onOpenInNewTab` and falls back to the default browser; a script
+  popup is dropped. P12.4 provides the tab host.
+- HTTP Basic, Digest and NTLM challenges show a username/password sheet with a
+  cancel path. Certificate challenges keep WebKit's default handling (P12.2).
+- The limits bar starts visible and states the download destination, the popup
+  gesture rule and the passkey/embedded sign-in limit, with
+  **Open in Default Browser** and a dismiss control.
 
 ## Open here
 
@@ -68,4 +78,6 @@ so the app test runner can fire it without waiting.
 
 `BrowserPaneChecks.run` covers address parsing, zoom bounds, lazy creation,
 navigation, find, inspector, external opening, crash isolation, reload,
-restore, and retry success, failure and visibility in the app test runner.
+restore, retry success, failure and visibility, download naming and state,
+popup gestures, HTTP authentication and the limits notice in the app test
+runner.

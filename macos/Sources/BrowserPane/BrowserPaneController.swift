@@ -30,6 +30,11 @@ public final class BrowserPaneController {
     public private(set) var zoom: Double = 1.0
     public private(set) var isFindVisible = false
     public private(set) var lastRejectedAddress: String?
+    public private(set) var isLimitsNoticeVisible = true
+    public private(set) var lastAuthenticationChallenge: BrowserHTTPAuthChallenge?
+
+    public let downloads: BrowserDownloadsModel
+    public let downloadHandler: BrowserDownloadHandler
 
     /// Whether the workspace is showing this pane. Retries run only while it is
     /// visible; hiding cancels the timer and showing resumes immediately.
@@ -50,7 +55,11 @@ public final class BrowserPaneController {
     }
 
     public var openExternal: (URL) -> Bool
+    public var revealInFinder: ([URL]) -> Bool
     public var onURLChange: ((URL?) -> Void)?
+    public var onOpenInNewTab: ((URL) -> Bool)?
+    public var authenticationPresenter:
+        ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)?
 
     private let reloadPolicy: BrowserReloadPolicy
     private let reloadScheduler: BrowserReloadScheduling
@@ -64,13 +73,22 @@ public final class BrowserPaneController {
         view: BrowserPaneView = BrowserPaneView(),
         openExternal: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         reloadPolicy: BrowserReloadPolicy = .standard,
-        reloadScheduler: BrowserReloadScheduling = RunLoopReloadScheduler()
+        reloadScheduler: BrowserReloadScheduling = RunLoopReloadScheduler(),
+        revealInFinder: @escaping ([URL]) -> Bool = { urls in
+            guard !urls.isEmpty else { return false }
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
+            return true
+        },
+        downloads: BrowserDownloadsModel = BrowserDownloadsModel()
     ) {
         self.page = page
         self.view = view
         self.openExternal = openExternal
         self.reloadPolicy = reloadPolicy
         self.reloadScheduler = reloadScheduler
+        self.revealInFinder = revealInFinder
+        self.downloads = downloads
+        self.downloadHandler = BrowserDownloadHandler(model: downloads)
 
         page.view.frame = view.contentContainer.bounds
         page.view.autoresizingMask = [.width, .height]
@@ -89,6 +107,20 @@ public final class BrowserPaneController {
         }
         page.onNavigationSuccess = { [weak self] in
             self?.handleNavigationSuccess()
+        }
+        page.onPopupRequest = { [weak self] request in
+            self?.handlePopup(request)
+        }
+        page.onAuthenticationRequest = { [weak self] prompt, completion in
+            guard let self else {
+                completion(.cancel)
+                return
+            }
+            self.handleAuthentication(prompt, completion)
+        }
+        page.downloadHandler = downloadHandler
+        downloads.onChange = { [weak self] in
+            self?.refresh()
         }
         view.onAction = { [weak self] action in
             self?.perform(action)
@@ -227,6 +259,23 @@ public final class BrowserPaneController {
         return openExternal(url)
     }
 
+    /// Hide the pane's explanation of embedded-view limits after it has been
+    /// read. The controls stay in the toolbar.
+    public func dismissLimitsNotice() {
+        isLimitsNoticeVisible = false
+        refresh()
+    }
+
+    /// Reveal the newest downloaded file, if there is one.
+    @discardableResult
+    public func revealDownloads() -> Bool {
+        guard let latest = downloads.latest else { return false }
+        if latest.state == .finished {
+            return revealInFinder([latest.destination])
+        }
+        return revealInFinder([downloads.destination.directory])
+    }
+
     public func reloadAfterFailure() {
         clearRetry()
         failure = .none
@@ -323,6 +372,34 @@ public final class BrowserPaneController {
         retryAttempt = 0
     }
 
+    /// A popup is only a tab when a click caused it. Without a tab host the
+    /// request falls back to the default browser so the link still works.
+    private func handlePopup(_ request: BrowserPopupRequest) {
+        guard request.isUserInitiated else { return }
+        if let onOpenInNewTab, onOpenInNewTab(request.url) {
+            return
+        }
+        _ = openExternal(request.url)
+    }
+
+    private func handleAuthentication(
+        _ prompt: BrowserHTTPAuthChallenge,
+        _ completion: @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void
+    ) {
+        lastAuthenticationChallenge = prompt
+        let respond: @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void = { [weak self] decision in
+            self?.lastAuthenticationChallenge = nil
+            completion(decision)
+        }
+        if let authenticationPresenter {
+            authenticationPresenter(prompt, respond)
+        } else if let window = view.window {
+            BrowserHTTPAuthSheet.present(in: window, prompt: prompt, completion: respond)
+        } else {
+            respond(.cancel)
+        }
+    }
+
     private func perform(_ action: BrowserPaneAction) {
         switch action {
         case .back:
@@ -351,6 +428,10 @@ public final class BrowserPaneController {
             toggleInspector()
         case .openExternal:
             _ = openInDefaultBrowser()
+        case .dismissLimits:
+            dismissLimitsNotice()
+        case .revealDownloads:
+            _ = revealDownloads()
         }
     }
 
@@ -370,7 +451,12 @@ public final class BrowserPaneController {
                 zoomPercent: BrowserZoom.percent(zoom),
                 findVisible: isFindVisible,
                 isInspectable: page.isInspectable,
-                hasAddress: addressURL != nil
+                hasAddress: addressURL != nil,
+                limitsVisible: isLimitsNoticeVisible,
+                limitsText: BrowserLimitations.detail,
+                downloadsVisible: downloads.isVisible,
+                downloadsDestination: downloads.destination.displayPath,
+                downloadsSummary: downloads.summary
             )
         )
     }

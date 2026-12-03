@@ -15,6 +15,8 @@ public enum BrowserPaneAction: Equatable, Sendable {
     case zoomReset
     case inspector
     case openExternal
+    case dismissLimits
+    case revealDownloads
 }
 
 /// What the controls should show for the current page.
@@ -27,6 +29,11 @@ public struct BrowserPaneUIState: Equatable, Sendable {
     public var findVisible: Bool
     public var isInspectable: Bool
     public var hasAddress: Bool
+    public var limitsVisible: Bool
+    public var limitsText: String
+    public var downloadsVisible: Bool
+    public var downloadsDestination: String
+    public var downloadsSummary: String?
 
     public init(
         addressText: String = "",
@@ -36,7 +43,12 @@ public struct BrowserPaneUIState: Equatable, Sendable {
         zoomPercent: Int = 100,
         findVisible: Bool = false,
         isInspectable: Bool = true,
-        hasAddress: Bool = false
+        hasAddress: Bool = false,
+        limitsVisible: Bool = false,
+        limitsText: String = BrowserLimitations.detail,
+        downloadsVisible: Bool = false,
+        downloadsDestination: String = "",
+        downloadsSummary: String? = nil
     ) {
         self.addressText = addressText
         self.canGoBack = canGoBack
@@ -46,6 +58,11 @@ public struct BrowserPaneUIState: Equatable, Sendable {
         self.findVisible = findVisible
         self.isInspectable = isInspectable
         self.hasAddress = hasAddress
+        self.limitsVisible = limitsVisible
+        self.limitsText = limitsText
+        self.downloadsVisible = downloadsVisible
+        self.downloadsDestination = downloadsDestination
+        self.downloadsSummary = downloadsSummary
     }
 }
 
@@ -73,6 +90,16 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     public let findPreviousButton: NSButton
     public let findNextButton: NSButton
     public let findDoneButton: NSButton
+
+    public let limitsBar: NSView
+    public let limitsLabel: NSTextField
+    public let limitsOpenExternalButton: NSButton
+    public let limitsDismissButton: NSButton
+
+    public let downloadsBar: NSView
+    public let downloadsSummaryLabel: NSTextField
+    public let downloadsDestinationLabel: NSTextField
+    public let downloadsRevealButton: NSButton
 
     public let contentContainer: NSView
     public let failureOverlay: BrowserPaneFailureOverlay
@@ -107,6 +134,24 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         findNextButton = NSButton(title: "Next", target: nil, action: nil)
         findDoneButton = NSButton(title: "Done", target: nil, action: nil)
 
+        limitsBar = NSView()
+        limitsLabel = NSTextField(wrappingLabelWithString: "")
+        limitsOpenExternalButton = NSButton(
+            title: BrowserLimitations.openExternalTitle,
+            target: nil,
+            action: nil
+        )
+        limitsDismissButton = NSButton(
+            title: BrowserLimitations.dismissTitle,
+            target: nil,
+            action: nil
+        )
+
+        downloadsBar = NSView()
+        downloadsSummaryLabel = NSTextField(labelWithString: "")
+        downloadsDestinationLabel = NSTextField(labelWithString: "")
+        downloadsRevealButton = NSButton(title: "Show in Finder", target: nil, action: nil)
+
         contentContainer = NSView()
         failureOverlay = BrowserPaneFailureOverlay()
 
@@ -127,6 +172,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         ])
 
         buildToolbar()
+        buildLimitsBar()
+        buildDownloadsBar()
         buildFindBar()
         buildContent()
 
@@ -152,6 +199,16 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         inspectorButton.state = newState.isInspectable ? .on : .off
         openExternalButton.isEnabled = newState.hasAddress
         findBar.isHidden = !newState.findVisible
+
+        limitsBar.isHidden = !newState.limitsVisible
+        limitsLabel.stringValue = newState.limitsText
+        limitsOpenExternalButton.isEnabled = newState.hasAddress
+
+        downloadsBar.isHidden = !newState.downloadsVisible
+        downloadsSummaryLabel.stringValue = newState.downloadsSummary ?? ""
+        downloadsSummaryLabel.isHidden = newState.downloadsSummary == nil
+        downloadsDestinationLabel.stringValue = newState.downloadsDestination
+        downloadsRevealButton.isEnabled = newState.downloadsVisible
 
         if addressField.currentEditor() == nil {
             addressField.stringValue = newState.addressText
@@ -224,6 +281,99 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         addressField.target = self
         addressField.action = #selector(submitAddress(_:))
         addressField.delegate = self
+    }
+
+    private func buildLimitsBar() {
+        limitsBar.wantsLayer = true
+        limitsBar.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.12).cgColor
+        limitsBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: BrowserLimitations.title)
+        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(title)
+
+        limitsLabel.font = .systemFont(ofSize: 11)
+        limitsLabel.textColor = .secondaryLabelColor
+        limitsLabel.maximumNumberOfLines = 2
+        limitsLabel.lineBreakMode = .byWordWrapping
+        limitsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        limitsLabel.setAccessibilityLabel(BrowserLimitations.title)
+        stack.addArrangedSubview(limitsLabel)
+
+        limitsOpenExternalButton.bezelStyle = .inline
+        limitsOpenExternalButton.target = self
+        limitsOpenExternalButton.action = #selector(openExternal(_:))
+        limitsOpenExternalButton.toolTip = BrowserLimitations.passkeyHelp
+        limitsOpenExternalButton.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(limitsOpenExternalButton)
+
+        limitsDismissButton.bezelStyle = .inline
+        limitsDismissButton.target = self
+        limitsDismissButton.action = #selector(dismissLimits(_:))
+        limitsDismissButton.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(limitsDismissButton)
+
+        limitsBar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: limitsBar.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: limitsBar.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: limitsBar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: limitsBar.bottomAnchor),
+            limitsBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
+        rootStack.addArrangedSubview(limitsBar)
+    }
+
+    private func buildDownloadsBar() {
+        downloadsBar.wantsLayer = true
+        downloadsBar.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        downloadsBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: "Downloads")
+        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(title)
+
+        downloadsSummaryLabel.font = .systemFont(ofSize: 11)
+        downloadsSummaryLabel.lineBreakMode = .byTruncatingMiddle
+        downloadsSummaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(downloadsSummaryLabel)
+
+        downloadsDestinationLabel.font = .systemFont(ofSize: 11)
+        downloadsDestinationLabel.textColor = .secondaryLabelColor
+        downloadsDestinationLabel.lineBreakMode = .byTruncatingMiddle
+        downloadsDestinationLabel.setContentHuggingPriority(.required, for: .horizontal)
+        downloadsDestinationLabel.setAccessibilityLabel("Download destination")
+        stack.addArrangedSubview(downloadsDestinationLabel)
+
+        downloadsRevealButton.bezelStyle = .inline
+        downloadsRevealButton.target = self
+        downloadsRevealButton.action = #selector(revealDownloads(_:))
+        downloadsRevealButton.setContentHuggingPriority(.required, for: .horizontal)
+        stack.addArrangedSubview(downloadsRevealButton)
+
+        downloadsBar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: downloadsBar.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: downloadsBar.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: downloadsBar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: downloadsBar.bottomAnchor),
+            downloadsBar.heightAnchor.constraint(equalToConstant: 30),
+        ])
+        rootStack.addArrangedSubview(downloadsBar)
     }
 
     private func buildFindBar() {
@@ -307,6 +457,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     @objc private func zoomOut(_ sender: Any?) { onAction?(.zoomOut) }
     @objc private func toggleInspector(_ sender: Any?) { onAction?(.inspector) }
     @objc private func openExternal(_ sender: Any?) { onAction?(.openExternal) }
+    @objc private func dismissLimits(_ sender: Any?) { onAction?(.dismissLimits) }
+    @objc private func revealDownloads(_ sender: Any?) { onAction?(.revealDownloads) }
 
     @objc private func submitAddress(_ sender: Any?) {
         onAction?(.submitAddress(addressField.stringValue))
