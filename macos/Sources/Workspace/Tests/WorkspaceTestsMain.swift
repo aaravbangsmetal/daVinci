@@ -1,0 +1,687 @@
+import AppKit
+import Foundation
+
+@MainActor
+private final class Reporter {
+    var checks = 0
+    var failures = 0
+
+    func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String = "") {
+        checks += 1
+        if condition {
+            print("ok: \(name)")
+        } else {
+            let extra = detail()
+            print("FAIL: \(name)\(extra.isEmpty ? "" : " — \(extra)")")
+            failures += 1
+        }
+    }
+}
+
+@MainActor
+private final class ResizeRecorder {
+    var counts: [WorkspaceID: Int] = [:]
+    var lastTick: [WorkspaceID: Int] = [:]
+    var lastSize: [WorkspaceID: WorkspacePaneSize] = [:]
+    var duplicateInTick = false
+    var tick = 0
+
+    func record(_ size: WorkspacePaneSize) {
+        if lastTick[size.pane] == tick {
+            duplicateInTick = true
+        }
+        lastTick[size.pane] = tick
+        lastSize[size.pane] = size
+        counts[size.pane, default: 0] += 1
+    }
+}
+
+@main
+struct WorkspaceTestsMain {
+    @MainActor
+    static func main() {
+        _ = NSApplication.shared
+        let reporter = Reporter()
+
+        splitChecks(reporter)
+        closeChecks(reporter)
+        ratioAndEqualizeChecks(reporter)
+        neighborChecks(reporter)
+        geometryChecks(reporter)
+        coalescerChecks(reporter)
+        viewChecks(reporter)
+        resizeStormChecks(reporter)
+        performanceChecks(reporter)
+
+        if reporter.failures == 0 {
+            print("all \(reporter.checks) workspace tests passed")
+            exit(0)
+        }
+        print("\(reporter.failures) of \(reporter.checks) workspace test(s) failed")
+        exit(1)
+    }
+
+    // MARK: - Helpers
+
+    @MainActor
+    private static func id(_ value: UInt64) -> WorkspaceID {
+        WorkspaceID(high: 0, low: value)
+    }
+
+    @MainActor
+    private static func approx(_ lhs: Double, _ rhs: Double, _ epsilon: Double = 1e-9) -> Bool {
+        abs(lhs - rhs) < epsilon
+    }
+
+    @MainActor
+    private static func expectThrows<T>(
+        _ name: String,
+        _ expected: WorkspaceError,
+        _ reporter: Reporter,
+        _ body: () throws -> T
+    ) {
+        do {
+            _ = try body()
+            reporter.check(name, false, "no error")
+        } catch let error as WorkspaceError {
+            reporter.check(name, error == expected, "got \(error)")
+        } catch {
+            reporter.check(name, false, "unexpected \(error)")
+        }
+    }
+
+    @MainActor
+    private static func threePaneFixture() throws -> (
+        layout: SplitLayout,
+        a: WorkspaceID,
+        b: WorkspaceID,
+        c: WorkspaceID,
+        root: WorkspaceID,
+        nested: WorkspaceID
+    ) {
+        let a = id(1)
+        var layout = SplitLayout(pane: a)
+        let b = try layout.split(a, direction: .right, newPane: id(2), splitID: id(101))
+        let c = try layout.split(b, direction: .down, newPane: id(3), splitID: id(102))
+        guard case .split(let rootSplit) = layout.root,
+              case .split(let nestedSplit) = rootSplit.second
+        else {
+            throw WorkspaceError.unknownSplit
+        }
+        return (layout, a, b, c, rootSplit.id, nestedSplit.id)
+    }
+
+    @MainActor
+    private static func fourPaneFixture() throws -> (
+        layout: SplitLayout,
+        a: WorkspaceID,
+        b: WorkspaceID,
+        c: WorkspaceID,
+        d: WorkspaceID,
+        left: WorkspaceID,
+        right: WorkspaceID
+    ) {
+        let a = id(1)
+        var layout = SplitLayout(pane: a)
+        let c = try layout.split(a, direction: .right, newPane: id(2), splitID: id(101))
+        let b = try layout.split(a, direction: .down, newPane: id(3), splitID: id(102))
+        let d = try layout.split(c, direction: .down, newPane: id(4), splitID: id(103))
+        guard case .split(let rootSplit) = layout.root,
+              case .split(let leftSplit) = rootSplit.first,
+              case .split(let rightSplit) = rootSplit.second
+        else {
+            throw WorkspaceError.unknownSplit
+        }
+        return (layout, a, b, c, d, leftSplit.id, rightSplit.id)
+    }
+
+    @MainActor
+    private static func balancedNode(
+        _ paneIDs: [WorkspaceID],
+        splitIDs: inout UInt64
+    ) -> WorkspaceNode {
+        if paneIDs.count == 1 {
+            return .pane(WorkspacePane(id: paneIDs[0]))
+        }
+        let middle = paneIDs.count / 2
+        let first = balancedNode(Array(paneIDs[0..<middle]), splitIDs: &splitIDs)
+        let second = balancedNode(Array(paneIDs[middle...]), splitIDs: &splitIDs)
+        let split = WorkspaceSplit(
+            id: id(8_000 + splitIDs),
+            axis: .horizontal,
+            ratio: 0.5,
+            first: first,
+            second: second
+        )
+        splitIDs += 1
+        return .split(split)
+    }
+
+    @MainActor
+    private static func balancedFixture(
+        panes: Int,
+        splitBase: UInt64
+    ) throws -> (layout: SplitLayout, panes: [WorkspaceID], leftSplit: WorkspaceID) {
+        let paneIDs = (0..<panes).map { id(20 + UInt64($0)) }
+        var splitCounter = splitBase
+        let root = balancedNode(paneIDs, splitIDs: &splitCounter)
+        let layout = try SplitLayout(root: root, focus: paneIDs[0])
+        guard case .split(let rootSplit) = layout.root,
+              case .split(let left) = rootSplit.first
+        else {
+            throw WorkspaceError.unknownSplit
+        }
+        return (layout, paneIDs, left.id)
+    }
+
+    @MainActor
+    private static func combLayout(panes: Int, splitBase: UInt64) throws -> (SplitLayout, [WorkspaceID]) {
+        var paneIDs = [id(10)]
+        var layout = SplitLayout(pane: paneIDs[0])
+        for index in 1..<panes {
+            let added = try layout.split(
+                paneIDs[index - 1],
+                direction: .right,
+                newPane: id(10 + UInt64(index)),
+                splitID: id(splitBase + UInt64(index))
+            )
+            paneIDs.append(added)
+        }
+        return (layout, paneIDs)
+    }
+
+    // MARK: - Reducer
+
+    @MainActor
+    private static func splitChecks(_ reporter: Reporter) {
+        let a = id(1)
+        var layout = SplitLayout(pane: a)
+        let b = try! layout.split(a, direction: .right, newPane: id(2), splitID: id(101))
+        reporter.check("split focuses the new pane", layout.focus == b)
+        reporter.check("split keeps first-child order", layout.paneIDs == [a, b])
+        guard case .split(let root) = layout.root else {
+            reporter.check("split creates a split root", false)
+            return
+        }
+        reporter.check("right split is horizontal", root.axis == .horizontal)
+        reporter.check("right split appends second", root.first.id == a && root.second.id == b)
+        reporter.check("new split ratio starts even", root.ratio == 0.5)
+
+        let left = try! layout.split(a, direction: .left, newPane: id(3), splitID: id(102))
+        reporter.check("left split focuses the new pane", layout.focus == left)
+        guard case .split(let outer) = layout.root, case .split(let inner) = outer.first else {
+            reporter.check("left split nests at the old pane", false)
+            return
+        }
+        reporter.check("left split puts the new pane first", inner.first.id == left && inner.second.id == a)
+        reporter.check("left split keeps the rest in order", layout.paneIDs == [left, a, b])
+
+        let up = try! layout.split(b, direction: .up, newPane: id(4), splitID: id(103))
+        reporter.check("up split is vertical and first", {
+            guard let split = layout.parentSplit(of: b) else { return false }
+            return split.axis == .vertical && split.first.id == up && split.second.id == b
+        }())
+        reporter.check("split exits zoom", {
+            var zoomed = layout
+            zoomed.setZoom(true)
+            _ = try? zoomed.split(up, direction: .down, newPane: id(5), splitID: id(104))
+            return !zoomed.zoomed
+        }())
+
+        expectThrows("split rejects an unknown pane", .unknownPane, reporter) {
+            try layout.split(id(99), direction: .right, newPane: id(50), splitID: id(150))
+        }
+        expectThrows("split rejects a duplicate pane ID", .duplicatePane, reporter) {
+            try layout.split(up, direction: .right, newPane: a, splitID: id(151))
+        }
+        expectThrows("split rejects a duplicate split ID", .duplicatePane, reporter) {
+            try layout.split(up, direction: .right, newPane: id(51), splitID: id(101))
+        }
+        expectThrows("layout rejects a split ID as focus", .invalidFocus, reporter) {
+            try SplitLayout(root: layout.root, focus: id(101))
+        }
+
+        var deep = SplitLayout(pane: id(1))
+        var last = deep.focus
+        for index in 0..<WorkspaceLimits.maxSplitDepth {
+            last = try! deep.split(
+                last,
+                direction: .right,
+                newPane: id(1_000 + UInt64(index)),
+                splitID: id(2_000 + UInt64(index))
+            )
+        }
+        reporter.check("maximum split depth is reachable", deep.depth(of: last) == WorkspaceLimits.maxSplitDepth)
+        expectThrows("split past maximum depth is rejected", .splitTooDeep, reporter) {
+            try deep.split(last, direction: .right, newPane: id(9_999), splitID: id(8_888))
+        }
+    }
+
+    @MainActor
+    private static func closeChecks(_ reporter: Reporter) {
+        let a = id(1)
+        let b = id(2)
+        let c = id(3)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        _ = try! layout.split(b, direction: .down, newPane: c, splitID: id(102))
+        try! layout.close(c)
+        reporter.check("closing a second child promotes its sibling", layout.paneIDs == [a, b])
+        reporter.check("closing the focused pane focuses the promoted sibling", layout.focus == b)
+        try! layout.close(b)
+        reporter.check("closing down to one pane leaves the other focused", layout.paneIDs == [a] && layout.focus == a)
+        expectThrows("closing the last pane is refused", .lastPane, reporter) {
+            try layout.close(a)
+        }
+        expectThrows("closing an unknown pane is refused", .unknownPane, reporter) {
+            try layout.close(id(99))
+        }
+
+        var keepFocus = SplitLayout(pane: a)
+        _ = try! keepFocus.split(a, direction: .right, newPane: b, splitID: id(201))
+        try! keepFocus.close(a)
+        reporter.check("closing an unfocused pane keeps focus", keepFocus.focus == b && keepFocus.paneIDs == [b])
+
+        var firstChild = SplitLayout(pane: a)
+        let d = try! firstChild.split(a, direction: .up, newPane: id(4), splitID: id(301))
+        reporter.check("closing first child promotes the last sibling pane", {
+            try! firstChild.close(d)
+            return firstChild.focus == a && firstChild.paneIDs == [a]
+        }())
+
+        var zoomed = SplitLayout(pane: a)
+        _ = try! zoomed.split(a, direction: .right, newPane: b, splitID: id(401))
+        zoomed.setZoom(true)
+        try! zoomed.close(b)
+        reporter.check("closing leaves zoom when the tab shrinks to one pane", !zoomed.zoomed)
+    }
+
+    @MainActor
+    private static func ratioAndEqualizeChecks(_ reporter: Reporter) {
+        let a = id(1)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: id(2), splitID: id(101))
+        try! layout.setRatio(id(101), ratio: 0.9)
+        reporter.check("ratio accepts a valid value", approx(layout.splitNode(id(101))!.ratio, 0.9))
+        try! layout.setRatio(id(101), ratio: 100)
+        reporter.check("ratio clamps high", layout.splitNode(id(101))!.ratio == WorkspaceLimits.maxRatio)
+        try! layout.setRatio(id(101), ratio: -100)
+        reporter.check("ratio clamps low", layout.splitNode(id(101))!.ratio == WorkspaceLimits.minRatio)
+        expectThrows("ratio rejects non-finite values", .invalidRatio, reporter) {
+            try layout.setRatio(id(101), ratio: .nan)
+        }
+        expectThrows("ratio rejects an unknown split", .unknownSplit, reporter) {
+            try layout.setRatio(id(999), ratio: 0.5)
+        }
+
+        var equal = SplitLayout(pane: a)
+        let b = try! equal.split(a, direction: .right, newPane: id(2), splitID: id(201))
+        _ = try! equal.split(b, direction: .right, newPane: id(3), splitID: id(202))
+        guard case .split(let root) = equal.root, case .split(let inner) = root.second else {
+            reporter.check("equalize fixture has its expected topology", false)
+            return
+        }
+        try! equal.setRatio(inner.id, ratio: 0.9)
+        try! equal.setRatio(root.id, ratio: 0.2)
+        equal.equalize()
+        reporter.check("equalize balances the inner split", approx(equal.splitNode(inner.id)!.ratio, 0.5))
+        reporter.check("equalize balances the root by track count", approx(equal.splitNode(root.id)!.ratio, 1.0 / 3.0))
+        reporter.check("equalize preserves the topology", {
+            guard case .split(let after) = equal.root, case .split = after.second else { return false }
+            return after.first.id == a && after.second.id == inner.id
+        }())
+        let snapshot = equal
+        equal.equalize()
+        reporter.check("equalize is idempotent", equal == snapshot)
+    }
+
+    @MainActor
+    private static func neighborChecks(_ reporter: Reporter) {
+        do {
+            let fixture = try fourPaneFixture()
+            var layout = fixture.layout
+            try layout.setRatio(fixture.left, ratio: 0.25)
+            try layout.setRatio(fixture.right, ratio: 0.625)
+
+            // b shares equal edge lengths with c and d; d's center is nearer.
+            reporter.check(
+                "focus right prefers the nearer center on equal edges",
+                layout.neighbor(of: fixture.b, direction: .right) == fixture.d
+            )
+            reporter.check(
+                "focus left prefers the larger shared edge",
+                layout.neighbor(of: fixture.c, direction: .left) == fixture.b
+            )
+            reporter.check(
+                "focus right from a narrow pane picks the overlapping pane",
+                layout.neighbor(of: fixture.a, direction: .right) == fixture.c
+            )
+            reporter.check(
+                "focus up uses shared edges only",
+                layout.neighbor(of: fixture.b, direction: .up) == fixture.a
+            )
+            reporter.check(
+                "focus down follows the sibling edge",
+                layout.neighbor(of: fixture.c, direction: .down) == fixture.d
+            )
+            reporter.check(
+                "no neighbor past the right edge",
+                layout.neighbor(of: fixture.d, direction: .right) == nil
+            )
+            reporter.check(
+                "a split ID is not a pane",
+                layout.neighbor(of: fixture.right, direction: .left) == nil
+            )
+
+            // Corner contact excludes b when c and a share the same lower edge.
+            try layout.setRatio(fixture.right, ratio: 0.25)
+            reporter.check(
+                "uneven grid excludes a corner-only candidate",
+                layout.neighbor(of: fixture.c, direction: .left) == fixture.a
+            )
+            reporter.check(
+                "uneven grid keeps the tall overlapping neighbor",
+                layout.neighbor(of: fixture.d, direction: .left) == fixture.b
+            )
+
+            layout.setZoom(true)
+            reporter.check("zoom shows only the focused pane", layout.visiblePaneIDs == [layout.focus])
+            let stayed = layout.focus(direction: .right)
+            reporter.check("focus direction with no neighbor keeps zoom", !stayed && layout.zoomed)
+            let moved = layout.focus(direction: .left)
+            reporter.check("focus direction out of zoom moves and unzooms", moved && !layout.zoomed)
+            reporter.check("focus direction picks the shared-edge neighbor", layout.focus == fixture.b)
+        } catch {
+            reporter.check("uneven-grid fixture builds", false, "\(error)")
+        }
+    }
+
+    @MainActor
+    private static func geometryChecks(_ reporter: Reporter) {
+        do {
+            let fixture = try threePaneFixture()
+            var layout = fixture.layout
+            let viewport = WorkspaceViewport(width: 9, height: 7)
+            let placements = WorkspaceGeometry.panes(of: layout, in: viewport)
+            let expected = [
+                WorkspacePanePlacement(pane: fixture.a, rect: WorkspaceRect(x: 0, y: 0, width: 4, height: 7)),
+                WorkspacePanePlacement(pane: fixture.b, rect: WorkspaceRect(x: 4, y: 0, width: 5, height: 3)),
+                WorkspacePanePlacement(pane: fixture.c, rect: WorkspaceRect(x: 4, y: 3, width: 5, height: 4)),
+            ]
+            reporter.check("geometry matches the P4.2 odd viewport fixture", placements == expected)
+            let dividers = WorkspaceGeometry.dividers(of: layout, in: viewport)
+            reporter.check("one divider per split", dividers.count == 2)
+            reporter.check("dividers lie inside the viewport", dividers.allSatisfy {
+                $0.frame.x >= 0 && $0.frame.y >= 0
+                    && $0.frame.maxX <= 9 && $0.frame.maxY <= 7
+            })
+
+            let zero = WorkspaceGeometry.panes(of: layout, in: WorkspaceViewport(width: 0, height: 0))
+            reporter.check("zero viewport still returns every pane", zero.count == 3)
+            reporter.check("zero viewport has zero rectangles", zero.allSatisfy {
+                $0.rect.x == 0 && $0.rect.y == 0 && $0.rect.width == 0 && $0.rect.height == 0
+            })
+
+            let maximum = WorkspaceViewport(width: Int(UInt32.max), height: Int(UInt32.max))
+            let maxPanes = WorkspaceGeometry.panes(of: layout, in: maximum)
+            reporter.check("maximum viewport reaches the far edge exactly", {
+                guard let last = maxPanes.last else { return false }
+                return last.rect.maxX == Int(UInt32.max) && last.rect.maxY == Int(UInt32.max)
+            }())
+
+            layout.setZoom(true)
+            let zoomed = WorkspaceGeometry.panes(of: layout, in: viewport)
+            reporter.check("zoomed geometry fills the viewport with focus", zoomed == [
+                WorkspacePanePlacement(
+                    pane: fixture.c,
+                    rect: WorkspaceRect(x: 0, y: 0, width: 9, height: 7)
+                )
+            ])
+            reporter.check("zoomed geometry has no dividers", WorkspaceGeometry.dividers(of: layout, in: viewport).isEmpty)
+
+            try layout.close(fixture.c)
+            let expanded = WorkspaceGeometry.panes(of: layout, in: viewport)
+            reporter.check("closing c expands b to the full height", expanded.last == WorkspacePanePlacement(
+                pane: fixture.b,
+                rect: WorkspaceRect(x: 4, y: 0, width: 5, height: 7)
+            ))
+        } catch {
+            reporter.check("geometry fixture builds", false, "\(error)")
+        }
+    }
+
+    // MARK: - Coalescing and view
+
+    @MainActor
+    private static func coalescerChecks(_ reporter: Reporter) {
+        let pane = id(1)
+        var sent: [WorkspacePaneSize] = []
+        let coalescer = PaneResizeCoalescer(interval: 0.016) { sent.append($0) }
+        let rect = WorkspaceRect(x: 0, y: 0, width: 80, height: 160)
+        let first = WorkspacePaneSize(pane: pane, rect: rect, metrics: .standard)
+        let second = WorkspacePaneSize(
+            pane: pane,
+            rect: WorkspaceRect(x: 0, y: 0, width: 88, height: 160),
+            metrics: .standard
+        )
+        let third = WorkspacePaneSize(
+            pane: pane,
+            rect: WorkspaceRect(x: 0, y: 0, width: 96, height: 160),
+            metrics: .standard
+        )
+
+        coalescer.request(first)
+        reporter.check("coalescer sends the first size immediately", coalescer.drain(at: 0) == 1)
+        coalescer.request(second)
+        reporter.check("coalescer holds a size inside the interval", coalescer.drain(at: 0.001) == 0)
+        coalescer.request(third)
+        reporter.check("coalescer sends the newest size at the tick", coalescer.drain(at: 0.016) == 1)
+        reporter.check("coalescer sent the latest value", sent.last == third)
+        coalescer.request(third)
+        reporter.check("coalescer deduplicates an unchanged size", coalescer.drain(at: 0.032) == 0)
+        reporter.check("coalescer does not queue an unchanged size", !coalescer.hasPending)
+
+        let other = WorkspacePaneSize(pane: id(2), rect: rect, metrics: .standard)
+        coalescer.request(other)
+        coalescer.forget(id(2))
+        reporter.check("forget drops a pending pane", coalescer.drain(at: 0.048, force: true) == 0)
+
+        coalescer.request(second)
+        reporter.check("force sends the final size regardless of interval", coalescer.drain(at: 0.05, force: true) == 1)
+        reporter.check("force sent the final value", sent.last == second)
+    }
+
+    @MainActor
+    private static func viewChecks(_ reporter: Reporter) {
+        let a = id(1)
+        let b = id(2)
+        var layout = SplitLayout(pane: a)
+        let view = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 600),
+            splitLayout: layout
+        )
+        view.isAutomaticResizeDraining = false
+        var actions: [WorkspaceAction] = []
+        var removed: [WorkspaceID] = []
+        view.onAction = { actions.append($0) }
+        view.onPaneRemoved = { removed.append($0) }
+        view.flushResizes()
+
+        reporter.check("one pane hides the focus ring", !view.isFocusRingVisible)
+        let bSplit = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        _ = bSplit
+        try! view.splitPane(a, direction: .right, newPane: b, splitID: id(101))
+        reporter.check("two panes show the focus ring", view.isFocusRingVisible)
+        reporter.check("the focus ring follows focus", {
+            guard let rect = WorkspaceGeometry.pane(view.focusedPaneID, of: view.splitLayout, in: viewport(of: view)) else {
+                return false
+            }
+            return view.focusRingFrame == NSRect(
+                x: CGFloat(rect.x) + 1,
+                y: CGFloat(rect.y) + 1,
+                width: CGFloat(rect.width) - 2,
+                height: CGFloat(rect.height) - 2
+            )
+        }())
+        reporter.check("split reports its action", actions.contains {
+            if case .split(let pane, let direction, let newPane, let split, _) = $0 {
+                return pane == a && direction == .right && newPane == b && split == id(101)
+            }
+            return false
+        })
+
+        reporter.check("focus left moves to the left pane", view.focus(direction: .left) && view.focusedPaneID == a)
+        reporter.check("focus at the edge reports no move", !view.focus(direction: .left))
+        view.setZoom(true)
+        reporter.check("zoom hides the focus ring", !view.isFocusRingVisible)
+        reporter.check("zoom shows one pane", view.panePlacements().count == 1)
+        view.setZoom(false)
+        reporter.check("unzoom restores the focus ring", view.isFocusRingVisible)
+        view.equalize()
+        reporter.check("equalize is a no-op on two even panes", {
+            guard case .split(let split) = view.splitLayout.root else { return false }
+            return split.ratio == 0.5
+        }())
+
+        let content = NSView(frame: .zero)
+        view.setContentView(content, for: a)
+        reporter.check("content view is installed", view.paneContentView(a) === content && content.superview === view)
+        view.setContentView(nil, for: a)
+        reporter.check("content view is removed", view.paneContentView(a) == nil && content.superview == nil)
+
+        view.previewDividerRatio(id(101), ratio: 0.8)
+        reporter.check("divider preview updates the local mirror", {
+            guard case .split(let split) = view.splitLayout.root else { return false }
+            return approx(split.ratio, 0.8)
+        }())
+        view.previewDividerRatio(id(101), ratio: 20)
+        reporter.check("divider preview clamps to the accepted range", {
+            guard case .split(let split) = view.splitLayout.root else { return false }
+            return split.ratio == WorkspaceLimits.maxRatio
+        }())
+        view.endDividerDrag()
+        reporter.check("divider drag reports the final ratio once", actions.filter {
+            if case .setRatio(let split, let ratio) = $0 {
+                return split == id(101) && ratio == WorkspaceLimits.maxRatio
+            }
+            return false
+        }.count == 1)
+
+        actions.removeAll()
+        view.previewDividerRatio(id(101), ratio: 0.6)
+        try! view.closePane(b)
+        reporter.check("close reports its action", actions.contains(.close(pane: b)))
+        actions.removeAll()
+        view.endDividerDrag()
+        reporter.check("a pending ratio is dropped when its split disappears", !actions.contains {
+            if case .setRatio = $0 { return true }
+            return false
+        })
+        reporter.check("closing the second pane reports removal", removed == [b])
+        reporter.check("closing the second pane hides the focus ring", !view.isFocusRingVisible)
+    }
+
+    @MainActor
+    private static func viewport(of view: SplitWorkspaceView) -> WorkspaceViewport {
+        WorkspaceViewport(
+            width: Int(view.bounds.width.rounded(.down)),
+            height: Int(view.bounds.height.rounded(.down))
+        )
+    }
+
+    @MainActor
+    private static func resizeStormChecks(_ reporter: Reporter) {
+        do {
+            let fixture = try balancedFixture(panes: 16, splitBase: 5_000)
+            let view = SplitWorkspaceView(
+                frame: NSRect(x: 0, y: 0, width: 1_600, height: 1_000),
+                splitLayout: fixture.layout,
+                metricsProvider: { _ in WorkspaceCellMetrics(cellWidth: 8, cellHeight: 16) },
+                now: { 0 }
+            )
+            view.isAutomaticResizeDraining = false
+            let recorder = ResizeRecorder()
+            view.resizeSink = { recorder.record($0) }
+            view.flushResizes()
+            reporter.check("sixteen panes receive an initial size", recorder.counts.count == 16)
+
+            recorder.counts.removeAll()
+            recorder.lastTick.removeAll()
+            recorder.duplicateInTick = false
+            recorder.tick = 0
+
+            let dragSplit = fixture.leftSplit
+            let affected = Set(fixture.panes[0..<8])
+
+            var nextTick = 0.0
+            let steps = 300
+            for step in 0..<steps {
+                let time = 0.5 * Double(step) / Double(steps - 1)
+                let ratio = 0.5 + 0.3 * sin(Double(step) * 0.7)
+                view.previewDividerRatio(dragSplit, ratio: ratio)
+                if time >= nextTick {
+                    recorder.tick += 1
+                    _ = view.drainResizes(at: nextTick)
+                    nextTick += 0.016
+                }
+            }
+            recorder.tick += 1
+            view.endDividerDrag()
+
+            reporter.check(
+                "a divider drag only resizes panes in that split",
+                fixture.panes.allSatisfy { affected.contains($0) || recorder.counts[$0] == nil }
+            )
+            reporter.check(
+                "affected panes are resized during the drag",
+                affected.allSatisfy { (recorder.counts[$0] ?? 0) > 0 }
+            )
+            reporter.check(
+                "no pane receives more than one resize per tick",
+                !recorder.duplicateInTick
+            )
+            reporter.check(
+                "a 120 Hz drag is coalesced to at most one resize per 16 ms tick",
+                recorder.counts.values.allSatisfy { $0 <= 35 },
+                "\(recorder.counts.values.max() ?? 0) sends"
+            )
+            reporter.check(
+                "the final size always reaches every pane",
+                WorkspaceGeometry.panes(of: view.splitLayout, in: viewport(of: view)).allSatisfy { placement in
+                    guard let size = recorder.lastSize[placement.pane] else { return false }
+                    let expected = WorkspacePaneSize(
+                        pane: placement.pane,
+                        rect: placement.rect,
+                        metrics: WorkspaceCellMetrics(cellWidth: 8, cellHeight: 16)
+                    )
+                    return size == expected
+                }
+            )
+        } catch {
+            reporter.check("sixteen-pane fixture builds", false, "\(error)")
+        }
+    }
+
+    @MainActor
+    private static func performanceChecks(_ reporter: Reporter) {
+        do {
+            let (layout, _) = try combLayout(panes: 16, splitBase: 7_000)
+            let viewport = WorkspaceViewport(width: 1_600, height: 1_000)
+            var placements: [WorkspacePanePlacement] = []
+            let start = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<10_000 {
+                placements = WorkspaceGeometry.panes(of: layout, in: viewport)
+            }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            reporter.check("sixteen-pane geometry returns every pane", placements.count == 16)
+            reporter.check(
+                "16-pane geometry is cheap enough for live resizing",
+                elapsed < 2_000,
+                String(format: "10,000 passes took %.1f ms", elapsed)
+            )
+            print(String(format: "16-pane geometry: 10,000 passes in %.1f ms", elapsed))
+        } catch {
+            reporter.check("performance fixture builds", false, "\(error)")
+        }
+    }
+}
