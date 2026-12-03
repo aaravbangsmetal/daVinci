@@ -27,7 +27,7 @@ pub const Script = struct {
 };
 
 pub const welcome_json =
-    \\{"version":0,"daemon_id":"00000000000000000000000000000001","engine_build_id":"libghostty-vt-1.0.2","limits":{}}
+    \\{"version":0,"daemon_id":"00000000000000000000000000000001","engine_build_id":"libghostty-vt-1.0.2","limits":{"frame_payload_bytes":1048576,"clients":64,"windows":64,"tabs":512,"panes":256,"control_json_depth":16,"queued_bytes_per_stream":4194304,"queued_bytes_per_client":16777216,"input_bytes_per_pane":16777216,"snapshot_bytes":536870912,"snapshot_chunk_bytes":65536,"image_bytes_per_pane":67108864}}
 ;
 
 pub const Fake = struct {

@@ -63,7 +63,6 @@ pub const Client = struct {
     /// Index of the first unconsumed byte in `input`.
     input_pos: usize = 0,
     version: u32 = 0,
-    daemon_id: [32]u8 = @splat('0'),
     next_request_id: u64 = 0,
     timeout_ms: u64,
 
@@ -84,12 +83,13 @@ pub const Client = struct {
     }
 
     pub fn handshake(self: *Client) Error!void {
-        const hello = try std.json.Stringify.valueAlloc(self.allocator, .{
-            .min_version = @as(u32, 0),
-            .max_version = @as(u32, 0),
-            .client_kind = "cli",
+        const offer: protocol.handshake.HelloOffer = .{
+            .min_version = protocol.handshake.version_min,
+            .max_version = protocol.handshake.version_max,
+            .client_kind = .cli,
             .engine_build_id = engine_build_id,
-        }, .{});
+        };
+        const hello = protocol.handshake.encodeHello(self.allocator, &offer) catch return error.Handshake;
         defer self.allocator.free(hello);
         try self.writeFrame(.{ .message_type = .hello, .payload = hello });
 
@@ -97,25 +97,11 @@ pub const Client = struct {
         defer frame.deinit(self.allocator);
         if (frame.header.message_type != .welcome) return error.Handshake;
 
-        const parsed = protocol.control.parseObject(self.allocator, frame.payload) catch
-            return error.Handshake;
-        defer parsed.deinit();
-        const object = parsed.value.object;
+        const welcome = protocol.handshake.decodeWelcome(self.allocator, frame) catch return error.Handshake;
+        defer welcome.deinit();
+        if (welcome.version != protocol.handshake.version) return error.Handshake;
 
-        const version = readUnsigned(u32, object.get("version") orelse return error.Handshake) orelse
-            return error.Handshake;
-        if (version != 0) return error.Handshake;
-
-        const id = object.get("daemon_id") orelse return error.Handshake;
-        if (id != .string or !validDaemonId(id.string)) return error.Handshake;
-
-        const engine = object.get("engine_build_id") orelse return error.Handshake;
-        if (engine != .string or engine.string.len == 0 or engine.string.len > 128) return error.Handshake;
-
-        if (object.get("limits") == null or object.get("limits").? != .object) return error.Handshake;
-
-        @memcpy(&self.daemon_id, id.string);
-        self.version = version;
+        self.version = welcome.version;
     }
 
     /// Sends one request and returns the validated response. The caller owns
@@ -185,26 +171,3 @@ pub const Client = struct {
         self.input_pos = 0;
     }
 };
-
-fn readUnsigned(comptime T: type, value: std.json.Value) ?T {
-    if (value != .number_string) return null;
-    const token = value.number_string;
-    if (token.len == 0) return null;
-    for (token) |byte| {
-        if (byte < '0' or byte > '9') return null;
-    }
-    return std.fmt.parseInt(T, token, 10) catch null;
-}
-
-fn validDaemonId(text: []const u8) bool {
-    if (text.len != 32) return false;
-    var nonzero = false;
-    for (text) |byte| {
-        switch (byte) {
-            '0' => {},
-            '1'...'9', 'a'...'f' => nonzero = true,
-            else => return false,
-        }
-    }
-    return nonzero;
-}
