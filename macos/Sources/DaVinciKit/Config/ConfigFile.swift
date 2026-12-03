@@ -67,13 +67,69 @@ public enum ConfigFile {
     }
 
     public static func writeDefault(to url: URL) throws {
+        try write(Data(ConfigLoader.defaultFile.utf8), to: url)
+    }
+
+    /// Replace `url` with `data` only after every byte and the directory entry
+    /// are durable. A settings edit and a hand edit can race, so the caller
+    /// must also re-read and merge immediately before this runs.
+    public static func write(_ data: Data, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try Data(ConfigLoader.defaultFile.utf8).write(to: url, options: [.atomic])
+
+        let temporary = directory.appendingPathComponent(
+            ".\(fileName).\(UUID().uuidString).tmp"
+        )
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else {
+            throw ConfigError(line: 1, reason: "could not open a temporary file")
+        }
+
+        var renamed = false
+        var closed = false
+        defer {
+            if !closed { close(descriptor) }
+            if !renamed {
+                unlink(temporary.path)
+            }
+        }
+
+        let written = data.withUnsafeBytes { bytes -> Int in
+            guard let base = bytes.baseAddress else { return 0 }
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    return -1
+                }
+                offset += count
+            }
+            return offset
+        }
+        guard written == data.count else {
+            throw ConfigError(line: 1, reason: "could not write the file")
+        }
+        guard fsync(descriptor) == 0 else {
+            throw ConfigError(line: 1, reason: "could not flush the file")
+        }
+        close(descriptor)
+        closed = true
+
+        guard rename(temporary.path, url.path) == 0 else {
+            throw ConfigError(line: 1, reason: "could not replace the file")
+        }
+        renamed = true
+
+        let directoryDescriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        if directoryDescriptor >= 0 {
+            _ = fsync(directoryDescriptor)
+            close(directoryDescriptor)
+        }
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o600],
             ofItemAtPath: url.path
