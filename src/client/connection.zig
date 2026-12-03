@@ -263,6 +263,20 @@ pub const Connection = struct {
         return try current.formatText(allocator, options);
     }
 
+    /// Return the explicit hyperlink at a viewport cell, or null when there is
+    /// no mirror or the cell has none. Reads under the same lock as output.
+    pub fn hyperlinkUri(
+        self: *Connection,
+        allocator: std.mem.Allocator,
+        column: u16,
+        row: u32,
+    ) !?[]u8 {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        const current = self.session.mirror orelse return null;
+        return try current.hyperlinkUri(allocator, column, row);
+    }
+
     /// Scroll the current mirror viewport. Returns false when no mirror
     /// exists yet.
     pub fn scroll(self: *Connection, kind: u32, value: i32) !bool {

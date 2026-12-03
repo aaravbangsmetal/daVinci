@@ -318,6 +318,16 @@ pub const Mirror = opaque {
         try core.checkMutation(check(c.ghostty_terminal_scroll_viewport(core.terminal, behavior)));
     }
 
+    /// Return the explicit OSC 8 URI for a viewport cell, or null when the
+    /// cell has no hyperlink. The caller owns the returned bytes. Grid refs
+    /// are only valid until the next terminal mutation, so the owner must
+    /// serialize this with `write`, `resize` and `reset`.
+    pub fn hyperlinkUri(handle: *Mirror, allocator: std.mem.Allocator, column: u16, row: u32) Error!?[]u8 {
+        const core = coreFromHandle(handle);
+        try core.checkAccessible();
+        return hyperlinkUriAt(core.terminal, allocator, column, row);
+    }
+
     const operations = Operations(Mirror);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -503,6 +513,50 @@ pub const Restore = struct {
         self.last_resize_ms = now_ms;
     }
 };
+
+/// Read one cell's explicit hyperlink without copying the whole frame. URIs
+/// can be long, so size first and allocate once; a cell with no link reports
+/// success with a zero length.
+fn hyperlinkUriAt(
+    terminal: c.GhosttyTerminal,
+    allocator: std.mem.Allocator,
+    column: u16,
+    row: u32,
+) Error!?[]u8 {
+    const point: c.GhosttyPoint = .{
+        .tag = c.GHOSTTY_POINT_TAG_VIEWPORT,
+        .value = .{ .coordinate = .{ .x = column, .y = row } },
+    };
+    var ref: c.GhosttyGridRef = std.mem.zeroes(c.GhosttyGridRef);
+    const resolved = c.ghostty_terminal_grid_ref(terminal, point, &ref);
+    switch (resolved) {
+        c.GHOSTTY_SUCCESS => {},
+        c.GHOSTTY_INVALID_VALUE => return null,
+        else => {
+            try check(resolved);
+            return error.UnexpectedEngineResult;
+        },
+    }
+
+    var needed: usize = 0;
+    const measured = c.ghostty_grid_ref_hyperlink_uri(&ref, null, 0, &needed);
+    if (measured == c.GHOSTTY_SUCCESS) {
+        if (needed != 0) return error.UnexpectedEngineResult;
+        return null;
+    }
+    if (measured != c.GHOSTTY_OUT_OF_SPACE) {
+        try check(measured);
+        return error.UnexpectedEngineResult;
+    }
+    if (needed == 0) return error.UnexpectedEngineResult;
+
+    const bytes = try allocator.alloc(u8, needed);
+    errdefer allocator.free(bytes);
+    var written: usize = 0;
+    try check(c.ghostty_grid_ref_hyperlink_uri(&ref, bytes.ptr, bytes.len, &written));
+    if (written != bytes.len) return error.UnexpectedEngineResult;
+    return bytes;
+}
 
 /// Encode a snapshot from either role. Encoding observes state and performs no
 /// replies or effects, so the differential suite can inspect a mirror's images.
@@ -872,7 +926,7 @@ test "mirror constructor cannot accept or install callbacks" {
                 "cancelRestore",       "formatText",      "memoryUsage",    "compress",
                 "compressionActivity", "scrollbackBytes", "scrollbackRows", "setScrollbackBytes",
                 "scrollBy",            "scrollTo",        "scrollViewport", "scrollTop",
-                "scrollBottom",
+                "scrollBottom",        "hyperlinkUri",
             };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;

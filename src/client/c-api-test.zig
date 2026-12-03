@@ -21,6 +21,39 @@ fn buildScript(allocator: std.mem.Allocator) ![]u8 {
     return list.toOwnedSlice(allocator);
 }
 
+fn buildHyperlinkScript(allocator: std.mem.Allocator) ![]u8 {
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(allocator);
+    try test_support.appendWelcome(&list, allocator);
+    try test_support.appendAttachResponse(&list, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(allocator, view, "hello");
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&list, allocator, view, stream_id, 0, epoch, snapshot);
+    try test_support.appendOutput(
+        &list,
+        allocator,
+        stream_id,
+        1,
+        "\r\x1b[2K\x1b]8;;https://true.example/path\x1b\\spoof\x1b]8;;\x1b\\",
+    );
+    return list.toOwnedSlice(allocator);
+}
+
+fn buildRestoredHyperlinkScript(allocator: std.mem.Allocator) ![]u8 {
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(allocator);
+    try test_support.appendWelcome(&list, allocator);
+    try test_support.appendAttachResponse(&list, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(
+        allocator,
+        view,
+        "\x1b]8;;https://restored.example/\x1b\\spoof\x1b]8;;\x1b\\",
+    );
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&list, allocator, view, stream_id, 0, epoch, snapshot);
+    return list.toOwnedSlice(allocator);
+}
+
 fn pane(id: u8) [16]u8 {
     var value: [16]u8 = @splat(0);
     value[15] = id;
@@ -82,6 +115,66 @@ test "the C ABI attaches through P6.1 and copies a frame" {
     try client.setViewSize(handle, requested());
     try client.detach(handle);
     try testing.expectError(error.NotFound, client.acquireFrame(handle, allocator));
+}
+
+test "hyperlink queries return the OSC 8 target, not the visible text" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    const script = try buildHyperlinkScript(allocator);
+    defer allocator.free(script);
+    try memory.push(script);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 3,
+        .transport = memory.transport(),
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+
+    var found: ?[]u8 = null;
+    for (0..200) |_| {
+        try client.app.step(0);
+        const candidate = try client.hyperlinkUri(handle, allocator, 0, 0);
+        if (candidate) |bytes| {
+            found = bytes;
+            break;
+        }
+    }
+    defer if (found) |bytes| allocator.free(bytes);
+    try testing.expect(found != null);
+    try testing.expectEqualStrings("https://true.example/path", found.?);
+
+    const missing = try client.hyperlinkUri(handle, allocator, view.cols - 1, 0);
+    defer if (missing) |bytes| allocator.free(bytes);
+    try testing.expect(missing == null);
+}
+
+test "restoring a snapshot keeps an explicit hyperlink target" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    const script = try buildRestoredHyperlinkScript(allocator);
+    defer allocator.free(script);
+    try memory.push(script);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 4,
+        .transport = memory.transport(),
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+
+    const uri = try client.hyperlinkUri(handle, allocator, 0, 0);
+    defer if (uri) |bytes| allocator.free(bytes);
+    try testing.expect(uri != null);
+    try testing.expectEqualStrings("https://restored.example/", uri.?);
 }
 
 test "the C ABI reports a missing connection and a bad view size" {

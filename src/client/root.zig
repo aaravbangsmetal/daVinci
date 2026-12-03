@@ -214,6 +214,27 @@ export fn davinci_client_selection_text(
     return .ok;
 }
 
+export fn davinci_client_hyperlink_uri(
+    client: ?*Client,
+    stream_id: u64,
+    column: u16,
+    row: u32,
+    buffer: ?[*]u8,
+    capacity: usize,
+    out_len: ?*usize,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const length = out_len orelse return .invalid_argument;
+    const bytes = value.hyperlinkUri(stream_id, value.allocator, column, row) catch |err| return statusFor(err);
+    defer if (bytes) |owned| value.allocator.free(owned);
+    const needed = if (bytes) |owned| owned.len else 0;
+    length.* = needed;
+    if (buffer == null) return .ok;
+    if (capacity < needed) return .limit_exceeded;
+    if (needed != 0) @memcpy(buffer.?[0..needed], bytes.?);
+    return .ok;
+}
+
 export fn davinci_client_search(
     client: ?*Client,
     stream_id: u64,

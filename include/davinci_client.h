@@ -242,6 +242,18 @@ davinci_status davinci_client_selection_text(davinci_client *client,
                                              size_t capacity,
                                              size_t *out_len);
 
+/* Explicit hyperlinks. Returns the OSC 8 URI at a viewport cell (zero-based)
+ * or a zero length when the cell has none. Pass NULL buffer to query the byte
+ * length in *out_len. Callers must not substitute the displayed text: only
+ * this URI is the true target. */
+davinci_status davinci_client_hyperlink_uri(davinci_client *client,
+                                            uint64_t stream_id,
+                                            uint16_t column,
+                                            uint32_t row,
+                                            uint8_t *buffer,
+                                            size_t capacity,
+                                            size_t *out_len);
+
 /* Search. Results are byte offsets into the view's plain text. */
 typedef enum davinci_search_flags {
     DAVINCI_SEARCH_CASE_SENSITIVE = 1u << 0,
