@@ -88,6 +88,12 @@ public enum MainMenuBuilder {
             action: #selector(NSWindow.performZoom(_:)),
             keyEquivalent: ""
         )
+        let fullScreen = menu.addItem(
+            withTitle: "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreen.keyEquivalentModifierMask = [.command, .control]
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Bring All to Front",

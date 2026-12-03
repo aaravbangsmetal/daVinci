@@ -3,15 +3,21 @@ import CDavinci
 import Darwin
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var configStore: ConfigStore?
     private var themeController: SystemThemeController?
+    private var hideDelegate: WindowHideDelegate?
+    private var windowMenuController: WindowMenuController?
 
-    var quitsAfterLaunch = false
-    private(set) var version = ""
+    public var quitsAfterLaunch = false
+    public private(set) var version = ""
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    public override init() {
+        super.init()
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
         guard let raw = davinci_client_version() else {
             fail("davinci_client_version() returned NULL")
         }
@@ -23,6 +29,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startConfig()
 
         let window = AppWindow.make(version: version)
+        let hideDelegate = WindowHideDelegate()
+        hideDelegate.onHide = { [weak self] _ in
+            self?.windowMenuController?.refresh()
+        }
+        window.delegate = hideDelegate
+        self.hideDelegate = hideDelegate
+
+        if let menu = NSApp.windowsMenu {
+            let controller = WindowMenuController(menu: menu)
+            controller.register(window)
+            windowMenuController = controller
+        }
+
         window.makeKeyAndOrderFront(nil)
         self.window = window
         startTheme(for: window)
@@ -36,8 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // The red button hides a window and its programs keep running. Quit is
+        // an explicit Command-Q, never the side effect of putting a window away.
+        false
     }
 
     @objc private func quitAfterLaunchSmokeTest() {

@@ -239,3 +239,17 @@ or decision (P13.5):
 client with `window.list` and `window.create` (empty parameters select the
 daemon's default shell). Tests use a scripted daemon, so no socket or child
 process is needed.
+
+## Windows
+
+`Sources/DaVinciKit/Windows` holds the P10.3 window model:
+
+- `WindowScene` keeps windows, tabs and panes in separate registries, so a tab
+  can be shown by two windows and a pane can move without restarting its
+  program. Hiding, moving, full screen and Stage Manager changes never release
+  a program; only an explicit window close hands panes to the daemon's undo
+  list. `detachTab` refuses to leave a live tab with no window.
+- `WindowHideDelegate` turns the red button into `orderOut`, and the app no
+  longer terminates when the last window is hidden.
+- `WindowMenuController` keeps a **Hidden Windows** submenu current and brings
+  a window back. The Window menu also offers Enter Full Screen.
