@@ -84,6 +84,7 @@ struct DaVinciTestMain {
         FindChecks.run(check)
         FinderChecks.run(check)
         BrowserPaneChecks.run(check)
+        OpenHereChecks.run(check)
         FirstRunChecks.run(check)
         WindowsChecks.run(check)
         ShortcutChecks.run(check)
