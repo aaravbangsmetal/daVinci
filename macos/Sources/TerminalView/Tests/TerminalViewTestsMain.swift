@@ -351,9 +351,61 @@ struct TerminalViewTestsMain {
         reporter.check("wide cells keep their run width",
               mixedRuns.first?.text == "aＡb" && mixedRuns.first?.cellWidth == 4)
 
+        findHighlightChecks(renderer: renderer, reporter: reporter)
+
         drawToBitmap(renderer: renderer, reporter: reporter)
         viewAcquiresAndReleases(renderer: renderer, reporter: reporter)
         runEffectsTests(renderer: renderer, reporter: reporter)
+    }
+
+    @MainActor
+    private static func findHighlightChecks(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let frame = TerminalFrame(
+            columns: 5,
+            rows: 2,
+            history: [
+                TerminalRow(cells: [TerminalCell(text: "h")]),
+                TerminalRow(cells: [TerminalCell(text: "i")]),
+            ],
+            screenRows: [
+                TerminalRow(cells: [TerminalCell(text: "a")]),
+                TerminalRow(cells: [TerminalCell(text: "b")]),
+            ],
+            scrollbackOffset: 1
+        )
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(frame.columns) * renderer.metrics.cellWidth,
+            height: CGFloat(frame.rows) * renderer.metrics.cellHeight
+        )
+        let view = TerminalView(frame: bounds, renderer: renderer)
+        view.findHighlights = [
+            TerminalFindHighlight(row: 0, column: 0, length: 1, isCurrent: false),
+            TerminalFindHighlight(row: 2, column: 1, length: 2, isCurrent: true),
+            TerminalFindHighlight(row: 2, column: 3, length: 10, isCurrent: false),
+        ]
+        let rects = view.findHighlightRects(for: frame, in: bounds)
+        reporter.check("find highlight: offscreen rows are dropped", rects.count == 2)
+        reporter.check(
+            "find highlight: source row maps through scrollback",
+            rects.first?.rect == renderer.metrics.cellRect(column: 1, row: 1, width: 2, in: bounds)
+        )
+        reporter.check(
+            "find highlight: width clips at the last column",
+            rects.last?.rect == renderer.metrics.cellRect(column: 3, row: 1, width: 2, in: bounds)
+        )
+        reporter.check(
+            "find highlight: the current match has its own colour",
+            rects.first?.color != rects.last?.color
+        )
+
+        view.findHighlights = []
+        reporter.check("find highlight: clearing removes rects",
+              view.findHighlightRects(for: frame, in: bounds).isEmpty)
     }
 
     @MainActor

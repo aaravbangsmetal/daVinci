@@ -18,6 +18,22 @@ public protocol TerminalLinkSource: AnyObject {
     func hyperlinkURI(column: Int, row: Int) -> String?
 }
 
+/// A find result expressed in the frame's combined source rows, so it stays
+/// on its text while output scrolls and history fills behind the screen.
+public struct TerminalFindHighlight: Equatable, Sendable {
+    public var row: Int
+    public var column: Int
+    public var length: Int
+    public var isCurrent: Bool
+
+    public init(row: Int, column: Int, length: Int, isCurrent: Bool) {
+        self.row = row
+        self.column = column
+        self.length = max(0, length)
+        self.isCurrent = isCurrent
+    }
+}
+
 /// AppKit host for the CoreText reference renderer. It draws one frame per
 /// display pass, never queues frames, and asks the source for a fresh snapshot
 /// each time AppKit needs pixels.
@@ -34,6 +50,12 @@ public final class TerminalView: NSView {
     public weak var linkSource: (any TerminalLinkSource)?
     public var linkResolver = LinkResolver()
     public var linkOpener: (any LinkOpening)? = WorkspaceLinkOpener()
+
+    /// Find highlights are drawn above the text so they do not alter the
+    /// renderer plan or fixture output. Row indices match `history + screen`.
+    public var findHighlights: [TerminalFindHighlight] = [] {
+        didSet { needsDisplay = true }
+    }
 
     public private(set) var lastPlan: TerminalRenderPlan?
     public private(set) var hoveredLink: TerminalLink?
@@ -107,9 +129,69 @@ public final class TerminalView: NSView {
             showCursor: cursorBlink.isOn,
             imageCache: imageCache
         )
+        drawFindHighlights(for: frame, in: context, bounds: bounds)
         drawHoverPreview(in: context)
         updateCursorAnimation()
     }
+
+    /// Rectangles for the current find highlights, clipped to the viewport.
+    /// Exposed so the geometry is testable without a display pass.
+    public func findHighlightRects(
+        for frame: TerminalFrame,
+        in bounds: CGRect? = nil
+    ) -> [PaintedRect] {
+        let area = bounds ?? self.bounds
+        guard frame.columns > 0, frame.rows > 0, !findHighlights.isEmpty else { return [] }
+        let resolved = frame.resolve()
+        var rects: [PaintedRect] = []
+        for highlight in findHighlights {
+            let visibleRow = highlight.row - resolved.firstSourceRow
+            guard visibleRow >= 0, visibleRow < frame.rows else { continue }
+            let column = max(0, highlight.column)
+            let available = frame.columns - column
+            guard available > 0, highlight.length > 0 else { continue }
+            let length = min(highlight.length, available)
+            let rect = renderer.metrics.cellRect(
+                column: column,
+                row: visibleRow,
+                width: length,
+                in: area
+            )
+            rects.append(
+                PaintedRect(
+                    rect: rect,
+                    color: highlight.isCurrent
+                        ? TerminalView.currentFindHighlightColor
+                        : TerminalView.findHighlightColor
+                )
+            )
+        }
+        return rects
+    }
+
+    private func drawFindHighlights(
+        for frame: TerminalFrame,
+        in context: CGContext,
+        bounds: CGRect
+    ) {
+        for painted in findHighlightRects(for: frame, in: bounds) {
+            context.setFillColor(painted.color.cgColor)
+            context.fill(painted.rect)
+        }
+    }
+
+    private static let findHighlightColor = RGBAColor(
+        red: 1.0,
+        green: 0.84,
+        blue: 0.24,
+        alpha: 0.32
+    )
+    private static let currentFindHighlightColor = RGBAColor(
+        red: 1.0,
+        green: 0.58,
+        blue: 0.16,
+        alpha: 0.55
+    )
 
     /// Request one latest frame after damage. Coalesces with any pending
     /// AppKit display pass; the renderer never builds a frame queue.

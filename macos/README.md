@@ -105,6 +105,26 @@ reach the program.
 All motions extend the anchor. Word, line, block and output actions reuse the
 same `SelectionModel` gesture rules as the mouse, so both produce identical
 ranges, including soft wraps, wide cells and live text.
+## Find
+
+`Sources/DaVinciKit/Find` holds the P9.3 find bar and its search model:
+
+- `FindSession` searches retained rows in time slices. `update(query:)` only
+  resets the scan cursor, so typing never walks history; `searchStep` scans
+  rows until its budget runs out. It keeps an exact match count, stores a
+  bounded list of positions for next/previous and highlights, and resumes from
+  the scanned prefix when output appends rows.
+- `FindBarController` owns the ⌘F overlay, count label and next/previous
+  buttons, and drives `FindSession` from the main run loop a few milliseconds
+  at a time. Escape closes it; Return and Shift-Return move between matches.
+- `FindLine` carries a stable `LineID` and optional wide-cell columns, so a
+  match keeps its text and highlight geometry while history fills in.
+- The P7.1 view draws `TerminalFindHighlight` rectangles above the text. Rows
+  are frame source rows, so scrollback and live output resolve the same way as
+  the renderer.
+
+The Edit menu binds ⌘F to `showFind:`; a pane puts its find controller in the
+responder chain and maps `FindSession.matches` into view highlights.
 
 ## Directory
 
