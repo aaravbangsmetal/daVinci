@@ -5,6 +5,7 @@ import Foundation
 enum InteractionChecks {
     static func run(_ check: (String, Bool) -> Void) {
         selectionChecks(check)
+        keyboardSelectionChecks(check)
         selectionGestureChecks(check)
         selectionGestureDragChecks(check)
         selectionScrollbackChecks(check)
@@ -434,6 +435,280 @@ enum InteractionChecks {
         emptyAll.endDrag()
         emptyAll.selectAll(in: [])
         check("selection failure: select all of nothing clears", emptyAll.isEmpty)
+    }
+
+    private static func key(
+        _ key: SelectionKeyEvent.Key,
+        command: Bool = false,
+        option: Bool = false,
+        shift: Bool = false,
+        control: Bool = false
+    ) -> SelectionKeyEvent {
+        SelectionKeyEvent(
+            key: key,
+            command: command,
+            option: option,
+            shift: shift,
+            control: control
+        )
+    }
+
+    private static func keyboardSelectionChecks(_ check: (String, Bool) -> Void) {
+        let rows = [line(1, "hello world"), line(2, "second line")]
+        let entry = point(1, 0)
+
+        var idle = KeyboardSelection()
+        check(
+            "keyboard select: an ordinary arrow stays with the program",
+            idle.handle(key(.rightArrow), at: entry, in: rows) == .ignored && !idle.isActive
+        )
+        check(
+            "keyboard select: a plain space stays with the program",
+            idle.handle(key(.space), at: entry, in: rows) == .ignored && !idle.isActive
+        )
+        check(
+            "keyboard select: one chord enters",
+            idle.handle(.entry, at: entry, in: rows) == .entered && idle.isActive
+        )
+        check(
+            "keyboard select: entry starts an empty range at the caret",
+            idle.anchor == point(1, 0) && idle.focus == point(1, 0) && !idle.hasRange
+        )
+
+        check(
+            "keyboard select: arrows extend the range",
+            idle.handle(key(.rightArrow), at: entry, in: rows) == .consumed
+                && idle.focus == point(1, 1)
+        )
+        _ = idle.handle(key(.rightArrow), at: entry, in: rows)
+        check("keyboard select: character range text", idle.text(in: rows) == "he")
+
+        check(
+            "keyboard select: Escape leaves and keeps the range",
+            idle.handle(key(.escape), at: entry, in: rows) == .left && !idle.isActive
+        )
+        check("keyboard select: leaving keeps the text", idle.text(in: rows) == "he")
+        check(
+            "keyboard select: Escape while inactive reaches the program",
+            idle.handle(key(.escape), at: entry, in: rows) == .ignored
+        )
+
+        var missing = KeyboardSelection()
+        check(
+            "keyboard select: entry on an evicted line is ignored",
+            missing.handle(.entry, at: point(99, 0), in: rows) == .ignored && !missing.isActive
+        )
+
+        var empty = KeyboardSelection()
+        check(
+            "keyboard select: entry into no content is ignored",
+            empty.handle(.entry, at: entry, in: []) == .ignored && !empty.isActive
+        )
+
+        let wrapped = [line(1, "abc", wrapped: true), line(2, "def")]
+        var across = KeyboardSelection()
+        _ = across.handle(.entry, at: point(1, 2), in: wrapped)
+        _ = across.handle(key(.rightArrow), at: entry, in: wrapped)
+        _ = across.handle(key(.rightArrow), at: entry, in: wrapped)
+        check("keyboard select: character crosses a soft wrap", across.focus == point(2, 0))
+        _ = across.handle(key(.rightArrow), at: entry, in: wrapped)
+        check("keyboard select: range across a wrap joins the text", across.text(in: wrapped) == "cd")
+
+        let wideLine = TerminalLine(
+            id: LineID(1),
+            cells: [
+                TerminalCell(text: "a", width: 1),
+                TerminalCell(text: "世", width: 2),
+                .continuation,
+                TerminalCell(text: "b", width: 1),
+            ]
+        )
+        var wide = KeyboardSelection()
+        _ = wide.handle(.entry, at: point(1, 2), in: [wideLine])
+        check("keyboard select: entry snaps out of a wide glyph", wide.focus == point(1, 1))
+        _ = wide.handle(key(.rightArrow), at: entry, in: [wideLine])
+        check("keyboard select: right steps over a whole wide glyph", wide.focus == point(1, 3))
+        _ = wide.handle(key(.leftArrow), at: entry, in: [wideLine])
+        check("keyboard select: left snaps before the wide glyph", wide.focus == point(1, 1))
+        _ = wide.handle(key(.rightArrow), at: entry, in: [wideLine])
+        _ = wide.handle(key(.rightArrow), at: entry, in: [wideLine])
+        check("keyboard select: wide glyph range is whole", wide.text(in: [wideLine]) == "世b")
+
+        var word = KeyboardSelection()
+        _ = word.handle(.entry, at: entry, in: rows)
+        _ = word.handle(key(.rightArrow, option: true), at: entry, in: rows)
+        check("keyboard select: word motion stops at the word end", word.focus == point(1, 5))
+        check("keyboard select: word motion selects a whole word", word.text(in: rows) == "hello")
+        _ = word.handle(key(.rightArrow, option: true), at: entry, in: rows)
+        check("keyboard select: a second word motion reaches the next word end", word.focus == point(1, 11))
+        _ = word.handle(key(.leftArrow, option: true), at: entry, in: rows)
+        check("keyboard select: backward word motion returns to the word start", word.focus == point(1, 6))
+
+        let wordRows = [line(1, "hello world again")]
+        var wordAction = KeyboardSelection()
+        _ = wordAction.handle(.entry, at: point(1, 7), in: wordRows)
+        _ = wordAction.handle(key(.character("w")), at: entry, in: wordRows)
+        check(
+            "keyboard select: w selects the word under the focus",
+            wordAction.granularity == .word && wordAction.text(in: wordRows) == "world"
+        )
+        _ = wordAction.handle(key(.rightArrow), at: entry, in: wordRows)
+        check(
+            "keyboard select: word granularity keeps words whole",
+            wordAction.text(in: wordRows) == "world again"
+        )
+
+        let paths = [line(1, "foo-bar/baz.txt:1")]
+        var path = KeyboardSelection()
+        _ = path.handle(.entry, at: point(1, 0), in: paths)
+        _ = path.handle(key(.rightArrow, option: true), at: entry, in: paths)
+        check(
+            "keyboard select: slashes, dots and hyphens stay in a word",
+            path.text(in: paths) == "foo-bar/baz.txt"
+        )
+        _ = path.handle(key(.rightArrow, option: true), at: entry, in: paths)
+        check("keyboard select: colon ends the word", path.text(in: paths) == "foo-bar/baz.txt:1")
+
+        var lineAction = KeyboardSelection()
+        _ = lineAction.handle(.entry, at: point(2, 1), in: wrapped)
+        _ = lineAction.handle(key(.character("l")), at: entry, in: wrapped)
+        check(
+            "keyboard select: l selects the logical line across a wrap",
+            lineAction.granularity == .line && lineAction.text(in: wrapped) == "abcdef"
+        )
+
+        let lines = [line(1, "aa"), line(2, "bb"), line(3, "cc")]
+        var lineGrow = KeyboardSelection()
+        _ = lineGrow.handle(.entry, at: point(2, 0), in: lines)
+        _ = lineGrow.handle(key(.character("l")), at: entry, in: lines)
+        _ = lineGrow.handle(key(.downArrow), at: entry, in: lines)
+        check("keyboard select: line granularity grows by whole lines", lineGrow.text(in: lines) == "bb\ncc")
+
+        var block = KeyboardSelection()
+        _ = block.handle(.entry, at: point(1, 1), in: rows)
+        _ = block.handle(key(.character("b")), at: entry, in: rows)
+        check("keyboard select: b starts a block", block.granularity == .block)
+        _ = block.handle(key(.rightArrow), at: entry, in: rows)
+        _ = block.handle(key(.downArrow), at: entry, in: rows)
+        check(
+            "keyboard select: block motions make a rectangle",
+            block.text(in: rows) == "e\ne"
+        )
+        _ = block.handle(key(.character("b")), at: entry, in: rows)
+        check("keyboard select: b again returns to characters", block.granularity == .character)
+
+        let outputLines = [
+            line(1, "$ ", semantic: .prompt),
+            line(2, "make", semantic: .input),
+            line(3, "out one ", wrapped: true),
+            line(4, "two"),
+            line(5, "$ ", semantic: .prompt),
+            line(6, "ls", semantic: .input),
+            line(7, "file"),
+        ]
+        var output = KeyboardSelection()
+        _ = output.handle(.entry, at: point(3, 1), in: outputLines)
+        _ = output.handle(key(.character("o")), at: entry, in: outputLines)
+        check(
+            "keyboard select: o selects command output",
+            output.granularity == .output && output.text(in: outputLines) == "out one two"
+        )
+
+        var all = KeyboardSelection()
+        _ = all.handle(.entry, at: point(2, 1), in: rows)
+        _ = all.handle(key(.character("a"), command: true), at: entry, in: rows)
+        check(
+            "keyboard select: Command-A selects all",
+            all.text(in: rows) == "hello world\nsecond line"
+        )
+
+        var copy = KeyboardSelection()
+        _ = copy.handle(.entry, at: entry, in: rows)
+        _ = copy.handle(key(.rightArrow), at: entry, in: rows)
+        check(
+            "keyboard select: Command-C copies the range",
+            copy.handle(key(.character("c"), command: true), at: entry, in: rows) == .copied("h")
+        )
+
+        var edges = KeyboardSelection()
+        _ = edges.handle(.entry, at: point(1, 5), in: rows)
+        _ = edges.handle(key(.leftArrow, command: true), at: entry, in: rows)
+        check("keyboard select: Command-Left goes to the line start", edges.focus == point(1, 0))
+        _ = edges.handle(key(.rightArrow, command: true), at: entry, in: rows)
+        check("keyboard select: Command-Right goes to the line end", edges.focus == point(1, 11))
+        _ = edges.handle(key(.upArrow, command: true), at: entry, in: rows)
+        check("keyboard select: Command-Up goes to the start", edges.focus == point(1, 0))
+        _ = edges.handle(key(.downArrow, command: true), at: entry, in: rows)
+        check("keyboard select: Command-Down goes to the end", edges.focus == point(2, 11))
+        _ = edges.handle(key(.home), at: entry, in: rows)
+        check("keyboard select: Home goes to the line start", edges.focus == point(2, 0))
+        _ = edges.handle(key(.end), at: entry, in: rows)
+        check("keyboard select: End goes to the line end", edges.focus == point(2, 11))
+
+        let shortRows = [line(1, "abcdef"), line(2, "xy")]
+        var vertical = KeyboardSelection()
+        _ = vertical.handle(.entry, at: point(1, 4), in: shortRows)
+        _ = vertical.handle(key(.downArrow), at: entry, in: shortRows)
+        check("keyboard select: down clamps to a short line", vertical.focus == point(2, 2))
+        _ = vertical.handle(key(.upArrow), at: entry, in: shortRows)
+        check("keyboard select: up restores the preferred column", vertical.focus == point(1, 4))
+
+        let many = (1...10).map { line(UInt64($0), "abcdef") }
+        var paging = KeyboardSelection()
+        _ = paging.handle(.entry, at: point(1, 0), in: many)
+        _ = paging.handle(key(.pageDown), at: entry, in: many, viewportRows: 4)
+        check("keyboard select: page down moves a viewport", paging.focus == point(4, 0))
+        _ = paging.handle(key(.pageUp), at: entry, in: many, viewportRows: 4)
+        check("keyboard select: page up returns a viewport", paging.focus == point(1, 0))
+
+        let logical = [line(1, "abc", wrapped: true), line(2, "def"), line(3, "ghi")]
+        var logicalMove = KeyboardSelection()
+        _ = logicalMove.handle(.entry, at: point(2, 1), in: logical)
+        _ = logicalMove.handle(key(.upArrow, option: true), at: entry, in: logical)
+        check(
+            "keyboard select: Option-Up goes to the logical line start",
+            logicalMove.focus == point(1, 0)
+        )
+        _ = logicalMove.handle(key(.downArrow, option: true), at: entry, in: logical)
+        check(
+            "keyboard select: Option-Down reaches the logical line end",
+            logicalMove.focus == point(2, 3)
+        )
+        _ = logicalMove.handle(key(.downArrow, option: true), at: entry, in: logical)
+        check(
+            "keyboard select: Option-Down again starts the next logical line",
+            logicalMove.focus == point(3, 0)
+        )
+
+        var reset = KeyboardSelection()
+        _ = reset.handle(.entry, at: point(1, 2), in: rows)
+        reset.cancel()
+        check(
+            "keyboard select: cancel leaves the mode and clears the range",
+            !reset.isActive && reset.isEmpty && reset.text(in: rows) == nil
+        )
+
+        var bounded = KeyboardSelection()
+        _ = bounded.handle(.entry, at: point(1, 99), in: [line(1, "ab")])
+        check("keyboard select: entry clamps a column past the line end", bounded.focus == point(1, 2))
+        _ = bounded.handle(key(.rightArrow), at: entry, in: [line(1, "ab")])
+        check("keyboard select: right at the document end stays", bounded.focus == point(1, 2))
+        _ = bounded.handle(key(.leftArrow), at: entry, in: [line(1, "ab")])
+        check("keyboard select: left steps back one cell", bounded.focus == point(1, 1))
+        _ = bounded.handle(key(.leftArrow), at: entry, in: [line(1, "ab")])
+        check("keyboard select: left reaches the document start", bounded.focus == point(1, 0))
+        _ = bounded.handle(key(.leftArrow), at: entry, in: [line(1, "ab")])
+        check("keyboard select: repeated left at the document start stays", bounded.focus == point(1, 0))
+
+        var live = KeyboardSelection()
+        var liveLines = [line(1, "old line")]
+        _ = live.handle(.entry, at: point(1, 0), in: liveLines)
+        _ = live.handle(key(.rightArrow), at: entry, in: liveLines)
+        _ = live.handle(key(.rightArrow), at: entry, in: liveLines)
+        liveLines.append(line(2, "new output"))
+        check("keyboard select: range survives live output", live.text(in: liveLines) == "ol")
+        liveLines.removeAll { $0.id == LineID(1) }
+        check("keyboard select: an evicted focus yields no text", live.text(in: liveLines) == nil)
     }
 
     private static func scrollChecks(_ check: (String, Bool) -> Void) {
