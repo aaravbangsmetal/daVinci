@@ -388,7 +388,7 @@ Goal: the small, boring process that never dies.
 
 - [x] **P10.1 Splits.** Needs: P4.2, P7.4. Paths: `macos/Sources/Workspace/`. Split, drag divider, focus by direction, zoom, equalize, close. Focus ring only when there is more than one pane. Done when: 16 panes resize smoothly without resize storms reaching programs.
 - [x] **P10.2 Tabs.** Needs: P10.1. New, close, reorder, rename, move between windows; titles from program or directory; unseen-output and bell marks. Our own visual design. Done when: 100 tabs remain usable and keyboard reachable.
-- [ ] **P10.3 Windows.** Needs: P10.2. Hide with the red button, Window-menu list of hidden ones, same tab in two windows, move pane to window, full screen, Stage Manager. Done when: no path silently ends or strands a program.
+- [x] (#163) **P10.3 Windows.** Needs: P10.2. Hide with the red button, Window-menu list of hidden ones, same tab in two windows, move pane to window, full screen, Stage Manager. Done when: no path silently ends or strands a program.
 - [x] **P10.4 Undo everywhere.** Needs: P4.3, P10.2. ⌘Z after close restores pane, tab or window; quiet toast shows time left; text fields keep normal undo. Done when: closing a running build and undoing never interrupts it.
 - [x] **P10.5 Finder (⌘K).** Needs: P10.2. One field over panes, tabs, hidden windows, recent directories and commands; fuzzy; shows shortcuts. Done when: results update under one frame with 256 panes.
 - [x] **P10.6 Drag and drop.** Needs: P10.1. Panes between splits, tabs and windows; files drop as quoted paths. Done when: a cancelled drag changes nothing.

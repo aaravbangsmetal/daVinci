@@ -13,6 +13,7 @@ public enum AppWindow {
         )
         window.title = "daVinci \(version)"
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.center()
         return window
     }
