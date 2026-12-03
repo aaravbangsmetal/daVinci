@@ -194,13 +194,7 @@ pub const Authority = opaque {
     /// Capture one immutable snapshot while the owner has exclusive access
     /// to the terminal. The caller owns the returned chunks.
     pub fn encodeSnapshot(handle: *Authority, allocator: std.mem.Allocator, max_bytes: usize) Error!Snapshot.Encoded {
-        const core = coreFromHandle(handle);
-        try core.beginMutation();
-        defer core.mutating = false;
-        var encoded = try snapshot.encode(core.terminal, allocator, max_bytes);
-        errdefer encoded.deinit();
-        if (core.allocator.allocation_failed) return error.OutOfMemory;
-        return encoded;
+        return captureSnapshot(handle, allocator, max_bytes);
     }
 
     /// Capture only the renderable prefix through READY. A windowed client
@@ -509,6 +503,18 @@ pub const Restore = struct {
         self.last_resize_ms = now_ms;
     }
 };
+
+/// Encode a snapshot from either role. Encoding observes state and performs no
+/// replies or effects, so the differential suite can inspect a mirror's images.
+pub fn captureSnapshot(handle: anytype, allocator: std.mem.Allocator, max_bytes: usize) Error!Snapshot.Encoded {
+    const core = coreFromHandle(handle);
+    try core.beginMutation();
+    defer core.mutating = false;
+    var encoded = try snapshot.encode(core.terminal, allocator, max_bytes);
+    errdefer encoded.deinit();
+    if (core.allocator.allocation_failed) return error.OutOfMemory;
+    return encoded;
+}
 
 fn Operations(comptime Handle: type) type {
     return struct {

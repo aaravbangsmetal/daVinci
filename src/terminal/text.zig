@@ -32,6 +32,10 @@ pub const Options = struct {
     max_bytes: usize,
     /// Use the engine's whole-screen selection by default.
     range: ?Range = null,
+    /// Also serialize modes, the cursor, regions, tab stops, keyboard state and
+    /// hyperlinks. Used by the differential suite to compare semantic state
+    /// without the engine's interned style ids.
+    include_state: bool = false,
 };
 
 pub fn format(
@@ -55,7 +59,10 @@ pub fn format(
         c.GHOSTTY_FORMATTER_FORMAT_PLAIN;
     const unwrap = options.format == .plain_unwrapped;
     const trim = options.format != .styled_vt;
-    const extras: c.GhosttyFormatterExtras = c.GHOSTTY_FORMATTER_EXTRAS_NONE;
+    const extras: c.GhosttyFormatterExtras = if (options.include_state)
+        c.GHOSTTY_FORMATTER_EXTRAS_ALL
+    else
+        c.GHOSTTY_FORMATTER_EXTRAS_NONE;
     try check(c.ghostty_formatter_set(formatter, c.GHOSTTY_FORMATTER_OPT_EMIT, &emit));
     try check(c.ghostty_formatter_set(formatter, c.GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap));
     try check(c.ghostty_formatter_set(formatter, c.GHOSTTY_FORMATTER_OPT_TRIM, &trim));
