@@ -5,6 +5,10 @@ import Foundation
 public enum DecorationKind: String, Equatable, Sendable {
     case underline
     case strikethrough
+    /// A cell the engine marks as part of a hyperlink. P9 resolves the target;
+    /// drawing only needs the same underline geometry with its own kind so a
+    /// theme can distinguish it from explicit underline.
+    case hyperlink
 }
 
 public struct PaintedRect: Equatable, Sendable {
@@ -26,6 +30,25 @@ public struct PaintedDecoration: Equatable, Sendable {
         self.rect = rect
         self.color = color
         self.kind = kind
+    }
+}
+
+/// One inline image placement after clipping. `hasPixels` tells the draw step
+/// whether the cache may have decoded content; when false it draws a
+/// deliberate placeholder rather than nothing.
+public struct PaintedImage: Equatable, Sendable {
+    public var rect: CGRect
+    public var id: UInt32
+    public var layer: UInt32
+    public var z: Int
+    public var hasPixels: Bool
+
+    public init(rect: CGRect, id: UInt32, layer: UInt32, z: Int, hasPixels: Bool) {
+        self.rect = rect
+        self.id = id
+        self.layer = layer
+        self.z = z
+        self.hasPixels = hasPixels
     }
 }
 
@@ -119,6 +142,7 @@ public struct TerminalRenderPlan: Equatable, Sendable {
     public var resolved: ResolvedFrame
     public var backgrounds: [PaintedRect]
     public var decorations: [PaintedDecoration]
+    public var images: [PaintedImage]
     public var runs: [TerminalTextRun]
     public var cursor: TerminalCursorPlan?
 
@@ -129,6 +153,7 @@ public struct TerminalRenderPlan: Equatable, Sendable {
         resolved: ResolvedFrame,
         backgrounds: [PaintedRect],
         decorations: [PaintedDecoration],
+        images: [PaintedImage] = [],
         runs: [TerminalTextRun],
         cursor: TerminalCursorPlan?
     ) {
@@ -138,6 +163,7 @@ public struct TerminalRenderPlan: Equatable, Sendable {
         self.resolved = resolved
         self.backgrounds = backgrounds
         self.decorations = decorations
+        self.images = images
         self.runs = runs
         self.cursor = cursor
     }
@@ -164,7 +190,11 @@ public final class CoreTextTerminalRenderer {
         self.metrics = TerminalMetrics(font: font)
     }
 
-    public func plan(_ frame: TerminalFrame, in bounds: CGRect) -> TerminalRenderPlan {
+    public func plan(
+        _ frame: TerminalFrame,
+        in bounds: CGRect,
+        showCursor: Bool = true
+    ) -> TerminalRenderPlan {
         let resolved = frame.resolve()
         let background = palette.resolve(
             frame.defaultBackground,
@@ -179,15 +209,14 @@ public final class CoreTextTerminalRenderer {
             resolved: resolved,
             backgrounds: [],
             decorations: [],
+            images: [],
             runs: [],
             cursor: nil
         )
 
-        let cursorPlan = makeCursorPlan(
-            frame: frame,
-            resolved: resolved,
-            bounds: bounds
-        )
+        let cursorPlan = showCursor
+            ? makeCursorPlan(frame: frame, resolved: resolved, bounds: bounds)
+            : nil
         plan.cursor = cursorPlan
 
         for (rowIndex, row) in resolved.rows.enumerated() {
@@ -200,11 +229,23 @@ public final class CoreTextTerminalRenderer {
                 plan: &plan
             )
         }
+
+        for image in frame.images {
+            if let painted = makeImagePlan(image, frame: frame, bounds: bounds) {
+                plan.images.append(painted)
+            }
+        }
         return plan
     }
 
-    public func draw(_ frame: TerminalFrame, in context: CGContext, bounds: CGRect) {
-        let plan = plan(frame, in: bounds)
+    public func draw(
+        _ frame: TerminalFrame,
+        in context: CGContext,
+        bounds: CGRect,
+        showCursor: Bool = true,
+        imageCache: TerminalImageCache? = nil
+    ) {
+        let plan = plan(frame, in: bounds, showCursor: showCursor)
         context.saveGState()
         defer { context.restoreGState() }
 
@@ -214,6 +255,14 @@ public final class CoreTextTerminalRenderer {
         for painted in plan.backgrounds {
             context.setFillColor(painted.color.cgColor)
             context.fill(painted.rect)
+        }
+
+        for image in plan.images {
+            if let cached = imageCache?.image(for: image.id) {
+                draw(cached, in: image.rect, context: context)
+            } else {
+                drawImagePlaceholder(in: image.rect, context: context)
+            }
         }
 
         if let cursor = plan.cursor, cursor.placement == .behindText {
@@ -292,6 +341,19 @@ public final class CoreTextTerminalRenderer {
                         ),
                         color: style.foreground,
                         kind: .underline
+                    )
+                )
+            } else if cell.isHyperlink, !style.attributes.contains(.hidden) {
+                plan.decorations.append(
+                    PaintedDecoration(
+                        rect: CGRect(
+                            x: cellRect.minX,
+                            y: cellRect.minY + metrics.cellHeight * 0.08,
+                            width: cellRect.width,
+                            height: max(1, metrics.cellHeight * 0.06)
+                        ),
+                        color: style.foreground,
+                        kind: .hyperlink
                     )
                 )
             }
@@ -443,18 +505,75 @@ public final class CoreTextTerminalRenderer {
             heightCells = 1 - (2 * insetY / metrics.cellHeight)
         }
 
+        let cursorColor = cursor.color.map {
+            palette.resolve(
+                $0,
+                frameForeground: frame.defaultForeground,
+                frameBackground: frame.defaultBackground
+            )
+        } ?? palette.cursor
+
         return TerminalCursorPlan(
             row: row,
             column: cursor.column,
             shape: cursor.shape,
             rect: rect,
-            color: palette.cursor,
+            color: cursorColor,
             textColor: palette.cursorText,
             placement: placement,
             stroked: stroked,
             widthCells: widthCells,
             heightCells: heightCells
         )
+    }
+
+    /// Clip an image's cell rectangle to the visible frame. Placements outside
+    /// the viewport cost nothing and cannot contribute pixels to the plan.
+    private func makeImagePlan(
+        _ image: TerminalImage,
+        frame: TerminalFrame,
+        bounds: CGRect
+    ) -> PaintedImage? {
+        guard image.width > 0, image.height > 0,
+              image.row < frame.rows, image.row + image.height > 0,
+              image.column < frame.columns, image.column + image.width > 0
+        else { return nil }
+        let rect = CGRect(
+            x: bounds.minX + CGFloat(image.column) * metrics.cellWidth,
+            y: bounds.maxY - CGFloat(image.row + image.height) * metrics.cellHeight,
+            width: CGFloat(image.width) * metrics.cellWidth,
+            height: CGFloat(image.height) * metrics.cellHeight
+        )
+        let clipped = rect.intersection(bounds)
+        guard !clipped.isNull, !clipped.isEmpty else { return nil }
+        return PaintedImage(
+            rect: clipped,
+            id: image.id,
+            layer: image.layer,
+            z: image.z,
+            hasPixels: image.data != nil
+        )
+    }
+
+    private func draw(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.interpolationQuality = .high
+        // The plan is y-up; CGImage draws in its own y-down pixel space, so
+        // flip inside the destination rect rather than the whole context.
+        context.translateBy(x: rect.minX, y: rect.minY + rect.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+    }
+
+    private func drawImagePlaceholder(in rect: CGRect, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setFillColor(RGBAColor(gray: 0.16, alpha: 0.9).cgColor)
+        context.fill(rect)
+        context.setStrokeColor(RGBAColor(gray: 0.3, alpha: 0.9).cgColor)
+        context.setLineWidth(max(1, metrics.cellHeight * 0.05))
+        context.stroke(rect.insetBy(dx: 1, dy: 1))
     }
 
     private func draw(_ run: TerminalTextRun, in context: CGContext) {
