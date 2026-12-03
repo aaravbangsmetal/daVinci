@@ -21,4 +21,7 @@ test "cli sees protocol and client" {
 test {
     _ = @import("test-server.zig");
     _ = @import("run-test.zig");
+    _ = @import("screen.zig");
+    _ = @import("term.zig");
+    _ = @import("chord.zig");
 }
