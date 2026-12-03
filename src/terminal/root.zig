@@ -49,6 +49,15 @@ pub const TextFormat = text.Format;
 pub const TextRange = text.Range;
 pub const TextOptions = text.Options;
 
+const render = @import("render.zig");
+/// An immutable frame copied from a render state. `RenderFrame.deinit` frees it.
+pub const RenderFrame = render.Frame;
+pub const RenderCell = render.Cell;
+pub const RenderRowId = render.RowId;
+pub const RenderGrapheme = render.Grapheme;
+pub const RenderImage = render.Image;
+pub const render_color_default = render.color_default;
+
 const check = engine_result.check;
 
 pub const GridSize = struct {
@@ -277,6 +286,44 @@ pub const Mirror = opaque {
         core.stopRestore();
     }
 
+    /// Move the viewport by `rows`; up is negative. Scroll state is local to
+    /// the mirror and never affects terminal replies.
+    pub fn scrollBy(handle: *Mirror, rows: i32) Error!void {
+        return handle.scrollViewport(.{
+            .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
+            .value = .{ .delta = rows },
+        });
+    }
+
+    /// Move the viewport to an absolute row in the scrollable area.
+    pub fn scrollTo(handle: *Mirror, row: usize) Error!void {
+        return handle.scrollViewport(.{
+            .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+            .value = .{ .row = row },
+        });
+    }
+
+    pub fn scrollTop(handle: *Mirror) Error!void {
+        return handle.scrollViewport(.{
+            .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP,
+            .value = .{ .delta = 0 },
+        });
+    }
+
+    pub fn scrollBottom(handle: *Mirror) Error!void {
+        return handle.scrollViewport(.{
+            .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
+            .value = .{ .delta = 0 },
+        });
+    }
+
+    fn scrollViewport(handle: *Mirror, behavior: c.GhosttyTerminalScrollViewport) Error!void {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        try core.checkMutation(check(c.ghostty_terminal_scroll_viewport(core.terminal, behavior)));
+    }
+
     const operations = Operations(Mirror);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -291,6 +338,100 @@ pub const Mirror = opaque {
     pub const scrollbackRows = operations.scrollbackRows;
     pub const setScrollbackBytes = operations.setScrollbackBytes;
 };
+
+/// A render-state copy source bound to one mirror. The owner serializes
+/// terminal writes with `begin`; `end` and `copy` do not touch the terminal.
+pub const RenderState = opaque {
+    pub fn init(allocator: std.mem.Allocator) Error!*RenderState {
+        return @ptrCast(try RenderCore.init(allocator));
+    }
+
+    pub fn deinit(handle: *RenderState) void {
+        renderCoreFromHandle(handle).deinit();
+    }
+
+    /// The only phase that reads the attached terminal. The caller must hold
+    /// whatever lock serializes `Mirror.write`, `resize` and `reset`.
+    pub fn begin(handle: *RenderState, mirror: *const Mirror) Error!void {
+        const core = renderCoreFromHandle(handle);
+        if (core.running) return error.ReentrantCall;
+        const terminal_core = coreFromHandle(@constCast(mirror));
+        try terminal_core.beginMutation();
+        defer terminal_core.mutating = false;
+        try check(c.ghostty_render_state_begin_update(core.state, terminal_core.terminal));
+        core.running = true;
+        if (core.allocator.allocation_failed) {
+            _ = c.ghostty_render_state_end_update(core.state);
+            core.running = false;
+            return error.OutOfMemory;
+        }
+    }
+
+    /// Complete the update without touching the terminal.
+    pub fn end(handle: *RenderState) Error!void {
+        const core = renderCoreFromHandle(handle);
+        if (!core.running) return;
+        core.running = false;
+        try check(c.ghostty_render_state_end_update(core.state));
+        if (core.allocator.allocation_failed) return error.OutOfMemory;
+    }
+
+    /// Mark the copied frame consumed, so the next begin reports new dirt.
+    pub fn clean(handle: *RenderState) Error!void {
+        const core = renderCoreFromHandle(handle);
+        try check(c.ghostty_render_state_clean(core.state));
+    }
+
+    /// Copy after `end`. The returned frame is independent of the mirror.
+    pub fn copy(handle: *RenderState, allocator: std.mem.Allocator) Error!RenderFrame {
+        const core = renderCoreFromHandle(handle);
+        if (core.running) return error.ReentrantCall;
+        core.allocator.allocation_failed = false;
+        const frame = try render.copy(core.state, core.rows, core.cells, core.images, allocator);
+        if (core.allocator.allocation_failed) return error.OutOfMemory;
+        return frame;
+    }
+};
+
+const RenderCore = struct {
+    allocator: EngineAllocator,
+    state: c.GhosttyRenderState = null,
+    rows: c.GhosttyRenderStateRowIterator = null,
+    cells: c.GhosttyRenderStateRowCells = null,
+    images: c.GhosttyRenderStateImageIterator = null,
+    running: bool = false,
+
+    fn init(allocator: std.mem.Allocator) Error!*RenderCore {
+        const self = try allocator.create(RenderCore);
+        self.* = .{ .allocator = undefined };
+        self.allocator.init(allocator);
+        errdefer self.deinit();
+        try check(c.ghostty_render_state_new(&self.allocator.interface, &self.state));
+        if (self.state == null) return error.UnexpectedEngineResult;
+        try check(c.ghostty_render_state_row_iterator_new(&self.allocator.interface, &self.rows));
+        if (self.rows == null) return error.UnexpectedEngineResult;
+        try check(c.ghostty_render_state_row_cells_new(&self.allocator.interface, &self.cells));
+        if (self.cells == null) return error.UnexpectedEngineResult;
+        try check(c.ghostty_render_state_image_iterator_new(&self.allocator.interface, &self.images));
+        if (self.images == null) return error.UnexpectedEngineResult;
+        if (self.allocator.allocation_failed) return error.OutOfMemory;
+        return self;
+    }
+
+    fn deinit(self: *RenderCore) void {
+        std.debug.assert(!self.running);
+        const backing = self.allocator.backing;
+        c.ghostty_render_state_image_iterator_free(self.images);
+        c.ghostty_render_state_row_cells_free(self.cells);
+        c.ghostty_render_state_row_iterator_free(self.rows);
+        c.ghostty_render_state_free(self.state);
+        backing.destroy(self);
+    }
+};
+
+fn renderCoreFromHandle(handle: *RenderState) *RenderCore {
+    return @ptrCast(@alignCast(handle));
+}
 
 /// Track an attach-time restore while live output and resizes continue.
 ///
@@ -670,6 +811,7 @@ test {
     _ = @import("memory-test.zig");
     _ = @import("input.zig");
     _ = @import("input-tests.zig");
+    _ = @import("render-test.zig");
 }
 
 const testing = std.testing;
@@ -723,6 +865,8 @@ test "mirror constructor cannot accept or install callbacks" {
                 "reset",               "cursor",          "restore",        "restoreNext",
                 "cancelRestore",       "formatText",      "memoryUsage",    "compress",
                 "compressionActivity", "scrollbackBytes", "scrollbackRows", "setScrollbackBytes",
+                "scrollBy",            "scrollTo",        "scrollViewport", "scrollTop",
+                "scrollBottom",
             };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;

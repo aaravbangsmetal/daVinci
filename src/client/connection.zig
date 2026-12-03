@@ -15,6 +15,7 @@ const backoff = @import("backoff.zig");
 const id = @import("id.zig");
 const session_mod = @import("session.zig");
 const transport_mod = @import("transport.zig");
+const Mutex = @import("mutex.zig").Mutex;
 
 const limits = protocol.limits;
 const handshake = protocol.handshake;
@@ -146,6 +147,11 @@ pub const Connection = struct {
     outgoing: std.ArrayList(OutgoingFrame) = .empty,
     outgoing_bytes: usize = 0,
 
+    /// Serializes the session mirror with frame acquisition. The I/O thread
+    /// holds it while a step mutates the mirror; acquire holds it only for
+    /// the engine's begin-update phase.
+    mirror_mutex: Mutex = .{},
+
     reconnect: backoff.Backoff,
     reattach: backoff.Backoff,
     retry_at: u64 = 0,
@@ -159,6 +165,7 @@ pub const Connection = struct {
     next_request_id: u64 = 0,
     next_input_sequence: u64 = 1,
     last_ready_generation: u64 = 0,
+    frame_generation: u64 = 0,
     exit_reported: bool = false,
 
     pub fn initAt(
@@ -228,6 +235,55 @@ pub const Connection = struct {
         return self.session.mirror;
     }
 
+    /// Start a frame copy from the current mirror. The terminal lock is held
+    /// only for the engine's begin-update phase; the caller finishes with
+    /// `RenderState.end` and `RenderState.copy` after this returns.
+    /// Changes whenever the mirror content a renderer should draw changes.
+    pub fn generation(self: *const Connection) u64 {
+        return self.frame_generation;
+    }
+
+    pub fn beginFrame(self: *Connection, render: *terminal.RenderState) !bool {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        const current = self.session.mirror orelse return false;
+        try render.begin(current);
+        return true;
+    }
+
+    /// Format from the current mirror under the same lock as output.
+    pub fn formatText(
+        self: *Connection,
+        allocator: std.mem.Allocator,
+        options: terminal.TextOptions,
+    ) !?[]u8 {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        const current = self.session.mirror orelse return null;
+        return try current.formatText(allocator, options);
+    }
+
+    /// Scroll the current mirror viewport. Returns false when no mirror
+    /// exists yet.
+    pub fn scroll(self: *Connection, kind: u32, value: i32) !bool {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        const current = self.session.mirror orelse return false;
+        if (value == std.math.minInt(i32)) return error.InvalidArgument;
+        switch (kind) {
+            0 => try current.scrollBy(if (value > 0) -value else value),
+            1 => try current.scrollBy(if (value < 0) -value else value),
+            2 => try current.scrollTop(),
+            3 => try current.scrollBottom(),
+            4 => {
+                if (value < 0) return error.InvalidArgument;
+                try current.scrollTo(@intCast(value));
+            },
+            else => return error.InvalidArgument,
+        }
+        return true;
+    }
+
     pub fn takeEvent(self: *Connection) ?Event {
         if (self.events.items.len == 0) return null;
         const event = self.events.items[0];
@@ -264,6 +320,12 @@ pub const Connection = struct {
     }
 
     pub fn step(self: *Connection, now_ms: u64) void {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        self.stepLocked(now_ms);
+    }
+
+    fn stepLocked(self: *Connection, now_ms: u64) void {
         if (self.state == .closed) return;
         if (self.state == .disconnected and self.source != null and now_ms >= self.retry_at) {
             self.connect(now_ms);
@@ -290,10 +352,14 @@ pub const Connection = struct {
     }
 
     pub fn onReadable(self: *Connection, now_ms: u64) void {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
         self.readAvailable(now_ms);
     }
 
     pub fn onWritable(self: *Connection, now_ms: u64) void {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
         self.flush(now_ms);
     }
 
@@ -316,6 +382,8 @@ pub const Connection = struct {
     }
 
     pub fn setAttach(self: *Connection, value: ?AttachOptions, now_ms: u64) !void {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
         if (value) |options_attach| {
             if (options_attach.pane_id == 0) return error.InvalidAttach;
             try options_attach.view_size.validate();
@@ -573,6 +641,7 @@ pub const Connection = struct {
                 .generation = self.session.generation,
             } });
         }
+        if (update.changed) self.frame_generation +%= 1;
     }
 
     fn scheduleReattach(self: *Connection, now_ms: u64) void {

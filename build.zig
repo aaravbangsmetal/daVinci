@@ -73,6 +73,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "protocol", .module = protocol },
         },
     });
+    // The C ABI header is the contract the Swift app includes.
+    client.addIncludePath(b.path("include"));
 
     // The architecture lists cli → protocol. cli also gets client because
     // `davinci attach` (P6.4) renders through the client's mirror terminal
@@ -182,6 +184,21 @@ pub fn build(b: *std.Build) void {
     const protocol_fuzz_run = b.addRunArtifact(protocol_fuzz_runner);
     protocol_fuzz_run.has_side_effects = true;
     b.step("fuzz-protocol", "Run the timed seeded protocol fuzz harness").dependOn(&protocol_fuzz_run.step);
+
+    // Prove the C header layout from C, independently of the Zig mirror.
+    const c_abi_module = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    c_abi_module.addCSourceFile(.{
+        .file = b.path("tests/abi/c-layout.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+    });
+    c_abi_module.addIncludePath(b.path("include"));
+    const c_abi = b.addExecutable(.{ .name = "c-abi-layout", .root_module = c_abi_module });
+    const c_abi_run = b.addRunArtifact(c_abi);
+    test_step.dependOn(&c_abi_run.step);
 
     const fmt_check = b.addFmt(.{
         .paths = &.{ b.path("src"), b.path("tests"), b.path("build.zig"), b.path("build.zig.zon") },

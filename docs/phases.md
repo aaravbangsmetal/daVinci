@@ -307,7 +307,7 @@ Goal: the small, boring process that never dies.
   - One I/O thread per app; reconnect with backoff; gap → reattach; mirrors rebuilt, never patched. Incomplete input is reported, never resent.
   - Transport is an interface (Unix socket or pipe pair). Multiple connections at once; every ID is scoped by machine.
   - Done when: killing the daemon or socket at any frame boundary leaves the client consistent.
-- [ ] **P6.2 C ABI.** Needs: P6.1. Paths: `include/davinci_client.h`.
+- [x] (#117) **P6.2 C ABI.** Needs: P6.1. Paths: `include/davinci_client.h`.
   - Opaque handles; `size` as first struct field; explicit free; a single wake callback. Core calls: connect, request, attach, detach, send_key/mouse/paste/text, set_view_size, acquire_frame, release_frame, selection, search, scroll.
   - Frame = immutable copy: size, cursor, colors, dirty rows with row IDs, 16-byte cells `{u32 text, u32 fg, u32 bg, u16 style, u8 width, u8 flags}`, side table for grapheme clusters and images. Lock only for the engine's begin-update phase; finish the copy unlocked.
   - Done when: thread-sanitizer stress passes and the ABI layout is asserted in C, Zig and Swift.
