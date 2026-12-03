@@ -3,6 +3,7 @@ const terminal = @import("terminal");
 const protocol = @import("protocol");
 const attach = @import("attach.zig");
 const subscriptions = @import("subscriptions.zig");
+const slow_clients = @import("slow-clients.zig");
 
 const testing = std.testing;
 const Snapshot = terminal.Snapshot;
@@ -298,6 +299,42 @@ test "screen-only attach uses the READY prefix and publishes a windowed stream" 
     defer testing.allocator.free(bytes);
     try testing.expectEqualStrings(pane.log.items[0..3], bytes);
     try testing.expectEqual(@as(usize, 1), table.count);
+}
+
+test "a slow-client overflow reattaches with a READY prefix" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+    const original = try table.allocate(true, subscriptions.min_window, pane.sequence);
+
+    var slow = slow_clients.Table.init(.{ .per_subscription_bytes = 4, .per_client_bytes = 16 });
+    defer slow.deinit(testing.allocator);
+    try slow.add(original);
+
+    const append = try slow.append(testing.allocator, original, pane.sequence, "0123456789", 1_000);
+    const overflow = switch (append) {
+        .overflow => |value| value,
+        else => return error.TestUnexpectedResult,
+    };
+    try testing.expectEqual(original, overflow.stream_id);
+    const due = slow.takeDue(overflow.retry_at_ms).?;
+    try testing.expectEqual(original, due.stream_id);
+
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .screen_only = true,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expect(attachment.prefix_only);
+    try testing.expectEqual(@as(u8, 0x01), attachment.beginFlags());
+    try slow.reattach(due.stream_id, attachment.stream_id);
+    try testing.expectEqual(@as(usize, 0), slow.pendingBytes(attachment.stream_id));
 }
 
 test "a pane without a READY encoder rejects screen-only attach before resizing" {
