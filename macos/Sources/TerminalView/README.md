@@ -18,6 +18,33 @@ scrollback change must update the fixtures in the same change.
 - `TerminalView` asks its `TerminalFrameSource` for one frame per AppKit draw,
   draws it, and releases it. It never queues frames.
 
+## P8.3 instanced draw
+
+`DrawList.swift`, `InstancedDrawPlanner.swift` and `MetalTerminalRenderer.swift`
+turn the reference plan into instanced quads:
+
+- `DrawList` is an ordered list of quads for backgrounds, glyphs, decorations,
+  cursor, selection and images. Coordinates are top-left, y-down points; the
+  planner flips the reference plan's y-up rectangles once.
+- `InstancedDrawPlanner` caches each row's quads by `DrawRowKey`
+  (screen + source row). A row rebuilds only when its cells, cursor, or an
+  intersecting selection or image change, so scrolling moves identities with
+  the text instead of reusing a stale window index.
+- ASCII runs take a per-glyph fast path. Other runs are shaped by P8.1; a run
+  under the cursor is split before, at and after the cursor cell so a
+  ligature cannot swallow it.
+- `MetalTerminalRenderer` uploads every live P8.2 atlas page as one texture.
+  Encoding walks the ordered instances and issues one instanced draw per
+  untextured run or atlas page, preserving order without a texture array.
+  `render` reads an offscreen BGRA frame for the pixel comparison.
+
+`DrawChecks` proves the row cache, the ASCII fast path, the cursor split and a
+pixel comparison against the P7.1 reference at 1x and 2x. The tolerance is a
+mean absolute error of at most 2.5% and at least 97.5% of pixels within 64/255
+per channel; CoreText's subpixel glyph rasterization and the cached atlas
+differ by design at thin stems. A machine without a Metal device reports the
+comparison as unavailable instead of failing.
+
 ## Links
 
 P9.4 adds `Links.swift`. `LinkResolver` validates the target under a cell:

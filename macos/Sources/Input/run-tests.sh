@@ -12,14 +12,16 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 set -- "$here"/*.swift "$here"/Tests/*.swift
 # P7.1 owns the drawing view. Compile it in when present so the host test
-# exercises the real TerminalView rather than a stand-in.
+# exercises the real TerminalView rather than a stand-in. P8.3's draw path
+# depends on the P8.1/P8.2 renderer sources and Metal.
 if [ -d "$here/../TerminalView" ]; then
-  set -- "$@" "$here"/../TerminalView/*.swift
+  set -- "$@" "$here"/../Renderer/*.swift "$here"/../TerminalView/*.swift
 fi
 
 swiftc \
   -swift-version 6 \
   -O \
+  -framework Metal \
   -o "$tmp/tests" \
   "$@"
 

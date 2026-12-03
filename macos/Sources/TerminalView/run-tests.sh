@@ -13,8 +13,10 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 swiftc \
   -swift-version 6 \
   -O \
+  -framework Metal \
   -o "$tmp/tests" \
   "$here"/*.swift \
+  "$here"/../Renderer/*.swift \
   "$here"/Tests/*.swift
 
 exec "$tmp/tests" "$here/Fixtures"

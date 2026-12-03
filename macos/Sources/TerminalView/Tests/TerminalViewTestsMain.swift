@@ -90,6 +90,9 @@ struct TerminalViewTestsMain {
         LinkChecks.run { name, condition in
             reporter.check(name, condition)
         }
+        DrawChecks.run { name, condition, detail in
+            reporter.check(name, condition, detail)
+        }
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) terminal-view tests passed")
