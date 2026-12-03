@@ -1,0 +1,111 @@
+import AppKit
+
+/// The quiet toast that shows a close and its remaining undo time.
+///
+/// It is non-interactive: clicks pass through to the terminal underneath and
+/// Command-Z is handled by `UndoCloseCoordinator`. The view only renders the
+/// model this layer already tested.
+@MainActor
+public final class UndoToastView: NSView {
+    public static let height: CGFloat = 38
+    public static let horizontalInset: CGFloat = 24
+
+    public let messageLabel: NSTextField
+    public let detailLabel: NSTextField
+    public private(set) var toast: UndoToast?
+
+    public init() {
+        messageLabel = NSTextField(labelWithString: "")
+        detailLabel = NSTextField(labelWithString: "")
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.92).cgColor
+
+        messageLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        messageLabel.lineBreakMode = .byTruncatingTail
+        messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detailLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.alignment = .right
+        detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        addSubview(messageLabel)
+        addSubview(detailLabel)
+        apply(nil)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) {
+        nil
+    }
+
+    /// Render a toast, or hide the view when there is nothing to undo.
+    public func apply(_ newToast: UndoToast?) {
+        toast = newToast
+        guard let newToast else {
+            isHidden = true
+            messageLabel.stringValue = ""
+            detailLabel.stringValue = ""
+            setAccessibilityElement(false)
+            setAccessibilityLabel(nil)
+            setAccessibilityValue(nil)
+            return
+        }
+
+        isHidden = false
+        messageLabel.stringValue = newToast.message
+        detailLabel.stringValue = newToast.detail
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(newToast.message)
+        setAccessibilityValue(newToast.detail)
+        setAccessibilityHelp("Press Command-Z to undo.")
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    /// Place the toast centered at the bottom of `container`.
+    public func install(over container: NSView) {
+        if superview !== container {
+            removeFromSuperview()
+            container.addSubview(self, positioned: .above, relativeTo: nil)
+        }
+        autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        frame = frameForSuperview(bounds: container.bounds)
+    }
+
+    public func frameForSuperview(bounds: NSRect) -> NSRect {
+        let width = min(max(280, bounds.width - 2 * Self.horizontalInset), 460)
+        return NSRect(
+            x: bounds.midX - width / 2,
+            y: bounds.minY + 18,
+            width: width,
+            height: Self.height
+        )
+    }
+
+    /// The toast is an indicator, not a control.
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    public override func layout() {
+        super.layout()
+        let inset: CGFloat = 12
+        let detailWidth = ceil(detailLabel.intrinsicContentSize.width)
+        detailLabel.frame = NSRect(
+            x: bounds.width - inset - detailWidth,
+            y: (bounds.height - 15) / 2,
+            width: detailWidth,
+            height: 15
+        )
+        messageLabel.frame = NSRect(
+            x: inset,
+            y: (bounds.height - 16) / 2,
+            width: max(0, detailLabel.frame.minX - inset - 10),
+            height: 16
+        )
+    }
+}
