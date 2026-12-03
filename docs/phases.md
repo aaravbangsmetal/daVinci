@@ -410,7 +410,7 @@ Goal: the small, boring process that never dies.
 
 Scope: localhost and docs beside your terminal, and little else.
 
-- [ ] **P12.1 Pane.** Needs: P10.1. Paths: `macos/Sources/BrowserPane/`. Lazy `WKWebView`, address field, back, forward, reload, find, zoom, inspector, open in default browser. Same split, move, zoom and undo behavior as terminals. Done when: a process crash shows Reload in that pane only.
+- [x] **P12.1 Pane.** Needs: P10.1. Paths: `macos/Sources/BrowserPane/`. Lazy `WKWebView`, address field, back, forward, reload, find, zoom, inspector, open in default browser. Same split, move, zoom and undo behavior as terminals. Done when: a process crash shows Reload in that pane only.
 - [x] **P12.2 Loading rules.** Needs: P12.1. Our probe: `localhost` and `127.0.0.1` HTTP worked without exceptions; remote HTTP failed until `NSAllowsArbitraryLoadsInWebContent`. Permit HTTP in web content only, show “Not secure”. No certificate bypass except explicit, per-host, session-only for loopback. Done when: the policy matrix passes.
 - [x] **P12.3 Isolation.** Needs: P12.1. Separate data store; nonpersistent private panes; no native message handlers; block `file:`; confirm external schemes; per-site camera, microphone and location. Done when: a hostile test page reaches no native capability.
 - [ ] **P12.4 Open here.** Needs: P12.1, P9.4. `davinci open` and ⌘-click on loopback links open beside the terminal; other links use the default browser. Reuse a pane already on that origin. Done when: dev-server workflow takes one click.

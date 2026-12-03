@@ -1,4 +1,5 @@
 import AppKit
+import BrowserPane
 import CDavinci
 import DaVinciKit
 import Darwin
@@ -81,6 +82,7 @@ struct DaVinciTestMain {
         DirectoryChecks.run(check)
         FindChecks.run(check)
         FinderChecks.run(check)
+        BrowserPaneChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
