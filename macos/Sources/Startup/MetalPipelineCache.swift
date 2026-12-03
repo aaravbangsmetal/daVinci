@@ -73,7 +73,8 @@ public final class MetalPipelineCache: @unchecked Sendable {
         vertexFunction: String,
         fragmentFunction: String,
         pixelFormat: MTLPixelFormat,
-        sampleCount: Int = 1
+        sampleCount: Int = 1,
+        configure: ((MTLRenderPipelineDescriptor) -> Void)? = nil
     ) throws -> PreparedMetalPipeline {
         let start = DispatchTime.now().uptimeNanoseconds
         lock.lock()
@@ -105,6 +106,9 @@ public final class MetalPipelineCache: @unchecked Sendable {
         descriptor.fragmentFunction = fragment
         descriptor.rasterSampleCount = sampleCount
         descriptor.colorAttachments[0].pixelFormat = pixelFormat
+        // The caller supplies blend state so the cached pipeline is byte-for-
+        // byte the one the draw path expects, not a plain replacement.
+        configure?(descriptor)
         if let existingArchive {
             descriptor.binaryArchives = [existingArchive]
         }

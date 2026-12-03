@@ -69,6 +69,7 @@ struct StartupTestsMain {
         let reporter = Reporter()
         await runHostTests(reporter: reporter)
         await runPipelineCacheTests(reporter: reporter)
+        await runMetalBackendTests(reporter: reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) startup tests passed")
@@ -85,7 +86,7 @@ struct StartupTestsMain {
         let proceed = DispatchSemaphore(value: 0)
         var swaps = 0
 
-        let host = StartupRendererHost<TestFrame>(
+        let host = StartupRendererHost<TestFrame, StartupBackend<TestFrame>>(
             coreTextDraw: { _, _ in recorder.bump("coreText") },
             metalBackend: {
                 recorder.set("offMain", !Thread.isMainThread)
@@ -121,7 +122,7 @@ struct StartupTestsMain {
         // A second launch with a failing factory keeps CoreText forever.
         let failureRecorder = Recorder()
         var failureSwaps = 0
-        let failingHost = StartupRendererHost<TestFrame>(
+        let failingHost = StartupRendererHost<TestFrame, StartupBackend<TestFrame>>(
             coreTextDraw: { _, _ in failureRecorder.bump("coreText") },
             metalBackend: { nil }
         )
@@ -136,7 +137,7 @@ struct StartupTestsMain {
 
         // Starting preparation twice must not build two backends.
         let once = Recorder()
-        let onceHost = StartupRendererHost<TestFrame>(
+        let onceHost = StartupRendererHost<TestFrame, StartupBackend<TestFrame>>(
             coreTextDraw: { _, _ in },
             metalBackend: {
                 once.bump("factory")
@@ -148,6 +149,124 @@ struct StartupTestsMain {
         await onceHost.waitForPreparation()
         onceHost.startPreparation()
         reporter.check("preparation starts once", once.count("factory") == 1)
+
+        // Two-phase: a prepared resource the builder rejects must keep CoreText
+        // and must not present a half-built backend.
+        let builderRecorder = Recorder()
+        let builderHost = StartupRendererHost<TestFrame, Int>(
+            coreTextDraw: { _, _ in builderRecorder.bump("coreText") },
+            prepareMetal: { 7 },
+            metalBackend: { _ in nil }
+        )
+        builderHost.draw(TestFrame(text: "a"), in: .zero)
+        await builderHost.waitForPreparation()
+        builderHost.draw(TestFrame(text: "b"), in: .zero)
+        reporter.check("builder failure reports Metal unavailable", builderHost.phase == .metalUnavailable)
+        reporter.check("builder failure keeps CoreText", builderRecorder.count("coreText") == 2)
+        reporter.check("builder failure never swaps", builderHost.backendSwaps == 0)
+    }
+
+    /// Exercises the real P8.3 renderer through the two-phase startup seam: the
+    /// pipeline is prepared away from the main actor, the renderer is assembled
+    /// on it, and only then does the host swap away from CoreText.
+    @MainActor
+    private static func runMetalBackendTests(reporter: Reporter) async {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            reporter.check(
+                "startup: real Metal backend",
+                true,
+                "skipped: MTLCreateSystemDefaultDevice returned nil"
+            )
+            return
+        }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-startup-real-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archiveURL = directory.appendingPathComponent("pipelines.metalarchive")
+
+        // Warm/cold behaviour must hold for the real shader, not only the
+        // small test pipeline.
+        let coldArchive = directory.appendingPathComponent("cold.metalarchive")
+        let cold = StartupMetalBackend.prepare(archiveURL: coldArchive)()
+        reporter.check("startup: cold real pipeline prepares", cold != nil)
+        reporter.check(
+            "startup: cold real pipeline did not load an archive",
+            cold?.loadedExistingArchive == false
+        )
+        let warm = StartupMetalBackend.prepare(archiveURL: coldArchive)()
+        reporter.check(
+            "startup: warm real pipeline loads the archive",
+            warm?.loadedExistingArchive == true
+        )
+        if #available(macOS 15.0, *) {
+            reporter.check(
+                "startup: warm real pipeline uses cached functions",
+                warm?.usedCachedArchive == true
+            )
+        }
+
+        let reference = CoreTextTerminalRenderer()
+        let catalog = FontCatalog()
+        let atlas = GlyphAtlas(rasterizer: CoreTextGlyphRasterizer(catalog: catalog))
+        let metrics = reference.metrics
+        let row = TerminalRow(cells: (0..<4).map { _ in
+            TerminalCell(
+                text: "A",
+                foreground: .rgb(r: 255, g: 255, b: 255),
+                background: .rgb(r: 0, g: 0, b: 0)
+            )
+        })
+        let frame = TerminalFrame(
+            columns: 4,
+            rows: 1,
+            screenRows: [row],
+            cursor: TerminalCursor(column: 0, row: 0)
+        )
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: 4 * metrics.cellWidth,
+            height: metrics.cellHeight
+        )
+
+        let recorder = Recorder()
+        let host = StartupMetalBackend.makeHost(
+            reference: reference,
+            catalog: catalog,
+            atlas: atlas,
+            archiveURL: archiveURL,
+            coreTextDraw: { _, _ in
+                recorder.set("coreTextMain", Thread.isMainThread)
+                recorder.bump("coreText")
+            },
+            metalDraw: { renderer, frame, bounds in
+                recorder.set("metalMain", Thread.isMainThread)
+                guard let bitmap = renderer.render(frame, in: bounds) else { return }
+                recorder.bump("metal")
+                recorder.set("hasPixels", bitmap.width > 0 && bitmap.height > 0)
+            }
+        )
+        host.onPhaseChange = { recorder.bump("phase") }
+
+        host.draw(frame, in: bounds)
+        reporter.check("startup: first frame draws CoreText", recorder.count("coreText") == 1)
+        reporter.check("startup: first frame runs on the main actor", recorder.flag("coreTextMain"))
+        reporter.check("startup: first frame does not wait for Metal", !host.firstFrameWaitedForPreparation)
+        reporter.check("startup: first frame stays on CoreText", host.phase == .coreText)
+        reporter.check("startup: first frame drew no Metal", recorder.count("metal") == 0)
+
+        await host.waitForPreparation()
+        reporter.check("startup: real backend prepared", host.phase == .metal)
+        reporter.check("startup: swap notifies exactly once", recorder.count("phase") == 1)
+        reporter.check("startup: swap did not draw before the next frame", recorder.count("metal") == 0)
+
+        host.draw(frame, in: bounds)
+        reporter.check("startup: later frame uses the real renderer", recorder.count("metal") == 1)
+        reporter.check("startup: real renderer runs on the main actor", recorder.flag("metalMain"))
+        reporter.check("startup: real renderer produced a frame", recorder.flag("hasPixels"))
+        reporter.check("startup: host swapped once", host.backendSwaps == 1)
+        reporter.check("startup: CoreText stopped after the swap", recorder.count("coreText") == 1)
     }
 
     @MainActor
