@@ -281,7 +281,7 @@ Goal: the small, boring process that never dies.
   - **Order matters: apply the attaching view's size first, then snapshot, then subscribe, all in one loop turn.** This avoids the resize-during-restore loss.
   - Chunked snapshot and live events interleave; sequence starts at N+1.
   - Done when: attach during a flood has no gap, duplicate or lost history in 10,000 trials.
-- [ ] **P5.5 Slow clients.** Needs: P5.4.
+- [x] (#81) **P5.5 Slow clients.** Needs: P5.4.
   - Over the queue limit: drop that subscription's queue, send `RESYNC`, back off 250 ms–2 s, then snapshot again. Never pause PTY draining.
   - Done when: a stopped client costs at most its limit and other panes keep their budgets.
 - [x] (#73) **P5.6 Active size.** Needs: P5.4.
