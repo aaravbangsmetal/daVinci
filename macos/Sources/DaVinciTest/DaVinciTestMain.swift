@@ -51,6 +51,11 @@ struct DaVinciTestMain {
         let quit = appMenu?.items.last
         check("app menu ends with Quit", quit?.action == #selector(NSApplication.terminate(_:)))
         check("Quit uses Command-Q", quit?.keyEquivalent == "q")
+        let settings = appMenu?.items.first { $0.keyEquivalent == "," }
+        check(
+            "app menu opens Settings on Command-comma",
+            settings?.action == #selector(AppDelegate.showSettings(_:))
+        )
 
         let editMenu = menu.item(at: 1)?.submenu
         let finder = editMenu?.items.first { $0.keyEquivalent == "k" }
@@ -89,6 +94,7 @@ struct DaVinciTestMain {
         FirstRunChecks.run(check)
         WindowsChecks.run(check)
         ShortcutChecks.run(check)
+        SettingsChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
