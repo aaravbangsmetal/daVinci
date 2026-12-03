@@ -6,6 +6,7 @@ enum BrowserLoadingChecks {
     static func run(_ check: (String, Bool) -> Void) {
         navigationChecks(check)
         transportSecurityChecks(check)
+        bundleChecks(check)
         certificateTrustChecks(check)
         indicatorChecks(check)
     }
@@ -148,6 +149,38 @@ enum BrowserLoadingChecks {
                 allowsArbitraryLoads: false,
                 allowsArbitraryLoadsInWebContent: false
             )
+        )
+    }
+
+    private static func bundleChecks(_ check: (String, Bool) -> Void) {
+        let repository = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let scriptURL = repository.appendingPathComponent("scripts/bundle")
+        guard let script = try? String(contentsOf: scriptURL, encoding: .utf8) else {
+            check("bundle: scripts/bundle is readable", false)
+            return
+        }
+
+        let compact = script.components(separatedBy: .whitespacesAndNewlines).joined()
+        check("bundle: scripts/bundle is readable", true)
+        check(
+            "bundle: writes App Transport Security",
+            compact.contains("<key>NSAppTransportSecurity</key>")
+        )
+        check(
+            "bundle: native arbitrary loads stay off",
+            compact.contains("<key>NSAllowsArbitraryLoads</key><false/>")
+        )
+        check(
+            "bundle: web content HTTP is on",
+            compact.contains("<key>NSAllowsArbitraryLoadsInWebContent</key><true/>")
+        )
+        check(
+            "bundle: blanket arbitrary loads are absent",
+            !compact.contains("<key>NSAllowsArbitraryLoads</key><true/>")
         )
     }
 
