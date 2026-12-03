@@ -1,0 +1,528 @@
+const std = @import("std");
+const protocol = @import("protocol");
+const terminal = @import("terminal");
+const attach = @import("attach.zig");
+const connection = @import("connection.zig");
+const id = @import("id.zig");
+const session = @import("session.zig");
+const test_support = @import("test-support.zig");
+const transport = @import("transport.zig");
+
+const testing = std.testing;
+const limits = protocol.limits;
+const binary = protocol.binary;
+
+const view: attach.ViewSize = .{ .cols = 40, .rows = 12, .cell_w = 8, .cell_h = 16 };
+const machine: id.MachineId = 0x11112222333344445555666677778888;
+const pane: u128 = 0xaaaabbbbccccddddeeeeffff00001111;
+const stream: u64 = 3;
+const epoch: u32 = 7;
+
+const NoCallbacks = struct {
+    fn reply(_: *anyopaque, _: []const u8) void {}
+    fn effect(_: *anyopaque, _: terminal.Effect) void {}
+};
+
+fn makeSnapshot(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    var sink: u8 = 0;
+    const authority = try terminal.Authority.init(allocator, view.terminalSize(), .{
+        .continuation_bytes = limits.parser_continuation_max,
+        .scrollback_bytes = limits.scrollback_per_pane_max,
+        .image_bytes = limits.image_data_per_pane_max,
+    }, .{ .context = &sink, .reply = NoCallbacks.reply, .effect = NoCallbacks.effect });
+    defer authority.deinit();
+    try authority.write(text);
+    var encoded = try authority.encodeSnapshot(allocator, 4 * 1024 * 1024);
+    defer encoded.deinit();
+
+    const bytes = try allocator.alloc(u8, encoded.len);
+    var offset: usize = 0;
+    for (0..encoded.chunkCount()) |index| {
+        const chunk = encoded.chunk(index);
+        @memcpy(bytes[offset..][0..chunk.len], chunk);
+        offset += chunk.len;
+    }
+    return bytes;
+}
+
+fn appendFrame(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    message_type: protocol.MessageType,
+    stream_id: u64,
+    sequence: u64,
+    payload: []const u8,
+) !void {
+    const length = try protocol.encodedLen(payload.len);
+    const bytes = try allocator.alloc(u8, length);
+    defer allocator.free(bytes);
+    _ = try protocol.encode(bytes, .{
+        .message_type = message_type,
+        .stream_id = stream_id,
+        .sequence = sequence,
+        .payload = payload,
+    });
+    try list.appendSlice(allocator, bytes);
+}
+
+fn appendWelcome(list: *std.ArrayList(u8), allocator: std.mem.Allocator) !void {
+    const payload = try protocol.handshake.encodeWelcome(allocator, &.{
+        .daemon_id = @splat(9),
+        .engine_build_id = connection.engine_build_id,
+        .limits = .{},
+    });
+    defer allocator.free(payload);
+    try appendFrame(list, allocator, .welcome, 0, 0, payload);
+}
+
+fn appendAttachResponse(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    request_id: u64,
+    stream_id: u64,
+    attach_epoch: u32,
+) !void {
+    const Result = struct { stream_id: u64, epoch: u32 };
+    const payload = try std.json.Stringify.valueAlloc(allocator, .{
+        .request_id = request_id,
+        .result = Result{ .stream_id = stream_id, .epoch = attach_epoch },
+    }, .{});
+    defer allocator.free(payload);
+    try appendFrame(list, allocator, .response, 0, 0, payload);
+}
+
+fn appendSnapshot(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    begin_sequence: u64,
+    attach_epoch: u32,
+    bytes: []const u8,
+) !void {
+    var begin: [20]u8 = undefined;
+    const begin_payload = try binary.encode(&begin, .{ .snapshot_begin = .{
+        .epoch = attach_epoch,
+        .size = view.wire(),
+        .length = bytes.len,
+    } });
+    try appendFrame(list, allocator, .snapshot_begin, stream_id, begin_sequence, begin_payload);
+
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const length = @min(terminal.Snapshot.chunk_bytes, bytes.len - offset);
+        try appendFrame(list, allocator, .snapshot_chunk, stream_id, 0, bytes[offset..][0..length]);
+        offset += length;
+    }
+    try appendFrame(list, allocator, .snapshot_end, stream_id, 0, &.{});
+}
+
+fn appendOutput(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    sequence: u64,
+    bytes: []const u8,
+) !void {
+    try appendFrame(list, allocator, .output, stream_id, sequence, bytes);
+}
+
+fn appendResync(list: *std.ArrayList(u8), allocator: std.mem.Allocator, stream_id: u64) !void {
+    var payload: [4]u8 = undefined;
+    _ = try binary.encode(&payload, .{ .resync = 1 });
+    try appendFrame(list, allocator, .resync, stream_id, 0, &payload);
+}
+
+fn buildSessionScript(allocator: std.mem.Allocator, snapshot: []const u8, live: []const u8) ![]u8 {
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(allocator);
+    try appendWelcome(&list, allocator);
+    try appendAttachResponse(&list, allocator, 0, stream, epoch);
+    try appendSnapshot(&list, allocator, stream, 0, epoch, snapshot);
+    try appendOutput(&list, allocator, stream, 1, live);
+    return list.toOwnedSlice(allocator);
+}
+
+const NextConnector = struct {
+    next: ?*test_support.Memory = null,
+
+    fn open(context: *anyopaque, allocator: std.mem.Allocator) transport.ConnectError!transport.Transport {
+        _ = allocator;
+        const self: *NextConnector = @ptrCast(@alignCast(context));
+        const memory = self.next orelse return error.Socket;
+        self.next = null;
+        return memory.transport();
+    }
+
+    fn connector(self: *NextConnector) connection.Connector {
+        return .{ .context = self, .connect = open };
+    }
+};
+
+const Report = struct {
+    mirror_ready: usize = 0,
+    gaps: usize = 0,
+    input_incomplete: usize = 0,
+    disconnected: usize = 0,
+    attached: usize = 0,
+    exited: usize = 0,
+
+    fn drain(self: *Report, conn: *connection.Connection) void {
+        while (conn.takeEvent()) |event| switch (event) {
+            .mirror_ready => self.mirror_ready += 1,
+            .gap => self.gaps += 1,
+            .input_incomplete => self.input_incomplete += 1,
+            .disconnected => self.disconnected += 1,
+            .attached => self.attached += 1,
+            .exited => self.exited += 1,
+            else => {},
+        };
+    }
+};
+
+fn pump(conn: *connection.Connection, start: u64, steps: usize, report: *Report) !void {
+    var now = start;
+    for (0..steps) |_| {
+        conn.step(now);
+        report.drain(conn);
+        now += 1000;
+    }
+}
+
+fn mirrorText(conn: *connection.Connection, allocator: std.mem.Allocator) ![]u8 {
+    const mirror = conn.mirror() orelse return error.NoMirror;
+    return mirror.formatText(allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
+}
+
+fn boundaryOffsets(allocator: std.mem.Allocator, script: []const u8) ![]usize {
+    var offsets: std.ArrayList(usize) = .empty;
+    errdefer offsets.deinit(allocator);
+    try offsets.append(allocator, 0);
+
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = script;
+    var start: usize = 0;
+    while (try decoder.next(allocator, &rest)) |frame| {
+        defer frame.deinit(allocator);
+        const end = script.len - rest.len;
+        if (start + 1 < end) try offsets.append(allocator, start + 1);
+        if (end > 1) try offsets.append(allocator, end - 1);
+        try offsets.append(allocator, end);
+        start = end;
+    }
+    try offsets.append(allocator, script.len);
+    return offsets.toOwnedSlice(allocator);
+}
+
+fn formatSnapshotText(allocator: std.mem.Allocator, snapshot: []const u8) ![]u8 {
+    const mirror = try terminal.Mirror.restore(allocator, snapshot, .{
+        .grid = .{ .columns = view.cols, .rows = view.rows },
+        .limits = .{
+            .continuation_bytes = limits.parser_continuation_max,
+            .scrollback_bytes = limits.scrollback_per_pane_max,
+            .image_bytes = limits.image_data_per_pane_max,
+        },
+        .max_encoded_bytes = snapshot.len,
+        .max_working_bytes = 32 * 1024 * 1024,
+    });
+    defer mirror.deinit();
+    while (true) {
+        const step = try mirror.restoreNext();
+        if (step == .finished) break;
+    }
+    return mirror.formatText(allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
+}
+
+test "handshake, attach, snapshot and live output produce a consistent mirror" {
+    const snapshot = try makeSnapshot(testing.allocator, "hello\r\n");
+    defer testing.allocator.free(snapshot);
+    const script = try buildSessionScript(testing.allocator, snapshot, "world\r\n");
+    defer testing.allocator.free(script);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 3, &report);
+    try testing.expect(report.mirror_ready >= 1);
+    try testing.expectEqual(@as(usize, 1), report.attached);
+    try testing.expectEqual(@as(usize, 0), report.gaps);
+
+    const text = try mirrorText(&conn, testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "hello") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "world") != null);
+
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"method\":\"pane.attach\"") != null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "client_kind") != null);
+}
+
+test "a sequence gap reattaches and replaces the mirror instead of patching it" {
+    const old_snapshot = try makeSnapshot(testing.allocator, "old\r\n");
+    defer testing.allocator.free(old_snapshot);
+    const new_snapshot = try makeSnapshot(testing.allocator, "new\r\n");
+    defer testing.allocator.free(new_snapshot);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponse(&script, testing.allocator, 0, stream, epoch);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, old_snapshot);
+    try appendOutput(&script, testing.allocator, stream, 1, "old-live\r\n");
+    try appendOutput(&script, testing.allocator, stream, 3, "skipped\r\n");
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    try testing.expectEqual(@as(usize, 1), report.gaps);
+    try testing.expect(conn.session.needsAttach());
+
+    const old_text = try mirrorText(&conn, testing.allocator);
+    defer testing.allocator.free(old_text);
+    try testing.expect(std.mem.indexOf(u8, old_text, "old") != null);
+    const generation = conn.session.generation;
+
+    peer.clearWritten();
+    try pump(&conn, 3000, 2, &report);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"method\":\"pane.attach\"") != null);
+    try testing.expectEqual(generation, conn.session.generation);
+
+    var second: std.ArrayList(u8) = .empty;
+    defer second.deinit(testing.allocator);
+    try appendAttachResponse(&second, testing.allocator, 1, 5, 8);
+    try appendOutput(&second, testing.allocator, stream, 4, "stale-old-stream\r\n");
+    try appendSnapshot(&second, testing.allocator, 5, 10, 8, new_snapshot);
+    try appendOutput(&second, testing.allocator, 5, 11, "new-live\r\n");
+    try peer.push(second.items);
+
+    try pump(&conn, 4000, 2, &report);
+    try testing.expect(report.mirror_ready >= 2);
+    const new_text = try mirrorText(&conn, testing.allocator);
+    defer testing.allocator.free(new_text);
+    try testing.expect(std.mem.indexOf(u8, new_text, "new") != null);
+    try testing.expect(std.mem.indexOf(u8, new_text, "old") == null);
+    try testing.expect(std.mem.indexOf(u8, new_text, "skipped") == null);
+    try testing.expect(std.mem.indexOf(u8, new_text, "stale") == null);
+}
+
+test "RESYNC ends the subscription and asks for a fresh attach" {
+    const snapshot = try makeSnapshot(testing.allocator, "base\r\n");
+    defer testing.allocator.free(snapshot);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponse(&script, testing.allocator, 0, stream, epoch);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, snapshot);
+    try appendResync(&script, testing.allocator, stream);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    try testing.expectEqual(@as(usize, 1), report.gaps);
+    try testing.expect(conn.session.needsAttach());
+
+    peer.clearWritten();
+    try pump(&conn, 3000, 2, &report);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"method\":\"pane.attach\"") != null);
+}
+
+test "an incomplete input frame is reported and never replayed" {
+    const snapshot = try makeSnapshot(testing.allocator, "ready\r\n");
+    defer testing.allocator.free(snapshot);
+    const script = try buildSessionScript(testing.allocator, snapshot, "");
+    defer testing.allocator.free(script);
+
+    const first = try test_support.Memory.init(testing.allocator);
+    defer first.deinit();
+    try first.push(script);
+    first.setEof(false);
+
+    const second_script = try buildSessionScript(testing.allocator, snapshot, "");
+    defer testing.allocator.free(second_script);
+    const second = try test_support.Memory.init(testing.allocator);
+    defer second.deinit();
+    try second.push(second_script);
+    second.setEof(false);
+
+    var next: NextConnector = .{ .next = second };
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, first.transport(), next.connector(), 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 2, &report);
+    try testing.expect(report.mirror_ready >= 1);
+
+    first.clearWritten();
+    first.write_fail_after = first.outgoing.items.len + 4;
+    try conn.sendInput("secret");
+    try pump(&conn, 2000, 2, &report);
+    try testing.expectEqual(@as(usize, 1), report.input_incomplete);
+
+    try pump(&conn, 3000, 2, &report);
+    try testing.expect(std.mem.indexOf(u8, second.written(), "secret") == null);
+
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(testing.allocator);
+    var rest: []const u8 = second.written();
+    while (try decoder.next(testing.allocator, &rest)) |frame| {
+        defer frame.deinit(testing.allocator);
+        try testing.expect(frame.header.message_type != .input);
+    }
+}
+
+test "killing the peer at every byte boundary leaves the client consistent" {
+    const snapshot = try makeSnapshot(testing.allocator, "boundary\r\n");
+    defer testing.allocator.free(snapshot);
+    const script = try buildSessionScript(testing.allocator, snapshot, "tail\r\n");
+    defer testing.allocator.free(script);
+
+    const expected = try makeSnapshot(testing.allocator, "boundary\r\ntail\r\n");
+    defer testing.allocator.free(expected);
+    const expected_text = try formatSnapshotText(testing.allocator, expected);
+    defer testing.allocator.free(expected_text);
+
+    const splits = try boundaryOffsets(testing.allocator, script);
+    defer testing.allocator.free(splits);
+
+    for (splits) |split| {
+        const first = try test_support.Memory.init(testing.allocator);
+        defer first.deinit();
+        try first.push(script[0..split]);
+        first.setEof(true);
+
+        const second = try test_support.Memory.init(testing.allocator);
+        defer second.deinit();
+        try second.push(script);
+        second.setEof(false);
+
+        var next: NextConnector = .{ .next = second };
+        var conn = try connection.Connection.initAt(testing.allocator, .{
+            .machine = machine,
+            .attach = .{ .pane_id = pane, .view_size = view },
+        }, first.transport(), next.connector(), 1000);
+        defer conn.deinit();
+
+        var report: Report = .{};
+        try pump(&conn, 1000, 5, &report);
+        try testing.expect(report.mirror_ready >= 1);
+        try testing.expect(conn.session.isLive());
+
+        const text = try mirrorText(&conn, testing.allocator);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings(expected_text, text);
+    }
+}
+
+test "a wrong engine still connects for control but never attaches" {
+    const payload = try protocol.handshake.encodeWelcome(testing.allocator, &.{
+        .daemon_id = @splat(4),
+        .engine_build_id = "different-engine",
+        .limits = .{},
+    });
+    defer testing.allocator.free(payload);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendFrame(&script, testing.allocator, .welcome, 0, 0, payload);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 2, &report);
+    try testing.expectEqual(@as(usize, 0), report.attached);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "pane.attach") == null);
+    try testing.expect(conn.session.needsAttach());
+}
+
+test "the client rejects a daemon selecting an unsupported version" {
+    const payload = try std.json.Stringify.valueAlloc(testing.allocator, .{
+        .version = 1,
+        .daemon_id = "00000000000000000000000000000009",
+        .engine_build_id = connection.engine_build_id,
+        .limits = protocol.handshake.Limits{},
+    }, .{});
+    defer testing.allocator.free(payload);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendFrame(&script, testing.allocator, .welcome, 0, 0, payload);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 2, &report);
+    try testing.expectEqual(connection.State.closed, conn.state);
+    try testing.expectEqual(@as(usize, 1), report.disconnected);
+}
+
+test "session allocations are all released on every failure path" {
+    try testing.checkAllAllocationFailures(testing.allocator, exerciseSessionAllocations, .{});
+}
+
+fn exerciseSessionAllocations(allocator: std.mem.Allocator) !void {
+    const snapshot = try makeSnapshot(testing.allocator, "allocation\r\n");
+    defer testing.allocator.free(snapshot);
+
+    var session_state: session.Session = .init(allocator, .{ .pane_id = pane, .view_size = view });
+    defer session_state.deinit();
+    session_state.beginAttach(stream, epoch);
+
+    var begin: [20]u8 = undefined;
+    const begin_payload = try binary.encode(&begin, .{ .snapshot_begin = .{
+        .epoch = epoch,
+        .size = view.wire(),
+        .length = snapshot.len,
+    } });
+    _ = session_state.onSnapshotBegin(stream, 0, begin_payload);
+    _ = try session_state.onSnapshotChunk(stream, snapshot);
+    _ = try session_state.onSnapshotEnd(stream);
+}

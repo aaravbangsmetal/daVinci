@@ -303,7 +303,7 @@ Goal: the small, boring process that never dies.
 
 ## P6 — Client core and CLI
 
-- [ ] **P6.1 Connection.** Needs: P3.4, P5.4. Paths: `src/client/`.
+- [x] **P6.1 Connection.** Needs: P3.4, P5.4. Paths: `src/client/`.
   - One I/O thread per app; reconnect with backoff; gap → reattach; mirrors rebuilt, never patched. Incomplete input is reported, never resent.
   - Transport is an interface (Unix socket or pipe pair). Multiple connections at once; every ID is scoped by machine.
   - Done when: killing the daemon or socket at any frame boundary leaves the client consistent.
