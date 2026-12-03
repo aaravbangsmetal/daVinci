@@ -200,6 +200,20 @@ public final class TerminalView: NSView {
         scheduleDrawIfAllowed()
     }
 
+    /// Apply a light or dark theme in one display pass. Repeating the active
+    /// palette is a no-op, so a duplicate appearance notification cannot
+    /// damage the view twice.
+    public func apply(theme variant: TerminalThemeVariant) {
+        apply(TerminalTheme.palette(for: variant))
+    }
+
+    public func apply(_ palette: TerminalPalette) {
+        guard renderer.palette != palette else { return }
+        renderer.palette = palette
+        layer?.backgroundColor = palette.background.cgColor
+        invalidateFrame()
+    }
+
     /// Synchronized output holds intermediate frames until the program
     /// releases the hold, then draws the latest state exactly once.
     public func setSynchronizedOutput(_ held: Bool) {

@@ -178,7 +178,7 @@ public struct TerminalRenderPlan: Equatable, Sendable {
 @MainActor
 public final class CoreTextTerminalRenderer {
     public let font: TerminalFont
-    public let palette: TerminalPalette
+    public var palette: TerminalPalette
     public let metrics: TerminalMetrics
 
     public init(

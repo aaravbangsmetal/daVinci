@@ -124,6 +124,19 @@ public final class MetalTerminalRenderer {
         planner.build(frame, in: bounds)
     }
 
+    /// Apply a light or dark theme before the next build. Every cached row
+    /// depends on the palette, so the row cache is discarded rather than
+    /// partially updated.
+    public func apply(theme variant: TerminalThemeVariant) {
+        apply(TerminalTheme.palette(for: variant))
+    }
+
+    public func apply(_ palette: TerminalPalette) {
+        guard planner.reference.palette != palette else { return }
+        planner.reference.palette = palette
+        planner.invalidate()
+    }
+
     /// Render one frame into an offscreen BGRA texture and read it back. Used
     /// by the P7.1 pixel comparison and by diagnostics; the app encodes
     /// straight into its drawable with `encode(_:into:)`.

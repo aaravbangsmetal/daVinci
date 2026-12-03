@@ -84,6 +84,17 @@ for source files. Only the approved schemes are ever handed to the system.
   animation is cursor blinking, and it stops as soon as the pane is hidden.
   This is how an animation in a hidden pane uses no GPU.
 
+## Themes
+
+`TerminalTheme.swift` defines the original **Daylight** and **Midnight**
+palettes, the WCAG contrast helper used by the tests, and the mode-2031 report
+bytes. `TerminalThemeController` changes variant at most once per actual
+light/dark switch; `TerminalView.apply(theme:)` updates the renderer palette
+and requests one display pass. Repeating the active palette is a no-op, so a
+duplicate appearance callback cannot redraw or notify a program twice. The
+daemon applies the same palette to the authoritative engine defaults, which
+makes `OSC 10/11/12` and `CSI ? 996 n` agree with what the view draws.
+
 ## P6.2 adapter
 
 P6.2 (`include/davinci_client.h`) owns `acquire_frame` and `release_frame`.

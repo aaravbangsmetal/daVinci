@@ -421,7 +421,7 @@ Scope: localhost and docs beside your terminal, and little else.
 ## P13 — Settings
 
 - [x] **P13.1 Config.** Needs: P4.4. One commented text file, live reload, error names line and keeps last good values. Every setting needs a stated reason in its PR. Done when: deleting the file gives the perfect default.
-- [ ] **P13.2 Themes.** Needs: P8.3, P13.1. Original light and dark themes following the system; color scheme reports to programs; contrast checked. Done when: switching is one frame and programs are notified once.
+- [x] **P13.2 Themes.** Needs: P8.3, P13.1. Original light and dark themes following the system; color scheme reports to programs; contrast checked. Done when: switching is one frame and programs are notified once.
 - [ ] **P13.3 Shortcuts.** Needs: P13.1, P10.5. Rebind any named action; conflicts explained; layout-independent defaults. Done when: programs can still receive every key not bound.
 - [ ] **P13.4 Settings window.** Needs: P13.1. Font, theme, shortcuts, history privacy. It edits the same file. Done when: external edits and UI edits never lose each other.
 - [x] **P13.5 First run.** Needs: P10.1. No wizard. A shell, immediately. Done when: cold launch to usable prompt needs no decision.

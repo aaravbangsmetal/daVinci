@@ -27,6 +27,20 @@ restores the defaults. Edits reload without a relaunch, including an atomic
 replace or a delete. A line that cannot be used is reported with its line
 number and the last good values stay in effect.
 
+## Themes
+
+`TerminalTheme` in `Sources/TerminalView` ships two original palettes,
+**Daylight** and **Midnight**. The app follows the system's effective
+appearance; a pinned `appearance` in `config.toml` is followed too, because the
+theme controller observes the application rather than the raw system setting.
+Both palettes meet a WCAG 2.1 contrast ratio of at least 4.5:1 for every ANSI
+colour against its background and at least 7:1 for body text. The terminal
+authority sets the same values as its engine defaults, answers `OSC 10/11/12`
+and `CSI ? 996 n` from them, and sends exactly one `CSI ? 997 ; n n` report
+when the scheme changes and the program selected mode 2031. A repeated
+appearance notification is ignored, so a switch is one palette change and one
+repaint.
+
 ## Run
 
 ```sh

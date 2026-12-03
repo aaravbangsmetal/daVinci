@@ -1,4 +1,5 @@
 const std = @import("std");
+const theme = @import("theme.zig");
 
 pub const Progress = struct {
     pub const State = enum { remove, set, failed, indeterminate, paused };
@@ -95,6 +96,9 @@ pub const Queue = struct {
     dropped_effects: usize = 0,
     render_held: bool = false,
     active_view: ?ViewToken = null,
+    /// The scheme the authority last declared. A queued authority's color
+    /// scheme callback reads it; a mirror has no queue and never answers.
+    color_scheme: theme.Scheme = .light,
 
     /// The queue must keep a stable address while it contains events.
     pub fn init(allocator: std.mem.Allocator) !*Queue {
