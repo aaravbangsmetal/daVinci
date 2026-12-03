@@ -13,7 +13,11 @@ pub const Effects = @import("effects.zig");
 
 const engine_result = @import("engine-result.zig");
 const snapshot = @import("snapshot.zig");
+const theme = @import("theme.zig");
 pub const Error = engine_result.Error;
+pub const ThemeColor = theme.Rgb;
+pub const ColorScheme = theme.Scheme;
+pub const Theme = theme.Theme;
 pub const Snapshot = struct {
     pub const chunk_bytes = snapshot.chunk_bytes;
     pub const Encoded = snapshot.Encoded;
@@ -115,6 +119,7 @@ pub const Authority = opaque {
         try core.set(c.GHOSTTY_TERMINAL_OPT_USERDATA, core);
         try core.set(c.GHOSTTY_TERMINAL_OPT_WRITE_PTY, @ptrCast(&forwardReply));
         try core.set(c.GHOSTTY_TERMINAL_OPT_BELL, @ptrCast(&forwardBell));
+        try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, @ptrCast(&forwardColorScheme));
         return @ptrCast(core);
     }
 
@@ -126,6 +131,7 @@ pub const Authority = opaque {
         errdefer core.deinit();
         core.queue = queue;
         try check(effect_callbacks.install(core.terminal, queue));
+        try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, @ptrCast(&queuedColorScheme));
         if (core.allocator.allocation_failed) return error.OutOfMemory;
         return @ptrCast(core);
     }
@@ -133,6 +139,25 @@ pub const Authority = opaque {
     /// Address later clipboard writes to the active live view.
     pub fn setActiveView(handle: *Authority, view: ?Effects.ViewToken) void {
         if (coreFromHandle(handle).queue) |queue| queue.setActiveView(view);
+    }
+
+    /// Apply the viewer's declared theme. The engine answers foreground,
+    /// background, cursor and palette queries from these defaults. When the
+    /// program enabled mode 2031 and the light/dark scheme actually changed,
+    /// it receives exactly one report. Setting the same scheme again is a
+    /// no-op for the child.
+    pub fn setTheme(handle: *Authority, value: Theme) Error!void {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+
+        const previous = core.scheme;
+        try core.checkMutation(applyTheme(core, value));
+        core.storeScheme(value.scheme);
+        if (previous == value.scheme) return;
+        if (!try core.colorSchemeReportEnabled()) return;
+        const report = theme.reportSequence(value.scheme);
+        try core.stageReply(&report);
     }
 
     /// Deliver staged replies and effects in engine order. Sinks run after
@@ -704,6 +729,9 @@ const Core = struct {
     mouse_event: c.GhosttyMouseEvent = null,
     mutating: bool = false,
     failed: bool = false,
+    /// Effective light/dark scheme. The queued mirror of this value lives on
+    /// the queue because that is the callback userdata on that path.
+    scheme: theme.Scheme = .light,
 
     fn init(allocator: std.mem.Allocator, size: Size, limits: Limits, with_input: bool) Error!*Core {
         try size.validate();
@@ -845,7 +873,62 @@ const Core = struct {
         try check(c.ghostty_terminal_get(self.terminal, data, @ptrCast(&result)));
         return result;
     }
+
+    fn storeScheme(self: *Core, scheme: theme.Scheme) void {
+        self.scheme = scheme;
+        if (self.queue) |queue| queue.color_scheme = scheme;
+    }
+
+    fn colorSchemeReportEnabled(self: *Core) Error!bool {
+        var config = c.GhosttyTerminalModeConfig{
+            .mode = c.GHOSTTY_MODE_REPORT_COLOR_SCHEME,
+            .value = false,
+        };
+        try check(c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_MODE, &config));
+        return config.value;
+    }
+
+    /// Stage the unsolicited report through the same bounded path as query
+    /// replies, so it cannot overtake or bypass one.
+    fn stageReply(self: *Core, bytes: []const u8) Error!void {
+        if (self.queue) |queue| {
+            queue.appendReply(bytes);
+            if (queue.reply_overflow) return error.OutOfSpace;
+            return;
+        }
+        const callbacks = self.callbacks orelse return;
+        callbacks.reply(callbacks.context, bytes);
+    }
 };
+
+fn applyTheme(core: *Core, value: Theme) Error!void {
+    var palette: [256]c.GhosttyColorRgb = undefined;
+    try check(c.ghostty_terminal_get(
+        core.terminal,
+        c.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT,
+        &palette,
+    ));
+    for (value.palette, 0..) |color, index| {
+        palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
+    }
+    const foreground = c.GhosttyColorRgb{ .r = value.foreground.r, .g = value.foreground.g, .b = value.foreground.b };
+    const background = c.GhosttyColorRgb{ .r = value.background.r, .g = value.background.g, .b = value.background.b };
+    const cursor = c.GhosttyColorRgb{ .r = value.cursor.r, .g = value.cursor.g, .b = value.cursor.b };
+
+    // The palette goes first so an index a program has not overridden already
+    // follows the new theme when the foreground and background land.
+    try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, &palette);
+    try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground);
+    try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background);
+    try core.set(c.GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor);
+}
+
+fn engineScheme(scheme: theme.Scheme) c.GhosttyColorScheme {
+    return switch (scheme) {
+        .light => c.GHOSTTY_COLOR_SCHEME_LIGHT,
+        .dark => c.GHOSTTY_COLOR_SCHEME_DARK,
+    };
+}
 
 fn coreFromHandle(handle: anytype) if (@typeInfo(@TypeOf(handle)).pointer.attrs.@"const") *const Core else *Core {
     return @ptrCast(@alignCast(handle));
@@ -863,6 +946,20 @@ fn forwardBell(_: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
     callbacks.effect(callbacks.context, .bell);
 }
 
+fn forwardColorScheme(_: c.GhosttyTerminal, ctx: ?*anyopaque, out: [*c]c.GhosttyColorScheme) callconv(.c) bool {
+    const core: *Core = @ptrCast(@alignCast(ctx orelse return false));
+    const destination = out orelse return false;
+    destination.* = engineScheme(core.scheme);
+    return true;
+}
+
+fn queuedColorScheme(_: c.GhosttyTerminal, ctx: ?*anyopaque, out: [*c]c.GhosttyColorScheme) callconv(.c) bool {
+    const queue: *Effects.Queue = @ptrCast(@alignCast(ctx orelse return false));
+    const destination = out orelse return false;
+    destination.* = engineScheme(queue.color_scheme);
+    return true;
+}
+
 test {
     _ = @import("engine-allocator.zig");
     _ = @import("effects.zig");
@@ -872,6 +969,7 @@ test {
     _ = @import("input.zig");
     _ = @import("input-tests.zig");
     _ = @import("render-test.zig");
+    _ = @import("theme.zig");
 }
 
 const testing = std.testing;
@@ -1815,4 +1913,170 @@ test "history is complete after a resize storm interrupts attach restore" {
 
     while (true) if ((try restore.next()) == .finished) break;
     try expectSameState(coreFromHandle(authority), coreFromHandle(restore.mirror));
+}
+
+const test_theme_dark: Theme = .{
+    .foreground = .{ .r = 0xE6, .g = 0xE9, .b = 0xEC },
+    .background = .{ .r = 0x12, .g = 0x16, .b = 0x1B },
+    .cursor = .{ .r = 0x7F, .g = 0xD1, .b = 0xC1 },
+    .palette = .{
+        .{ .r = 0x8A, .g = 0x96, .b = 0xA3 },
+        .{ .r = 0xF0, .g = 0x7A, .b = 0x82 },
+        .{ .r = 0x8F, .g = 0xD1, .b = 0x7A },
+        .{ .r = 0xE9, .g = 0xC4, .b = 0x6A },
+        .{ .r = 0x7A, .g = 0xB8, .b = 0xFF },
+        .{ .r = 0xC9, .g = 0x9B, .b = 0xF0 },
+        .{ .r = 0x6F, .g = 0xD4, .b = 0xD4 },
+        .{ .r = 0xD5, .g = 0xDA, .b = 0xE0 },
+        .{ .r = 0x74, .g = 0x81, .b = 0x8E },
+        .{ .r = 0xFF, .g = 0x9A, .b = 0xA0 },
+        .{ .r = 0xA8, .g = 0xE6, .b = 0x92 },
+        .{ .r = 0xF5, .g = 0xD8, .b = 0x8A },
+        .{ .r = 0x9A, .g = 0xCC, .b = 0xFF },
+        .{ .r = 0xDD, .g = 0xB8, .b = 0xFF },
+        .{ .r = 0x8F, .g = 0xE8, .b = 0xE8 },
+        .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
+    },
+    .scheme = .dark,
+};
+
+const ReplyRecorder = struct {
+    bytes: [64]u8 = undefined,
+    len: usize = 0,
+    count: usize = 0,
+
+    fn sinks(self: *ReplyRecorder) Effects.Sinks {
+        return .{
+            .context = self,
+            .reply = record,
+            .effect = ignoreEffect,
+            .clipboard_write = ignoreClipboard,
+        };
+    }
+
+    fn record(context: *anyopaque, bytes: []const u8) void {
+        const self: *ReplyRecorder = @ptrCast(@alignCast(context));
+        self.count += 1;
+        self.len = @min(bytes.len, self.bytes.len);
+        @memcpy(self.bytes[0..self.len], bytes[0..self.len]);
+    }
+
+    fn ignoreEffect(_: *anyopaque, _: Effects.Effect) void {}
+    fn ignoreClipboard(_: *anyopaque, _: Effects.ViewToken, _: Effects.ClipboardWrite) void {}
+
+    fn reset(self: *ReplyRecorder) void {
+        self.len = 0;
+        self.count = 0;
+    }
+
+    fn text(self: *const ReplyRecorder) []const u8 {
+        return self.bytes[0..self.len];
+    }
+};
+
+test "authority answers color scheme queries with the declared theme" {
+    const queue = try Effects.Queue.init(testing.allocator);
+    defer queue.deinit(testing.allocator);
+    const authority = try Authority.initQueued(testing.allocator, test_size, test_limits, queue);
+    defer authority.deinit();
+
+    var recorder: ReplyRecorder = .{};
+    const sinks = recorder.sinks();
+
+    try authority.write("\x1b[?996n");
+    _ = try authority.drain(sinks);
+    try testing.expectEqualStrings("\x1b[?997;2n", recorder.text());
+    recorder.reset();
+
+    try authority.setTheme(test_theme_dark);
+    _ = try authority.drain(sinks);
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+
+    try authority.write("\x1b[?996n");
+    _ = try authority.drain(sinks);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqualStrings("\x1b[?997;1n", recorder.text());
+}
+
+test "a scheme change reports once to a program that enabled mode 2031" {
+    const queue = try Effects.Queue.init(testing.allocator);
+    defer queue.deinit(testing.allocator);
+    const authority = try Authority.initQueued(testing.allocator, test_size, test_limits, queue);
+    defer authority.deinit();
+
+    var recorder: ReplyRecorder = .{};
+    const sinks = recorder.sinks();
+
+    try authority.write("\x1b[?2031h");
+    _ = try authority.drain(sinks);
+    recorder.reset();
+
+    try authority.setTheme(test_theme_dark);
+    _ = try authority.drain(sinks);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqualStrings("\x1b[?997;1n", recorder.text());
+    recorder.reset();
+
+    // A second application of the same scheme, even with different colors,
+    // must not repeat the notification.
+    var same_scheme = test_theme_dark;
+    same_scheme.background = .{ .r = 0, .g = 0, .b = 0 };
+    try authority.setTheme(same_scheme);
+    _ = try authority.drain(sinks);
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+
+    var light = test_theme_dark;
+    light.scheme = .light;
+    try authority.setTheme(light);
+    _ = try authority.drain(sinks);
+    try testing.expectEqual(@as(usize, 1), recorder.count);
+    try testing.expectEqualStrings("\x1b[?997;2n", recorder.text());
+}
+
+test "the declared theme becomes the engine's default colors" {
+    const queue = try Effects.Queue.init(testing.allocator);
+    defer queue.deinit(testing.allocator);
+    const authority = try Authority.initQueued(testing.allocator, test_size, test_limits, queue);
+    defer authority.deinit();
+    try authority.setTheme(test_theme_dark);
+
+    const core = coreFromHandle(authority);
+    const foreground = try core.get(c.GhosttyColorRgb, c.GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND);
+    const background = try core.get(c.GhosttyColorRgb, c.GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND);
+    const cursor = try core.get(c.GhosttyColorRgb, c.GHOSTTY_TERMINAL_DATA_COLOR_CURSOR);
+    try testing.expectEqual(test_theme_dark.foreground.r, foreground.r);
+    try testing.expectEqual(test_theme_dark.background.g, background.g);
+    try testing.expectEqual(test_theme_dark.cursor.b, cursor.b);
+
+    var palette: [256]c.GhosttyColorRgb = undefined;
+    try check(c.ghostty_terminal_get(
+        core.terminal,
+        c.GHOSTTY_TERMINAL_DATA_COLOR_PALETTE,
+        &palette,
+    ));
+    for (test_theme_dark.palette, 0..) |expected, index| {
+        try testing.expectEqual(expected.r, palette[index].r);
+        try testing.expectEqual(expected.g, palette[index].g);
+        try testing.expectEqual(expected.b, palette[index].b);
+    }
+}
+
+test "a theme report that cannot be staged fails rather than truncate the child's input" {
+    const queue = try Effects.Queue.init(testing.allocator);
+    defer queue.deinit(testing.allocator);
+    const authority = try Authority.initQueued(testing.allocator, test_size, test_limits, queue);
+    defer authority.deinit();
+
+    var recorder: ReplyRecorder = .{};
+    try authority.write("\x1b[?2031h");
+    _ = try authority.drain(recorder.sinks());
+
+    const filler = try testing.allocator.alloc(u8, Effects.Queue.reply_limit - 1);
+    defer testing.allocator.free(filler);
+    @memset(filler, 'x');
+    queue.appendReply(filler);
+    try testing.expect(!queue.reply_overflow);
+
+    try testing.expectError(error.OutOfSpace, authority.setTheme(test_theme_dark));
+    try testing.expect(queue.reply_overflow);
 }

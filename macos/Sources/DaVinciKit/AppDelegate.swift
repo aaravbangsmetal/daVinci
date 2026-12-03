@@ -6,6 +6,7 @@ import Darwin
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var configStore: ConfigStore?
+    private var themeController: SystemThemeController?
 
     var quitsAfterLaunch = false
     private(set) var version = ""
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = AppWindow.make(version: version)
         window.makeKeyAndOrderFront(nil)
         self.window = window
+        startTheme(for: window)
         NSApp.activate()
 
         if quitsAfterLaunch {
@@ -55,6 +57,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         configStore = store
         store.start()
+    }
+
+    private func startTheme(for window: NSWindow) {
+        let controller = SystemThemeController()
+        apply(theme: controller.theme, to: window)
+        controller.onChange = { [weak self] theme in
+            guard let self, let window = self.window else { return }
+            self.apply(theme: theme, to: window)
+        }
+        controller.start()
+        themeController = controller
+    }
+
+    private func apply(theme: SystemTheme, to window: NSWindow) {
+        // The window's backing color matches the terminal paper so a theme
+        // switch is one redraw rather than a flash between two surfaces.
+        let color: NSColor = theme == .dark
+            ? NSColor(srgbRed: 0x12 / 255, green: 0x16 / 255, blue: 0x1B / 255, alpha: 1)
+            : NSColor(srgbRed: 0xFA / 255, green: 0xF7 / 255, blue: 0xF1 / 255, alpha: 1)
+        window.backgroundColor = color
+        window.contentView?.needsDisplay = true
     }
 
     private func fail(_ message: String) -> Never {

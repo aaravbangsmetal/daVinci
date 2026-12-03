@@ -93,6 +93,7 @@ struct TerminalViewTestsMain {
         DrawChecks.run { name, condition, detail in
             reporter.check(name, condition, detail)
         }
+        runThemeTests(reporter: reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) terminal-view tests passed")
@@ -882,6 +883,63 @@ struct TerminalViewTestsMain {
         reporter.check("releasing synchronized output draws once", source.acquires == 1)
 
         reporter.check("a drawn view has no pending frame", !view.renderGate.displayRequested())
+    }
+
+
+    @MainActor
+    private static func runThemeTests(reporter: Reporter) {
+        for variant in TerminalThemeVariant.allCases {
+            let palette = TerminalTheme.palette(for: variant)
+            let text = ThemeContrast.ratio(palette.foreground, palette.background)
+            reporter.check("\(variant) foreground contrast", text >= 7, "\(text)")
+            for (index, color) in palette.ansi.enumerated() {
+                let ratio = ThemeContrast.ratio(color, palette.background)
+                reporter.check("\(variant) ANSI \(index) contrast", ratio >= 4.5, "\(ratio)")
+            }
+            let cursor = ThemeContrast.ratio(palette.cursor, palette.background)
+            reporter.check("\(variant) cursor contrast", cursor >= 4.5, "\(cursor)")
+            let cursorText = ThemeContrast.ratio(palette.cursorText, palette.cursor)
+            reporter.check("\(variant) cursor text contrast", cursorText >= 4.5, "\(cursorText)")
+            reporter.check(
+                "\(variant) scheme follows the variant",
+                TerminalColorScheme(variant: variant) == (variant == .dark ? .dark : .light)
+            )
+        }
+        reporter.check(
+            "dark scheme report matches mode 2031",
+            TerminalColorScheme.dark.reportBytes == Array("\u{1B}[?997;1n".utf8)
+        )
+        reporter.check(
+            "light scheme report matches mode 2031",
+            TerminalColorScheme.light.reportBytes == Array("\u{1B}[?997;2n".utf8)
+        )
+
+        let controller = TerminalThemeController(variant: .light)
+        var changes = 0
+        controller.onChange = { _, _ in changes += 1 }
+        reporter.check("setting the active theme is a no-op", !controller.set(variant: .light))
+        reporter.check("the no-op emitted no change", changes == 0)
+        reporter.check("a real theme change emits once", controller.set(variant: .dark))
+        reporter.check("the theme change count is one", changes == 1)
+        reporter.check("the controller carries the new palette", controller.palette == TerminalTheme.midnight)
+        reporter.check("the controller carries the new scheme", controller.scheme == .dark)
+
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 80, height: 40),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = view
+        view.needsDisplay = false
+        view.apply(theme: .dark)
+        reporter.check("the view takes the dark palette", view.renderer.palette == TerminalTheme.midnight)
+        reporter.check("the first theme switch requests one frame", view.needsDisplay)
+        let sentinel = CGColor(gray: 1, alpha: 1)
+        view.layer?.backgroundColor = sentinel
+        view.apply(theme: .dark)
+        reporter.check("repeating the active palette touches nothing", view.layer?.backgroundColor == sentinel)
     }
 
     @MainActor

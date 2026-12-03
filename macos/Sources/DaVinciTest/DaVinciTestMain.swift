@@ -71,6 +71,7 @@ struct DaVinciTestMain {
 
         AccessibilityChecks.run(check)
         ConfigChecks.run(check)
+        ThemeChecks.run(check)
         InteractionChecks.run(check)
         FailureChecks.run(check)
         RestoreChecks.run(check)
