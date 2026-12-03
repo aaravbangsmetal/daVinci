@@ -410,10 +410,7 @@ pub const EventLoop = struct {
         if (pane.child == null) return;
         // PTY EOF alone never authorizes a wait. A NOTE_EXIT can arrive
         // before waitpid is ready, so retain ownership on WNOHANG's zero.
-        const Handler = switch (@typeInfo(@TypeOf(handler))) {
-            .pointer => |pointer| pointer.child,
-            else => @TypeOf(handler),
-        };
+        const Handler = handlerType(@TypeOf(handler));
         if (!@hasDecl(Handler, "onChildExit")) return error.MissingChildExitHandler;
         const handle: PaneHandle = @fromBackingInt(@intCast(tag.raw()));
         const pid = pane.child.?.pid;
@@ -470,6 +467,13 @@ pub const EventLoop = struct {
             .data = 0,
             .udata = @intCast(tag.raw()),
         });
+    }
+
+    fn handlerType(comptime T: type) type {
+        return switch (@typeInfo(T)) {
+            .pointer => |pointer| pointer.child,
+            else => T,
+        };
     }
 
     fn nextTag(loop: *EventLoop, index: u16, kind: @FieldType(Tag, "kind")) !Tag {

@@ -20,6 +20,9 @@ pub const active_size = @import("active-size.zig");
 pub const slow_clients = @import("slow-clients.zig");
 pub const peer = @import("peer.zig");
 pub const service = @import("service.zig");
+pub const log = @import("log.zig");
+pub const lifecycle = @import("lifecycle.zig");
+pub const signals = @import("signals.zig");
 
 test {
     _ = event_loop;
@@ -32,6 +35,9 @@ test {
     _ = slow_clients;
     _ = peer;
     _ = service;
+    _ = log;
+    _ = lifecycle;
+    _ = signals;
     _ = @import("event-loop-test.zig");
     _ = @import("active-size-test.zig");
 }
