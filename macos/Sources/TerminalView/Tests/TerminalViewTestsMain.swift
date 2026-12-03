@@ -87,6 +87,9 @@ struct TerminalViewTestsMain {
         runFixtures(renderer: renderer, reporter: reporter)
 
         runBehaviourTests(renderer: renderer, reporter: reporter)
+        LinkChecks.run { name, condition in
+            reporter.check(name, condition)
+        }
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) terminal-view tests passed")

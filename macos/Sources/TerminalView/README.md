@@ -18,6 +18,26 @@ scrollback change must update the fixtures in the same change.
 - `TerminalView` asks its `TerminalFrameSource` for one frame per AppKit draw,
   draws it, and releases it. It never queues frames.
 
+## Links
+
+P9.4 adds `Links.swift`. `LinkResolver` validates the target under a cell:
+
+- An explicit OSC 8 cell asks the `TerminalLinkSource` for its true URI. The
+  URI always wins over the displayed text, so a program cannot paint a safe
+  URL while linking somewhere else, and a missing or unapproved URI is
+  dropped rather than falling back to the text.
+- Otherwise the resolver scans the logical line (joining soft wraps) for an
+  http, https or mailto URL, then for an existing file path including a
+  `path:line:column` suffix. Tilde paths expand and relative paths resolve
+  against the pane's working directory.
+
+`TerminalView` exposes `updateHover(at:commandHeld:)` and
+`openLink(at:)`. With Command held, a hovered link shows its true target in a
+small preview and uses the pointing-hand cursor; Command-click sends it to
+`LinkOpening`. `WorkspaceLinkOpener` opens URLs with `NSWorkspace` and files
+with the user's default application for that file type, which is their editor
+for source files. Only the approved schemes are ever handed to the system.
+
 ## P6.2 adapter
 
 P6.2 (`include/davinci_client.h`) owns `acquire_frame` and `release_frame`.
@@ -37,4 +57,6 @@ The script compiles the sources and the test runner with `swiftc` because the
 parent package manifest belongs to P0.3. `Fixtures/*.json` cover styles, wide
 text and clipping, all four cursor shapes, alternate screen and scrollback
 including clamped offsets. Behaviour tests add padding, hidden text, inverse
-blanks, invalid cursors, JSON round-trips and an offscreen CoreText draw.
+blanks, invalid cursors, JSON round-trips, an offscreen CoreText draw and the
+P9.4 link checks (spoofed text/URI pairs, scheme rejection, file suffix and
+soft-wrap resolution, and Command-hover/click through the view).
