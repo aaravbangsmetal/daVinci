@@ -317,7 +317,7 @@ Goal: the small, boring process that never dies.
 - [x] **P6.4 CLI attach.** Needs: P6.2, P6.3.
   - Draw from the mirror's render state as screen diffs. **Never pass program bytes to the outer terminal**: it would answer queries a second time. Detach with a documented chord; restore the outer terminal on every exit path.
   - Done when: a full-screen editor works, and the outer terminal is clean after SIGKILL of the daemon.
-- [ ] **P6.5 Scripting.** Needs: P6.3.
+- [x] (#121) **P6.5 Scripting.** Needs: P6.3.
   - `send` (literal text, `--key`), `read` (screen, history), `wait` (`--exit`, `--text`, `--prompt`, `--timeout`). No sleep-and-poll.
   - Done when: a script can start, drive, wait on and read a program deterministically.
 - [x] **P6.6 Milestone A test.** Needs: P6.4.

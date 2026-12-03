@@ -120,7 +120,17 @@ pub const Client = struct {
 
         try self.writeFrame(.{ .message_type = .request, .payload = payload });
 
-        const pending: protocol.control.PendingRequest = .{ .request_id = request_id, .method = method };
+        var pending: protocol.control.PendingRequest = .{ .request_id = request_id, .method = method };
+        // A wait reply is validated against the condition in its request.
+        // The generic client has no other way to learn which one it sent.
+        if (method == .@"pane.wait") {
+            const parsed = protocol.control.parseObject(self.allocator, params_json) catch return error.Protocol;
+            defer parsed.deinit();
+            const kind = parsed.value.object.get("kind") orelse return error.Protocol;
+            if (kind != .string) return error.Protocol;
+            pending.wait_kind = std.meta.stringToEnum(protocol.control.WaitKind, kind.string) orelse
+                return error.Protocol;
+        }
         while (true) {
             const frame = try self.readFrame();
             defer frame.deinit(self.allocator);
