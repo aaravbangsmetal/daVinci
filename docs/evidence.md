@@ -269,6 +269,46 @@ P8.4 and terminal attachment land in a visible window, and use the result as a
 P15.1 budget gate; a regression there is a pacing regression, not a harness
 error.
 
+## P12.7 browser memory baseline
+
+Measured 4 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
+(25F80), on AC power with Low Power Mode on. A throwaway Swift probe was built
+`-O` from the real `BrowserPane` and `TerminalView` sources. It created ten
+`TerminalView`s with blank 120×40 frames and ten `WebKitBrowserPage`s loading a
+20 KiB page from a loopback HTTP server, attached them to one offscreen
+window, and read the app's `phys_footprint` through `task_info` plus the summed
+RSS of the ten `com.apple.WebKit.WebContent` processes from `ps`.
+
+| Run | State | App physical footprint | Web content RSS | Total |
+|---|---|---:|---:|---:|
+| 1 | Ten pages live + ten terminal views | 21 MiB | 299 MiB | 320 MiB |
+| 2 | Ten pages live + ten terminal views | 21 MiB | 302 MiB | 323 MiB |
+| 3 | Ten pages live + ten terminal views | 21 MiB | 301 MiB | 322 MiB |
+| 1 | All ten pages suspended | 21 MiB | 309 MiB | 330 MiB |
+| 2 | All ten pages suspended | 21 MiB | 308 MiB | 329 MiB |
+| 3 | All ten pages suspended | 21 MiB | 307 MiB | 328 MiB |
+
+The app view layer stayed at 21 MiB in every run; almost all of the footprint
+is ten web content processes. Releasing the `WKWebView`s did not make WebKit
+exit those processes within six seconds. WebKit shares the system pressure
+notification and reclaims its processes on its own schedule, so suspension
+returns the views and their page memory to WebKit rather than promising an
+immediate RSS drop. What the pane guarantees is that the URL, zoom and
+inspector setting survive, and that a page with unsaved form input is kept
+live.
+
+Recorded budget: **640 MiB** for ten browser pages plus ten terminal panes on
+this baseline. The measured view layer is about 322 MiB, leaving roughly
+320 MiB for ten live PTYs, their shell children and retained scrollback. This
+is a pre-integration probe: `TerminalView` is the real view but has a blank
+frame source, and the workspace does not host live panes yet. P15.1 turns this
+into a gate once terminal and browser panes are attached.
+
+Limitations: `ps` RSS counts shared pages in every process, so the web content
+number is an upper bound. The probe used text pages and no video, canvas or GPU
+work. A real ten-pane session, Intel Mac and actual kernel memory pressure
+remain unmeasured.
+
 ## Unproven release risks
 
 1. Daemon behavior with no GUI login, GUI logout and sleep; the SSH and Aqua
@@ -278,7 +318,7 @@ error.
 2. Privacy identity for a signed `SMAppService` agent and its children; P0.7 tested only a self-signed build in a non-clean account, so the clean-account prompt matrix is still unmeasured.
 3. Multi-pane fairness, slow-client recovery and memory under load.
 4. Accurate text, IME, accessibility and low-power rendering.
-5. Browser-pane compatibility, memory and permission behavior; only page loading was probed.
+5. Browser-pane compatibility and permission behavior; only page loading and a pre-integration memory probe have been measured.
 6. Reliable daemon upgrade with live sessions.
 
 Primary references: local `launchd.plist(5)`, [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice), [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview), [engine documentation](https://lib.ghostty.org/).

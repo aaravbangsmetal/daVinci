@@ -25,6 +25,7 @@ public enum BrowserPaneChecks {
         popupChecks(check)
         authenticationChecks(check)
         limitsChecks(check)
+        BrowserMemoryChecks.run(check)
     }
 
     private static func addressChecks(_ check: (String, Bool) -> Void) {
