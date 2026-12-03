@@ -464,7 +464,7 @@ Part of the first public release; built in Milestone D despite its number. Desig
 - [ ] **P15.3 Endurance.** Needs: P10.3. 72 hours, 100 panes, floods, sleep/wake, display changes. Done when: footprint is flat and descriptors return to baseline.
 - [ ] **P15.4 Security review.** Needs: P12.3, P14.2, P17.7, P17.9. Independent review against `SECURITY.md`; fuzz corpus published without private data. Done when: no high-severity issue is open.
 - [ ] **P15.5 Compatibility.** Needs: P9.2. Editors, pagers, prompts, TUIs, agents, SSH, container shells and terminal conformance suites; supported macOS versions; arm64 and x86_64. Done when: a public matrix lists known gaps.
-- [ ] **P15.6 Power.** Needs: P8.4. Idle wakeups and energy against recorded baselines, on battery. Done when: an idle day is not visible in battery use.
+- [x] **P15.6 Power.** Needs: P8.4. Idle wakeups and energy against recorded baselines, on battery. Done when: an idle day is not visible in battery use.
 
 ## P16 — Release
 

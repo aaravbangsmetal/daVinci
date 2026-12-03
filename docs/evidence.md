@@ -177,6 +177,43 @@ Not measured:
 - A locked keychain, and privacy prompts from a signed app identity (P0.7).
 - The real daemon: the probe was a shell script.
 
+## P15.6 idle power baseline
+
+Measured 3 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
+(25F80), on battery with the display on and Low Power Mode off. `pmset`
+reported `Battery Power`, no external supply and no charging. Power Nap was
+on. The Zig daemon and the Swift app were `ReleaseFast` and release builds.
+
+The harness is [`tests/power`](../tests/power/README.md). It samples
+`proc_pid_rusage(2)` before and after a 120-second idle window, reads the
+smart battery's design capacity and voltage, and projects the measured energy
+to 24 hours. A projection of 1% of the design capacity fails. The daemon had
+no panes because `window.create` is not implemented yet; the app was its empty
+AppKit window. Neither the terminal nor P8.4 pacing is wired into the app yet,
+so these numbers are the pre-renderer baseline, not proof of idle frame pacing.
+
+```sh
+zig build -Doptimize=ReleaseFast
+swift build -c release --package-path macos
+tests/power/run --duration 120 --pid daemon=<pid> --pid app=<pid>
+```
+
+| Run | Design energy | Daemon energy | App energy | Package wakeups | Interrupt wakeups | App CPU | Projected 24 h | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | 187,561 J | 0 J | 5.525 mJ | 0 | 4 | 0.091 ms | 0.002121% | pass |
+| 2 | 190,567 J | 0 J | 2.040 mJ | 0 | 4 | 0.101 ms | 0.000771% | pass |
+
+The idle daemon reported no measurable energy or wakeups in either run. The
+app stayed at 0.0008–0.0021% of the battery per projected day, far below the
+1% threshold, so an idle day is not visible in battery use for this build.
+Footprints were 6.24 MB for the daemon and 15.7–15.9 MB for the app.
+
+`proc_pid_rusage` can report zero for a process that did not run in a short
+window, so these numbers are a lower bound. They cover no visible terminal,
+no display link, no sleep and no occluded window. Re-run the same probe once
+P8.4 and terminal attachment land, and use the result as a P15.1 budget gate;
+a regression there is a pacing regression, not a harness error.
+
 ## Unproven release risks
 
 1. Daemon behavior with no GUI login, GUI logout and sleep; the SSH and Aqua
