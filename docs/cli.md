@@ -1,0 +1,297 @@
+# CLI reference
+
+`davinci` controls the local daemon and the sessions it owns. It starts the
+daemon when needed, so the first command you run is also the first run. Every
+command accepts `--json`.
+
+The command summary below is generated from the shipped help text. The rest of
+this page documents the stable interface behind it. Regenerate the block with
+`scripts/gen-cli-docs`; it fails when a new option in `src/cli/args.zig` is not
+documented here.
+
+## Command summary
+
+<!-- BEGIN davinci help -->
+```text
+daVinci controls sessions that keep running in the background.
+
+Usage: davinci [--json] <command> [options]
+
+Commands:
+  new                 Create a window, tab and terminal pane
+  ls                  List windows, tabs and panes
+  attach <pane>       Attach to a pane (detach: Ctrl-\\ then d)
+  split <pane> [dir]  Split a pane (right, down, left, up)
+  close <id>          Close a pane (--tab, --window)
+  undo [id]           Restore the most recent close
+  open <url>          Open a browser pane
+  send <pane> <text>  Send text, or a key with --key
+  read <pane>         Read screen text (--history, --limit)
+  wait <pane>         Wait for --exit, --text or --prompt
+  status              Show the daemon and layout revision
+  stop                Stop the daemon and all sessions
+  help                Show this help
+
+IDs accept a short hexadecimal prefix. Options:
+  --json              Machine-readable output
+  --title <text>      new, open: window title
+  --tab-title <text>  new: tab title
+  --cwd <path>        new: pane directory
+  --key <key>         send: Enter, C-c, M-x
+  --timeout <ms>      wait: deadline (default 30000)
+Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
+```
+<!-- END davinci help -->
+
+## Conventions
+
+- **IDs.** A window, tab and pane ID is 32 hexadecimal digits. `ls` prints the
+  first 8 digits; `attach`, `split`, `close`, `send`, `read` and `wait` accept
+  any unique prefix. `undo` also accepts the full 32-digit ID of the pane that
+  was closed.
+- **Daemon.** A command that needs the daemon connects to
+  `~/Library/Application Support/daVinci/run/davincid.sock`. If nothing is
+  listening, the CLI starts `davincid` next to itself (or the image named by
+  `DAVINCI_DAEMON`, or `davincid` on `PATH`). `status` and `stop` also start it.
+- **Output.** Human output goes to standard output. Diagnostics go to standard
+  error. `--json` prints exactly one JSON value to standard output on success.
+- **Exit codes.** `0` success, `1` error, `2` usage, `3` target not found,
+  `4` timeout.
+- **Literal text.** `send` and `read` never interpret escape sequences. In zsh
+  or bash use `$'make test\n'` to include a newline. The daemon, not the CLI,
+  applies bracketed paste and terminal modes.
+- **Sessions are not shell commands.** `send` types into the program already
+  running in the pane. It does not start a command unless the pane's shell reads
+  the line you sent.
+
+## Commands
+
+### `davinci new`
+
+Create a window, a tab and one terminal pane.
+
+```sh
+davinci new
+davinci new --title build --tab-title api --cwd ~/src/api
+```
+
+| Option | Meaning |
+|---|---|
+| `--title <text>` | Window title (at most 1 KiB). |
+| `--tab-title <text>` | Tab title (at most 1 KiB). |
+| `--cwd <path>` | Starting directory (at most 4 KiB). The shell's own startup then applies. |
+
+Without options the pane starts in the daemon's login directory, which is the
+account home unless the shell changes it. Output is:
+
+```text
+window <id> tab <id> pane <id>
+```
+
+With `--json` the result object has `window_id`, `tab_id` and `pane_id`.
+
+### `davinci ls`
+
+List every live window, its tabs and their panes. Terminal panes print
+`terminal`; browser panes print `browser`.
+
+```sh
+davinci ls
+davinci ls --json
+```
+
+The JSON result is `{"revision": n, "windows": [...]}`. Each window contains its
+full IDs, titles, tabs and panes. Use the short IDs from the human listing for
+the other commands, or the full IDs from JSON in scripts.
+
+### `davinci attach <pane>`
+
+Attach the current terminal to a pane and draw its live screen.
+
+```sh
+davinci attach 1a2b3c4d
+```
+
+Detach with **Control-\** followed by **d**. The chord is handled locally and
+is not sent to the program. The CLI mirrors the daemon's terminal state and
+draws screens as diffs; it never forwards program bytes to the outer terminal,
+so terminal queries are answered once, by the daemon.
+
+The view that last sent a key, click or paste sets the pane size. Focus alone
+does not. If another view is active, this one letterboxes.
+
+### `davinci split <pane> [direction]`
+
+Split a pane. The direction is a positional word or a flag, defaulting to
+`right`.
+
+```sh
+davinci split 1a2b3c4d down
+davinci split --up 1a2b3c4d
+```
+
+Directions: `right`, `down`, `left`, `up` (or `--right`, `--down`, `--left`,
+`--up`). The new pane prints as `new pane <id>`; JSON has `pane_id`.
+
+### `davinci close <id> [--pane|--tab|--window]`
+
+Close a pane (the default), a tab or a window. Closing is instant; the program
+keeps running in the undo window.
+
+```sh
+davinci close 1a2b3c4d
+davinci close --tab 1a2b3c4d
+davinci close --window 1a2b3c4d
+```
+
+The CLI reads the current revision, then sends the close with
+`expected_revision`. If the layout changed in between, the daemon rejects the
+request instead of closing the wrong thing; rerun `ls` and try again.
+
+### `davinci undo [id]`
+
+Restore the most recent close, or a specific pane that was closed.
+
+```sh
+davinci undo
+davinci undo 1a2b3c4d1a2b3c4d1a2b3c4d1a2b3c4d
+```
+
+A specific ID must be the full 32-digit pane ID. With no ID the daemon restores
+its most recent closed pane, tab or window if the undo window has not expired.
+JSON has `restored_id` and `kind`.
+
+### `davinci open <url> [--title <text>]`
+
+Create a browser pane. The URL must include a scheme such as `https://`, or be
+an absolute local path beginning with `/`.
+
+```sh
+davinci open http://localhost:3000
+davinci open https://docs.example.com --title docs
+```
+
+The app loads the page. The daemon stores the URL, not the page. Plain HTTP is
+shown as **Not secure** in the address field; certificate errors are never
+bypassed silently.
+
+### `davinci send <pane> <text>`
+
+Send committed literal text, or one key event, to the program in a pane.
+Provide exactly one of a positional text, `--text` or `--key`.
+
+```sh
+davinci send 1a2b3c4d $'make test\n'
+davinci send 1a2b3c4d --text 'echo ready'
+davinci send 1a2b3c4d --key Enter
+davinci send 1a2b3c4d --key C-c
+```
+
+`--key` accepts modifier chords and named keys:
+
+- Modifiers: `c`/`ctrl`/`control`, `m`/`alt`/`opt`/`option`,
+  `s`/`shift`, `cmd`/`command`/`super`/`meta`.
+- Names: `Enter`/`Return`, `Tab`, `Escape`/`Esc`, `Backspace`, `Delete`,
+  `Insert`, `Home`, `End`, `PageUp`/`PgUp`, `PageDown`/`PgDn`, the arrows,
+  `Space`, `F1`–`F24`, punctuation names such as `Minus`, `Equal`,
+  `BracketLeft`, `Backslash`, `Semicolon`, `Quote`, `Comma`, `Period`,
+  `Slash` and `Backquote`.
+- A single printable character sends that character. `-` by itself means the
+  minus key; use `Minus` when the spelling would be ambiguous.
+
+The daemon encodes the event with the terminal's current modes, so a mirror
+that lags cannot send a stale byte sequence. Success means the event entered
+the input queue, not that the program has read it.
+
+### `davinci read <pane> [--screen|--history] [--limit <bytes>]`
+
+Print plain text from the live screen (the default) or from scrollback.
+
+```sh
+davinci read 1a2b3c4d
+davinci read 1a2b3c4d --history --limit 4096
+```
+
+`--limit` caps decoded text in bytes and clips on a UTF-8 character boundary.
+If text was omitted, the CLI prints the text, warns on standard error, and
+still exits `0`; JSON has `text` and `truncated`. Styles, modes and cursor
+position are not included.
+
+### `davinci wait <pane> --exit|--text <text>|--prompt [--timeout <ms>]`
+
+Wait for one condition without polling. `--timeout` defaults to `30000` ms; `0`
+checks once and returns immediately.
+
+```sh
+davinci wait 1a2b3c4d --text 'Listening on'
+davinci wait 1a2b3c4d --prompt --timeout 120000
+davinci wait 1a2b3c4d --exit
+```
+
+`--exit` prints `exit <code>` or `signal <number>`. `--text` prints `matched`;
+`--prompt` prints `prompt` when shell integration reports a prompt. A timeout
+exits `4` and JSON has `matched: false`. A matched exit result also contains
+the exit status object.
+
+### `davinci status`
+
+Show the running daemon's ID and the current layout revision.
+
+```sh
+davinci status
+davinci status --json
+```
+
+Human output is `daemon <id> revision <n>`. JSON has `daemon_id` and
+`revision`. The daemon ID identifies one running instance; use `status` before
+`stop` in scripts.
+
+### `davinci stop`
+
+Stop the daemon and end every session it owns. This is the only command that
+ends running programs; it does not ask for confirmation in the CLI.
+
+```sh
+davinci stop
+```
+
+The app's **Stop Everything** command confirms first and calls the same
+operation. Closing a window or quitting the app does not stop sessions.
+
+### `davinci help`
+
+Print the one-screen help. `--help`, `-h` and `help` are equivalent.
+
+## JSON
+
+`--json` may appear before or after the command. Errors are still written to
+standard error and use the same exit codes; they are not wrapped in JSON.
+
+| Command | Result fields |
+|---|---|
+| `new` | `window_id`, `tab_id`, `pane_id` |
+| `ls` | `revision`, `windows` |
+| `split` | `pane_id` |
+| `close` | The daemon's close result |
+| `undo` | `restored_id`, `kind` |
+| `open` | The created window, tab and pane IDs |
+| `send` | Empty object |
+| `read` | `text`, `truncated` |
+| `wait` | `matched`, and `exit` when the condition was an exit |
+| `status` | `daemon_id`, `revision` |
+| `stop` | Empty object |
+
+## Scripting example
+
+Start a shell, run a build, wait for the prompt and print the last screen:
+
+```sh
+pane=$(davinci new --cwd ~/src/api | awk '{print $6}')
+davinci send "$pane" $'make test\n'
+davinci wait "$pane" --prompt --timeout 600000
+davinci read "$pane" --history --limit 8192
+```
+
+Use `--json` and a JSON parser in scripts that must not depend on human text.
+The automation socket can type as you can; treat its access like your account,
+not like a sandbox.
