@@ -353,7 +353,7 @@ Goal: the small, boring process that never dies.
 
 ## P8 — Renderer
 
-- [ ] **P8.1 Fonts.** Needs: P7.1. Paths: `macos/Sources/Renderer/`.
+- [x] **P8.1 Fonts.** Needs: P7.1. Paths: `macos/Sources/Renderer/`.
   - Metrics from CoreText; integer cell size; fallback cache; bold/italic with synthetic last; emoji; user fallback list.
   - Draw box drawing, blocks, Braille and common Powerline shapes procedurally so they join perfectly.
   - Done when: CJK, emoji ZWJ, combining marks, Arabic-shaped runs, Nerd Font symbols and box art have goldens at 1× and 2×.
