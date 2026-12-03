@@ -1,0 +1,19 @@
+import AppKit
+
+/// Creates the shell window. Its title carries the client library version so
+/// a successful launch also shows that the Zig call returned.
+@MainActor
+public enum AppWindow {
+    public static func make(version: String) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "daVinci \(version)"
+        window.isReleasedWhenClosed = false
+        window.center()
+        return window
+    }
+}
