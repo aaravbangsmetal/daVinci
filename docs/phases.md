@@ -290,7 +290,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P5.7 Input.** Needs: P3.2, P5.3.
   - Encode key, mouse, paste and focus with engine encoders using authoritative modes; enqueue in arrival order; send `INPUT_ACK`. Paste chunks from one paste stay contiguous; limit overflow fails the whole operation visibly.
   - Done when: mode changes racing with keys are correct in the daemon's order and no input is replayed on reconnect.
-- [ ] **P5.8 Lifecycle.** Needs: P4.5, P5.3.
+- [x] (#64) **P5.8 Lifecycle.** Needs: P4.5, P5.3.
   - Structured logs without content, rotation, `status`, clean stop (save → terminate → exit), crash marker, SIGTERM handling, sleep/wake clock changes.
   - Done when: stop during flood, full disk and pending undo all finish within 10 s.
 

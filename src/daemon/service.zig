@@ -11,6 +11,8 @@ const peer = @import("peer.zig");
 const handshake = @import("handshake.zig");
 const requests = @import("requests.zig");
 const subscriptions = @import("subscriptions.zig");
+const lifecycle = @import("lifecycle.zig");
+const signals = @import("signals.zig");
 
 const EventLoop = event_loop.EventLoop;
 const ControlHandle = event_loop.ControlHandle;
@@ -24,6 +26,11 @@ pub const Options = struct {
     advertised_limits: handshake.Limits = .{},
     handshake_deadline_ms: u64 = limits.handshake_deadline_ms,
     partial_frame_deadline_ms: u64 = limits.partial_frame_deadline_ms,
+};
+
+pub const StopReason = union(enum) {
+    signal: c_int,
+    request,
 };
 
 pub const Peer = struct {
@@ -45,6 +52,13 @@ pub const Service = struct {
     advertised_limits: handshake.Limits,
     handshake_deadline_ms: u64,
     partial_frame_deadline_ms: u64,
+    /// The model revision advertised by `server.status` and checked by
+    /// `server.stop`. P5.3 updates this when it applies model actions; a
+    /// daemon without a model starts at zero.
+    model_revision: u64 = 0,
+    stop_reason: ?StopReason = null,
+    wake: ?*signals.Relay = null,
+    wake_handle: ?ControlHandle = null,
 
     /// Takes ownership of `listener` on success. On error the caller still
     /// owns it and must close it.
@@ -85,6 +99,7 @@ pub const Service = struct {
                 slot.* = null;
             }
         }
+        if (self.wake_handle) |handle| self.loop.unwatchControl(handle) catch {};
         self.loop.unwatchControl(self.listener_handle) catch {};
         self.loop.deinit();
         self.listener.close();
@@ -99,6 +114,36 @@ pub const Service = struct {
         return count;
     }
 
+    pub fn revision(self: *const Service) u64 {
+        return self.model_revision;
+    }
+
+    pub fn stopReason(self: *const Service) ?StopReason {
+        return self.stop_reason;
+    }
+
+    /// Borrow a signal relay's read end as a control descriptor. The relay
+    /// outlives the service; draining it records the stop reason.
+    pub fn watchWake(self: *Service, relay: *signals.Relay) !void {
+        if (self.wake_handle != null) return error.AlreadyWatchingWake;
+        const handle = try self.loop.watchControl(relay.read_fd);
+        self.wake = relay;
+        self.wake_handle = handle;
+    }
+
+    /// Close every authenticated or handshaking peer. Panes are terminated by
+    /// their owning task before this is used on a clean stop.
+    pub fn disconnectAll(self: *Service) usize {
+        var count: usize = 0;
+        for (&self.peers) |*slot| {
+            if (slot.*) |entry| {
+                self.closePeer(entry.handle);
+                count += 1;
+            }
+        }
+        return count;
+    }
+
     /// Waits for readiness once and services every reported control. Panes
     /// arrive with P5.3; until then a pane callback is a programming error.
     pub fn step(self: *Service, timeout: ?*const c.timespec) !void {
@@ -108,6 +153,10 @@ pub const Service = struct {
 
     pub fn run(self: *Service) !void {
         while (true) {
+            if (self.stop_reason != null) {
+                self.flushAllPeers();
+                return;
+            }
             const now = peer.monotonicMs();
             self.closeExpired(now);
             var timeout: ?*const c.timespec = null;
@@ -121,6 +170,20 @@ pub const Service = struct {
                 timeout = &timeout_value;
             }
             try self.step(timeout);
+        }
+    }
+
+    fn flushAllPeers(self: *Service) void {
+        for (&self.peers) |*slot| {
+            if (slot.*) |*entry| {
+                _ = entry.connection.flush() catch {
+                    self.closePeer(entry.handle);
+                    continue;
+                };
+                self.loop.setControlWrite(entry.handle, entry.connection.hasPendingWrite()) catch {
+                    self.closePeer(entry.handle);
+                };
+            }
         }
     }
 
@@ -229,7 +292,7 @@ pub const Service = struct {
 
     fn onPeerFrame(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
         switch (frame.header.message_type) {
-            .request => try self.rejectRequest(entry, frame),
+            .request => try self.handleRequest(entry, frame),
             .output_ack => try applyOutputAck(entry, frame),
             else => {},
         }
@@ -242,25 +305,69 @@ pub const Service = struct {
         _ = try entry.subscriptions.ackPayload(frame.header.stream_id, ack);
     }
 
-    /// P5.2 has no method implementations yet. Structural errors close the
-    /// connection; valid requests receive a stable `unsupported` or the
-    /// decoder's specific rejection so clients can distinguish both.
-    fn rejectRequest(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
+    /// Structural errors close the connection. Valid requests are dispatched
+    /// in arrival order; methods owned by later tasks receive a stable
+    /// `unsupported` reply so clients can distinguish them from a bad frame.
+    fn handleRequest(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
         const request = try protocol.control.decodeRequest(self.allocator, entry.connection.version, frame);
         defer request.deinit();
         try entry.requests.add(.{ .request_id = request.request_id });
         defer _ = entry.requests.remove(request.request_id);
 
-        const code = switch (request.outcome) {
-            .call => "unsupported",
-            .rejected => |rejection| @tagName(rejection),
-        };
-        const payload = try std.json.Stringify.valueAlloc(self.allocator, .{
-            .request_id = request.request_id,
-            .@"error" = .{
-                .code = code,
-                .message = "The daemon does not implement this method yet.",
+        switch (request.outcome) {
+            .rejected => |rejection| try self.replyError(entry, request.request_id, @tagName(rejection), "The request was rejected."),
+            .call => |call| switch (call.method) {
+                .@"server.status" => try self.replyStatus(entry, request.request_id),
+                .@"server.stop" => try self.stopDaemon(entry, request.request_id, call.params),
+                else => try self.replyError(entry, request.request_id, "unsupported", "The daemon does not implement this method yet."),
             },
+        }
+    }
+
+    fn replyStatus(self: *Service, entry: *Peer, request_id: u64) !void {
+        var id: [32]u8 = undefined;
+        lifecycle.writeId(&self.daemon_id, &id);
+        const Result = struct { daemon_id: []const u8, revision: u64 };
+        try self.replyResult(entry, request_id, Result{ .daemon_id = &id, .revision = self.model_revision });
+    }
+
+    fn stopDaemon(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id_value = params.get("daemon_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The request is missing a daemon ID.");
+        if (id_value != .string) return self.replyError(entry, request_id, "invalid_params", "The daemon ID is invalid.");
+        const requested_id = lifecycle.parseId(id_value.string) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The daemon ID is invalid.");
+        if (!std.mem.eql(u8, &requested_id, &self.daemon_id))
+            return self.replyError(entry, request_id, "not_found", "The daemon ID does not match.");
+
+        const revision_value = params.get("expected_revision") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The request is missing a revision.");
+        if (revision_value != .number_string)
+            return self.replyError(entry, request_id, "invalid_params", "The revision is invalid.");
+        const expected = std.fmt.parseInt(u64, revision_value.number_string, 10) catch
+            return self.replyError(entry, request_id, "invalid_params", "The revision is invalid.");
+        if (expected != self.model_revision)
+            return self.replyError(entry, request_id, "revision_conflict", "The layout changed.");
+        if (self.stop_reason != null)
+            return self.replyError(entry, request_id, "invalid_params", "The daemon is already stopping.");
+
+        try self.replyResult(entry, request_id, .{});
+        self.stop_reason = .request;
+    }
+
+    fn replyResult(self: *Service, entry: *Peer, request_id: u64, result: anytype) !void {
+        const payload = try std.json.Stringify.valueAlloc(self.allocator, .{
+            .request_id = request_id,
+            .result = result,
+        }, .{});
+        defer self.allocator.free(payload);
+        try entry.connection.queue(self.allocator, .{ .message_type = .response, .payload = payload });
+    }
+
+    fn replyError(self: *Service, entry: *Peer, request_id: u64, code: []const u8, message: []const u8) !void {
+        const payload = try std.json.Stringify.valueAlloc(self.allocator, .{
+            .request_id = request_id,
+            .@"error" = .{ .code = code, .message = message },
         }, .{});
         defer self.allocator.free(payload);
         try entry.connection.queue(self.allocator, .{ .message_type = .response, .payload = payload });
@@ -275,6 +382,14 @@ const Sink = struct {
             if (ready.read) try self.service.acceptReady();
             return;
         }
+        if (self.service.wake_handle) |wake| if (handle == wake) {
+            if (ready.read) {
+                if (self.service.wake.?.drain()) |number| {
+                    if (self.service.stop_reason == null) self.service.stop_reason = .{ .signal = number };
+                }
+            }
+            return;
+        };
         self.service.peerReady(handle, ready);
     }
 
@@ -407,11 +522,86 @@ test "service accepts a peer, completes the handshake and rejects a request" {
         try testing.expectEqual(protocol.MessageType.response, response.header.message_type);
         const parsed = try protocol.control.parseObject(testing.allocator, response.payload);
         defer parsed.deinit();
-        try testing.expectEqualStrings("unsupported", parsed.value.object.get("error").?.object.get("code").?.string);
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqualStrings("09090909090909090909090909090909", result.get("daemon_id").?.string);
+        try testing.expectEqualStrings("0", result.get("revision").?.number_string);
     }
 
     _ = c.close(client);
     client_open = false;
     try service.step(&wait);
     try testing.expectEqual(@as(usize, 0), service.peerCount());
+}
+
+test "server.stop requires the right daemon and revision before accepting a clean stop" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-service.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try Service.init(testing.allocator, listener, .{ .daemon_id = @splat(7) });
+    defer service.deinit();
+
+    var socket_buffer: [c.PATH_MAX]u8 = undefined;
+    const socket_path = try std.fmt.bufPrintSentinel(&socket_buffer, "{s}/Library/Application Support/daVinci/run/davincid.sock", .{home_path}, 0);
+    const client = try connectPath(socket_path);
+    defer _ = c.close(client);
+
+    try service.step(&wait);
+    const hello = try std.json.Stringify.valueAlloc(testing.allocator, .{
+        .min_version = 0,
+        .max_version = 0,
+        .client_kind = "cli",
+        .engine_build_id = handshake.default_engine_build_id,
+    }, .{});
+    defer testing.allocator.free(hello);
+    var buffer: [4096]u8 = undefined;
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .hello, .payload = hello }));
+    {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        try readFrames(&service, client, testing.allocator, &frames);
+        try testing.expectEqual(@as(usize, 1), frames.items.len);
+    }
+
+    const wrong_id = "{\"request_id\":1,\"method\":\"server.stop\",\"params\":{\"daemon_id\":\"01010101010101010101010101010101\",\"expected_revision\":0}}";
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = wrong_id }));
+    try expectResponseCode(&service, client, "not_found");
+    try testing.expect(service.stopReason() == null);
+
+    const stale = "{\"request_id\":2,\"method\":\"server.stop\",\"params\":{\"daemon_id\":\"07070707070707070707070707070707\",\"expected_revision\":9}}";
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = stale }));
+    try expectResponseCode(&service, client, "revision_conflict");
+    try testing.expect(service.stopReason() == null);
+
+    const stop = "{\"request_id\":3,\"method\":\"server.stop\",\"params\":{\"daemon_id\":\"07070707070707070707070707070707\",\"expected_revision\":0}}";
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = stop }));
+    {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        try readFrames(&service, client, testing.allocator, &frames);
+        try testing.expectEqual(@as(usize, 1), frames.items.len);
+        const parsed = try protocol.control.parseObject(testing.allocator, frames.items[0].payload);
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+    try testing.expect(service.stopReason() != null);
+    try testing.expectEqual(StopReason.request, service.stopReason().?);
+}
+
+fn expectResponseCode(service: *Service, client: c.fd_t, code: []const u8) !void {
+    var frames: std.ArrayList(protocol.Frame) = .empty;
+    defer freeFrames(testing.allocator, &frames);
+    try service.step(&wait);
+    try readFrames(service, client, testing.allocator, &frames);
+    try testing.expectEqual(@as(usize, 1), frames.items.len);
+    const parsed = try protocol.control.parseObject(testing.allocator, frames.items[0].payload);
+    defer parsed.deinit();
+    try testing.expectEqualStrings(code, parsed.value.object.get("error").?.object.get("code").?.string);
 }

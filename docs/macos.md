@@ -59,6 +59,10 @@ Bundle `davincid` and register a per-user `LaunchAgent` through `SMAppService`.
 - Discover a healthy socket first. Use a lock to prevent two daemons.
 - Start login shells with a deliberate environment. Never assume launchd supplied the user's terminal environment.
 - Do not persist the complete environment.
+- Write structured logs beside the socket. A record contains a level, static event name, PID, clocks and numeric or boolean fields; there is no string field, so terminal contents, input, environment values and tokens cannot enter a log. Rotate at a fixed size with a fixed number of backups, and drop rather than block when the disk is full.
+- Keep a crash marker and a small `status.json` beside the socket. A marker left by a previous process is reported at the next start; a clean stop removes it and replaces the status atomically.
+- A clean stop saves layout and history, terminates pane jobs and pending undo records, flushes logs and exits within ten seconds. SIGTERM and SIGINT enter the same bounded sequence. A save failure, including a full disk, is reported but never prevents termination.
+- Deadline arithmetic uses the monotonic clock. A wall-clock jump or a sleep/wake gap is recorded once, and does not slide or replay the stop budget.
 
 App quit closes its socket only. “Stop all sessions” calls `server.stop` after confirmation.
 
