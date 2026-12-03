@@ -87,6 +87,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "protocol", .module = protocol },
             .{ .name = "client", .module = client },
+            .{ .name = "terminal", .module = terminal },
         },
     });
 

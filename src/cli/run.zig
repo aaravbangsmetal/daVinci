@@ -9,6 +9,7 @@ const help = @import("help.zig");
 pub const Options = struct {
     connector: connection.Connector,
     timeout_ms: u64 = connection.default_timeout_ms,
+    attach_runner: ?commands.AttachRunner = null,
 };
 
 pub fn run(
@@ -47,6 +48,7 @@ pub fn run(
         .out = out,
         .err = err,
         .json = parsed.json,
+        .attach_runner = options.attach_runner,
     };
     return runner.execute(parsed.command);
 }

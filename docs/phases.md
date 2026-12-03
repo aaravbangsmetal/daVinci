@@ -314,7 +314,7 @@ Goal: the small, boring process that never dies.
 - [x] (#102) **P6.3 CLI basics.** Needs: P6.1. Paths: `src/cli/`.
   - `davinci`, `new`, `ls`, `attach`, `split`, `close`, `undo`, `open <url>`, `status`, `stop`. `--json` everywhere. Short unambiguous ID prefixes. Starts the daemon when needed. Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout.
   - Done when: help is one screen and every command has success and failure tests.
-- [ ] **P6.4 CLI attach.** Needs: P6.2, P6.3.
+- [x] **P6.4 CLI attach.** Needs: P6.2, P6.3.
   - Draw from the mirror's render state as screen diffs. **Never pass program bytes to the outer terminal**: it would answer queries a second time. Detach with a documented chord; restore the outer terminal on every exit path.
   - Done when: a full-screen editor works, and the outer terminal is clean after SIGKILL of the daemon.
 - [ ] **P6.5 Scripting.** Needs: P6.3.

@@ -5,6 +5,9 @@ const protocol = @import("protocol");
 const args = @import("args.zig");
 const connection = @import("connection.zig");
 const help = @import("help.zig");
+const attach_mod = @import("attach.zig");
+const unix = @import("unix.zig");
+const client = @import("client");
 
 pub const exit_ok: u8 = 0;
 pub const exit_error: u8 = 1;
@@ -13,6 +16,11 @@ pub const exit_not_found: u8 = 3;
 pub const exit_timeout: u8 = 4;
 
 const IdText = [32]u8;
+
+pub const AttachRunner = struct {
+    context: ?*anyopaque = null,
+    run: *const fn (?*anyopaque, std.mem.Allocator, u128) u8,
+};
 
 const Resolved = struct {
     id: IdText,
@@ -26,6 +34,7 @@ pub const Runner = struct {
     err: *std.Io.Writer,
     json: bool,
     exit: u8 = exit_ok,
+    attach_runner: ?AttachRunner = null,
 
     pub fn execute(self: *Runner, command: args.Command) u8 {
         switch (command) {
@@ -106,23 +115,15 @@ pub const Runner = struct {
 
     fn attach(self: *Runner, prefix: []const u8) u8 {
         const target = self.resolve(prefix, .pane) orelse return self.exit;
-        const params = std.fmt.allocPrint(
-            self.allocator,
-            "{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":0,\"cell_h\":0}}}}",
-            .{target.id},
-        ) catch return self.internal();
-        defer self.allocator.free(params);
+        const pane_id = client.machine.parseHexId(&target.id) orelse return self.internal();
+        if (self.attach_runner) |runner| return runner.run(runner.context, self.allocator, pane_id);
 
-        var response = self.request(.@"pane.attach", params) orelse return self.exit;
-        defer response.deinit();
-        const result = resultObject(response) orelse return self.internal();
-
-        if (self.json) {
-            self.emitResultJson(result);
-        } else {
-            self.emitf("attached pane {s}\n", .{target.id});
-        }
-        return exit_ok;
+        const socket_path = unix.socketPath(self.allocator) catch return self.internal();
+        defer self.allocator.free(socket_path);
+        return attach_mod.run(self.allocator, .{
+            .pane_id = pane_id,
+            .socket_path = socket_path,
+        }).code;
     }
 
     fn split(self: *Runner, prefix: []const u8, direction: args.Direction) u8 {

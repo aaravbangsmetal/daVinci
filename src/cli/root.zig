@@ -8,6 +8,7 @@ pub const args = @import("args.zig");
 pub const commands = @import("commands.zig");
 pub const connection = @import("connection.zig");
 pub const help = @import("help.zig");
+pub const attach = @import("attach.zig");
 pub const unix = @import("unix.zig");
 
 pub const run = @import("run.zig").run;
@@ -21,4 +22,7 @@ test "cli sees protocol and client" {
 test {
     _ = @import("test-server.zig");
     _ = @import("run-test.zig");
+    _ = @import("screen.zig");
+    _ = @import("term.zig");
+    _ = @import("chord.zig");
 }
