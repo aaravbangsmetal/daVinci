@@ -15,6 +15,7 @@ pub const socket = @import("socket.zig");
 pub const handshake = @import("handshake.zig");
 pub const requests = @import("requests.zig");
 pub const subscriptions = @import("subscriptions.zig");
+pub const attach = @import("attach.zig");
 pub const peer = @import("peer.zig");
 pub const service = @import("service.zig");
 
@@ -24,6 +25,7 @@ test {
     _ = handshake;
     _ = requests;
     _ = subscriptions;
+    _ = attach;
     _ = peer;
     _ = service;
     _ = @import("event-loop-test.zig");
