@@ -311,7 +311,7 @@ Goal: the small, boring process that never dies.
   - Opaque handles; `size` as first struct field; explicit free; a single wake callback. Core calls: connect, request, attach, detach, send_key/mouse/paste/text, set_view_size, acquire_frame, release_frame, selection, search, scroll.
   - Frame = immutable copy: size, cursor, colors, dirty rows with row IDs, 16-byte cells `{u32 text, u32 fg, u32 bg, u16 style, u8 width, u8 flags}`, side table for grapheme clusters and images. Lock only for the engine's begin-update phase; finish the copy unlocked.
   - Done when: thread-sanitizer stress passes and the ABI layout is asserted in C, Zig and Swift.
-- [ ] **P6.3 CLI basics.** Needs: P6.1. Paths: `src/cli/`.
+- [x] (#102) **P6.3 CLI basics.** Needs: P6.1. Paths: `src/cli/`.
   - `davinci`, `new`, `ls`, `attach`, `split`, `close`, `undo`, `open <url>`, `status`, `stop`. `--json` everywhere. Short unambiguous ID prefixes. Starts the daemon when needed. Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout.
   - Done when: help is one screen and every command has success and failure tests.
 - [ ] **P6.4 CLI attach.** Needs: P6.2, P6.3.
