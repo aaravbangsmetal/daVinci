@@ -335,7 +335,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P7.2 Text input.** Needs: P7.1. Paths: `macos/Sources/Input/`.
   - `@preconcurrency NSTextInputClient` (plain conformance fails in Swift 6 mode with this SDK). Dead keys, marked text, candidate window position, Option-as-Alt per side, key repeat, physical key mapping.
   - Done when: Japanese, Chinese, Korean, Vietnamese, US International and emoji picker all work.
-- [ ] **P7.3 Copy, paste, scroll.** Needs: P7.2.
+- [x] **P7.3 Copy, paste, scroll.** Needs: P7.2.
   - Minimum set: drag selection, ⌘C, ⌘V with bracketed paste, smooth scroll, jump to bottom on typing.
   - Done when: selection stays on its text while output scrolls.
 - [ ] **P7.4 Restore.** Needs: P7.1, P5.6.

@@ -36,3 +36,20 @@ swift run --package-path macos daVinci --smoke-test
 The bundle, signing and live-reload loop arrive in P0.4. Terminal rendering is
 P7, and `Sources/CDavinci/include/davinci_client.h` stays a small declaration
 until the full C ABI in P6.2.
+
+## Interaction
+
+`Sources/DaVinciKit/Interaction` holds the view-independent copy, paste and
+scroll state for P7.3:
+
+- `TerminalLine` and `LineID` model retained content. A line's ID is stable, so
+  `SelectionModel` keeps a drag selection on its text while output arrives.
+- `ScrollModel` measures distance from the live bottom, eases toward a target,
+  stays pinned at the bottom on output, and jumps there on typing.
+- `PasteChunker` splits clipboard text on grapheme boundaries and hands raw
+  chunks to a `PasteSink`. The daemon decides bracketed paste and owns the
+  escape sequences.
+- `Clipboard` is the AppKit glue for Command-C and Command-V.
+
+The terminal view supplies lines each frame and forwards mouse drags as
+`SelectionPoint` values; the client adapter implements `PasteSink`.
