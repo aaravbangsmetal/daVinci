@@ -1,7 +1,7 @@
 # Windows
 
 The app-side model for P10.3. It is independent of the daemon's layout tree and
-of the P10.1 split and P10.2 tab views, so it can land before or beside them.
+adopts the P10.2 `TabWorkspace` through a content-handle bridge.
 
 - `WindowScene` owns windows, tabs and panes as separate registries. A tab is
   stored once and each window keeps its own ordered `tabIDs`, so the same tab
@@ -27,10 +27,17 @@ Windows** submenu current and brings a window back. `AppDelegate` keeps the app
 alive when the last window is hidden and gives the window full-screen
 behavior.
 
-## Wiring P10.1/P10.2
+## Wiring the tab model
 
-The workspace should map its pane, tab and window identities onto
-`PaneID`/`TabID`/`WindowID` and call this model for visibility, sharing, moves,
-full screen and close. P10.6's `PaneDragHost` can resolve a `PaneDrag` to
-`movePane` without changing the program behind it. The AppKit layer only needs
-to call `hideWindow` when a window leaves the screen and to refresh the menu.
+`WindowScene(workspace:)` adopts a `TabWorkspace`. Two tabs with the same opaque
+`content` handle are one shared tab shown by both windows, so the same running
+session can appear in two windows. `tabWorkspace()` projects back: each window
+gets its own `TabID` with the shared content handle, which is what the tab
+strip expects. Hiding, full screen and Stage Manager state stay in
+`WindowScene`; the tab model only owns tabs, order and selection.
+
+P10.1 splits are still pending, so a tab currently carries one content handle
+in the bridge. When the split tree lands, `movePane` keeps the same program
+identity and P10.6's `PaneDragHost` can resolve a `PaneDrag` to it. The AppKit
+layer only needs to call `hideWindow` when a window leaves the screen and to
+refresh the menu.
