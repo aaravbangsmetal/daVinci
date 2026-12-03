@@ -194,6 +194,29 @@ pub const Authority = opaque {
         return encoded;
     }
 
+    /// Capture only the renderable prefix through READY. A windowed client
+    /// that fell behind can draw the current screen without waiting for the
+    /// full history; it asks for a normal attach later to recover history.
+    pub fn encodeReadySnapshot(handle: *Authority, allocator: std.mem.Allocator, max_bytes: usize) Error!Snapshot.Encoded {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        var encoded = try snapshot.encode(core.terminal, allocator, max_bytes);
+        errdefer encoded.deinit();
+
+        const bytes = try encoded.flatten(allocator);
+        defer allocator.free(bytes);
+        const length = try snapshot.readyLength(
+            &core.allocator.interface,
+            bytes,
+            try core.get(usize, c.GHOSTTY_TERMINAL_DATA_CONTINUATION_MAX_BYTES),
+            try core.get(u64, c.GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_STORAGE_LIMIT),
+        );
+        encoded.keepPrefix(length);
+        if (core.allocator.allocation_failed) return error.OutOfMemory;
+        return encoded;
+    }
+
     const operations = Operations(Authority);
     pub const deinit = operations.deinit;
     pub const write = operations.write;

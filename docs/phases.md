@@ -297,7 +297,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P5.9 Bridge.** Needs: P5.2.
   - `davincid bridge`: connect stdin/stdout to the local socket, starting the daemon if needed. Half-close, backpressure and exit codes correct; nothing else on stdout.
   - Done when: the full protocol suite passes through it.
-- [ ] **P5.10 Catch-up.** Needs: P3.5, P5.5.
+- [x] (#86) **P5.10 Catch-up.** Needs: P3.5, P5.5.
   - Produce a READY-only prefix from the engine's streaming encoder, locating READY through the public API or a verified decode. Use it when a windowed client falls behind. In probes it was 8–113 KB versus up to 1.9 MB.
   - Done when: a client limited to 1 MB/s during a flood shows a current screen at least 4 times a second and recovers full history afterward.
 
