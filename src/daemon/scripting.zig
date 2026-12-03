@@ -8,7 +8,6 @@
 
 const std = @import("std");
 const terminal = @import("terminal");
-const protocol = @import("protocol");
 
 pub const Source = enum { screen, history };
 pub const WaitKind = enum { exit, text, prompt };
@@ -223,7 +222,12 @@ fn contains(allocator: std.mem.Allocator, target: Target, needle: []const u8) Er
     if (total > std.math.maxInt(u32)) return error.InvalidRange;
     const range = Range{ .start = 0, .end = @intCast(total) };
     const text = formatRows(allocator, target, range) catch |err| switch (err) {
-        error.LimitExceeded => try newestRows(allocator, target, range),
+        error.LimitExceeded => newestRows(allocator, target, range) catch |last| switch (last) {
+            // A single row that cannot fit still cannot contain a complete
+            // match worth reporting; leave the wait pending instead of failing.
+            error.TextTooLarge => return false,
+            else => return last,
+        },
         else => return err,
     };
     defer allocator.free(text);
