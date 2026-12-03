@@ -1,0 +1,743 @@
+//! One connection to one machine.
+//!
+//! The connection owns framing, the HELLO/WELCOME bootstrap, one pane
+//! subscription and a bounded outgoing queue. It never runs I/O on its own;
+//! `step` is called by the app's single I/O thread. Every failure is local:
+//! the transport is discarded and, when a connector is available, a new
+//! connection starts after a backoff delay. Queued input is reported as
+//! incomplete and is never copied onto the next connection.
+
+const std = @import("std");
+const protocol = @import("protocol");
+const terminal = @import("terminal");
+const attach = @import("attach.zig");
+const backoff = @import("backoff.zig");
+const id = @import("id.zig");
+const session_mod = @import("session.zig");
+const transport_mod = @import("transport.zig");
+
+const limits = protocol.limits;
+const handshake = protocol.handshake;
+const transport = transport_mod.Transport;
+
+/// Both endpoints are built from the same pinned libghostty-vt release.
+pub const engine_build_id = "libghostty-vt-1.0.2";
+
+pub const AttachOptions = struct {
+    pane_id: u128,
+    view_size: attach.ViewSize,
+};
+
+pub const Options = struct {
+    machine: id.MachineId,
+    client_kind: handshake.ClientKind = .app,
+    engine_build_id: []const u8 = engine_build_id,
+    attach: ?AttachOptions = null,
+    session_limits: session_mod.Limits = .{},
+    backoff: backoff.Options = .{},
+    resync_backoff: backoff.Options = .{
+        .initial_ms = limits.resync_backoff_initial_ms,
+        .max_ms = limits.resync_backoff_max_ms,
+    },
+    max_outgoing_bytes: usize = limits.live_queue_per_client_max,
+    read_budget: usize = limits.pty_read_budget,
+    write_budget: usize = limits.pty_read_budget,
+    handshake_deadline_ms: u64 = limits.handshake_deadline_ms,
+    partial_frame_deadline_ms: u64 = limits.partial_frame_deadline_ms,
+};
+
+pub const Connector = struct {
+    context: *anyopaque,
+    connect: *const fn (context: *anyopaque, allocator: std.mem.Allocator) transport_mod.ConnectError!transport,
+
+    pub fn open(self: Connector, allocator: std.mem.Allocator) transport_mod.ConnectError!transport {
+        return self.connect(self.context, allocator);
+    }
+};
+
+pub const State = enum { disconnected, handshaking, ready, closed };
+
+pub const DisconnectReason = enum {
+    eof,
+    transport,
+    protocol,
+    handshake_timeout,
+    frame_timeout,
+    stopped,
+};
+
+pub const AttachFailure = enum {
+    unsupported,
+    unknown,
+    other,
+};
+
+pub const Event = union(enum) {
+    connected: struct {
+        machine: id.MachineId,
+        daemon_id: [16]u8,
+        version: u32,
+        engine_matches: bool,
+    },
+    disconnected: struct {
+        machine: id.MachineId,
+        reason: DisconnectReason,
+    },
+    reconnecting: struct {
+        machine: id.MachineId,
+        attempt: u32,
+        delay_ms: u64,
+    },
+    attached: struct {
+        machine: id.MachineId,
+        stream_id: u64,
+        epoch: u32,
+    },
+    attach_failed: struct {
+        machine: id.MachineId,
+        failure: AttachFailure,
+    },
+    mirror_ready: struct {
+        machine: id.MachineId,
+        stream_id: u64,
+        generation: u64,
+    },
+    gap: struct {
+        machine: id.MachineId,
+        stream_id: u64,
+        reason: session_mod.GapReason,
+    },
+    input_incomplete: struct {
+        machine: id.MachineId,
+        frames: usize,
+        bytes: usize,
+    },
+    exited: struct {
+        machine: id.MachineId,
+        stream_id: u64,
+        exit: protocol.binary.Exit,
+    },
+    closed: struct {
+        machine: id.MachineId,
+    },
+};
+
+const FrameKind = enum { administrative, input };
+
+const OutgoingFrame = struct {
+    bytes: []u8,
+    offset: usize = 0,
+    kind: FrameKind,
+};
+
+const event_limit = 256;
+
+pub const Connection = struct {
+    allocator: std.mem.Allocator,
+    options: Options,
+    source: ?Connector,
+    transport: ?transport = null,
+    decoder: ?protocol.Decoder = null,
+    state: State,
+
+    session: session_mod.Session,
+    events: std.ArrayList(Event) = .empty,
+    dropped_events: usize = 0,
+    outgoing: std.ArrayList(OutgoingFrame) = .empty,
+    outgoing_bytes: usize = 0,
+
+    reconnect: backoff.Backoff,
+    reattach: backoff.Backoff,
+    retry_at: u64 = 0,
+    reattach_at: u64 = 0,
+    handshake_deadline: u64 = 0,
+    frame_started: ?u64 = null,
+
+    version: u32 = 0,
+    engine_matches: bool = false,
+    pending_attach: ?u64 = null,
+    next_request_id: u64 = 0,
+    next_input_sequence: u64 = 1,
+    last_ready_generation: u64 = 0,
+    exit_reported: bool = false,
+
+    pub fn initAt(
+        allocator: std.mem.Allocator,
+        options: Options,
+        initial: ?transport,
+        source: ?Connector,
+        now_ms: u64,
+    ) !Connection {
+        errdefer if (initial) |value| value.close();
+        if (options.attach) |options_attach| {
+            if (options_attach.pane_id == 0) return error.InvalidAttach;
+            try options_attach.view_size.validate();
+        }
+        if (!handshake.validEngineId(options.engine_build_id)) return error.InvalidEngineId;
+
+        var connection: Connection = .{
+            .allocator = allocator,
+            .options = options,
+            .source = source,
+            .state = .disconnected,
+            .session = .init(allocator, .{
+                .pane_id = if (options.attach) |options_attach| options_attach.pane_id else 1,
+                .view_size = if (options.attach) |options_attach| options_attach.view_size else .{
+                    .cols = 80,
+                    .rows = 24,
+                },
+                .limits = options.session_limits,
+            }),
+            .reconnect = .init(options.backoff),
+            .reattach = .init(options.resync_backoff),
+        };
+        errdefer connection.deinit();
+
+        if (initial) |value| {
+            connection.adopt(value, now_ms);
+        } else if (source != null) {
+            connection.retry_at = now_ms;
+        } else {
+            connection.state = .closed;
+        }
+        return connection;
+    }
+
+    pub fn init(allocator: std.mem.Allocator, options: Options, initial: ?transport, source: ?Connector) !Connection {
+        return initAt(allocator, options, initial, source, monotonicMs());
+    }
+
+    pub fn deinit(self: *Connection) void {
+        self.dropTransport();
+        self.clearOutgoing();
+        self.outgoing.deinit(self.allocator);
+        self.session.deinit();
+        self.events.deinit(self.allocator);
+        self.* = undefined;
+    }
+
+    pub fn machine(self: *const Connection) id.MachineId {
+        return self.options.machine;
+    }
+
+    pub fn streamId(self: *const Connection) u64 {
+        return self.session.stream_id;
+    }
+
+    pub fn mirror(self: *Connection) ?*terminal.Mirror {
+        return self.session.mirror;
+    }
+
+    pub fn takeEvent(self: *Connection) ?Event {
+        if (self.events.items.len == 0) return null;
+        const event = self.events.items[0];
+        _ = self.events.orderedRemove(0);
+        return event;
+    }
+
+    pub fn wantsWrite(self: *const Connection) bool {
+        return self.outgoing.items.len != 0;
+    }
+
+    pub fn pollFd(self: *const Connection) ?std.c.fd_t {
+        const current = self.transport orelse return null;
+        return current.readFd();
+    }
+
+    pub fn nextWake(self: *const Connection, now_ms: u64) ?u64 {
+        _ = now_ms;
+        if (self.state == .closed) return null;
+        var earliest: ?u64 = null;
+        if (self.state == .disconnected and self.source != null) {
+            earliest = self.retry_at;
+        }
+        if (self.state == .handshaking) {
+            earliest = earlier(earliest, self.handshake_deadline);
+        }
+        if (self.frame_started) |started| {
+            earliest = earlier(earliest, started + self.options.partial_frame_deadline_ms);
+        }
+        if (self.state == .ready and self.needsAttach() and self.pending_attach == null) {
+            earliest = earlier(earliest, self.reattach_at);
+        }
+        return earliest;
+    }
+
+    pub fn step(self: *Connection, now_ms: u64) void {
+        if (self.state == .closed) return;
+        if (self.state == .disconnected and self.source != null and now_ms >= self.retry_at) {
+            self.connect(now_ms);
+        }
+        if (self.transport == null) return;
+
+        if (self.state == .handshaking and now_ms >= self.handshake_deadline) {
+            self.disconnect(.handshake_timeout, now_ms);
+            return;
+        }
+        if (self.frame_started) |started| {
+            if (now_ms >= started + self.options.partial_frame_deadline_ms) {
+                self.disconnect(.frame_timeout, now_ms);
+                return;
+            }
+        }
+
+        self.readAvailable(now_ms);
+        if (self.transport == null) return;
+        self.flush(now_ms);
+        if (self.transport == null) return;
+        self.maybeAttach(now_ms);
+        self.flush(now_ms);
+    }
+
+    pub fn onReadable(self: *Connection, now_ms: u64) void {
+        self.readAvailable(now_ms);
+    }
+
+    pub fn onWritable(self: *Connection, now_ms: u64) void {
+        self.flush(now_ms);
+    }
+
+    /// Sends raw client input. The call succeeds only once the frame is
+    /// queued; if this connection dies first it is reported as incomplete and
+    /// is never replayed on the next connection.
+    pub fn writeFd(self: *const Connection) ?std.c.fd_t {
+        if (!self.wantsWrite()) return null;
+        const current = self.transport orelse return null;
+        return current.writeFd();
+    }
+
+    pub fn sendInput(self: *Connection, bytes: []const u8) !void {
+        if (self.state != .ready) return error.NotConnected;
+        if (bytes.len == 0) return;
+        const sequence = self.next_input_sequence;
+        self.next_input_sequence +%= 1;
+        if (self.next_input_sequence == 0) self.next_input_sequence = 1;
+        try self.queueFrame(.input, 0, sequence, bytes, .input);
+    }
+
+    pub fn setAttach(self: *Connection, value: ?AttachOptions, now_ms: u64) !void {
+        if (value) |options_attach| {
+            if (options_attach.pane_id == 0) return error.InvalidAttach;
+            try options_attach.view_size.validate();
+        }
+        self.options.attach = value;
+        if (value) |options_attach| {
+            self.session.pane_id = options_attach.pane_id;
+            self.session.view_size = options_attach.view_size;
+        }
+        if (self.state == .ready) {
+            self.reattach_at = now_ms;
+            self.pending_attach = null;
+            self.maybeAttach(now_ms);
+        }
+    }
+
+    fn needsAttach(self: *const Connection) bool {
+        return self.options.attach != null and self.engine_matches and self.session.needsAttach();
+    }
+
+    fn connect(self: *Connection, now_ms: u64) void {
+        const source = self.source orelse return;
+        const value = source.open(self.allocator) catch {
+            const delay = self.reconnect.next();
+            self.retry_at = std.math.add(u64, now_ms, delay) catch now_ms;
+            self.pushEvent(.{ .reconnecting = .{
+                .machine = self.options.machine,
+                .attempt = self.reconnect.attempt,
+                .delay_ms = delay,
+            } });
+            return;
+        };
+        self.adopt(value, now_ms);
+    }
+
+    fn adopt(self: *Connection, value: transport, now_ms: u64) void {
+        self.transport = value;
+        self.decoder = protocol.Decoder.init(limits.frame_payload_max);
+        self.state = .handshaking;
+        self.version = 0;
+        self.engine_matches = false;
+        self.pending_attach = null;
+        self.next_request_id = 0;
+        self.next_input_sequence = 1;
+        self.exit_reported = false;
+        self.frame_started = null;
+        self.handshake_deadline = now_ms + self.options.handshake_deadline_ms;
+        self.session.disconnected();
+        self.sendHello(now_ms);
+    }
+
+    fn sendHello(self: *Connection, now_ms: u64) void {
+        const offer: handshake.HelloOffer = .{
+            .min_version = handshake.version_min,
+            .max_version = handshake.version_max,
+            .client_kind = self.options.client_kind,
+            .engine_build_id = self.options.engine_build_id,
+        };
+        const payload = handshake.encodeHello(self.allocator, &offer) catch {
+            self.disconnect(.protocol, now_ms);
+            return;
+        };
+        defer self.allocator.free(payload);
+        self.queueFrame(.hello, 0, 0, payload, .administrative) catch {
+            self.disconnect(.protocol, now_ms);
+        };
+    }
+
+    fn readAvailable(self: *Connection, now_ms: u64) void {
+        const current = self.transport orelse return;
+        var total: usize = 0;
+        var scratch: [4096]u8 = undefined;
+        while (total < self.options.read_budget) {
+            const want = @min(scratch.len, self.options.read_budget - total);
+            const count = current.read(scratch[0..want]) catch |err| switch (err) {
+                error.WouldBlock => break,
+                error.EndOfStream => {
+                    self.disconnect(.eof, now_ms);
+                    return;
+                },
+                error.Failed => {
+                    self.disconnect(.transport, now_ms);
+                    return;
+                },
+            };
+            if (count == 0) break;
+            total += count;
+            self.consume(scratch[0..count], now_ms) catch {
+                self.disconnect(.protocol, now_ms);
+                return;
+            };
+        }
+        if (self.decoder) |decoder| {
+            if (decoder.inFrame() and self.frame_started == null) self.frame_started = now_ms;
+        }
+    }
+
+    fn consume(self: *Connection, bytes: []const u8, now_ms: u64) !void {
+        var input = bytes;
+        var decoder = &(self.decoder orelse return error.NoDecoder);
+        while (true) {
+            const maybe = try decoder.next(self.allocator, &input);
+            const frame = maybe orelse return;
+            self.frame_started = null;
+            defer frame.deinit(self.allocator);
+            try self.handleFrame(frame, now_ms);
+        }
+    }
+
+    fn handleFrame(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
+        switch (self.state) {
+            .closed, .disconnected => return error.UnexpectedFrame,
+            .handshaking => return self.handleWelcome(frame, now_ms),
+            .ready => return self.handleReady(frame, now_ms),
+        }
+    }
+
+    fn handleWelcome(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
+        if (frame.header.message_type != .welcome) return error.UnexpectedFrame;
+        const welcome = handshake.decodeWelcome(self.allocator, frame) catch return error.InvalidWelcome;
+        defer welcome.deinit();
+
+        const selected = self.selectVersion(welcome.version) catch return error.InvalidWelcome;
+        self.version = selected;
+        self.engine_matches = handshake.enginesEqual(self.options.engine_build_id, welcome.engine_build_id);
+        self.session.applyAdvertisedLimits(welcome.limits.snapshot_bytes, welcome.limits.queued_bytes_per_stream);
+        self.state = .ready;
+        self.reconnect.reset();
+        self.reattach_at = now_ms;
+        self.pushEvent(.{ .connected = .{
+            .machine = self.options.machine,
+            .daemon_id = welcome.daemon_id,
+            .version = selected,
+            .engine_matches = self.engine_matches,
+        } });
+        self.maybeAttach(now_ms);
+    }
+
+    fn selectVersion(self: *const Connection, selected: u32) !u32 {
+        _ = self;
+        if (selected < handshake.version_min or selected > handshake.version_max) return error.UnsupportedSelection;
+        if (selected != handshake.version_max) return error.UnsupportedSelection;
+        return selected;
+    }
+
+    fn handleReady(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
+        const header = frame.header;
+        if (isStreamFrame(header.message_type) and header.stream_id != self.session.stream_id) {
+            // An attach does not end the previous subscription. Frames for an
+            // older stream may cross the new response; they belong to a mirror
+            // this connection no longer owns and must never patch the new one.
+            return;
+        }
+        switch (header.message_type) {
+            .hello, .welcome => return error.UnexpectedHandshake,
+            .response => try self.handleResponse(frame, now_ms),
+            .snapshot_begin => {
+                const update = self.session.onSnapshotBegin(header.stream_id, header.sequence, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .snapshot_chunk => {
+                const update = try self.session.onSnapshotChunk(header.stream_id, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .snapshot_end => {
+                const update = try self.session.onSnapshotEnd(header.stream_id);
+                try self.handleUpdate(update, now_ms);
+            },
+            .output => {
+                const update = try self.session.onOutput(header.stream_id, header.sequence, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .resize => {
+                const update = try self.session.onResize(header.stream_id, header.sequence, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .reset => {
+                const update = try self.session.onReset(header.stream_id, header.sequence, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .exit => {
+                const update = try self.session.onExit(header.stream_id, header.sequence, frame.payload);
+                try self.handleUpdate(update, now_ms);
+            },
+            .resync => {
+                const update = self.session.onResync(header.stream_id);
+                try self.handleUpdate(update, now_ms);
+            },
+            .event, .input_ack => {},
+            .request => return error.UnexpectedRequest,
+            else => return error.UnexpectedFrame,
+        }
+    }
+
+    fn handleResponse(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
+        const request_id = self.pending_attach orelse return error.UnsolicitedResponse;
+        self.pending_attach = null;
+        const pending: protocol.control.PendingRequest = .{
+            .request_id = request_id,
+            .method = .@"pane.attach",
+        };
+        const response = protocol.control.decodeResponse(self.allocator, self.version, frame, pending) catch
+            return error.InvalidResponse;
+        defer response.deinit();
+
+        if (response.outcome == .failure) {
+            const failure: AttachFailure = if (response.outcome.failure.code) |code| switch (code) {
+                .unsupported => .unsupported,
+                else => .other,
+            } else .unknown;
+            self.pushEvent(.{ .attach_failed = .{ .machine = self.options.machine, .failure = failure } });
+            self.scheduleReattach(now_ms);
+            return;
+        }
+
+        const attached = attach.readResponse(&response) catch return error.InvalidResponse;
+        self.session.beginAttach(attached.stream_id, attached.epoch);
+        self.exit_reported = false;
+        self.reattach.reset();
+        self.reattach_at = 0;
+        self.pushEvent(.{ .attached = .{
+            .machine = self.options.machine,
+            .stream_id = attached.stream_id,
+            .epoch = attached.epoch,
+        } });
+    }
+
+    fn handleUpdate(self: *Connection, update: session_mod.Update, now_ms: u64) !void {
+        if (update.gap) |reason| {
+            self.pushEvent(.{ .gap = .{
+                .machine = self.options.machine,
+                .stream_id = self.session.stream_id,
+                .reason = reason,
+            } });
+            self.scheduleReattach(now_ms);
+            return;
+        }
+        if (self.session.state == .exited and !self.exit_reported) {
+            if (self.session.exit_status) |exit| {
+                self.exit_reported = true;
+                self.pushEvent(.{ .exited = .{
+                    .machine = self.options.machine,
+                    .stream_id = self.session.stream_id,
+                    .exit = exit,
+                } });
+            }
+        }
+        if (self.session.generation != self.last_ready_generation) {
+            self.last_ready_generation = self.session.generation;
+            self.reattach.reset();
+            self.reattach_at = 0;
+            self.pushEvent(.{ .mirror_ready = .{
+                .machine = self.options.machine,
+                .stream_id = self.session.stream_id,
+                .generation = self.session.generation,
+            } });
+        }
+    }
+
+    fn scheduleReattach(self: *Connection, now_ms: u64) void {
+        const delay = self.reattach.next();
+        self.reattach_at = std.math.add(u64, now_ms, delay) catch now_ms;
+    }
+
+    fn maybeAttach(self: *Connection, now_ms: u64) void {
+        if (self.state != .ready) return;
+        if (!self.needsAttach()) return;
+        if (self.pending_attach != null) return;
+        if (now_ms < self.reattach_at) return;
+        const options_attach = self.options.attach orelse return;
+
+        const request_id = self.next_request_id;
+        self.next_request_id +%= 1;
+        const payload = (attach.Request{
+            .request_id = request_id,
+            .pane_id = options_attach.pane_id,
+            .view_size = options_attach.view_size,
+        }).encode(self.allocator) catch return;
+        defer self.allocator.free(payload);
+        self.queueFrame(.request, 0, 0, payload, .administrative) catch return;
+        self.pending_attach = request_id;
+    }
+
+    fn queueFrame(
+        self: *Connection,
+        message_type: protocol.MessageType,
+        stream_id: u64,
+        sequence: u64,
+        payload: []const u8,
+        kind: FrameKind,
+    ) !void {
+        const encoded_len = try protocol.encodedLen(payload.len);
+        if (encoded_len > self.options.max_outgoing_bytes -| self.outgoing_bytes) return error.QueueFull;
+        const bytes = try self.allocator.alloc(u8, encoded_len);
+        errdefer self.allocator.free(bytes);
+        _ = try protocol.encode(bytes, .{
+            .message_type = message_type,
+            .stream_id = stream_id,
+            .sequence = sequence,
+            .payload = payload,
+        });
+        try self.outgoing.append(self.allocator, .{ .bytes = bytes, .kind = kind });
+        self.outgoing_bytes += encoded_len;
+    }
+
+    fn flush(self: *Connection, now_ms: u64) void {
+        var written: usize = 0;
+        while (self.outgoing.items.len != 0) {
+            if (written >= self.options.write_budget) return;
+            const current_transport = self.transport orelse return;
+            const frame = &self.outgoing.items[0];
+            if (frame.offset == frame.bytes.len) {
+                self.finishFirstFrame();
+                continue;
+            }
+            const want = @min(frame.bytes.len - frame.offset, self.options.write_budget - written);
+            const count = current_transport.write(frame.bytes[frame.offset..][0..want]) catch |err| switch (err) {
+                error.WouldBlock => return,
+                error.EndOfStream => {
+                    self.disconnect(.eof, now_ms);
+                    return;
+                },
+                error.Failed => {
+                    self.disconnect(.transport, now_ms);
+                    return;
+                },
+            };
+            if (count == 0) return;
+            frame.offset += count;
+            written += count;
+            if (frame.offset == frame.bytes.len) self.finishFirstFrame();
+        }
+    }
+
+    fn finishFirstFrame(self: *Connection) void {
+        const frame = self.outgoing.orderedRemove(0);
+        self.outgoing_bytes -= frame.bytes.len;
+        self.allocator.free(frame.bytes);
+    }
+
+    fn disconnect(self: *Connection, reason: DisconnectReason, now_ms: u64) void {
+        if (self.state == .disconnected or self.state == .closed) return;
+
+        var input_frames: usize = 0;
+        var input_bytes: usize = 0;
+        for (self.outgoing.items) |frame| {
+            if (frame.kind != .input) continue;
+            input_frames += 1;
+            input_bytes += frame.bytes.len - frame.offset;
+        }
+        self.dropTransport();
+        self.clearOutgoing();
+        self.session.disconnected();
+        self.pending_attach = null;
+        self.frame_started = null;
+        self.pushEvent(.{ .disconnected = .{ .machine = self.options.machine, .reason = reason } });
+        if (input_frames != 0) {
+            self.pushEvent(.{ .input_incomplete = .{
+                .machine = self.options.machine,
+                .frames = input_frames,
+                .bytes = input_bytes,
+            } });
+        }
+
+        if (self.source != null) {
+            const delay = self.reconnect.next();
+            self.retry_at = std.math.add(u64, now_ms, delay) catch now_ms;
+            self.state = .disconnected;
+            self.pushEvent(.{ .reconnecting = .{
+                .machine = self.options.machine,
+                .attempt = self.reconnect.attempt,
+                .delay_ms = delay,
+            } });
+        } else {
+            self.state = .closed;
+            self.pushEvent(.{ .closed = .{ .machine = self.options.machine } });
+        }
+    }
+
+    fn dropTransport(self: *Connection) void {
+        if (self.transport) |value| {
+            value.close();
+            self.transport = null;
+        }
+        if (self.decoder) |*decoder| decoder.deinit(self.allocator);
+        self.decoder = null;
+    }
+
+    fn clearOutgoing(self: *Connection) void {
+        for (self.outgoing.items) |frame| self.allocator.free(frame.bytes);
+        self.outgoing.clearRetainingCapacity();
+        self.outgoing_bytes = 0;
+    }
+
+    fn pushEvent(self: *Connection, event: Event) void {
+        if (self.events.items.len == event_limit) {
+            _ = self.events.orderedRemove(0);
+            self.dropped_events += 1;
+        }
+        self.events.append(self.allocator, event) catch {
+            self.dropped_events += 1;
+        };
+    }
+};
+
+fn isStreamFrame(message_type: protocol.MessageType) bool {
+    return switch (message_type) {
+        .snapshot_begin, .snapshot_chunk, .snapshot_end, .output, .resize, .reset, .exit, .resync => true,
+        else => false,
+    };
+}
+
+fn earlier(current: ?u64, candidate: u64) ?u64 {
+    return if (current) |value| @min(value, candidate) else candidate;
+}
+
+pub fn monotonicMs() u64 {
+    var time: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.MONOTONIC, &time) != 0) return 0;
+    return @as(u64, @intCast(time.sec)) * 1000 + @as(u64, @intCast(time.nsec)) / std.time.ns_per_ms;
+}
+
+test {
+    _ = @import("connection-test.zig");
+}
