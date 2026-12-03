@@ -5,13 +5,21 @@ import Foundation
 enum InteractionChecks {
     static func run(_ check: (String, Bool) -> Void) {
         selectionChecks(check)
+        selectionGestureChecks(check)
+        selectionGestureDragChecks(check)
+        selectionScrollbackChecks(check)
         scrollChecks(check)
         pasteChecks(check)
         scrollKeepsSelectionChecks(check)
     }
 
-    private static func line(_ id: UInt64, _ text: String, wrapped: Bool = false) -> TerminalLine {
-        TerminalLine(id: LineID(id), text: text, isWrapped: wrapped)
+    private static func line(
+        _ id: UInt64,
+        _ text: String,
+        wrapped: Bool = false,
+        semantic: TerminalLineSemantic = .output
+    ) -> TerminalLine {
+        TerminalLine(id: LineID(id), text: text, isWrapped: wrapped, semantic: semantic)
     }
 
     private static func point(_ id: UInt64, _ column: Int) -> SelectionPoint {
@@ -99,6 +107,333 @@ enum InteractionChecks {
         cleared.extend(to: point(1, 2))
         cleared.clear()
         check("selection: clear removes the range", cleared.text(in: row) == nil)
+    }
+
+    private static func selectionGestureChecks(_ check: (String, Bool) -> Void) {
+        let words = [line(1, "hello world")]
+
+        var word = SelectionModel()
+        word.begin(at: point(1, 0), clickCount: 2, in: words)
+        check("selection word: first word", word.text(in: words) == "hello")
+        word.begin(at: point(1, 7), clickCount: 2, in: words)
+        check("selection word: second word", word.text(in: words) == "world")
+
+        let paths = [line(1, "foo-bar/baz.txt:1")]
+        var pathWord = SelectionModel()
+        pathWord.begin(at: point(1, 0), clickCount: 2, in: paths)
+        check(
+            "selection word: slash, dot and hyphen stay in a word",
+            pathWord.text(in: paths) == "foo-bar/baz.txt"
+        )
+        pathWord.begin(at: point(1, 16), clickCount: 2, in: paths)
+        check("selection word: colon ends the word", pathWord.text(in: paths) == "1")
+        pathWord.begin(at: point(1, 15), clickCount: 2, in: paths)
+        check("selection word: punctuation run is selectable", pathWord.text(in: paths) == ":")
+
+        var space = SelectionModel()
+        space.begin(at: point(1, 5), clickCount: 2, in: words)
+        check(
+            "selection word: whitespace resolves to its run",
+            space.anchor == point(1, 5) && space.focus == point(1, 6)
+        )
+
+        var gesture = SelectionGesture()
+        check(
+            "selection gesture: default click table",
+            gesture.kind(forClickCount: 1) == .character
+                && gesture.kind(forClickCount: 2) == .word
+                && gesture.kind(forClickCount: 3) == .line
+                && gesture.kind(forClickCount: 9) == .line
+        )
+        gesture.doubleClick = .line
+        gesture.tripleClick = .word
+        check(
+            "selection gesture: caller table replaces the defaults",
+            gesture.kind(forClickCount: 2) == .line
+                && gesture.kind(forClickCount: 3) == .word
+        )
+
+        let acrossWrap = [line(1, "hel", wrapped: true), line(2, "lo world")]
+        var wrapWord = SelectionModel()
+        wrapWord.begin(at: point(1, 0), clickCount: 2, in: acrossWrap)
+        check("selection word: crosses a soft wrap", wrapWord.text(in: acrossWrap) == "hello")
+        wrapWord.begin(at: point(2, 1), clickCount: 2, in: acrossWrap)
+        check("selection word: continuation line resolves the whole word", wrapWord.text(in: acrossWrap) == "hello")
+        wrapWord.begin(at: point(2, 7), clickCount: 2, in: acrossWrap)
+        check("selection word: second word after a wrap", wrapWord.text(in: acrossWrap) == "world")
+
+        let classChange = [line(1, "foo", wrapped: true), line(2, " bar")]
+        var classWord = SelectionModel()
+        classWord.begin(at: point(2, 2), clickCount: 2, in: classChange)
+        check("selection word: wrap does not merge unlike classes", classWord.text(in: classChange) == "bar")
+        classWord.begin(at: point(1, 1), clickCount: 2, in: classChange)
+        check("selection word: reverse wrap stops at the class change", classWord.text(in: classChange) == "foo")
+
+        let hardBreak = [line(1, "hel"), line(2, "lo")]
+        var hardWord = SelectionModel()
+        hardWord.begin(at: point(1, 0), clickCount: 2, in: hardBreak)
+        check("selection word: hard break ends the word", hardWord.text(in: hardBreak) == "hel")
+
+        let manyWraps = [
+            line(1, "ab", wrapped: true),
+            line(2, "cd", wrapped: true),
+            line(3, "ef"),
+        ]
+        var manyWrapWord = SelectionModel()
+        manyWrapWord.begin(at: point(3, 1), clickCount: 2, in: manyWraps)
+        check("selection word: crosses several soft wraps", manyWrapWord.text(in: manyWraps) == "abcdef")
+
+        let wide = TerminalLine(
+            id: LineID(1),
+            cells: [
+                TerminalCell(text: "a", width: 1),
+                TerminalCell(text: "世", width: 2),
+                .continuation,
+                TerminalCell(text: "b", width: 1),
+            ]
+        )
+        var wideWord = SelectionModel()
+        wideWord.begin(at: point(1, 2), clickCount: 2, in: [wide])
+        check("selection word: continuation cell resolves the whole glyph", wideWord.text(in: [wide]) == "a世b")
+
+        let logical = [
+            line(1, "abc", wrapped: true),
+            line(2, "def"),
+            line(3, "ghi", wrapped: true),
+            line(4, "jkl"),
+        ]
+        var lineSelection = SelectionModel()
+        lineSelection.begin(at: point(2, 1), clickCount: 3, in: logical)
+        check("selection line: first logical line", lineSelection.text(in: logical) == "abcdef")
+        lineSelection.begin(at: point(3, 0), clickCount: 3, in: logical)
+        check("selection line: second logical line", lineSelection.text(in: logical) == "ghijkl")
+        lineSelection.begin(at: point(4, 2), clickCount: 4, in: logical)
+        check("selection line: repeats stay on the last line", lineSelection.text(in: logical) == "ghijkl")
+
+        let padded = [line(1, "ab   ")]
+        var paddedLine = SelectionModel()
+        paddedLine.begin(at: point(1, 0), clickCount: 3, in: padded)
+        check("selection line: trailing blanks trimmed", paddedLine.text(in: padded) == "ab")
+
+        var wideLine = SelectionModel()
+        wideLine.begin(at: point(1, 0), clickCount: 3, in: [wide])
+        check("selection line: wide cells kept whole", wideLine.text(in: [wide]) == "a世b")
+
+        let blockRows = [
+            line(1, "abcdef"),
+            TerminalLine(
+                id: LineID(2),
+                cells: [
+                    TerminalCell(text: "1", width: 1),
+                    TerminalCell(text: "2", width: 1),
+                    TerminalCell(text: "世", width: 2),
+                    .continuation,
+                    TerminalCell(text: "世", width: 2),
+                    .continuation,
+                ]
+            ),
+        ]
+        var block = SelectionModel()
+        block.begin(at: point(1, 1), kind: .block, in: blockRows)
+        block.drag(to: point(2, 5), in: blockRows)
+        block.endDrag()
+        check("selection block: rectangle across rows and wide cells", block.text(in: blockRows) == "bcde\n2世世")
+
+        var reverseBlock = SelectionModel()
+        reverseBlock.begin(at: point(2, 5), kind: .block, in: blockRows)
+        reverseBlock.drag(to: point(1, 1), in: blockRows)
+        reverseBlock.endDrag()
+        check("selection block: corners normalize", reverseBlock.text(in: blockRows) == "bcde\n2世世")
+
+        let blockPadded = [line(1, "ab  "), line(2, "cd  ")]
+        var paddedBlock = SelectionModel()
+        paddedBlock.begin(at: point(1, 0), kind: .block, in: blockPadded)
+        paddedBlock.drag(to: point(2, 4), in: blockPadded)
+        paddedBlock.endDrag()
+        check("selection block: each row trims its own blanks", paddedBlock.text(in: blockPadded) == "ab\ncd")
+
+        let blockWrap = [line(1, "abcd", wrapped: true), line(2, "efgh")]
+        var wrappedBlock = SelectionModel()
+        wrappedBlock.begin(at: point(1, 0), kind: .block, in: blockWrap)
+        wrappedBlock.drag(to: point(2, 2), in: blockWrap)
+        wrappedBlock.endDrag()
+        check("selection block: wraps stay physical rows", wrappedBlock.text(in: blockWrap) == "ab\nef")
+
+        var wideStartBlock = SelectionModel()
+        wideStartBlock.begin(at: point(1, 2), kind: .block, in: [wide])
+        wideStartBlock.drag(to: point(1, 4), in: [wide])
+        wideStartBlock.endDrag()
+        check("selection block: edge snaps out of a wide glyph", wideStartBlock.text(in: [wide]) == "世b")
+
+        let threeLines = [line(1, "aa"), line(2, "bb"), line(3, "cc")]
+
+        var shift = SelectionModel()
+        shift.begin(at: point(1, 0))
+        shift.extend(to: point(1, 2))
+        shift.endDrag()
+        shift.begin(at: point(1, 5), clickCount: 1, modifiers: .shift, in: words)
+        check("selection shift: extends a character anchor", shift.text(in: words) == "hello")
+        shift.begin(at: point(1, 3), clickCount: 1, modifiers: .shift, in: words)
+        check("selection shift: second extend keeps the anchor", shift.text(in: words) == "hel")
+
+        var shiftWordBack = SelectionModel()
+        shiftWordBack.begin(at: point(1, 7), clickCount: 2, in: words)
+        shiftWordBack.begin(at: point(1, 1), clickCount: 1, modifiers: .shift, in: words)
+        check("selection shift: backward keeps the original word whole", shiftWordBack.text(in: words) == "hello world")
+
+        var shiftWordForward = SelectionModel()
+        shiftWordForward.begin(at: point(1, 0), clickCount: 2, in: words)
+        shiftWordForward.begin(at: point(1, 8), clickCount: 1, modifiers: .shift, in: words)
+        check("selection shift: forward selects whole words", shiftWordForward.text(in: words) == "hello world")
+
+        var shiftLineBack = SelectionModel()
+        shiftLineBack.begin(at: point(2, 0), clickCount: 3, in: threeLines)
+        shiftLineBack.begin(at: point(1, 1), clickCount: 1, modifiers: .shift, in: threeLines)
+        check("selection shift: backward keeps lines whole", shiftLineBack.text(in: threeLines) == "aa\nbb")
+
+        var shiftLineForward = SelectionModel()
+        shiftLineForward.begin(at: point(2, 0), clickCount: 3, in: threeLines)
+        shiftLineForward.begin(at: point(3, 1), clickCount: 1, modifiers: .shift, in: threeLines)
+        check("selection shift: forward selects whole lines", shiftLineForward.text(in: threeLines) == "bb\ncc")
+
+        let outputLines = [
+            line(1, "$ ", semantic: .prompt),
+            line(2, "make", semantic: .input),
+            line(3, "out one ", wrapped: true),
+            line(4, "two"),
+            line(5, "$ ", semantic: .prompt),
+            line(6, "ls", semantic: .input),
+            line(7, "file"),
+        ]
+        var output = SelectionModel()
+        output.begin(at: point(3, 1), kind: .output, in: outputLines)
+        check("selection output: stops at prompt bounds", output.text(in: outputLines) == "out one two")
+        output.begin(at: point(7, 1), kind: .output, in: outputLines)
+        check("selection output: selects the next command output", output.text(in: outputLines) == "file")
+        output.begin(at: point(6, 0), kind: .output, in: outputLines)
+        check(
+            "selection output: a non-output line falls back to a character",
+            output.kind == .character && output.text(in: outputLines) == ""
+        )
+
+        var defaultOutput = SelectionModel()
+        defaultOutput.begin(at: point(1, 1), kind: .output, in: words)
+        check("selection output: unmarked lines default to output", defaultOutput.text(in: words) == "hello world")
+    }
+
+    private static func selectionGestureDragChecks(_ check: (String, Bool) -> Void) {
+        let words = [line(1, "hello world")]
+
+        var wordDrag = SelectionModel()
+        wordDrag.begin(at: point(1, 0), clickCount: 2, in: words)
+        wordDrag.drag(to: point(1, 7), in: words)
+        wordDrag.endDrag()
+        check("selection drag word: forward spans both words", wordDrag.text(in: words) == "hello world")
+
+        var wordDragBack = SelectionModel()
+        wordDragBack.begin(at: point(1, 7), clickCount: 2, in: words)
+        wordDragBack.drag(to: point(1, 1), in: words)
+        wordDragBack.endDrag()
+        check("selection drag word: backward spans both words", wordDragBack.text(in: words) == "hello world")
+
+        var overSeparator = SelectionModel()
+        overSeparator.begin(at: point(1, 0), clickCount: 2, in: words)
+        overSeparator.drag(to: point(1, 5), in: words)
+        check("selection drag word: separator does not collapse the range", overSeparator.text(in: words) == "hello")
+        overSeparator.drag(to: point(1, 7), in: words)
+        check("selection drag word: resumes past the separator", overSeparator.text(in: words) == "hello world")
+
+        let wrapWords = [line(1, "hel", wrapped: true), line(2, "lo world")]
+        var wrapDrag = SelectionModel()
+        wrapDrag.begin(at: point(1, 1), clickCount: 2, in: wrapWords)
+        wrapDrag.drag(to: point(2, 7), in: wrapWords)
+        wrapDrag.endDrag()
+        check("selection drag word: crosses a soft wrap", wrapDrag.text(in: wrapWords) == "hello world")
+
+        let threeLines = [line(1, "aa"), line(2, "bb"), line(3, "cc")]
+        var lineDrag = SelectionModel()
+        lineDrag.begin(at: point(2, 0), clickCount: 3, in: threeLines)
+        lineDrag.drag(to: point(1, 1), in: threeLines)
+        check("selection drag line: backward keeps lines whole", lineDrag.text(in: threeLines) == "aa\nbb")
+        lineDrag.drag(to: point(3, 1), in: threeLines)
+        check("selection drag line: forward keeps lines whole", lineDrag.text(in: threeLines) == "bb\ncc")
+
+        let shuffled = [line(100, "hello ", wrapped: true), line(5, "world")]
+        var shuffledDrag = SelectionModel()
+        shuffledDrag.begin(at: point(100, 0), clickCount: 2, in: shuffled)
+        shuffledDrag.drag(to: point(5, 3), in: shuffled)
+        shuffledDrag.endDrag()
+        check("selection drag: direction follows row order, not line ID", shuffledDrag.text(in: shuffled) == "hello world")
+
+        var auto = SelectionModel()
+        check(
+            "selection autoscroll: hidden without a drag",
+            auto.autoscroll(forViewportRow: 0, viewportRows: 10) == .none
+        )
+        auto.begin(at: point(1, 0))
+        check("selection autoscroll: top edge scrolls up", auto.autoscroll(forViewportRow: 0, viewportRows: 10) == .up)
+        check("selection autoscroll: bottom edge scrolls down", auto.autoscroll(forViewportRow: 9, viewportRows: 10) == .down)
+        check("selection autoscroll: middle does nothing", auto.autoscroll(forViewportRow: 5, viewportRows: 10) == .none)
+        check("selection autoscroll: empty viewport does nothing", auto.autoscroll(forViewportRow: 0, viewportRows: 0) == .none)
+        check(
+            "selection autoscroll: wider edge band",
+            auto.autoscroll(forViewportRow: 1, viewportRows: 10, edgeRows: 2) == .up
+                && auto.autoscroll(forViewportRow: 8, viewportRows: 10, edgeRows: 2) == .down
+                && auto.autoscroll(forViewportRow: 5, viewportRows: 10, edgeRows: 2) == .none
+        )
+        auto.endDrag()
+        check(
+            "selection autoscroll: hidden after release",
+            auto.autoscroll(forViewportRow: 0, viewportRows: 10) == .none
+        )
+    }
+
+    private static func selectionScrollbackChecks(_ check: (String, Bool) -> Void) {
+        var lines = [line(1, "old line"), line(2, "live output")]
+        var selection = SelectionModel()
+        selection.begin(at: point(1, 0))
+        selection.extend(to: point(1, 8))
+        selection.endDrag()
+        check("selection scrollback: initial text", selection.text(in: lines) == "old line")
+
+        for id in 3...8 {
+            lines.append(line(UInt64(id), "line\(id)"))
+        }
+        check("selection scrollback: text survives new live output", selection.text(in: lines) == "old line")
+
+        lines.insert(line(0, "backfilled history"), at: 0)
+        check("selection scrollback: text survives history backfill", selection.text(in: lines) == "old line")
+
+        var word = SelectionModel()
+        word.begin(at: point(2, 5), clickCount: 2, in: lines)
+        check("selection scrollback: word selection on live text", word.text(in: lines) == "output")
+        lines[2] = line(2, "live output grew")
+        check("selection scrollback: word follows its line's new text", word.text(in: lines) == "output")
+
+        lines.removeAll { $0.id == LineID(1) }
+        check("selection scrollback: evicted endpoint yields nil", selection.text(in: lines) == nil)
+
+        var missing = SelectionModel()
+        missing.begin(at: point(99, 0), clickCount: 2, in: lines)
+        check(
+            "selection failure: missing word line falls back to a character",
+            missing.kind == .character && missing.text(in: lines) == nil
+        )
+
+        var emptyCells = SelectionModel()
+        let empty = TerminalLine(id: LineID(50), cells: [])
+        emptyCells.begin(at: point(50, 0), clickCount: 2, in: [empty])
+        check(
+            "selection failure: empty line falls back to a character",
+            emptyCells.kind == .character && emptyCells.text(in: [empty]) == ""
+        )
+
+        var emptyAll = SelectionModel()
+        emptyAll.begin(at: point(1, 0))
+        emptyAll.extend(to: point(1, 2))
+        emptyAll.endDrag()
+        emptyAll.selectAll(in: [])
+        check("selection failure: select all of nothing clears", emptyAll.isEmpty)
     }
 
     private static func scrollChecks(_ check: (String, Bool) -> Void) {

@@ -42,26 +42,49 @@ public struct TerminalCell: Equatable, Sendable {
     }
 }
 
+/// Semantic role of a line, reported by shell integration. Output selection
+/// uses it to stop at prompt and command boundaries.
+public enum TerminalLineSemantic: Equatable, Sendable {
+    case output
+    case prompt
+    case input
+}
+
 /// A single line of terminal content with a stable identity.
 public struct TerminalLine: Equatable, Sendable {
     public let id: LineID
     public let cells: [TerminalCell]
     /// True when the next line is a visual continuation of this one.
     public let isWrapped: Bool
+    /// Shell-integration role. Lines without marks default to output so a
+    /// pane still has a well-defined output region.
+    public let semantic: TerminalLineSemantic
 
-    public init(id: LineID, cells: [TerminalCell], isWrapped: Bool = false) {
+    public init(
+        id: LineID,
+        cells: [TerminalCell],
+        isWrapped: Bool = false,
+        semantic: TerminalLineSemantic = .output
+    ) {
         self.id = id
         self.cells = cells
         self.isWrapped = isWrapped
+        self.semantic = semantic
     }
 
     /// Convenience for tests and plain text. Every character takes one column;
     /// wide glyphs use the explicit `cells` initializer.
-    public init(id: LineID, text: String, isWrapped: Bool = false) {
+    public init(
+        id: LineID,
+        text: String,
+        isWrapped: Bool = false,
+        semantic: TerminalLineSemantic = .output
+    ) {
         self.init(
             id: id,
             cells: text.map { TerminalCell(text: String($0), width: 1) },
-            isWrapped: isWrapped
+            isWrapped: isWrapped,
+            semantic: semantic
         )
     }
 
