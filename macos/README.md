@@ -33,9 +33,9 @@ then quits, so a script can verify the launch path:
 swift run --package-path macos daVinci --smoke-test
 ```
 
-The bundle, signing and live-reload loop arrive in P0.4. Terminal rendering is
-P7, and `Sources/CDavinci/include/davinci_client.h` stays a small declaration
-until the full C ABI in P6.2.
+The bundle, signing and live-reload loop are in `scripts/dev`. Terminal
+rendering is P7, and `Sources/CDavinci/include/davinci_client.h` stays a small
+declaration until the full C ABI in P6.2.
 
 ## Interaction
 
@@ -72,3 +72,23 @@ The terminal view supplies lines each frame and forwards mouse drags as
   for P7.4's launch path.
 - `PaneFailureTestHook` reaches every state from the app test runner without
   killing a child or a daemon.
+
+## Restore
+
+`Sources/DaVinciKit/Restore` holds the launch-restore model for P7.4:
+
+- `WindowFrameStore` persists each daemon window's frame in a private,
+  versioned file. `WindowFrameRestorer` keeps an exact frame when its display
+  is still present, fits a frame onto a fallback display when it is gone, and
+  cascades only frames that would land on top of each other.
+- `RestoreCoordinator` runs the launch order: show the saved window frame,
+  attach with that view's size, draw the snapshot at READY, then fill history
+  behind the live screen. A resize before history finishes requests a fresh
+  snapshot.
+- A down daemon is started once. An engine mismatch pauses the launch and
+  exposes `VersionMismatch` plus three explicit choices; nothing attaches
+  until one is chosen.
+
+The P7.1 view draws from `onPaneReady`, `onPaneHistory` and `onPaneLive`, and
+the P6.2 client adapter calls back with those events and supplies the daemon
+operations.

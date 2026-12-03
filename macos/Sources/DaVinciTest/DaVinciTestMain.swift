@@ -52,6 +52,7 @@ struct DaVinciTestMain {
 
         InteractionChecks.run(check)
         FailureChecks.run(check)
+        RestoreChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")

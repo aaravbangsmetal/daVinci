@@ -338,7 +338,7 @@ Goal: the small, boring process that never dies.
 - [x] **P7.3 Copy, paste, scroll.** Needs: P7.2.
   - Minimum set: drag selection, ⌘C, ⌘V with bracketed paste, smooth scroll, jump to bottom on typing.
   - Done when: selection stays on its text while output scrolls.
-- [ ] **P7.4 Restore.** Needs: P7.1, P5.6.
+- [x] **P7.4 Restore.** Needs: P7.1, P5.6.
   - Launch path: show the window frame, attach, draw at READY, fill history behind it. Daemon down → start it. Version mismatch → clear choice.
   - Done when: reopening restores window frames, spaces where macOS allows, scroll-to-live and the exact screen.
 - [x] (#112) **P7.5 Failure states.** Needs: P7.4.
