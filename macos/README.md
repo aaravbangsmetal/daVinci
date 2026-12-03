@@ -142,6 +142,22 @@ responder chain and maps `FindSession.matches` into view highlights.
 The P10 workspace passes the active pane's directory when it creates a tab or
 split. Selection only reads the file system; it never creates directories.
 
+## Finder
+
+`Sources/DaVinciKit/Finder` holds the ⌘K picker for P10.5:
+
+- `FinderIndex` searches an immutable snapshot of panes, tabs, hidden windows,
+  recent directories and commands. `FuzzyMatcher` folds case, diacritics and
+  width, prefers prefixes and consecutive runs, and returns match ranges.
+- `FinderModel` holds the query, ranked rows and selection; `RecentDirectories`
+  keeps a bounded newest-first directory list; `FinderCommand` is the command
+  catalog with menu-style shortcuts.
+- `FinderPanelController` is the panel: one field, arrow keys, Return to
+  activate, Escape to dismiss, and each row shows its shortcut. It asks a
+  `FinderSource` for the snapshot and calls back once when a row is chosen.
+
+The edit menu's **Finder…** item opens it with ⌘K.
+
 ## Failure states
 
 `Sources/DaVinciKit/Failure` reports a pane that is not simply running (P7.5):

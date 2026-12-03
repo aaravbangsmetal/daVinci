@@ -51,6 +51,13 @@ struct DaVinciTestMain {
         check("app menu ends with Quit", quit?.action == #selector(NSApplication.terminate(_:)))
         check("Quit uses Command-Q", quit?.keyEquivalent == "q")
 
+        let editMenu = menu.item(at: 1)?.submenu
+        let finder = editMenu?.items.first { $0.keyEquivalent == "k" }
+        check(
+            "edit menu opens the Finder on Command-K",
+            finder?.action == #selector(FinderPanelController.showFinder(_:))
+        )
+
         let windowMenu = menu.item(at: 2)?.submenu
         check(
             "window menu starts with Minimize",
@@ -71,6 +78,7 @@ struct DaVinciTestMain {
         UndoChecks.run(check)
         DirectoryChecks.run(check)
         FindChecks.run(check)
+        FinderChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
