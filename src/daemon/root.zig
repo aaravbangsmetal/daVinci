@@ -11,6 +11,7 @@ pub const persist = @import("persist");
 pub const terminal = @import("terminal");
 pub const protocol = @import("protocol");
 pub const event_loop = @import("event-loop.zig");
+pub const panes = @import("panes.zig");
 pub const socket = @import("socket.zig");
 pub const handshake = @import("handshake.zig");
 pub const requests = @import("requests.zig");
@@ -26,6 +27,7 @@ pub const signals = @import("signals.zig");
 
 test {
     _ = event_loop;
+    _ = panes;
     _ = socket;
     _ = handshake;
     _ = requests;

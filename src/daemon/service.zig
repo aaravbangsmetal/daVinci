@@ -5,7 +5,10 @@ const std = @import("std");
 const c = std.c;
 const limits = @import("protocol").limits;
 const protocol = @import("protocol");
+const model = @import("model");
+const pty = @import("pty");
 const event_loop = @import("event-loop.zig");
+const panes = @import("panes.zig");
 const socket = @import("socket.zig");
 const peer = @import("peer.zig");
 const handshake = @import("handshake.zig");
@@ -46,6 +49,7 @@ pub const Service = struct {
     listener: socket.Listener,
     listener_handle: ControlHandle,
     peers: [limits.clients_max]?Peer = @splat(null),
+    pane_slots: [limits.panes_max]?*panes.Pane = @splat(null),
     scratch: [limits.pty_read_budget]u8 = undefined,
     daemon_id: [16]u8,
     engine_build_id: []const u8,
@@ -90,6 +94,12 @@ pub const Service = struct {
     }
 
     pub fn deinit(self: *Service) void {
+        for (&self.pane_slots) |*slot| {
+            if (slot.*) |pane| {
+                pane.deinit();
+                slot.* = null;
+            }
+        }
         for (&self.peers) |*slot| {
             if (slot.*) |*entry| {
                 self.loop.unwatchControl(entry.handle) catch {};
@@ -144,8 +154,74 @@ pub const Service = struct {
         return count;
     }
 
-    /// Waits for readiness once and services every reported control. Panes
-    /// arrive with P5.3; until then a pane callback is a programming error.
+    pub fn paneCount(self: *const Service) usize {
+        var count: usize = 0;
+        for (self.pane_slots) |slot| {
+            if (slot != null) count += 1;
+        }
+        return count;
+    }
+
+    fn freePaneSlot(self: *Service) ?usize {
+        for (&self.pane_slots, 0..) |*slot, index| {
+            if (slot.* == null) return index;
+        }
+        return null;
+    }
+
+    fn findPaneRuntime(self: *Service, handle: PaneHandle) ?*panes.Pane {
+        for (&self.pane_slots) |*slot| {
+            if (slot.*) |pane| {
+                if (pane.handle) |owned| if (owned == handle) return pane;
+            }
+        }
+        return null;
+    }
+
+    fn removePaneRuntime(self: *Service, handle: PaneHandle) ?*panes.Pane {
+        for (&self.pane_slots) |*slot| {
+            if (slot.*) |pane| {
+                if (pane.handle) |owned| if (owned == handle) {
+                    slot.* = null;
+                    return pane;
+                };
+            }
+        }
+        return null;
+    }
+
+    /// Adopts a spawned child as an authoritative pane. The service takes
+    /// ownership of the child and its runtime on success. A failure before
+    /// adoption leaves the caller owning `child`, which is aborted here.
+    pub fn spawnPane(self: *Service, id: model.Id, child: pty.Child) !*panes.Pane {
+        var owned = child;
+        const slot = self.freePaneSlot() orelse {
+            owned.abort();
+            return error.PaneLimit;
+        };
+        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.pty.size) catch |err| {
+            owned.abort();
+            return err;
+        };
+        errdefer runtime.deinit();
+        const handle = self.loop.addChild(owned) catch |err| {
+            owned.abort();
+            return err;
+        };
+        runtime.attachHandle(handle);
+        self.pane_slots[slot] = runtime;
+        return runtime;
+    }
+
+    /// Registers a pane already attached to this service's loop. Used by
+    /// owners that built the PTY and runtime together before handing them off.
+    pub fn adoptPaneRuntime(self: *Service, runtime: *panes.Pane) !void {
+        if (runtime.loop != &self.loop) return error.ForeignPaneLoop;
+        const slot = self.freePaneSlot() orelse return error.PaneLimit;
+        self.pane_slots[slot] = runtime;
+    }
+
+    /// Waits for readiness once and services every reported control.
     pub fn step(self: *Service, timeout: ?*const c.timespec) !void {
         var sink: Sink = .{ .service = self };
         try self.loop.runOnce(timeout, &sink);
@@ -393,12 +469,16 @@ const Sink = struct {
         self.service.peerReady(handle, ready);
     }
 
-    pub fn onOutput(_: *Sink, _: *EventLoop, _: PaneHandle, _: []const u8) !void {
-        return error.UnexpectedPane;
+    pub fn onOutput(self: *Sink, _: *EventLoop, handle: PaneHandle, bytes: []const u8) !void {
+        const pane = self.service.findPaneRuntime(handle) orelse return error.UnknownPane;
+        try pane.processOutput(bytes);
     }
 
-    pub fn onStop(_: *Sink, _: *EventLoop, _: PaneHandle, _: Stop, _: bool) !void {
-        return error.UnexpectedPane;
+    pub fn onStop(_: *Sink, _: *EventLoop, _: PaneHandle, _: Stop, _: bool) !void {}
+
+    pub fn onChildExit(self: *Sink, loop: *EventLoop, handle: PaneHandle, _: pty.ExitStatus) !void {
+        if (self.service.removePaneRuntime(handle)) |pane| pane.deinit();
+        try loop.removePane(handle);
     }
 };
 
@@ -414,6 +494,7 @@ const FrameSink = struct {
 const testing = std.testing;
 
 extern "c" fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
+extern "c" fn cfmakeraw(settings: *c.termios) void;
 
 fn connectPath(path: [:0]const u8) !c.fd_t {
     const fd = c.socket(c.AF.UNIX, c.SOCK.STREAM, 0);
@@ -604,4 +685,56 @@ fn expectResponseCode(service: *Service, client: c.fd_t, code: []const u8) !void
     const parsed = try protocol.control.parseObject(testing.allocator, frames.items[0].payload);
     defer parsed.deinit();
     try testing.expectEqualStrings(code, parsed.value.object.get("error").?.object.get("code").?.string);
+}
+
+test "service routes PTY output through the pane authority and replies" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-pane-service.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try Service.init(testing.allocator, listener, .{});
+    defer service.deinit();
+
+    const size: pty.Size = .{ .cols = 80, .rows = 24 };
+    var opened = try pty.Pty.openWithSlave(size, null);
+    defer _ = c.close(opened.slave);
+    var settings: c.termios = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.tcgetattr(opened.slave, &settings));
+    cfmakeraw(&settings);
+    try testing.expectEqual(@as(c_int, 0), c.tcsetattr(opened.slave, .NOW, &settings));
+    const slave_flags = c.fcntl(opened.slave, c.F.GETFL);
+    try testing.expect(slave_flags != -1);
+    try testing.expectEqual(@as(c_int, 0), c.fcntl(
+        opened.slave,
+        c.F.SETFL,
+        slave_flags | @as(c_int, @bitCast(c.O{ .NONBLOCK = true })),
+    ));
+
+    const handle = service.loop.addPane(opened.pty) catch |err| {
+        opened.pty.close();
+        return err;
+    };
+    const runtime = try panes.Pane.init(testing.allocator, &service.loop, handle, model.Id.fromInt(1), size);
+    try service.adoptPaneRuntime(runtime);
+    try testing.expectEqual(@as(usize, 1), service.paneCount());
+
+    try testing.expectEqual(@as(isize, 4), c.write(opened.slave, "\x1b[6n", 4));
+    var reply: [16]u8 = undefined;
+    var reply_len: usize = 0;
+    const deadline = peer.monotonicMs() + 2_000;
+    while (reply_len < 6 and peer.monotonicMs() < deadline) {
+        try service.step(&wait);
+        const count = c.read(opened.slave, reply[reply_len..].ptr, reply.len - reply_len);
+        if (count > 0) {
+            reply_len += @intCast(count);
+            continue;
+        }
+        if (count < 0 and c.errno(count) != .AGAIN) return error.ReadFailed;
+    }
+    try testing.expectEqualStrings("\x1b[1;1R", reply[0..reply_len]);
 }
