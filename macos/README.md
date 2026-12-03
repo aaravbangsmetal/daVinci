@@ -196,3 +196,26 @@ The edit menu's **Finder…** item opens it with ⌘K.
 The P7.1 view draws from `onPaneReady`, `onPaneHistory` and `onPaneLive`, and
 the P6.2 client adapter calls back with those events and supplies the daemon
 operations.
+
+## First run
+
+`Sources/DaVinciKit/FirstRun` makes a cold launch reach a shell with no wizard
+or decision (P13.5):
+
+- `FirstRunCoordinator` asks the daemon for its windows. If none exist, it
+  starts a down daemon once, creates one default window with a terminal pane,
+  and hands it to the P7.4 restore path. Existing windows are left to the
+  workspace so first run never duplicates them.
+- The default window is centered on the main display, shrinks to fit a smaller
+  one, and uses an ordinary 80×24 shell view before the real view measures
+  itself.
+- An engine mismatch is not a first run. It defers to P7.4's update choice and
+  creates nothing before the user decides.
+- A daemon that cannot start, a failed window list or create, a window without
+  a terminal pane, and invalid IDs are reported instead of showing an empty
+  window.
+
+`FirstRunDaemon` is the seam the app's client adapter implements over the P6.2
+client with `window.list` and `window.create` (empty parameters select the
+daemon's default shell). Tests use a scripted daemon, so no socket or child
+process is needed.
