@@ -234,42 +234,6 @@ fn contains(allocator: std.mem.Allocator, target: Target, needle: []const u8) Er
     return std.mem.indexOf(u8, text, needle) != null;
 }
 
-pub fn readSource(text: []const u8) ?Source {
-    return std.meta.stringToEnum(Source, text);
-}
-
-pub fn waitKind(text: []const u8) ?WaitKind {
-    return std.meta.stringToEnum(WaitKind, text);
-}
-
-/// Encode the daemon result object for `pane.read`.
-pub fn encodeRead(
-    allocator: std.mem.Allocator,
-    result: ReadResult,
-) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, .{
-        .text = result.text,
-        .truncated = result.truncated,
-    }, .{});
-}
-
-/// Encode the daemon result object for `pane.wait`.
-pub fn encodeWait(allocator: std.mem.Allocator, matched: bool, status: ?Exit) ![]u8 {
-    const Wire = struct {
-        matched: bool,
-        exit: ?ExitJson = null,
-
-        const ExitJson = struct {
-            kind: []const u8,
-            code: i32,
-        };
-    };
-    return std.json.Stringify.valueAlloc(allocator, Wire{
-        .matched = matched,
-        .exit = if (status) |value| .{ .kind = @tagName(value.kind), .code = value.code } else null,
-    }, .{ .emit_null_optional_fields = false });
-}
-
 const testing = std.testing;
 var sink: u8 = 0;
 
