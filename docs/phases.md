@@ -332,7 +332,7 @@ Goal: the small, boring process that never dies.
 - [x] (#107) **P7.1 Terminal view.** Needs: P6.2, P0.4. Paths: `macos/Sources/TerminalView/`.
   - CoreText reference renderer drawing `acquire_frame`. Simple and correct. A plain 120×40 page shaped and drew in ~0.85 ms, so this is good enough to ship the milestone and later serves as the test reference.
   - Done when: styles, wide text, cursor shapes, alternate screen and scrollback match fixtures.
-- [ ] **P7.2 Text input.** Needs: P7.1. Paths: `macos/Sources/Input/`.
+- [x] **P7.2 Text input.** Needs: P7.1. Paths: `macos/Sources/Input/`.
   - `@preconcurrency NSTextInputClient` (plain conformance fails in Swift 6 mode with this SDK). Dead keys, marked text, candidate window position, Option-as-Alt per side, key repeat, physical key mapping.
   - Done when: Japanese, Chinese, Korean, Vietnamese, US International and emoji picker all work.
 - [x] **P7.3 Copy, paste, scroll.** Needs: P7.2.
