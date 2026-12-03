@@ -247,7 +247,7 @@ var resize_requested = std.atomic.Value(bool).init(false);
 fn handleSignal(signal: std.c.SIG) callconv(.c) void {
     switch (signal) {
         .WINCH => resize_requested.store(true, .release),
-        .INT, .TERM, .HUP, .QUIT => stop_requested.store(@backingInt(signal), .release),
+        .INT, .TERM, .HUP, .QUIT => stop_requested.store(@intCast(@backingInt(signal)), .release),
         else => {},
     }
 }
