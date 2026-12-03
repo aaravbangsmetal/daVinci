@@ -278,3 +278,27 @@ process is needed.
   longer terminates when the last window is hidden.
 - `WindowMenuController` keeps a **Hidden Windows** submenu current and brings
   a window back. The Window menu also offers Enter Full Screen.
+
+## Notifications
+
+`Sources/DaVinciKit/Notifications` decides when a finished command earns a
+system notice (P11.5):
+
+- `FinishedNoticePolicy` notifies only for a command that ran longer than ten
+  seconds while its pane was not visible. `PaneVisibility` requires the window
+  to be on the active stage, its tab to be selected and the split not to be
+  zoomed away, so a background tab or hidden window is the usual trigger.
+- A `ProgramNotificationRequest`, such as an explicit terminal notification,
+  bypasses the duration and visibility conditions because the program asked.
+  Titles and bodies are untrusted: control bytes are dropped, whitespace is
+  collapsed and both fields are bounded.
+- `FinishedNoticeCenter` asks the system for permission only when a notice is
+  ready. A denied user is never prompted again; an undecided user is asked at
+  the first useful notice. `SystemNotificationDecision` maps the system's
+  authorization and presentation settings, and an allowed user who turned
+  every surface off stays silent.
+- `SystemFinishedNoticePresenter` posts through the system notification center
+  and routes a click back to the exact pane. The identifier is pane-specific,
+  so a newer notice replaces the older one instead of building an inbox.
+- `FinishedNotice.paneID(from:)` reads both the user info and the identifier,
+  so activation still focuses the right pane when a system strips either.
