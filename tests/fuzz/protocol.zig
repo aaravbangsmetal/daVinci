@@ -103,10 +103,16 @@ fn exercise(gpa: std.mem.Allocator, random: std.Random, iteration: u64) !void {
             random.bytes(payload[0..payload_len]);
             const message_type = random.enumValue(protocol.MessageType);
             const request_response = message_type == .request or message_type == .response;
+            const zero_sequence = request_response or message_type == .output_ack;
             length += (try protocol.encode(buffer[length..], .{
                 .message_type = message_type,
-                .stream_id = if (request_response) 0 else random.int(u64),
-                .sequence = if (request_response) 0 else random.int(u64),
+                .stream_id = if (request_response)
+                    0
+                else if (message_type == .output_ack)
+                    random.int(u64) | 1
+                else
+                    random.int(u64),
+                .sequence = if (zero_sequence) 0 else random.int(u64),
                 .payload = payload[0..payload_len],
             })).len;
         }
@@ -123,7 +129,11 @@ fn exercise(gpa: std.mem.Allocator, random: std.Random, iteration: u64) !void {
                 break :blk error.UnknownType;
             },
             .flags => blk: {
-                buffer[last_start + 5] = random.intRangeAtMost(u8, 1, 255);
+                // SNAPSHOT_BEGIN owns bit 0; every higher bit is unsupported.
+                buffer[last_start + 5] = if (buffer[last_start + 4] == @backingInt(protocol.MessageType.snapshot_begin))
+                    random.intRangeAtMost(u8, 2, 255)
+                else
+                    random.intRangeAtMost(u8, 1, 255);
                 break :blk error.NonzeroFlags;
             },
             .reserved => blk: {

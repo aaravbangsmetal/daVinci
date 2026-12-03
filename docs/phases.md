@@ -235,7 +235,7 @@ Goal: a boring, strict, fuzzed wire format. Types and rules are in [protocol](pr
   - Version range, engine build ID, limits, client kind. Mismatched engines get control and plain text, never snapshots.
   - Done when: older, newer, wrong-engine, slow and silent peers are tested.
 
-- [ ] **P3.5 Flow control.** Needs: P3.2.
+- [x] (#45) **P3.5 Flow control.** Needs: P3.2.
   - `OUTPUT_ACK` (38): `u64 highest sequence applied, u64 total output bytes consumed`. Subscription options: initial window, `screen_only`, history on demand. `SNAPSHOT_BEGIN` flags mark prefix-only. Local attach uses the same path with a large window.
   - Keep transport-neutral: no descriptor passing, no shared memory, no reliance on `getpeereid` inside the protocol.
   - Done when: the codec runs unchanged over a pipe with 200 ms delay and arbitrary splits.

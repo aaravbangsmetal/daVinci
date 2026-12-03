@@ -230,8 +230,16 @@ pub const Service = struct {
     fn onPeerFrame(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
         switch (frame.header.message_type) {
             .request => try self.rejectRequest(entry, frame),
+            .output_ack => try applyOutputAck(entry, frame),
             else => {},
         }
+    }
+
+    /// The protocol codec validates the 16-byte payload; the subscription
+    /// table alone decides whether the stream and counters are valid.
+    fn applyOutputAck(entry: *Peer, frame: protocol.Frame) !void {
+        const ack = (try protocol.binary.decode(.output_ack, frame.payload)).output_ack;
+        _ = try entry.subscriptions.ackPayload(frame.header.stream_id, ack);
     }
 
     /// P5.2 has no method implementations yet. Structural errors close the

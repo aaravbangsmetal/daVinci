@@ -42,4 +42,5 @@ test {
     _ = @import("binary-test.zig");
     _ = @import("control-test.zig");
     _ = @import("handshake-test.zig");
+    _ = @import("flow-test.zig");
 }

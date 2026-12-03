@@ -3,7 +3,8 @@
 //! live output byte counts, then send only within the granted window.
 
 const std = @import("std");
-const limits = @import("protocol").limits;
+const protocol = @import("protocol");
+const limits = protocol.limits;
 const Allocator = std.mem.Allocator;
 
 pub const min_window: u32 = 64 * 1024;
@@ -158,6 +159,12 @@ pub const Table = struct {
         return error.InvalidStream;
     }
 
+    /// Applies the typed wire payload so the daemon never re-implements the
+    /// field order or widths of `OUTPUT_ACK`.
+    pub fn ackPayload(self: *Table, id: u64, value: protocol.binary.OutputAck) Error!AckResult {
+        return self.ack(id, value.highest_sequence_applied, value.total_output_bytes_consumed);
+    }
+
     /// Ends a subscription. Its odd ID stays classified as ended so late
     /// acknowledgments are ignored rather than treated as protocol errors.
     pub fn end(self: *Table, gpa: Allocator, id: u64) void {
@@ -265,4 +272,51 @@ test "a full stream table is a limit, not a leak" {
     for (0..max_streams) |_| _ = try table.allocate(false, 0, 0);
     try testing.expectError(error.StreamLimit, table.allocate(false, 0, 0));
     try testing.expectEqual(max_streams, table.count);
+}
+
+test "decoded acknowledgments restore credit one byte at a time" {
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    const id = try table.allocate(true, min_window, 20);
+    const stream = table.get(id).?;
+    try stream.recordSend(testing.allocator, 21, 40 * 1024);
+    try stream.recordSend(testing.allocator, 22, 10 * 1024);
+    try testing.expectEqual(@as(u64, 50 * 1024), stream.outstandingBytes());
+
+    const acks = [_]protocol.binary.OutputAck{
+        .{ .highest_sequence_applied = 21, .total_output_bytes_consumed = 40 * 1024 },
+        .{ .highest_sequence_applied = 22, .total_output_bytes_consumed = 50 * 1024 },
+    };
+    var wire: [acks.len * (protocol.header_len + 16)]u8 = undefined;
+    var length: usize = 0;
+    for (acks) |ack| {
+        var payload: [16]u8 = undefined;
+        const encoded = try protocol.binary.encode(&payload, .{ .output_ack = ack });
+        const bytes = try protocol.encode(wire[length..], .{
+            .message_type = .output_ack,
+            .stream_id = id,
+            .payload = encoded,
+        });
+        length += bytes.len;
+    }
+
+    var reader: protocol.Decoder = .init(limits.frame_payload_max);
+    defer reader.deinit(testing.allocator);
+    var applied: usize = 0;
+    for (wire[0..length], 0..) |_, index| {
+        var input: []const u8 = wire[index..][0..1];
+        while (try reader.next(testing.allocator, &input)) |frame| {
+            defer frame.deinit(testing.allocator);
+            try testing.expectEqual(protocol.MessageType.output_ack, frame.header.message_type);
+            try testing.expectEqual(id, frame.header.stream_id);
+            const ack = (try protocol.binary.decode(.output_ack, frame.payload)).output_ack;
+            try testing.expectEqual(AckResult.advanced, try table.ackPayload(frame.header.stream_id, ack));
+            applied += 1;
+        }
+        try testing.expectEqual(@as(usize, 0), input.len);
+    }
+    try testing.expectEqual(acks.len, applied);
+    try testing.expectEqual(@as(u64, 0), stream.outstandingBytes());
+    try testing.expectEqual(AckResult.duplicate, try table.ackPayload(id, acks[1]));
+    try testing.expectError(error.Regression, table.ackPayload(id, acks[0]));
 }
