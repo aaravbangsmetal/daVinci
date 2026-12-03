@@ -23,6 +23,15 @@ pub const Size = struct {
     }
 };
 
+/// Identifies one view of a pane for as long as it exists. A subscription
+/// stream ID is scoped to its connection, so the owner must combine the
+/// connection identity with the stream ID; a bare stream ID would collide
+/// between clients.
+pub const ViewId = struct {
+    connection: u64,
+    stream: u64,
+};
+
 /// Input that makes its view the size owner. Focus and pointer motion are
 /// deliberately absent; they must not call `input`.
 pub const Activation = enum { key, click, paste };
@@ -32,7 +41,7 @@ pub const Activation = enum { key, click, paste };
 pub const coalesce_ms: u64 = 16;
 
 pub const Policy = struct {
-    active_view: ?u64 = null,
+    active_view: ?ViewId = null,
     committed: Size,
     desired: Size,
     pending: bool = false,
@@ -47,7 +56,7 @@ pub const Policy = struct {
         return .{ .committed = initial, .desired = initial };
     }
 
-    pub fn activeView(self: *const Policy) ?u64 {
+    pub fn activeView(self: *const Policy) ?ViewId {
         return self.active_view;
     }
 
@@ -58,7 +67,7 @@ pub const Policy = struct {
     /// Records an attach and the size that must be applied before its
     /// snapshot. Attaching is an explicit view operation, so it claims size
     /// ownership immediately rather than waiting for focus or typing.
-    pub fn attach(self: *Policy, view: u64, size: Size, now_ms: u64) Size {
+    pub fn attach(self: *Policy, view: ViewId, size: Size, now_ms: u64) Size {
         self.active_view = view;
         self.committed = size;
         self.desired = size;
@@ -70,7 +79,7 @@ pub const Policy = struct {
 
     /// A key, click or paste. The event's view becomes the size owner and its
     /// latest declared size is applied on the next allowed turn.
-    pub fn input(self: *Policy, view: u64, activation: Activation, size: Size, now_ms: u64) void {
+    pub fn input(self: *Policy, view: ViewId, activation: Activation, size: Size, now_ms: u64) void {
         _ = activation;
         self.active_view = view;
         self.request(size, now_ms);
@@ -80,13 +89,13 @@ pub const Policy = struct {
     /// inactive view's resize is remembered by its owner and applied if that
     /// view later sends input. This is what prevents two windows from
     /// fighting over the PTY size.
-    pub fn resize(self: *Policy, view: u64, size: Size, now_ms: u64) void {
-        if (self.active_view != view) return;
+    pub fn resize(self: *Policy, view: ViewId, size: Size, now_ms: u64) void {
+        if (!self.isActive(view)) return;
         self.request(size, now_ms);
     }
 
     /// Focus changes never claim size ownership and never schedule a resize.
-    pub fn focus(self: *Policy, view: u64) void {
+    pub fn focus(self: *Policy, view: ViewId) void {
         _ = self;
         _ = view;
     }
@@ -94,8 +103,8 @@ pub const Policy = struct {
     /// Removes a view. If it owned the size, the current size stays until
     /// another view sends input, matching the failure boundary in
     /// docs/architecture.md.
-    pub fn detach(self: *Policy, view: u64) void {
-        if (self.active_view != view) return;
+    pub fn detach(self: *Policy, view: ViewId) void {
+        if (!self.isActive(view)) return;
         self.active_view = null;
         self.desired = self.committed;
         self.pending = false;
@@ -126,6 +135,11 @@ pub const Policy = struct {
         self.committed = self.desired;
         self.last_applied_ms = now_ms;
         return self.committed;
+    }
+
+    fn isActive(self: *const Policy, view: ViewId) bool {
+        const active = self.active_view orelse return false;
+        return active.connection == view.connection and active.stream == view.stream;
     }
 
     fn request(self: *Policy, size: Size, now_ms: u64) void {
