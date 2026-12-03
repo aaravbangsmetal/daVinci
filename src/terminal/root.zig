@@ -29,6 +29,11 @@ pub const Snapshot = struct {
     };
 };
 
+pub const Memory = @import("memory.zig");
+pub const MemoryUsage = Memory.Usage;
+pub const CompressionMode = Memory.Mode;
+pub const CompressionResult = Memory.Result;
+
 const text = @import("text.zig");
 pub const TextFormat = text.Format;
 pub const TextRange = text.Range;
@@ -145,6 +150,12 @@ pub const Authority = opaque {
     pub const reset = operations.reset;
     pub const cursor = operations.cursor;
     pub const formatText = operations.formatText;
+    pub const memoryUsage = operations.memoryUsage;
+    pub const compress = operations.compress;
+    pub const compressionActivity = operations.compressionActivity;
+    pub const scrollbackBytes = operations.scrollbackBytes;
+    pub const scrollbackRows = operations.scrollbackRows;
+    pub const setScrollbackBytes = operations.setScrollbackBytes;
 };
 
 pub const Mirror = opaque {
@@ -199,6 +210,12 @@ pub const Mirror = opaque {
     pub const reset = operations.reset;
     pub const cursor = operations.cursor;
     pub const formatText = operations.formatText;
+    pub const memoryUsage = operations.memoryUsage;
+    pub const compress = operations.compress;
+    pub const compressionActivity = operations.compressionActivity;
+    pub const scrollbackBytes = operations.scrollbackBytes;
+    pub const scrollbackRows = operations.scrollbackRows;
+    pub const setScrollbackBytes = operations.setScrollbackBytes;
 };
 
 /// Track an attach-time restore while live output and resizes continue.
@@ -321,6 +338,80 @@ fn Operations(comptime Handle: type) type {
             const core = coreFromHandle(handle);
             try core.checkAccessible();
             return text.format(core.terminal, allocator, options, check);
+        }
+
+        /// Physical memory held by this terminal. The engine types stay private.
+        fn memoryUsage(handle: *const Handle) Error!MemoryUsage {
+            const core = coreFromHandle(handle);
+            try core.checkAccessible();
+            var usage: c.GhosttyTerminalMemoryUsage = std.mem.zeroes(c.GhosttyTerminalMemoryUsage);
+            usage.size = @sizeOf(c.GhosttyTerminalMemoryUsage);
+            try check(c.ghostty_terminal_get(core.terminal, c.GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage));
+            return .{
+                .compression_supported = usage.compression_supported,
+                .primary_resident_bytes = usage.primary_resident_bytes,
+                .alternate_resident_bytes = usage.alternate_resident_bytes,
+                .primary_compressed_pages = usage.primary_compressed_pages,
+                .alternate_compressed_pages = usage.alternate_compressed_pages,
+                .primary_compressed_bytes = usage.primary_compressed_bytes,
+                .alternate_compressed_bytes = usage.alternate_compressed_bytes,
+                .primary_image_bytes = usage.primary_image_bytes,
+                .alternate_image_bytes = usage.alternate_image_bytes,
+            };
+        }
+
+        /// Compress idle scrollback. Compression is opportunistic: an engine
+        /// allocation failure means the page was skipped, not that the terminal
+        /// is unusable, so it never poisons later writes.
+        fn compress(handle: *Handle, mode: CompressionMode) Error!CompressionResult {
+            const core = coreFromHandle(handle);
+            try core.beginMutation();
+            defer core.mutating = false;
+            var result: c.GhosttyTerminalCompressionResult = undefined;
+            const engine_mode: c.GhosttyTerminalCompressionMode = switch (mode) {
+                .incremental => c.GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL,
+                .full => c.GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL,
+            };
+            try check(c.ghostty_terminal_compress(core.terminal, engine_mode, &result));
+            core.allocator.allocation_failed = false;
+            core.allocator.limit_hit = false;
+            return switch (result) {
+                c.GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED => .unsupported,
+                c.GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING => .pending,
+                c.GHOSTTY_TERMINAL_COMPRESSION_RESULT_COMPLETE => .complete,
+                else => error.UnexpectedEngineResult,
+            };
+        }
+
+        /// Opaque token that changes on every terminal activity. An idle
+        /// scheduler restarts its delay when this value changes.
+        fn compressionActivity(handle: *const Handle) Error!u64 {
+            const core = coreFromHandle(handle);
+            try core.checkAccessible();
+            var token: u64 = undefined;
+            try check(c.ghostty_terminal_compression_activity(core.terminal, &token));
+            return token;
+        }
+
+        fn scrollbackBytes(handle: *const Handle) Error!usize {
+            const core = coreFromHandle(handle);
+            try core.checkAccessible();
+            return core.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_MAX_BYTES);
+        }
+
+        fn scrollbackRows(handle: *const Handle) Error!usize {
+            const core = coreFromHandle(handle);
+            try core.checkAccessible();
+            return core.get(usize, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS);
+        }
+
+        /// Lowering the limit prunes the oldest complete historical pages. It
+        /// never removes the live screen.
+        fn setScrollbackBytes(handle: *Handle, bytes: usize) Error!void {
+            const core = coreFromHandle(handle);
+            try core.beginMutation();
+            defer core.mutating = false;
+            try core.checkMutation(core.set(c.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &bytes));
         }
     };
 }
@@ -472,6 +563,7 @@ test {
     _ = @import("effects.zig");
     _ = @import("effect-callbacks.zig");
     _ = @import("snapshot-tests.zig");
+    _ = @import("memory-test.zig");
 }
 
 const testing = std.testing;
@@ -521,8 +613,10 @@ test "mirror constructor cannot accept or install callbacks" {
         }
         for (std.meta.declarations(Mirror)) |decl| {
             const allowed = [_][]const u8{
-                "init",    "deinit",      "write",         "resize",     "reset", "cursor",
-                "restore", "restoreNext", "cancelRestore", "formatText",
+                "init",                "deinit",          "write",          "resize",
+                "reset",               "cursor",          "restore",        "restoreNext",
+                "cancelRestore",       "formatText",      "memoryUsage",    "compress",
+                "compressionActivity", "scrollbackBytes", "scrollbackRows", "setScrollbackBytes",
             };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;

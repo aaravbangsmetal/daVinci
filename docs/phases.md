@@ -196,7 +196,7 @@ Goal: one safe wrapper whose mirror is provably identical.
   - Live output between history pages is safe: 100/100 probe cases matched. **A resize before history finished lost history in 100/100 cases.**
   - Rule: if a resize arrives before FINISH, keep drawing, drop the decoder, and request a new snapshot after 200 ms without a resize.
   - Done when: a test proves history is complete after a resize storm during attach.
-- [ ] **P2.6 Memory policy.** Needs: P2.1.
+- [x] (#92) **P2.6 Memory policy.** Needs: P2.1.
   - Compress idle scrollback (3.3 ms and 10→5 MB in one probe). Global budget: compress hidden panes first, then evict oldest history; live screens are never evicted.
   - Done when: 100 full panes stay inside the global budget.
 - [x] (#52) **P2.7 Plain text.** Needs: P2.1.
