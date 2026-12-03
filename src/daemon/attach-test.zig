@@ -1,5 +1,6 @@
 const std = @import("std");
 const terminal = @import("terminal");
+const protocol = @import("protocol");
 const attach = @import("attach.zig");
 const subscriptions = @import("subscriptions.zig");
 
@@ -190,6 +191,8 @@ test "attach applies the view size before capturing the snapshot and starting N+
     try testing.expectEqual(pane.sequence, pane.snapshot_sequence);
     try testing.expectEqual(@as(u64, 2), attachment.sequence);
     try testing.expectEqual(@as(u32, 9), attachment.epoch);
+    try testing.expect(!attachment.prefix_only);
+    try testing.expectEqual(@as(u8, 0), attachment.beginFlags());
     try testing.expectEqual(@as(u64, 1), attachment.stream_id);
     try testing.expectEqual(@as(usize, 1), table.count);
 
@@ -276,7 +279,20 @@ test "screen-only attach uses the READY prefix and publishes a windowed stream" 
     try testing.expectEqual(@as(usize, 1), pane.ready_calls);
     try testing.expectEqual(@as(usize, 0), pane.snapshot_calls);
     try testing.expect(attachment.prefix_only);
+    try testing.expectEqual(@as(u8, 0x01), attachment.beginFlags());
     try testing.expectEqual(pane.sequence, attachment.sequence);
+
+    var begin_buffer: [20]u8 = undefined;
+    const begin = try attachment.encodeBegin(&begin_buffer);
+    const header = try protocol.encodeHeader(.{
+        .message_type = .snapshot_begin,
+        .flags = attachment.beginFlags(),
+        .stream_id = attachment.stream_id,
+        .sequence = attachment.sequence,
+        .payload = begin,
+    });
+    const decoded = try protocol.decodeHeader(&header, protocol.limits.frame_payload_max);
+    try testing.expect(decoded.prefixOnly());
 
     const bytes = try joinEncoded(testing.allocator, &attachment.snapshot);
     defer testing.allocator.free(bytes);

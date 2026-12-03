@@ -171,6 +171,12 @@ pub const Attachment = struct {
             },
         });
     }
+
+    /// Header flags for the SNAPSHOT_BEGIN frame carrying this transfer.
+    /// docs/protocol.md defines bit 0 as the prefix-only marker.
+    pub fn beginFlags(self: *const Attachment) u8 {
+        return if (self.prefix_only) 0x01 else 0;
+    }
 };
 
 /// Apply the view size, capture the snapshot, then publish the subscription.
