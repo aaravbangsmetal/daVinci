@@ -127,7 +127,7 @@ Goal: one command builds, tests and opens something real on a Mac without Xcode.
   - SwiftPM package, Swift 6 mode, AppKit entry point, empty native window, standard menu bar. Link `libdavinci_client.a` through a `CDavinci` target.
   - A `swift` test executable replaces XCTest for now.
   - Done when: the app opens, calls one Zig function, and quits cleanly.
-- [ ] **P0.4 Dev loop.** Needs: P0.3. Paths: `scripts/dev`, `scripts/bundle`.
+- [x] (#76) **P0.4 Dev loop.** Needs: P0.3. Paths: `scripts/dev`, `scripts/bundle`.
   - Build both, assemble `daVinci Dev.app`, ad hoc sign, launch, stream logs, rebuild on save. Separate bundle ID, socket and state directory (`DAVINCI_PROFILE=dev`).
   - App-only change relaunches only the app.
   - Done when: an edit shows up in the running app with one save, and dev never touches a release profile.
