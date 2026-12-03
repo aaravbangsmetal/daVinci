@@ -17,6 +17,16 @@ swift run --package-path macos davinci-app-test
 `davinci-app-test` is the XCTest replacement for now: it checks the C link, the
 menu bar structure and the shell window.
 
+## Configuration
+
+`Sources/DaVinciKit/Config` reads one commented text file from
+`~/Library/Application Support/daVinci/config.toml` (or
+`$DAVINCI_STATE_DIR/config.toml` for a development state directory). The app
+creates it on first launch; every setting is optional, so deleting the file
+restores the defaults. Edits reload without a relaunch, including an atomic
+replace or a delete. A line that cannot be used is reported with its line
+number and the last good values stay in effect.
+
 ## Run
 
 ```sh
