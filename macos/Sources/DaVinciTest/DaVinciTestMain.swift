@@ -61,6 +61,7 @@ struct DaVinciTestMain {
         check("window title carries the Zig version", window.title == "daVinci \(version)")
         check("window is resizable", window.styleMask.contains(.resizable))
 
+        AccessibilityChecks.run(check)
         ConfigChecks.run(check)
         InteractionChecks.run(check)
         FailureChecks.run(check)
