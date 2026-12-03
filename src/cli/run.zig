@@ -10,6 +10,9 @@ pub const Options = struct {
     connector: connection.Connector,
     timeout_ms: u64 = connection.default_timeout_ms,
     attach_runner: ?commands.AttachRunner = null,
+    /// The pane this command runs inside, from the P1.5 `DAVINCI_PANE`
+    /// environment. `open` places its browser pane beside it when set.
+    open_pane: ?[]const u8 = null,
 };
 
 pub fn run(
@@ -56,6 +59,7 @@ pub fn run(
         .err = err,
         .json = parsed.json,
         .attach_runner = options.attach_runner,
+        .open_pane = options.open_pane,
     };
     return runner.execute(parsed.command);
 }

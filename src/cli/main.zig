@@ -32,6 +32,11 @@ pub fn main(init: std.process.Init) u8 {
         .daemon_path = daemon_image,
     } };
 
+    const open_pane: ?[]const u8 = if (std.c.getenv("DAVINCI_PANE")) |value|
+        std.mem.span(value)
+    else
+        null;
+
     var out_buffer: [4096]u8 = undefined;
     var out = std.Io.File.stdout().writerStreaming(init.io, &out_buffer);
     defer out.interface.flush() catch {};
@@ -42,6 +47,7 @@ pub fn main(init: std.process.Init) u8 {
 
     return cli.run(allocator, argv.items, .{
         .connector = cli.unix.connector(&daemon),
+        .open_pane = open_pane,
     }, &out.interface, &err.interface);
 }
 

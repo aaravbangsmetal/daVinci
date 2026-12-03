@@ -37,6 +37,7 @@ pub const Runner = struct {
     json: bool,
     exit: u8 = exit_ok,
     attach_runner: ?AttachRunner = null,
+    open_pane: ?[]const u8 = null,
 
     pub fn execute(self: *Runner, command: args.Command) u8 {
         switch (command) {
@@ -47,12 +48,53 @@ pub const Runner = struct {
             .split => |value| return self.split(value.pane, value.direction),
             .close => |value| return self.close(value.id, value.target),
             .undo => |value| return self.undo(value.closed_id),
-            .open => |value| return self.createWindow(.{ .title = value.title }, value.url),
+            .open => |value| return self.open(value.url, value.title),
             .send => |value| return self.send(value),
             .read => |value| return self.read(value),
             .wait => |value| return self.wait(value),
             .status => return self.status(),
             .stop => return self.stop(),
+        }
+        return exit_ok;
+    }
+
+    /// A browser pane belongs beside the terminal the command runs in, not in
+    /// a new window. `DAVINCI_PANE` names that pane. An explicit window title
+    /// still asks for a separate window, so the previous form keeps working.
+    fn open(self: *Runner, url: []const u8, title: ?[]const u8) u8 {
+        if (title == null) {
+            if (self.open_pane) |pane| {
+                if (isFullId(pane)) return self.openBeside(pane, url);
+            }
+        }
+        return self.createWindow(.{ .title = title }, url);
+    }
+
+    fn openBeside(self: *Runner, pane: []const u8, url: []const u8) u8 {
+        const Params = struct {
+            pane_id: []const u8,
+            direction: []const u8,
+            new_pane: struct {
+                kind: []const u8,
+                url: []const u8,
+            },
+        };
+        const params = std.json.Stringify.valueAlloc(self.allocator, Params{
+            .pane_id = pane,
+            .direction = "right",
+            .new_pane = .{ .kind = "browser", .url = url },
+        }, .{}) catch return self.internal();
+        defer self.allocator.free(params);
+
+        var response = self.request(.@"pane.split", params) orelse return self.exit;
+        defer response.deinit();
+        const result = resultObject(response) orelse return self.internal();
+
+        if (self.json) {
+            self.emitResultJson(result);
+        } else {
+            const pane_id = readString(result, "pane_id") orelse return self.internal();
+            self.emitf("new pane {s}\n", .{pane_id});
         }
         return exit_ok;
     }
@@ -619,4 +661,10 @@ pub fn transportMessage(failure: connection.Error) []const u8 {
 
 fn short(id: []const u8) []const u8 {
     return id[0..@min(id.len, 8)];
+}
+
+fn isFullId(text: []const u8) bool {
+    if (text.len != 32) return false;
+    for (text) |byte| if (!std.ascii.isHex(byte)) return false;
+    return true;
 }
