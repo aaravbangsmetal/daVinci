@@ -284,7 +284,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P5.5 Slow clients.** Needs: P5.4.
   - Over the queue limit: drop that subscription's queue, send `RESYNC`, back off 250 ms–2 s, then snapshot again. Never pause PTY draining.
   - Done when: a stopped client costs at most its limit and other panes keep their budgets.
-- [ ] **P5.6 Active size.** Needs: P5.4.
+- [x] (#73) **P5.6 Active size.** Needs: P5.4.
   - The view that last sent a key, click or paste sets the size. Focus alone does not. No user-visible ownership concept. Coalesce live resizes to one per 16 ms with a guaranteed final one. Other views letterbox.
   - Done when: two windows of different sizes never oscillate and the last resize always wins.
 - [ ] **P5.7 Input.** Needs: P3.2, P5.3.
