@@ -34,6 +34,16 @@ pub const MemoryUsage = Memory.Usage;
 pub const CompressionMode = Memory.Mode;
 pub const CompressionResult = Memory.Result;
 
+const input = @import("input.zig");
+/// Input event types and validation. Encoding methods live on Authority.
+pub const Input = struct {
+    pub const KeyEvent = input.KeyEvent;
+    pub const MouseEvent = input.MouseEvent;
+    pub const Geometry = input.Geometry;
+    pub const keyCapacity = input.keyCapacity;
+    pub const paste_overhead = input.paste_overhead;
+};
+
 const text = @import("text.zig");
 pub const TextFormat = text.Format;
 pub const TextRange = text.Range;
@@ -90,7 +100,7 @@ pub const Callbacks = struct {
 
 pub const Authority = opaque {
     pub fn init(allocator: std.mem.Allocator, size: Size, limits: Limits, callbacks: Callbacks) Error!*Authority {
-        const core = try Core.init(allocator, size, limits);
+        const core = try Core.init(allocator, size, limits, true);
         errdefer core.deinit();
         core.callbacks = callbacks;
         try core.set(c.GHOSTTY_TERMINAL_OPT_USERDATA, core);
@@ -103,7 +113,7 @@ pub const Authority = opaque {
     /// Callbacks only copy bytes into `queue`; the owner drains it after
     /// `write` returns and never from inside the engine.
     pub fn initQueued(allocator: std.mem.Allocator, size: Size, limits: Limits, queue: *Effects.Queue) Error!*Authority {
-        const core = try Core.init(allocator, size, limits);
+        const core = try Core.init(allocator, size, limits, true);
         errdefer core.deinit();
         core.queue = queue;
         try check(effect_callbacks.install(core.terminal, queue));
@@ -129,6 +139,47 @@ pub const Authority = opaque {
         core.mutating = true;
         defer core.mutating = false;
         return queue.drain(sinks);
+    }
+
+    /// Encode a key with the terminal's authoritative modes as they are now.
+    /// The caller sizes `out` with Input.keyCapacity(event.text.len).
+    pub fn encodeKey(handle: *Authority, event: Input.KeyEvent, out: []u8) Error![]const u8 {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        return core.finishInput(input.encodeKey(core.terminal, core.key_encoder, core.key_event, event, out));
+    }
+
+    /// Encode a mouse event with the terminal's authoritative tracking mode,
+    /// output format and cell geometry.
+    pub fn encodeMouse(handle: *Authority, event: Input.MouseEvent, out: []u8) Error![]const u8 {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        const geometry: Input.Geometry = .{
+            .columns = core.size.grid.columns,
+            .rows = core.size.grid.rows,
+            .cell_width_px = core.size.cell_width_px,
+            .cell_height_px = core.size.cell_height_px,
+        };
+        return core.finishInput(input.encodeMouse(core.terminal, core.mouse_encoder, core.mouse_event, event, geometry, out));
+    }
+
+    /// Encode a focus report only when mode 1004 is on.
+    pub fn encodeFocus(handle: *Authority, focused: bool, out: []u8) Error![]const u8 {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        return core.finishInput(input.encodeFocus(core.terminal, focused, out));
+    }
+
+    /// Encode reassembled paste bytes with the terminal's bracketed-paste
+    /// mode. `data` is modified in place by the engine.
+    pub fn encodePaste(handle: *Authority, data: []u8, out: []u8) Error![]const u8 {
+        const core = coreFromHandle(handle);
+        try core.beginMutation();
+        defer core.mutating = false;
+        return core.finishInput(input.encodePaste(core.terminal, data, out));
     }
 
     /// Capture one immutable snapshot while the owner has exclusive access
@@ -160,7 +211,7 @@ pub const Authority = opaque {
 
 pub const Mirror = opaque {
     pub fn init(allocator: std.mem.Allocator, size: Size, limits: Limits) Error!*Mirror {
-        return @ptrCast(try Core.init(allocator, size, limits));
+        return @ptrCast(try Core.init(allocator, size, limits, false));
     }
 
     /// Return a renderable, callback-free mirror at READY. The complete
@@ -422,10 +473,15 @@ const Core = struct {
     decoder: ?snapshot.Decoder = null,
     callbacks: ?Callbacks = null,
     queue: ?*Effects.Queue = null,
+    size: Size = undefined,
+    key_encoder: c.GhosttyKeyEncoder = null,
+    mouse_encoder: c.GhosttyMouseEncoder = null,
+    key_event: c.GhosttyKeyEvent = null,
+    mouse_event: c.GhosttyMouseEvent = null,
     mutating: bool = false,
     failed: bool = false,
 
-    fn init(allocator: std.mem.Allocator, size: Size, limits: Limits) Error!*Core {
+    fn init(allocator: std.mem.Allocator, size: Size, limits: Limits, with_input: bool) Error!*Core {
         try size.validate();
         try validateLimits(limits);
         const self = try create(allocator);
@@ -436,6 +492,17 @@ const Core = struct {
         try self.set(c.GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &limits.continuation_bytes);
         try self.configureStorage(limits);
         try self.resize(size);
+        if (with_input) {
+            try check(c.ghostty_key_encoder_new(&self.allocator.interface, &self.key_encoder));
+            if (self.key_encoder == null) return error.UnexpectedEngineResult;
+            try check(c.ghostty_mouse_encoder_new(&self.allocator.interface, &self.mouse_encoder));
+            if (self.mouse_encoder == null) return error.UnexpectedEngineResult;
+            try check(c.ghostty_key_event_new(&self.allocator.interface, &self.key_event));
+            if (self.key_event == null) return error.UnexpectedEngineResult;
+            try check(c.ghostty_mouse_event_new(&self.allocator.interface, &self.mouse_event));
+            if (self.mouse_event == null) return error.UnexpectedEngineResult;
+            if (self.allocator.allocation_failed) return error.OutOfMemory;
+        }
         return self;
     }
 
@@ -490,6 +557,10 @@ const Core = struct {
         std.debug.assert(!self.mutating);
         self.stopRestore();
         const backing = self.allocator.backing;
+        if (self.key_event != null) c.ghostty_key_event_free(self.key_event);
+        if (self.mouse_event != null) c.ghostty_mouse_event_free(self.mouse_event);
+        if (self.key_encoder != null) c.ghostty_key_encoder_free(self.key_encoder);
+        if (self.mouse_encoder != null) c.ghostty_mouse_encoder_free(self.mouse_encoder);
         c.ghostty_terminal_free(self.terminal);
         backing.destroy(self);
     }
@@ -503,6 +574,8 @@ const Core = struct {
         // it skipped them; the owner requests a fresh snapshot after resizing
         // settles.
         self.stopRestore();
+        // Mouse encoding reports the authoritative cell geometry.
+        self.size = size;
         try self.checkMutation(check(c.ghostty_terminal_resize(
             self.terminal,
             size.grid.columns,
@@ -529,6 +602,14 @@ const Core = struct {
         try result;
         if (self.allocator.allocation_failed) return error.OutOfMemory;
         if (try self.get(bool, c.GHOSTTY_TERMINAL_DATA_VT_PROCESSING_ERROR)) return error.ProcessingFailed;
+    }
+
+    /// Encoders do not process VT, so they never poison the terminal. Treat
+    /// only allocation failure as a resource error and leave the pane usable.
+    fn finishInput(self: *Core, result: Error![]const u8) Error![]const u8 {
+        const bytes = try result;
+        if (self.allocator.allocation_failed) return error.OutOfMemory;
+        return bytes;
     }
 
     fn set(self: *Core, option: c.GhosttyTerminalOption, value: ?*const anyopaque) Error!void {
@@ -564,6 +645,8 @@ test {
     _ = @import("effect-callbacks.zig");
     _ = @import("snapshot-tests.zig");
     _ = @import("memory-test.zig");
+    _ = @import("input.zig");
+    _ = @import("input-tests.zig");
 }
 
 const testing = std.testing;
