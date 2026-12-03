@@ -277,7 +277,7 @@ Goal: the small, boring process that never dies.
 - [x] (#68) **P5.3 Panes.** Needs: P1.5, P2.2, P4.1, P5.1.
   - Wire PTY → authority → replies → sequenced event. Reply FIFO shares the input queue's order.
   - Done when: a query flood gets each reply exactly once with 0, 1 and 5 clients attached.
-- [ ] **P5.4 Attach.** Needs: P2.5, P5.2, P5.3.
+- [x] (#75) **P5.4 Attach.** Needs: P2.5, P5.2, P5.3.
   - **Order matters: apply the attaching view's size first, then snapshot, then subscribe, all in one loop turn.** This avoids the resize-during-restore loss.
   - Chunked snapshot and live events interleave; sequence starts at N+1.
   - Done when: attach during a flood has no gap, duplicate or lost history in 10,000 trials.
@@ -287,7 +287,7 @@ Goal: the small, boring process that never dies.
 - [x] (#73) **P5.6 Active size.** Needs: P5.4.
   - The view that last sent a key, click or paste sets the size. Focus alone does not. No user-visible ownership concept. Coalesce live resizes to one per 16 ms with a guaranteed final one. Other views letterbox.
   - Done when: two windows of different sizes never oscillate and the last resize always wins.
-- [ ] **P5.7 Input.** Needs: P3.2, P5.3.
+- [x] (#80) **P5.7 Input.** Needs: P3.2, P5.3.
   - Encode key, mouse, paste and focus with engine encoders using authoritative modes; enqueue in arrival order; send `INPUT_ACK`. Paste chunks from one paste stay contiguous; limit overflow fails the whole operation visibly.
   - Done when: mode changes racing with keys are correct in the daemon's order and no input is replayed on reconnect.
 - [x] (#64) **P5.8 Lifecycle.** Needs: P4.5, P5.3.
@@ -370,7 +370,7 @@ Goal: the small, boring process that never dies.
 - [x] **P8.5 Startup.** Needs: P8.3.
   - Runtime shader and pipeline compilation took ~340 ms in one cold spike. Draw first frames with CoreText and swap when Metal is ready; cache pipelines or ship a compiled library in release.
   - Done when: no visible flash and first frame does not wait for shaders.
-- [ ] **P8.6 Images and effects.** Needs: P8.3.
+- [x] (#157) **P8.6 Images and effects.** Needs: P8.3.
   - Direct inline images, synchronized output, cursor styles, hyperlink underline. Images are evicted under memory pressure.
   - Done when: animation in a hidden pane uses no GPU.
 
