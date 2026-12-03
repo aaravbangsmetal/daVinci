@@ -18,6 +18,106 @@ public struct MetalBitmap: Sendable {
     public var bytesPerRow: Int { width * 4 }
 }
 
+/// The instanced-quad shader and the pipeline state it needs. Kept outside the
+/// main-actor renderer so P8.5 can compile the pipeline on a preparation task
+/// and hand the finished state to the renderer without touching shaders on the
+/// main thread.
+public enum MetalTerminalShader {
+    public static let vertexFunction = "quad_vertex"
+    public static let fragmentFunction = "quad_fragment"
+
+    public static func makePipelineDescriptor(
+        vertexFunction: any MTLFunction,
+        fragmentFunction: any MTLFunction
+    ) -> MTLRenderPipelineDescriptor {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertexFunction
+        descriptor.fragmentFunction = fragmentFunction
+        configure(descriptor)
+        return descriptor
+    }
+
+    /// Colour attachment state shared by every path so a pipeline compiled by
+    /// `MetalPipelineCache` matches the one the renderer used to build itself.
+    public static func configure(_ descriptor: MTLRenderPipelineDescriptor) {
+        let attachment = descriptor.colorAttachments[0]
+        attachment?.pixelFormat = .bgra8Unorm
+        attachment?.isBlendingEnabled = true
+        attachment?.rgbBlendOperation = .add
+        attachment?.alphaBlendOperation = .add
+        attachment?.sourceRGBBlendFactor = .sourceAlpha
+        attachment?.sourceAlphaBlendFactor = .one
+        attachment?.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    }
+
+    public static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct Instance {
+        float2 origin;
+        float2 size;
+        float4 color;
+        float4 texture;
+        int page;
+        uint flags;
+    };
+
+    struct Uniforms {
+        float2 viewport;
+        float pixelScale;
+        float padding;
+    };
+
+    struct VertexOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+        uint flags;
+    };
+
+    vertex VertexOut quad_vertex(
+        uint vertexID [[vertex_id]],
+        uint instanceID [[instance_id]],
+        constant Instance *instances [[buffer(0)]],
+        constant Uniforms &uniforms [[buffer(1)]]
+    ) {
+        Instance instance = instances[instanceID];
+        float2 corner = float2(float(vertexID & 1u), float(vertexID >> 1u));
+        float2 pixel = (instance.origin + corner * instance.size) * uniforms.pixelScale;
+        float2 clip = float2(
+            pixel.x / uniforms.viewport.x * 2.0 - 1.0,
+            1.0 - pixel.y / uniforms.viewport.y * 2.0
+        );
+        VertexOut out;
+        out.position = float4(clip, 0.0, 1.0);
+        out.uv = instance.texture.xy + corner * instance.texture.zw;
+        out.color = instance.color;
+        out.flags = instance.flags;
+        return out;
+    }
+
+    fragment float4 quad_fragment(
+        VertexOut in [[stage_in]],
+        texture2d<float> grayscale [[texture(0)]],
+        texture2d<float> colorPage [[texture(1)]]
+    ) {
+        if ((in.flags & 1u) == 0u) {
+            return in.color;
+        }
+        constexpr sampler atlasSampler(filter::linear, address::clamp_to_edge);
+        if ((in.flags & 2u) != 0u) {
+            float4 sample = colorPage.sample(atlasSampler, in.uv);
+            float3 rgb = sample.a > 0.0 ? sample.rgb / sample.a : float3(0.0);
+            return float4(rgb, sample.a);
+        }
+        float alpha = grayscale.sample(atlasSampler, in.uv).r;
+        return float4(in.color.rgb, in.color.a * alpha);
+    }
+    """
+}
+
 /// Instanced Metal draw path. It owns the draw planner and one pipeline; the
 /// P8.2 atlas is injected and uploaded as one texture per live page.
 ///
@@ -64,49 +164,63 @@ public final class MetalTerminalRenderer {
         )
     }
 
-    public init?(
+    public convenience init?(
         reference: CoreTextTerminalRenderer,
         catalog: FontCatalog,
         atlas: GlyphAtlas,
         pixelScale: CGFloat = 1
     ) {
-        guard MemoryLayout<GPUInstance>.stride == 64 else { return nil }
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue()
         else { return nil }
 
         let library: any MTLLibrary
         do {
-            library = try device.makeLibrary(source: Self.shaderSource, options: nil)
+            library = try device.makeLibrary(source: MetalTerminalShader.source, options: nil)
         } catch {
             return nil
         }
-        guard let vertex = library.makeFunction(name: "quad_vertex"),
-              let fragment = library.makeFunction(name: "quad_fragment")
+        guard let vertex = library.makeFunction(name: MetalTerminalShader.vertexFunction),
+              let fragment = library.makeFunction(name: MetalTerminalShader.fragmentFunction)
         else { return nil }
 
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertex
-        descriptor.fragmentFunction = fragment
-        let attachment = descriptor.colorAttachments[0]
-        attachment?.pixelFormat = .bgra8Unorm
-        attachment?.isBlendingEnabled = true
-        attachment?.rgbBlendOperation = .add
-        attachment?.alphaBlendOperation = .add
-        attachment?.sourceRGBBlendFactor = .sourceAlpha
-        attachment?.sourceAlphaBlendFactor = .one
-        attachment?.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        attachment?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-
+        let descriptor = MetalTerminalShader.makePipelineDescriptor(
+            vertexFunction: vertex,
+            fragmentFunction: fragment
+        )
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
         else { return nil }
 
+        self.init(
+            device: device,
+            commandQueue: queue,
+            pipeline: pipeline,
+            reference: reference,
+            catalog: catalog,
+            atlas: atlas,
+            pixelScale: pixelScale
+        )
+    }
+
+    /// Build a renderer from a pipeline compiled elsewhere. P8.5 compiles the
+    /// pipeline on a preparation task and reaches this initialiser only after
+    /// it is ready, so constructing the renderer never waits for shaders.
+    public init?(
+        device: any MTLDevice,
+        commandQueue: any MTLCommandQueue,
+        pipeline: any MTLRenderPipelineState,
+        reference: CoreTextTerminalRenderer,
+        catalog: FontCatalog,
+        atlas: GlyphAtlas,
+        pixelScale: CGFloat = 1
+    ) {
+        guard MemoryLayout<GPUInstance>.stride == 64 else { return nil }
         guard let gray = Self.makeFallbackTexture(device: device, format: .r8Unorm, value: 0),
               let color = Self.makeFallbackTexture(device: device, format: .bgra8Unorm, value: 255)
         else { return nil }
 
         self.device = device
-        self.commandQueue = queue
+        self.commandQueue = commandQueue
         self.pipeline = pipeline
         self.atlas = atlas
         self.fallbackGray = gray
@@ -352,69 +466,4 @@ public final class MetalTerminalRenderer {
         return texture
     }
 
-    private static let shaderSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct Instance {
-        float2 origin;
-        float2 size;
-        float4 color;
-        float4 texture;
-        int page;
-        uint flags;
-    };
-
-    struct Uniforms {
-        float2 viewport;
-        float pixelScale;
-        float padding;
-    };
-
-    struct VertexOut {
-        float4 position [[position]];
-        float2 uv;
-        float4 color;
-        uint flags;
-    };
-
-    vertex VertexOut quad_vertex(
-        uint vertexID [[vertex_id]],
-        uint instanceID [[instance_id]],
-        constant Instance *instances [[buffer(0)]],
-        constant Uniforms &uniforms [[buffer(1)]]
-    ) {
-        Instance instance = instances[instanceID];
-        float2 corner = float2(float(vertexID & 1u), float(vertexID >> 1u));
-        float2 pixel = (instance.origin + corner * instance.size) * uniforms.pixelScale;
-        float2 clip = float2(
-            pixel.x / uniforms.viewport.x * 2.0 - 1.0,
-            1.0 - pixel.y / uniforms.viewport.y * 2.0
-        );
-        VertexOut out;
-        out.position = float4(clip, 0.0, 1.0);
-        out.uv = instance.texture.xy + corner * instance.texture.zw;
-        out.color = instance.color;
-        out.flags = instance.flags;
-        return out;
-    }
-
-    fragment float4 quad_fragment(
-        VertexOut in [[stage_in]],
-        texture2d<float> grayscale [[texture(0)]],
-        texture2d<float> colorPage [[texture(1)]]
-    ) {
-        if ((in.flags & 1u) == 0u) {
-            return in.color;
-        }
-        constexpr sampler atlasSampler(filter::linear, address::clamp_to_edge);
-        if ((in.flags & 2u) != 0u) {
-            float4 sample = colorPage.sample(atlasSampler, in.uv);
-            float3 rgb = sample.a > 0.0 ? sample.rgb / sample.a : float3(0.0);
-            return float4(rgb, sample.a);
-        }
-        float alpha = grayscale.sample(atlasSampler, in.uv).r;
-        return float4(in.color.rgb, in.color.a * alpha);
-    }
-    """
 }

@@ -367,7 +367,7 @@ Goal: the small, boring process that never dies.
 - [ ] **P8.4 Pacing.** Needs: P8.3.
   - Display link paused when idle. An echo arriving while idle draws immediately instead of waiting for the next tick. Latest state wins; no frame queue. Compare 2 vs 3 drawables and transaction presentation by measurement; published results conflict.
   - Done when: zero recurring frames when idle, occluded or asleep; input-to-present numbers recorded at 60 and 120 Hz.
-- [ ] **P8.5 Startup.** Needs: P8.3.
+- [x] **P8.5 Startup.** Needs: P8.3.
   - Runtime shader and pipeline compilation took ~340 ms in one cold spike. Draw first frames with CoreText and swap when Metal is ready; cache pipelines or ship a compiled library in release.
   - Done when: no visible flash and first frame does not wait for shaders.
 - [ ] **P8.6 Images and effects.** Needs: P8.3.
