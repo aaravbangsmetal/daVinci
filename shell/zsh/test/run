@@ -166,6 +166,7 @@ printf '%s\n' \
   'print -r -- "PREEXEC=${(j:,:)preexec_functions}"' \
   'add-zle-hook-widget -L line-init' \
   'echo FRAMEWORK-COMMAND' \
+  'print -r -- "GUARD=$_DAVINCI_SHELL_INTEGRATION"' \
   'exit 0' |
   HOME="$work/home" TMPDIR="$work/runtime" "$launch" -i > "$work/out" 2>&1
 rc=$?
@@ -180,6 +181,7 @@ assert_contains "$out" "USER-PRECMD" "the framework precmd still runs"
 assert_contains "$out" "USER-PREEXEC:echo FRAMEWORK-COMMAND" "the framework preexec still runs"
 assert_contains "$out" "$mark_a" "prompt start is still marked"
 assert_contains "$out" "$mark_c" "command output start is still marked"
+assert_contains "$out" "GUARD=zsh" "the integration exports its guard"
 assert_no_runtime_dirs "$work/runtime" "framework shell removes its temporary ZDOTDIR"
 
 # 4. OSC 133 marks, exit status and an OSC 7 directory with a space in it.
@@ -286,6 +288,22 @@ assert_contains "$out" "DISABLED-VISIBLE" "disabled shell still runs commands"
 assert_contains "$out" "ZDOTDIR=<unset>" "disabled shell leaves ZDOTDIR untouched"
 assert_not_contains "$out" "$mark_a" "disabled shell emits no prompt marks"
 assert_no_runtime_dirs "$work/runtime" "disabled shell creates no temporary directory"
+
+# 7b. An inherited integration guard starts an ordinary shell untouched.
+work=$tmp/nested
+mkdir -p "$work/home" "$work/runtime"
+print -r -- 'print -r -- USER-NESTED-RC' > "$work/home/.zshrc"
+printf '%s\n' 'print -r -- "NESTED-ZDOTDIR=${ZDOTDIR-<unset>}"' 'echo NESTED-VISIBLE' 'exit 7' |
+  HOME="$work/home" _DAVINCI_SHELL_INTEGRATION=bash TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 7 "nested shell preserves the exit status"
+assert_contains "$out" "USER-NESTED-RC" "nested shell still sources the user .zshrc"
+assert_contains "$out" "NESTED-VISIBLE" "nested shell still runs commands"
+assert_contains "$out" "NESTED-ZDOTDIR=<unset>" "nested shell leaves ZDOTDIR untouched"
+assert_not_contains "$out" "$mark_a" "nested shell emits no prompt marks"
+assert_no_runtime_dirs "$work/runtime" "nested shell creates no temporary directory"
 
 # 8. A non-interactive shell reads .zshenv only and emits no marks.
 work=$tmp/noninteractive

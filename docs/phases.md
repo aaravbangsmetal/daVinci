@@ -395,7 +395,7 @@ Goal: the small, boring process that never dies.
 
 ## P11 — Shell integration
 
-- [ ] **P11.1 Zsh.** Needs: P1.5, P2.2. Paths: `shell/zsh/`. Original script: temporary `ZDOTDIR`, restore the user's, source their files in order, then add prompt, command and exit marks (OSC 133) and directory (OSC 7). Done when: common prompt frameworks keep working and failure leaves a normal shell.
+- [x] **P11.1 Zsh.** Needs: P1.5, P2.2. Paths: `shell/zsh/`. Original script: temporary `ZDOTDIR`, restore the user's, source their files in order, then add prompt, command and exit marks (OSC 133) and directory (OSC 7). Done when: common prompt frameworks keep working and failure leaves a normal shell.
 - [x] **P11.2 Fish and bash.** Needs: P11.1. Fish through its vendor configuration directory. macOS bash is 3.2: support an explicit one-line source rather than fragile injection. Done when: nested shells and `exec` degrade cleanly.
 - [ ] **P11.3 Directory.** Needs: P11.1, P1.6. New tabs and splits open where you are. Accept OSC 7 only for this host. Done when: deleted directories fall back to the nearest parent.
 - [ ] **P11.4 Commands.** Needs: P11.1. Jump between prompts, select or copy one command's output, show failure and duration subtly. Done when: multi-line prompts and screen clears stay correct.

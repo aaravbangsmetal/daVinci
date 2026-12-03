@@ -20,6 +20,13 @@ if [ "${DAVINCI_ZSH_DISABLE:-0}" = 1 ]; then
   exec "$shell" "$@"
 fi
 
+# A shell started from an integrated shell inherits the exported guard. Stay
+# out of the way so the outermost shell reports the one command that is
+# running, and leave the inherited shell's ZDOTDIR alone.
+if [ -n "${_DAVINCI_SHELL_INTEGRATION:-}" ]; then
+  exec "$shell" "$@"
+fi
+
 self_dir=${DAVINCI_ZSH_ROOT-}
 if [ -z "$self_dir" ]; then
   self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exec "$shell" "$@"

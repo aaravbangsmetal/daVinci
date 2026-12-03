@@ -8,6 +8,9 @@
 
 [[ -o interactive ]] || return 0
 
+_DAVINCI_SHELL_INTEGRATION=zsh
+export _DAVINCI_SHELL_INTEGRATION
+
 typeset -g _DAVINCI_ZSH_COMMAND_STARTED=0
 typeset -g _DAVINCI_ZSH_LINE_OPEN=0
 
