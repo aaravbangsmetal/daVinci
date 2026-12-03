@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-private final class Reporter {
+final class Reporter {
     var failures = 0
     var checks = 0
 
@@ -90,6 +90,7 @@ struct RendererTestsMain {
         runShapingTests(catalog: catalog, reporter: reporter)
         runProceduralTests(catalog: catalog, reporter: reporter)
         runDrawingSmokeTest(catalog: catalog, reporter: reporter)
+        AtlasTests.run(catalog: catalog, reporter: reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) renderer tests passed")
