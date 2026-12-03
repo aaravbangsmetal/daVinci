@@ -344,7 +344,7 @@ Goal: the small, boring process that never dies.
 - [x] (#112) **P7.5 Failure states.** Needs: P7.4.
   - Exited program: final output stays, with status and **Return to restart**. Daemon lost: say sessions ended, offer layout restore. Never a blank pane.
   - Done when: each state is reachable by a test hook and has VoiceOver text.
-- [ ] **P7.6 Milestone B test.** Needs: P7.4.
+- [x] (#122) **P7.6 Milestone B test.** Needs: P7.4.
   - Done when: `kill -9` the app during a build and during a full-screen editor; reopening shows the right live screen with first frame under 150 ms after the window appears on an 8 GB M2.
 
 ---
