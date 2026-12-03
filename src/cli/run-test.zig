@@ -10,6 +10,14 @@ const Fake = @import("test-server.zig");
 
 const testing = std.testing;
 
+var attached_pane: ?u128 = null;
+var attach_exit: u8 = 0;
+
+fn fakeAttach(_: ?*anyopaque, _: std.mem.Allocator, pane_id: u128) u8 {
+    attached_pane = pane_id;
+    return attach_exit;
+}
+
 const status_ok =
     \\{"daemon_id":"00000000000000000000000000000001","revision":7}
 ;
@@ -42,10 +50,6 @@ const split_ok =
     \\{"pane_id":"44444444444444444444444444444444","revision":9}
 ;
 
-const attach_ok =
-    \\{"stream_id":1,"epoch":3}
-;
-
 const undo_ok =
     \\{"restored_id":"33333333333333333333333333333333","kind":"pane","revision":9}
 ;
@@ -76,13 +80,18 @@ fn runWith(
     var fake = Fake.Fake.init(allocator, script);
     defer fake.deinit();
     if (welcome) |value| fake.welcome = value;
+    attached_pane = null;
+    attach_exit = script.attach_exit;
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     var err: std.Io.Writer.Allocating = .init(allocator);
     defer err.deinit();
 
-    const code = run_mod.run(allocator, argv, .{ .connector = fake.connector() }, &out.writer, &err.writer);
+    const code = run_mod.run(allocator, argv, .{
+        .connector = fake.connector(),
+        .attach_runner = .{ .run = fakeAttach },
+    }, &out.writer, &err.writer);
     return .{
         .code = code,
         .out = try allocator.dupe(u8, out.written()),
@@ -188,18 +197,19 @@ test "ls failure is an error" {
     try testing.expect(std.mem.indexOf(u8, result.err, "internal") != null);
 }
 
-test "attach resolves a short prefix and attaches" {
+test "attach resolves a short prefix and hands it to the stream" {
     var script: Fake.Script = .{ .steps = &.{
         .{ .method = .@"window.list", .reply = .{ .result = list_one } },
-        .{ .method = .@"pane.attach", .reply = .{ .result = attach_ok } },
     } };
     defer script.deinit(testing.allocator);
     const result = try runWith(testing.allocator, &.{ "davinci", "attach", "3333" }, &script, null);
     defer result.deinit(testing.allocator);
     try testing.expectEqual(commands.exit_ok, result.code);
-    try testing.expect(std.mem.indexOf(u8, result.out, "attached pane 33333333333333333333333333333333") != null);
-    try testing.expectEqual(@as(usize, 2), script.calls.items.len);
-    try testing.expectEqual(protocol.control.Method.@"pane.attach", script.calls.items[1]);
+    try testing.expectEqual(
+        @as(?u128, 0x33333333333333333333333333333333),
+        attached_pane,
+    );
+    try testing.expectEqual(@as(usize, 1), script.calls.items.len);
 }
 
 test "attach reports an unknown prefix as not found" {
@@ -211,11 +221,11 @@ test "attach reports an unknown prefix as not found" {
     try testing.expectEqual(@as(usize, 1), script.calls.items.len);
 }
 
-test "attach failure maps not_found" {
-    var script: Fake.Script = .{ .steps = &.{
-        .{ .method = .@"window.list", .reply = .{ .result = list_one } },
-        .{ .method = .@"pane.attach", .reply = .{ .failure = .{ .code = "not_found", .message = "gone" } } },
-    } };
+test "attach returns the stream's exit code" {
+    var script: Fake.Script = .{
+        .steps = &.{.{ .method = .@"window.list", .reply = .{ .result = list_one } }},
+        .attach_exit = commands.exit_not_found,
+    };
     defer script.deinit(testing.allocator);
     const result = try runWith(testing.allocator, &.{ "davinci", "attach", "3333" }, &script, null);
     defer result.deinit(testing.allocator);

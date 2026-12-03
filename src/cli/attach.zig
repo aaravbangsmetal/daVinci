@@ -203,6 +203,14 @@ fn draw(
     try term.writeAll(output_fd, encoded.items);
 }
 
+comptime {
+    // The renderer reads client cells through its own extern layout.
+    std.debug.assert(@sizeOf(terminal.RenderCell) == @sizeOf(screen.Cell));
+    std.debug.assert(@offsetOf(terminal.RenderCell, "text") == @offsetOf(screen.Cell, "text"));
+    std.debug.assert(@offsetOf(terminal.RenderCell, "flags") == @offsetOf(screen.Cell, "flags"));
+    std.debug.assert(@sizeOf(terminal.RenderGrapheme) == @sizeOf(screen.Grapheme));
+}
+
 fn screenFrame(frame: terminal.RenderFrame) screen.Frame {
     const cells: []const screen.Cell = if (frame.cells.len == 0)
         &.{}

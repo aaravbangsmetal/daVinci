@@ -10,7 +10,7 @@ pub const text =
     \\Commands:
     \\  new                 Create a window, tab and terminal pane
     \\  ls                  List windows, tabs and panes
-    \\  attach <pane>       Attach to a pane's terminal stream
+    \\  attach <pane>       Attach to a pane (detach: Ctrl-\\ then d)
     \\  split <pane> [dir]  Split a pane (right, down, left, up)
     \\  close <id>          Close a pane (--tab, --window)
     \\  undo [id]           Restore the most recent close

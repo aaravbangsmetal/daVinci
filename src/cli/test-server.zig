@@ -20,6 +20,7 @@ pub const Script = struct {
     steps: []const Step,
     index: usize = 0,
     calls: std.ArrayList(protocol.control.Method) = .empty,
+    attach_exit: u8 = 0,
 
     pub fn deinit(self: *Script, allocator: std.mem.Allocator) void {
         self.calls.deinit(allocator);
