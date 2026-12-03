@@ -258,7 +258,7 @@ Goal: a layout tree that cannot become invalid, saved so a crash cannot corrupt 
   - `state.json` v1: layout, names, cwd, browser URLs. Debounce 500 ms; temp file → `fsync` → rename → directory `fsync`. Files `0600`.
   - A corrupt file is renamed aside and reported. Migrations are forward-only and tested from fixtures.
   - Done when: killing the process at every write step yields old or new state, never neither.
-- [ ] **P4.5 Saved history.** Needs: P2.7, P4.4.
+- [x] (#63) **P4.5 Saved history.** Needs: P2.7, P4.4.
   - Save styled text without modes, at most 2 MiB per pane, every 30 s if changed and on clean stop. After restart, feed it to a **fresh** terminal, then start a new shell. Never restore old modes into a new program.
   - Off switch globally and per window; a private window never saves. Private browser panes never save URLs.
   - Done when: a pane killed inside a full-screen program restores readable history and a sane prompt.

@@ -49,6 +49,40 @@ to false in memory. No public v0 writer has shipped. Save always writes v1.
 An otherwise readable envelope with an unknown version is reported as
 unsupported and preserved. The lifecycle caller must avoid saving over it.
 
+## Saved history
+
+The same daVinci directory holds a `history/` child with mode 0700 and one
+`0600` regular file per live terminal pane. The file name is the pane's
+32-digit lowercase hexadecimal ID followed by `.txt`; the file is owned by the
+effective user and has one link. Other files are not read and stale history
+files are removed when their pane is no longer live.
+
+Each file starts with the four bytes `DVH1` followed by raw VT text. The text
+uses the P2.7 styled formatter with no extras, so it carries characters and SGR
+styles but no terminal modes, palette, scrolling region, keyboard modes,
+cursor position or cursor style. Save at most 2 MiB of text per pane. If styled
+output exceeds that bound, fall back to unwrapped plain text and keep the
+newest complete lines instead of splitting an escape sequence.
+
+The pane owner captures at most once every 30 seconds after output changes,
+coalesces further changes while a save is outstanding, retries after a failure,
+and captures again on a clean stop. Writes use an exclusive temporary file in
+`history/`, write all bytes, `fsync`, rename over the pane file and `fsync` the
+directory. An interrupted save leaves the previous complete history or the new
+one. Never log or return saved contents.
+
+A global switch and a per-window switch both disable saving. A private window
+never saves, regardless of either switch. A disabled or private window removes
+an older history file for its panes. Browser panes never have history here;
+the layout's existing URL privacy rule is unchanged.
+
+On restart, read at most 2 MiB of text plus the header, validate the header,
+and feed the text into a fresh terminal before starting a new shell. The
+replay ends with an SGR reset and a newline so the new prompt is not styled and
+does not share the last history row. Missing, unsafe or corrupt history is
+ignored; the pane still gets a fresh shell. Old modes from the previous program
+are never restored.
+
 ## Ordering and recovery
 
 The daemon's model owner resets a 500 ms monotonic deadline on changes, then

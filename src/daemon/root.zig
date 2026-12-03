@@ -23,6 +23,7 @@ pub const service = @import("service.zig");
 pub const log = @import("log.zig");
 pub const lifecycle = @import("lifecycle.zig");
 pub const signals = @import("signals.zig");
+pub const saved_history = @import("saved-history.zig");
 
 test {
     _ = event_loop;
@@ -38,6 +39,7 @@ test {
     _ = log;
     _ = lifecycle;
     _ = signals;
+    _ = saved_history;
     _ = @import("event-loop-test.zig");
     _ = @import("active-size-test.zig");
 }
