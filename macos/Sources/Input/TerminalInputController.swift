@@ -312,3 +312,11 @@ public final class TerminalInputController: NSResponder, @preconcurrency NSTextI
         }
     }
 }
+
+/// A controller can stand in for the pane sink, so the mouse layer can send
+/// alternate-screen cursor keys through the same path as typed keys.
+extension TerminalInputController: TerminalInputSink {
+    public func send(_ event: TerminalInputEvent) {
+        sink?.send(event)
+    }
+}

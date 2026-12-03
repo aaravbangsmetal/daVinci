@@ -1,14 +1,21 @@
 import AppKit
 
-/// Reference NSView that forwards key events to a `TerminalInputController`.
-/// It can host a drawing view, such as P7.1's `TerminalView`, or a view that
-/// already draws can embed the controller instead.
+/// Reference NSView that forwards key and pointer events to the input and
+/// mouse controllers. It can host a drawing view, such as P7.1's
+/// `TerminalView`, or a view that already draws can embed the controllers
+/// instead.
 open class TerminalInputView: NSView {
     public let input: TerminalInputController
+    public let mouse = TerminalMouseController()
+
+    /// Returns the current cell grid and pixel surface for pointer conversion.
+    /// The drawing view supplies it from its measured metrics; the host uses
+    /// its own bounds when reporting the y-up point.
+    public var mouseGeometryProvider: (() -> TerminalMouseGeometry?)?
 
     /// Fills the host and draws beneath the input handling. The host stays
-    /// first responder so preedit and key events arrive even though the
-    /// drawing view is a subview.
+    /// first responder so preedit, key and pointer events arrive even though
+    /// the drawing view is a subview.
     public var contentView: NSView? {
         didSet {
             oldValue?.removeFromSuperview()
@@ -19,6 +26,8 @@ open class TerminalInputView: NSView {
         }
     }
 
+    private var mouseTrackingArea: NSTrackingArea?
+
     public init(
         frame: NSRect = .zero,
         sink: (any TerminalInputSink)? = nil,
@@ -28,6 +37,7 @@ open class TerminalInputView: NSView {
         input = TerminalInputController(sink: sink, optionAsAlt: optionAsAlt)
         super.init(frame: frame)
         input.attach(to: self)
+        mouse.keySink = input
         self.contentView = contentView
     }
 
@@ -53,6 +63,23 @@ open class TerminalInputView: NSView {
         contentView?.frame = bounds
     }
 
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let mouseTrackingArea {
+            removeTrackingArea(mouseTrackingArea)
+        }
+        // Bare motion reaches the controller only in any-event mode, but the
+        // tracking area must be present before the mode can change.
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        mouseTrackingArea = area
+    }
+
     public override func keyDown(with event: NSEvent) {
         input.handleKeyDown(event)
     }
@@ -64,6 +91,78 @@ open class TerminalInputView: NSView {
     public override func flagsChanged(with event: NSEvent) {
         input.handleFlagsChanged(event)
     }
+
+    // MARK: - Pointer events
+
+    public override func mouseDown(with event: NSEvent) {
+        handle(.press, button: .left, event: event)
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        handle(.release, button: .left, event: event)
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        handle(.motion, button: .left, event: event)
+    }
+
+    public override func rightMouseDown(with event: NSEvent) {
+        handle(.press, button: .right, event: event)
+    }
+
+    public override func rightMouseUp(with event: NSEvent) {
+        handle(.release, button: .right, event: event)
+    }
+
+    public override func rightMouseDragged(with event: NSEvent) {
+        handle(.motion, button: .right, event: event)
+    }
+
+    public override func otherMouseDown(with event: NSEvent) {
+        guard let button = Self.button(for: event) else { return }
+        handle(.press, button: button, event: event)
+    }
+
+    public override func otherMouseUp(with event: NSEvent) {
+        guard let button = Self.button(for: event) else { return }
+        handle(.release, button: button, event: event)
+    }
+
+    public override func otherMouseDragged(with event: NSEvent) {
+        guard let button = Self.button(for: event) else { return }
+        handle(.motion, button: button, event: event)
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        guard let location = mouseLocation(for: event) else { return }
+        mouse.handlePointer(
+            action: .motion,
+            button: .none,
+            mods: Self.modifiers(for: event),
+            location: location
+        )
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        guard let geometry = mouseGeometryProvider?(),
+              let location = mouseLocation(for: event)
+        else {
+            super.scrollWheel(with: event)
+            return
+        }
+        // Trackpad deltas are points; a wheel notch is already in lines. The
+        // controller keeps the fraction so momentum never loses motion.
+        let deltaLines = event.hasPreciseScrollingDeltas
+            ? Double(event.scrollingDeltaY) / Double(geometry.cellHeight)
+            : Double(event.scrollingDeltaY)
+        mouse.handleScroll(
+            deltaLines: deltaLines,
+            location: location,
+            mods: Self.modifiers(for: event)
+        )
+    }
+
+    // MARK: - Shorthand
 
     public var sink: (any TerminalInputSink)? {
         get { input.sink }
@@ -78,5 +177,72 @@ open class TerminalInputView: NSView {
     public var caretRectProvider: (() -> NSRect)? {
         get { input.caretRectProvider }
         set { input.caretRectProvider = newValue }
+    }
+
+    public var mouseSink: (any TerminalMouseSink)? {
+        get { mouse.mouseSink }
+        set { mouse.mouseSink = newValue }
+    }
+
+    public var selectionSink: (any TerminalMouseSelectionSink)? {
+        get { mouse.selectionSink }
+        set { mouse.selectionSink = newValue }
+    }
+
+    public var scrollSink: (any TerminalMouseScrollSink)? {
+        get { mouse.scrollSink }
+        set { mouse.scrollSink = newValue }
+    }
+
+    public var mouseTracking: TerminalMouseTracking {
+        get { mouse.tracking }
+        set { mouse.tracking = newValue }
+    }
+
+    public var alternateScreen: Bool {
+        get { mouse.alternateScreen }
+        set { mouse.alternateScreen = newValue }
+    }
+
+    // MARK: - Helpers
+
+    private func handle(
+        _ action: TerminalMouseAction,
+        button: TerminalMouseButton,
+        event: NSEvent
+    ) {
+        guard let location = mouseLocation(for: event) else { return }
+        mouse.handlePointer(
+            action: action,
+            button: button,
+            mods: Self.modifiers(for: event),
+            location: location,
+            clickCount: event.clickCount
+        )
+    }
+
+    private func mouseLocation(for event: NSEvent) -> TerminalMouseLocation? {
+        guard let geometry = mouseGeometryProvider?() else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        return geometry.location(for: point, viewIsFlipped: isFlipped)
+    }
+
+    /// AppKit button 0 is left, 1 right and 2 middle. The wire values start at
+    /// left = 1, so every macOS button adds one.
+    private static func button(for event: NSEvent) -> TerminalMouseButton? {
+        let number = event.buttonNumber
+        guard number >= 0, number < Int(TerminalMouseButton.eleven.rawValue) else { return nil }
+        return TerminalMouseButton(rawValue: UInt8(number + 1))
+    }
+
+    private static func modifiers(for event: NSEvent) -> TerminalModifiers {
+        let flags = event.modifierFlags
+        var mods: TerminalModifiers = []
+        if flags.contains(.shift) { mods.insert(.shift) }
+        if flags.contains(.control) { mods.insert(.control) }
+        if flags.contains(.option) { mods.insert(.option) }
+        if flags.contains(.command) { mods.insert(.command) }
+        if flags.contains(.capsLock) { mods.insert(.capsLock) }
+        return mods
     }
 }
