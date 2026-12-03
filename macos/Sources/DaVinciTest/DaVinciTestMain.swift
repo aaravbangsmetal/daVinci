@@ -65,6 +65,7 @@ struct DaVinciTestMain {
         InteractionChecks.run(check)
         FailureChecks.run(check)
         RestoreChecks.run(check)
+        TabChecks.run(check)
         DragDropChecks.run(check)
         UndoChecks.run(check)
 
