@@ -1,0 +1,778 @@
+{
+  "metrics" : {
+    "ascent" : 12.067,
+    "cell_height" : 32,
+    "cell_width" : 16,
+    "descent" : 3.066,
+    "leading" : 0
+  },
+  "samples" : [
+    {
+      "category" : "cjk",
+      "characters" : [
+        {
+          "cluster" : "日",
+          "font" : "PingFangSC-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+65E5"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "本",
+          "font" : "PingFangSC-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+672C"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "語",
+          "font" : "PingFangSC-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+8A9E"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+
+      ],
+      "runs" : [
+        {
+          "advance" : 39,
+          "font" : "PingFangSC-Regular",
+          "glyphs" : [
+            "gid208",
+            "gid411",
+            "gid294"
+          ],
+          "source" : "system-fallback",
+          "text" : "日本語"
+        }
+      ],
+      "text" : "日本語"
+    },
+    {
+      "category" : "emoji-zwj",
+      "characters" : [
+        {
+          "cluster" : "👨‍👩‍👧‍👦",
+          "font" : "AppleColorEmoji",
+          "last_resort" : false,
+          "scalars" : [
+            "U+1F468",
+            "U+200D",
+            "U+1F469",
+            "U+200D",
+            "U+1F467",
+            "U+200D",
+            "U+1F466"
+          ],
+          "source" : "emoji",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+
+      ],
+      "runs" : [
+        {
+          "advance" : 17,
+          "font" : "AppleColorEmoji",
+          "glyphs" : [
+            "u1F9D1_u1F9D1_u1F9D2_u1F9D2"
+          ],
+          "source" : "emoji",
+          "text" : "👨‍👩‍👧‍👦"
+        }
+      ],
+      "text" : "👨‍👩‍👧‍👦"
+    },
+    {
+      "category" : "combining",
+      "characters" : [
+        {
+          "cluster" : "é",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0065",
+            "U+0301"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "ạ́",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0061",
+            "U+0323",
+            "U+0301"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+
+      ],
+      "runs" : [
+        {
+          "advance" : 15.653,
+          "font" : "Menlo-Regular",
+          "glyphs" : [
+            "eacute",
+            "uni1EA1",
+            "acutecomb"
+          ],
+          "source" : "primary",
+          "text" : "éạ́"
+        }
+      ],
+      "text" : "éạ́"
+    },
+    {
+      "category" : "arabic",
+      "characters" : [
+        {
+          "cluster" : "م",
+          "font" : "CourierNewPSMT",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0645"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "ر",
+          "font" : "CourierNewPSMT",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0631"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "ح",
+          "font" : "CourierNewPSMT",
+          "last_resort" : false,
+          "scalars" : [
+            "U+062D"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "ب",
+          "font" : "CourierNewPSMT",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0628"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "ا",
+          "font" : "CourierNewPSMT",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0627"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+
+      ],
+      "runs" : [
+        {
+          "advance" : 39.006,
+          "font" : "CourierNewPSMT",
+          "glyphs" : [
+            "afii62760",
+            "afii62762",
+            "afii62774",
+            "afii62782",
+            "afii62820"
+          ],
+          "source" : "system-fallback",
+          "text" : "مرحبا"
+        }
+      ],
+      "text" : "مرحبا"
+    },
+    {
+      "category" : "nerd-font",
+      "characters" : [
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "scalars" : [
+            "U+E0A0"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0B0"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0B2"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0B4"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0B8"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0B9"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0BA"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "",
+          "font" : "LastResort",
+          "last_resort" : true,
+          "procedural" : "powerline",
+          "scalars" : [
+            "U+E0BB"
+          ],
+          "source" : "last-resort",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+        "U+E0B0|powerline|poly(0.000 0.000; 16.000 16.000; 0.000 32.000)",
+        "U+E0B2|powerline|poly(16.000 0.000; 0.000 16.000; 16.000 32.000)",
+        "U+E0B4|powerline|poly(0.000 0.000; 8.000 0.000; 9.561 0.307; 11.061 1.218; 12.445 2.696; 13.657 4.686; 14.652 7.111; 15.391 9.877; 15.846 12.879; 16.000 16.000; 15.846 19.121; 15.391 22.123; 14.652 24.889; 13.657 27.314; 12.445 29.304; 11.061 30.782; 9.561 31.693; 8.000 32.000; 0.000 32.000)",
+        "U+E0B8|powerline|poly(0.000 32.000; 16.000 32.000; 0.000 0.000)",
+        "U+E0B9|powerline|poly(16.000 32.000; 0.000 32.000; 16.000 0.000)",
+        "U+E0BA|powerline|poly(0.000 0.000; 16.000 0.000; 0.000 32.000)",
+        "U+E0BB|powerline|poly(16.000 0.000; 0.000 0.000; 16.000 32.000)"
+      ],
+      "runs" : [
+        {
+          "advance" : 114.41,
+          "font" : "LastResort",
+          "glyphs" : [
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate",
+            "lastresorttemplate"
+          ],
+          "source" : "last-resort",
+          "text" : ""
+        }
+      ],
+      "text" : ""
+    },
+    {
+      "category" : "box-art",
+      "characters" : [
+        {
+          "cluster" : "┌",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+250C"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "─",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2500"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "┬",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+252C"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "─",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2500"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╮",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+256E"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╔",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2554"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "═",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2550"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╬",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+256C"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "═",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2550"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╗",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2557"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╭",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+256D"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "─",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2500"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╯",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+256F"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : " ",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "scalars" : [
+            "U+0020"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╰",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2570"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╱",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2571"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╲",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2572"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "╳",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "box",
+          "scalars" : [
+            "U+2573"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+        "U+250C|box|stroke(2.000; 8.000 16.000; 8.000 32.000); stroke(2.000; 8.000 16.000; 16.000 16.000)",
+        "U+2500|box|stroke(2.000; 8.000 16.000; 16.000 16.000); stroke(2.000; 8.000 16.000; 0.000 16.000)",
+        "U+252C|box|stroke(2.000; 8.000 16.000; 8.000 32.000); stroke(2.000; 8.000 16.000; 16.000 16.000); stroke(2.000; 8.000 16.000; 0.000 16.000)",
+        "U+2500|box|stroke(2.000; 8.000 16.000; 16.000 16.000); stroke(2.000; 8.000 16.000; 0.000 16.000)",
+        "U+256E|box|stroke(2.000; 0.000 16.000; 0.784 16.077; 1.561 16.307; 2.322 16.689; 3.061 17.218; 3.771 17.889; 4.445 18.696; 5.075 19.632; 5.657 20.686; 6.184 21.850; 6.652 23.111; 7.055 24.458; 7.391 25.877; 7.656 27.355; 7.846 28.879; 7.961 30.432; 8.000 32.000)",
+        "U+2554|box|stroke(2.000; 4.000 12.000; 4.000 28.000); stroke(2.000; 12.000 20.000; 12.000 36.000); stroke(2.000; 4.000 12.000; 12.000 12.000); stroke(2.000; 12.000 20.000; 20.000 20.000)",
+        "U+2550|box|stroke(2.000; 4.000 12.000; 12.000 12.000); stroke(2.000; 12.000 20.000; 20.000 20.000); stroke(2.000; 4.000 12.000; -4.000 12.000); stroke(2.000; 12.000 20.000; 4.000 20.000)",
+        "U+256C|box|stroke(2.000; 4.000 12.000; 4.000 -4.000); stroke(2.000; 12.000 20.000; 12.000 4.000); stroke(2.000; 4.000 12.000; 4.000 28.000); stroke(2.000; 12.000 20.000; 12.000 36.000); stroke(2.000; 4.000 12.000; 12.000 12.000); stroke(2.000; 12.000 20.000; 20.000 20.000); stroke(2.000; 4.000 12.000; -4.000 12.000); stroke(2.000; 12.000 20.000; 4.000 20.000)",
+        "U+2550|box|stroke(2.000; 4.000 12.000; 12.000 12.000); stroke(2.000; 12.000 20.000; 20.000 20.000); stroke(2.000; 4.000 12.000; -4.000 12.000); stroke(2.000; 12.000 20.000; 4.000 20.000)",
+        "U+2557|box|stroke(2.000; 4.000 12.000; 4.000 28.000); stroke(2.000; 12.000 20.000; 12.000 36.000); stroke(2.000; 4.000 12.000; -4.000 12.000); stroke(2.000; 12.000 20.000; 4.000 20.000)",
+        "U+256D|box|stroke(2.000; 16.000 16.000; 15.216 16.077; 14.439 16.307; 13.678 16.689; 12.939 17.218; 12.229 17.889; 11.555 18.696; 10.925 19.632; 10.343 20.686; 9.816 21.850; 9.348 23.111; 8.945 24.458; 8.609 25.877; 8.344 27.355; 8.154 28.879; 8.039 30.432; 8.000 32.000)",
+        "U+2500|box|stroke(2.000; 8.000 16.000; 16.000 16.000); stroke(2.000; 8.000 16.000; 0.000 16.000)",
+        "U+256F|box|stroke(2.000; 0.000 16.000; 0.784 15.923; 1.561 15.693; 2.322 15.311; 3.061 14.782; 3.771 14.111; 4.445 13.304; 5.075 12.368; 5.657 11.314; 6.184 10.150; 6.652 8.889; 7.055 7.542; 7.391 6.123; 7.656 4.645; 7.846 3.121; 7.961 1.568; 8.000 0.000)",
+        "U+2570|box|stroke(2.000; 16.000 16.000; 15.216 15.923; 14.439 15.693; 13.678 15.311; 12.939 14.782; 12.229 14.111; 11.555 13.304; 10.925 12.368; 10.343 11.314; 9.816 10.150; 9.348 8.889; 8.945 7.542; 8.609 6.123; 8.344 4.645; 8.154 3.121; 8.039 1.568; 8.000 0.000)",
+        "U+2571|box|stroke(2.000; 16.000 0.000; 0.000 32.000)",
+        "U+2572|box|stroke(2.000; 0.000 0.000; 16.000 32.000)",
+        "U+2573|box|stroke(2.000; 16.000 0.000; 0.000 32.000); stroke(2.000; 0.000 0.000; 16.000 32.000)"
+      ],
+      "runs" : [
+        {
+          "advance" : 140.88,
+          "font" : "Menlo-Regular",
+          "glyphs" : [
+            "SF010000",
+            "SF100000",
+            "SF060000",
+            "SF100000",
+            "uni256E",
+            "SF390000",
+            "SF430000",
+            "SF440000",
+            "SF430000",
+            "SF250000",
+            "uni256D",
+            "SF100000",
+            "uni256F",
+            "space",
+            "uni2570",
+            "uni2571",
+            "uni2572",
+            "uni2573"
+          ],
+          "source" : "primary",
+          "text" : "┌─┬─╮╔═╬═╗╭─╯ ╰╱╲╳"
+        }
+      ],
+      "text" : "┌─┬─╮╔═╬═╗╭─╯ ╰╱╲╳"
+    },
+    {
+      "category" : "blocks-braille",
+      "characters" : [
+        {
+          "cluster" : "█",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2588"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "▀",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2580"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "▄",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2584"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "░",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2591"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "▒",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2592"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "▓",
+          "font" : "Menlo-Regular",
+          "last_resort" : false,
+          "procedural" : "block",
+          "scalars" : [
+            "U+2593"
+          ],
+          "source" : "primary",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "⠁",
+          "font" : "AppleBraille",
+          "last_resort" : false,
+          "procedural" : "braille",
+          "scalars" : [
+            "U+2801"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "⠿",
+          "font" : "AppleBraille",
+          "last_resort" : false,
+          "procedural" : "braille",
+          "scalars" : [
+            "U+283F"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        },
+        {
+          "cluster" : "⣿",
+          "font" : "AppleBraille",
+          "last_resort" : false,
+          "procedural" : "braille",
+          "scalars" : [
+            "U+28FF"
+          ],
+          "source" : "system-fallback",
+          "synthetic_bold" : false,
+          "synthetic_italic" : false
+        }
+      ],
+      "procedural" : [
+        "U+2588|block|rect(0.000,0.000,16.000,32.000,1.000)",
+        "U+2580|block|rect(0.000,0.000,16.000,16.000,1.000)",
+        "U+2584|block|rect(0.000,16.000,16.000,16.000,1.000)",
+        "U+2591|block|rect(0.000,0.000,16.000,32.000,0.250)",
+        "U+2592|block|rect(0.000,0.000,16.000,32.000,0.500)",
+        "U+2593|block|rect(0.000,0.000,16.000,32.000,0.750)",
+        "U+2801|braille|circle(4.800,4.960,2.080)",
+        "U+283F|braille|circle(4.800,4.960,2.080); circle(4.800,12.320,2.080); circle(4.800,19.680,2.080); circle(11.200,4.960,2.080); circle(11.200,12.320,2.080); circle(11.200,19.680,2.080)",
+        "U+28FF|braille|circle(4.800,4.960,2.080); circle(4.800,12.320,2.080); circle(4.800,19.680,2.080); circle(11.200,4.960,2.080); circle(11.200,12.320,2.080); circle(11.200,19.680,2.080); circle(4.800,27.040,2.080); circle(11.200,27.040,2.080)"
+      ],
+      "runs" : [
+        {
+          "advance" : 46.96,
+          "font" : "Menlo-Regular",
+          "glyphs" : [
+            "block",
+            "upblock",
+            "dnblock",
+            "ltshade",
+            "shade",
+            "dkshade"
+          ],
+          "source" : "primary",
+          "text" : "█▀▄░▒▓"
+        },
+        {
+          "advance" : 26.66,
+          "font" : "AppleBraille",
+          "glyphs" : [
+            "uni2801",
+            "uni283F",
+            "uni28FF"
+          ],
+          "source" : "system-fallback",
+          "text" : "⠁⠿⣿"
+        }
+      ],
+      "text" : "█▀▄░▒▓⠁⠿⣿"
+    }
+  ],
+  "scale" : 2
+}
