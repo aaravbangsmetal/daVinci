@@ -201,6 +201,83 @@ pub const Mirror = opaque {
     pub const formatText = operations.formatText;
 };
 
+/// Track an attach-time restore while live output and resizes continue.
+///
+/// The owner renders `mirror` from READY and applies live events through this
+/// value. A resize before FINISH drops the pending decoder because its history
+/// pages belong to the old grid. The mirror keeps its screen so the owner can
+/// keep drawing, then requests a fresh snapshot once no resize has arrived for
+/// `settle_ms`. A new snapshot adopts a replacement mirror built at the
+/// settled size.
+pub const Restore = struct {
+    pub const settle_ms: u64 = 200;
+
+    mirror: *Mirror,
+    pending: bool,
+    interrupted: bool,
+    requested: bool = false,
+    last_resize_ms: u64,
+    settle: u64 = settle_ms,
+
+    pub fn begin(mirror: *Mirror, now_ms: u64) Restore {
+        return .{
+            .mirror = mirror,
+            .pending = true,
+            .interrupted = false,
+            .last_resize_ms = now_ms,
+        };
+    }
+
+    /// Apply live output in the daemon's order. Safe before and after FINISH.
+    pub fn write(self: *Restore, bytes: []const u8) Error!void {
+        try self.mirror.write(bytes);
+    }
+
+    /// Apply a resize in the daemon's order. A resize before FINISH drops the
+    /// decoder so it cannot silently skip history anchored to the old grid.
+    pub fn resize(self: *Restore, size: Size, now_ms: u64) Error!void {
+        try size.validate();
+        self.last_resize_ms = now_ms;
+        self.requested = false;
+        if (self.pending) {
+            self.pending = false;
+            self.interrupted = true;
+        }
+        try self.mirror.resize(size);
+    }
+
+    /// Advance one history page or image record. Returns `error.NoValue` after
+    /// FINISH or once a resize dropped the decoder.
+    pub fn next(self: *Restore) Error!Snapshot.Step {
+        if (!self.pending) return error.NoValue;
+        const step = self.mirror.restoreNext() catch |err| {
+            self.pending = false;
+            return err;
+        };
+        if (step == .finished) self.pending = false;
+        return step;
+    }
+
+    /// Return true once, after the settle interval, when the owner must
+    /// request a fresh snapshot. A later resize re-arms the request.
+    pub fn takeSnapshotRequest(self: *Restore, now_ms: u64) bool {
+        if (!self.interrupted or self.requested) return false;
+        if (now_ms -| self.last_resize_ms < self.settle) return false;
+        self.requested = true;
+        return true;
+    }
+
+    /// Adopt a mirror already restored from a fresh snapshot at the settled
+    /// size. The caller keeps ownership of the old mirror and must release it.
+    pub fn adopt(self: *Restore, mirror: *Mirror, now_ms: u64) void {
+        self.mirror = mirror;
+        self.pending = true;
+        self.interrupted = false;
+        self.requested = false;
+        self.last_resize_ms = now_ms;
+    }
+};
+
 fn Operations(comptime Handle: type) type {
     return struct {
         fn deinit(handle: *Handle) void {
@@ -330,6 +407,11 @@ const Core = struct {
         try size.validate();
         try self.beginMutation();
         defer self.mutating = false;
+        // A grid change invalidates the history anchor held by an incremental
+        // restore. Drop the decoder so it cannot report pages as restored when
+        // it skipped them; the owner requests a fresh snapshot after resizing
+        // settles.
+        self.stopRestore();
         try self.checkMutation(check(c.ghostty_terminal_resize(
             self.terminal,
             size.grid.columns,
@@ -1195,4 +1277,138 @@ test "snapshot differential matches a stale revision across resize and screens" 
     try mirror.write("\x1b[5;20Hafter resize Ａ");
 
     try expectSameState(coreFromHandle(authority), coreFromHandle(mirror));
+}
+
+fn restoreTestOptions(grid: GridSize, encoded_bytes: usize) Snapshot.RestoreOptions {
+    return .{
+        .grid = grid,
+        .limits = test_limits,
+        .max_encoded_bytes = encoded_bytes,
+        .max_working_bytes = 64 * 1024 * 1024,
+    };
+}
+
+test "resize before FINISH drops the restore and arms a settled snapshot request" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    for (0..2_000) |_| try authority.write("history row\r\n");
+    try authority.write("ready");
+
+    var encoded = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer encoded.deinit();
+    const bytes = try joinEncoded(&encoded, testing.allocator);
+    defer testing.allocator.free(bytes);
+
+    var restore = Restore.begin(
+        try Mirror.restore(testing.allocator, bytes, restoreTestOptions(test_size.grid, bytes.len)),
+        1_000,
+    );
+    defer restore.mirror.deinit();
+
+    _ = try restore.next();
+    try testing.expect(restore.pending);
+    try restore.resize(.{ .grid = .{ .columns = 100, .rows = 30 } }, 1_100);
+    try testing.expect(!restore.pending);
+    try testing.expect(restore.interrupted);
+    try testing.expectError(error.NoValue, restore.next());
+
+    try testing.expect(!restore.takeSnapshotRequest(1_299));
+    try testing.expect(restore.takeSnapshotRequest(1_300));
+    try testing.expect(!restore.takeSnapshotRequest(1_500));
+
+    // Another resize during the settle window re-arms the request.
+    try restore.resize(.{ .grid = .{ .columns = 90, .rows = 28 } }, 1_400);
+    try testing.expect(!restore.takeSnapshotRequest(1_599));
+    try testing.expect(restore.takeSnapshotRequest(1_600));
+}
+
+test "resize after FINISH requests no snapshot" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    try authority.write("done");
+
+    var encoded = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer encoded.deinit();
+    const bytes = try joinEncoded(&encoded, testing.allocator);
+    defer testing.allocator.free(bytes);
+
+    var restore = Restore.begin(
+        try Mirror.restore(testing.allocator, bytes, restoreTestOptions(test_size.grid, bytes.len)),
+        0,
+    );
+    defer restore.mirror.deinit();
+    while (true) if ((try restore.next()) == .finished) break;
+    try testing.expect(!restore.pending);
+    try testing.expect(!restore.interrupted);
+
+    try restore.resize(.{ .grid = .{ .columns = 100, .rows = 30 } }, 50);
+    try testing.expect(!restore.takeSnapshotRequest(1_000));
+    try testing.expectError(error.NoValue, restore.next());
+}
+
+test "history is complete after a resize storm interrupts attach restore" {
+    var recorded: RecordedCallbacks = .{};
+    const authority = try Authority.init(testing.allocator, test_size, test_limits, recorded.sinks());
+    defer authority.deinit();
+    for (0..1_200) |row| {
+        try authority.write("\x1b[32mhistory\x1b[0m ");
+        try authority.write(if (row % 4 == 0) "Ａ" else "row");
+        try authority.write("\r\n");
+    }
+    try authority.write("ready");
+
+    var first = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer first.deinit();
+    const first_bytes = try joinEncoded(&first, testing.allocator);
+    defer testing.allocator.free(first_bytes);
+
+    var restore = Restore.begin(
+        try Mirror.restore(testing.allocator, first_bytes, restoreTestOptions(test_size.grid, first_bytes.len)),
+        1_000,
+    );
+    defer restore.mirror.deinit();
+    _ = try restore.next();
+
+    const grids = [_]GridSize{
+        .{ .columns = 100, .rows = 30 },
+        .{ .columns = 90, .rows = 28 },
+        .{ .columns = 120, .rows = 40 },
+        .{ .columns = 70, .rows = 22 },
+        .{ .columns = 110, .rows = 34 },
+        .{ .columns = 80, .rows = 24 },
+    };
+
+    var now_ms: u64 = 1_000;
+    for (grids, 0..) |grid, index| {
+        now_ms += 37;
+        var line_buffer: [48]u8 = undefined;
+        const line = try std.fmt.bufPrint(&line_buffer, "storm row {d} Ａ\r\n", .{index});
+        try authority.resize(.{ .grid = grid });
+        try authority.write(line);
+        try restore.resize(.{ .grid = grid }, now_ms);
+        try restore.write(line);
+        try testing.expectError(error.NoValue, restore.next());
+        try testing.expect(!restore.takeSnapshotRequest(now_ms + 199));
+    }
+
+    try testing.expect(restore.takeSnapshotRequest(now_ms + 200));
+
+    var second = try authority.encodeSnapshot(testing.allocator, 4 * 1024 * 1024);
+    defer second.deinit();
+    const second_bytes = try joinEncoded(&second, testing.allocator);
+    defer testing.allocator.free(second_bytes);
+
+    const fresh = try Mirror.restore(
+        testing.allocator,
+        second_bytes,
+        restoreTestOptions(grids[grids.len - 1], second_bytes.len),
+    );
+    const old = restore.mirror;
+    restore.adopt(fresh, now_ms + 200);
+    old.deinit();
+
+    while (true) if ((try restore.next()) == .finished) break;
+    try expectSameState(coreFromHandle(authority), coreFromHandle(restore.mirror));
 }

@@ -192,7 +192,7 @@ Goal: one safe wrapper whose mirror is provably identical.
 - [ ] **P2.4 Differential suite.** Needs: P2.3. Paths: `tests/fuzz/mirror/`.
   - Random streams cut at every boundary class: mid-UTF-8, mid-CSI, mid-OSC, mid-image, inside synchronized output. Random resizes, alternate screen, regions, wide text, hyperlinks, keyboard modes.
   - Done when: 100,000 seeded cases agree, a deliberate one-byte or resize-order fault is caught, and failing seeds are saved as regressions.
-- [ ] **P2.5 Restore during live output.** Needs: P2.3.
+- [x] (#72) **P2.5 Restore during live output.** Needs: P2.3.
   - Live output between history pages is safe: 100/100 probe cases matched. **A resize before history finished lost history in 100/100 cases.**
   - Rule: if a resize arrives before FINISH, keep drawing, drop the decoder, and request a new snapshot after 200 ms without a resize.
   - Done when: a test proves history is complete after a resize storm during attach.
