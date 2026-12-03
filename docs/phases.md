@@ -189,7 +189,7 @@ Goal: one safe wrapper whose mirror is provably identical.
   - Encode to 64 KiB chunks; decode incrementally: READY, then one history page per step, history compressed on restore.
   - Never compare raw snapshot bytes. Canonical form = decode then re-encode.
   - Done when: truncated, corrupted and oversized input fails cleanly under fuzzing.
-- [ ] **P2.4 Differential suite.** Needs: P2.3. Paths: `tests/fuzz/mirror/`.
+- [x] (#65) **P2.4 Differential suite.** Needs: P2.3. Paths: `tests/fuzz/mirror/`.
   - Random streams cut at every boundary class: mid-UTF-8, mid-CSI, mid-OSC, mid-image, inside synchronized output. Random resizes, alternate screen, regions, wide text, hyperlinks, keyboard modes.
   - Done when: 100,000 seeded cases agree, a deliberate one-byte or resize-order fault is caught, and failing seeds are saved as regressions.
 - [x] (#72) **P2.5 Restore during live output.** Needs: P2.3.

@@ -201,6 +201,22 @@ pub fn build(b: *std.Build) void {
     const c_abi_run = b.addRunArtifact(c_abi);
     test_step.dependOn(&c_abi_run.step);
 
+    const mirror_options = b.addOptions();
+    mirror_options.addOption(u64, "cases", b.option(u64, "mirror-cases", "Seeded mirror differential cases (100000 for the acceptance run)") orelse 10_000);
+    mirror_options.addOptionPath("regressions_path", b.path("tests/fuzz/mirror/regressions.txt"));
+    const mirror_fuzz = b.createModule(.{
+        .root_source_file = b.path("tests/fuzz/mirror/mirror.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "terminal", .module = terminal },
+            .{ .name = "mirror_options", .module = mirror_options.createModule() },
+        },
+    });
+    const mirror_fuzz_test = b.addTest(.{ .name = "mirror-fuzz-test", .root_module = mirror_fuzz });
+    test_step.dependOn(&b.addRunArtifact(mirror_fuzz_test).step);
+
     const fmt_check = b.addFmt(.{
         .paths = &.{ b.path("src"), b.path("tests"), b.path("build.zig"), b.path("build.zig.zon") },
         .check = true,

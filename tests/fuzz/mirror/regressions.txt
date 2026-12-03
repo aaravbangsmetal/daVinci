@@ -1,0 +1,5 @@
+# Failing seeds saved by the mirror differential suite.
+# Format: <hex seed> <boundary|random>
+0x1f9375208e39401d random
+0xf5fc9c62b12df568 random
+0xa12d6a8669ea7868 csi
