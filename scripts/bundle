@@ -1,0 +1,149 @@
+#!/bin/sh
+# Assemble and ad hoc sign a development app bundle from built binaries.
+#
+# Usage: scripts/bundle --app <executable> [options]
+#
+# Options:
+#   --app <path>       App executable (required; produced by SwiftPM).
+#   --daemon <path>    davincid to place in Contents/MacOS.
+#   --cli <path>       davinci to place in Contents/Resources/bin (an app and a
+#                      CLI named daVinci/davinci collide on a case-insensitive
+#                      volume, so they cannot share Contents/MacOS).
+#   --output <dir>     Bundle parent directory (default: zig-out/dev).
+#   --name <name>      App name without .app (default: daVinci Dev).
+#   --bundle-id <id>   Bundle identifier (default: com.davinci.app.dev).
+#   -h, --help         Show this help.
+#
+# Only the dev profile exists here. The release bundle, Developer ID and
+# notarization belong to P14.3, and a developer loop must never sign or replace
+# a release bundle.
+#
+# The bundle path is the only thing written to stdout; progress goes to stderr.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+app=
+daemon=
+cli=
+output=${DAVINCI_BUNDLE_DIR:-"$root/zig-out/dev"}
+name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
+bundle_id=${DAVINCI_DEV_BUNDLE_ID:-com.davinci.app.dev}
+version=${DAVINCI_VERSION:-0.0.0}
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'bundle: %s\n' "$*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --app) [ $# -ge 2 ] || die "--app needs a value"; app=$2; shift 2 ;;
+    --daemon) [ $# -ge 2 ] || die "--daemon needs a value"; daemon=$2; shift 2 ;;
+    --cli) [ $# -ge 2 ] || die "--cli needs a value"; cli=$2; shift 2 ;;
+    --output) [ $# -ge 2 ] || die "--output needs a value"; output=$2; shift 2 ;;
+    --name) [ $# -ge 2 ] || die "--name needs a value"; name=$2; shift 2 ;;
+    --bundle-id) [ $# -ge 2 ] || die "--bundle-id needs a value"; bundle_id=$2; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$app" ] || die "--app is required"
+[ -x "$app" ] || die "app executable is not executable: $app"
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+# The dev profile's socket and state live beside, not inside, the release
+# profile. Refuse anything that resolves into the release directory so a
+# mistake in the environment cannot reuse installed-app sessions.
+release_dir="$HOME/Library/Application Support/daVinci"
+state_dir=${DAVINCI_STATE_DIR:-"$HOME/Library/Application Support/daVinci Dev"}
+socket=${DAVINCI_SOCKET:-"$state_dir/run/davincid.sock"}
+case $state_dir in
+  "$release_dir"|"$release_dir"/*) die "refusing release state directory: $state_dir" ;;
+esac
+case $socket in
+  "$release_dir"/*) die "refusing release socket: $socket" ;;
+esac
+case $bundle_id in
+  ""|com.davinci.app) die "refusing release bundle identifier: $bundle_id" ;;
+esac
+
+bundle="$output/$name.app"
+exe=$(basename "$app")
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+printf 'bundle: assembling %s\n' "$bundle" >&2
+rm -rf "$bundle"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+
+cp "$app" "$bundle/Contents/MacOS/$exe"
+chmod 755 "$bundle/Contents/MacOS/$exe"
+
+if [ -n "$daemon" ]; then
+  [ -x "$daemon" ] || die "daemon is not executable: $daemon"
+  cp "$daemon" "$bundle/Contents/MacOS/davincid"
+  chmod 755 "$bundle/Contents/MacOS/davincid"
+fi
+if [ -n "$cli" ]; then
+  [ -x "$cli" ] || die "cli is not executable: $cli"
+  mkdir -p "$bundle/Contents/Resources/bin"
+  cp "$cli" "$bundle/Contents/Resources/bin/davinci"
+  chmod 755 "$bundle/Contents/Resources/bin/davinci"
+fi
+
+plist="$bundle/Contents/Info.plist"
+{
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+  printf '%s\n' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+  printf '%s\n' '<plist version="1.0">'
+  printf '%s\n' '<dict>'
+  printf '\t<key>CFBundleDevelopmentRegion</key><string>en</string>\n'
+  printf '\t<key>CFBundleDisplayName</key><string>%s</string>\n' "$(xml_escape "$name")"
+  printf '\t<key>CFBundleExecutable</key><string>%s</string>\n' "$(xml_escape "$exe")"
+  printf '\t<key>CFBundleIdentifier</key><string>%s</string>\n' "$(xml_escape "$bundle_id")"
+  printf '\t<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n'
+  printf '\t<key>CFBundleName</key><string>%s</string>\n' "$(xml_escape "$name")"
+  printf '\t<key>CFBundlePackageType</key><string>APPL</string>\n'
+  printf '\t<key>CFBundleShortVersionString</key><string>%s</string>\n' "$(xml_escape "$version")"
+  printf '\t<key>CFBundleVersion</key><string>1</string>\n'
+  printf '\t<key>LSMinimumSystemVersion</key><string>14.0</string>\n'
+  printf '\t<key>NSHighResolutionCapable</key><true/>\n'
+  printf '\t<key>NSPrincipalClass</key><string>NSApplication</string>\n'
+  printf '\t<key>LSEnvironment</key>\n'
+  printf '\t<dict>\n'
+  printf '\t\t<key>DAVINCI_PROFILE</key><string>dev</string>\n'
+  printf '\t\t<key>DAVINCI_STATE_DIR</key><string>%s</string>\n' "$(xml_escape "$state_dir")"
+  printf '\t\t<key>DAVINCI_SOCKET</key><string>%s</string>\n' "$(xml_escape "$socket")"
+  printf '\t</dict>\n'
+  printf '%s\n' '</dict>'
+  printf '%s\n' '</plist>'
+} >"$plist"
+
+plutil -lint "$plist" >/dev/null
+
+# Sign inside out: nested executables first, then the bundle that seals them.
+# Ad hoc signing is enough for a local dev loop; the identity is intentionally
+# not stable across rebuilds.
+for helper in "$bundle/Contents/MacOS/davincid" "$bundle/Contents/Resources/bin/davinci"; do
+  if [ -f "$helper" ]; then
+    codesign --force --sign - --timestamp=none --identifier "$bundle_id.$(basename "$helper")" \
+      "$helper" >/dev/null 2>&1 ||
+      die "could not ad hoc sign $helper"
+  fi
+done
+codesign --force --sign - --timestamp=none --identifier "$bundle_id" "$bundle" >/dev/null 2>&1 ||
+  die "could not ad hoc sign the app bundle"
+codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 ||
+  die "signature verification failed for $bundle"
+
+printf 'bundle: %s\n' "$bundle" >&2
+printf '%s\n' "$bundle"
