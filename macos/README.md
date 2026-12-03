@@ -41,6 +41,31 @@ when the scheme changes and the program selected mode 2031. A repeated
 appearance notification is ignored, so a switch is one palette change and one
 repaint.
 
+## Shortcuts
+
+`Sources/DaVinciKit/Shortcuts` names every rebindable workspace action. The
+name (`shortcut.new-tab`, `shortcut.split-right`, ...) is the stable identity;
+the menu title and the Finder row can change without breaking a user's file.
+
+- Defaults bind hardware keys, not layout characters. `cmd+t` means the key a
+  US keyboard prints `T`, so the same physical chord works on Dvorak, AZERTY
+  and every other layout. The event carries the key code; matching never asks
+  what character the layout produced.
+- Any action can be rebound or freed with `"none"`. A chord must include
+  Command, Control or Option, so a rebind cannot take ordinary typing away
+  from the program.
+- A chord that another action already owns is rejected with the same line
+  number and both action names, and the earlier binding stays in effect.
+  Unbind the old action first to move a chord.
+- Only a bound chord is consumed. Every other key event continues to the
+  terminal, including plain text, Control combinations and unbound Command
+  combinations.
+
+`ShortcutDispatcher` installs a local event monitor, so a physical binding
+wins before AppKit turns the event into a layout-dependent menu equivalent.
+The app posts `.davinciShortcutAction` with the action; the workspace owner
+performs it, so this module never reaches into a pane or tab.
+
 ## Run
 
 ```sh

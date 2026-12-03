@@ -1,0 +1,453 @@
+import AppKit
+import DaVinciKit
+import Foundation
+
+@MainActor
+enum ShortcutChecks {
+    static func run(_ check: (String, Bool) -> Void) {
+        defaultChecks(check)
+        parsingChecks(check)
+        layoutChecks(check)
+        rebindChecks(check)
+        conflictChecks(check)
+        fileChecks(check)
+        configChecks(check)
+        finderChecks(check)
+        dispatcherChecks(check)
+    }
+
+    // MARK: Defaults
+
+    private static func defaultChecks(_ check: (String, Bool) -> Void) {
+        let registry = ShortcutRegistry.defaults
+        for action in ShortcutAction.allCases {
+            check("shortcut: \(action.rawValue) has a default", registry.binding(for: action) != nil)
+        }
+
+        let bindings = ShortcutAction.allCases.compactMap { registry.binding(for: $0) }
+        check("shortcut: defaults are unique", Set(bindings).count == bindings.count)
+        check("shortcut: New Tab is Command-T", registry.binding(for: .newTab)?.display == "\u{2318}T")
+        check(
+            "shortcut: Split Down is Shift-Command-D",
+            registry.binding(for: .splitDown)?.display == "\u{21E7}\u{2318}D"
+        )
+        check(
+            "shortcut: Previous Tab is Control-Shift-Tab",
+            registry.binding(for: .previousTab)?.display == "\u{2303}\u{21E7}\u{21E5}"
+        )
+        check("shortcut: Finder is Command-K", registry.binding(for: .finder)?.display == "\u{2318}K")
+        check(
+            "shortcut: full screen is Control-Command-F",
+            registry.binding(for: .toggleFullScreen)?.display == "\u{2303}\u{2318}F"
+        )
+    }
+
+    // MARK: Parsing
+
+    private static func parsingChecks(_ check: (String, Bool) -> Void) {
+        let split = try? ShortcutBinding.parse("command+shift+d")
+        check("shortcut: parse accepts long modifier names", split == ShortcutAction.splitDown.defaultBinding)
+        check(
+            "shortcut: parse modifier order does not matter",
+            (try? ShortcutBinding.parse("shift+cmd+d")) == split
+        )
+        check(
+            "shortcut: alt is option",
+            (try? ShortcutBinding.parse("alt+1")) == (try? ShortcutBinding.parse("option+1"))
+        )
+        check(
+            "shortcut: descriptions round-trip",
+            (try? ShortcutBinding.parse(split!.description)) == split
+        )
+
+        check("shortcut: empty chord is rejected", (try? ShortcutBinding.parse("")) == nil)
+        check("shortcut: missing modifier is rejected", (try? ShortcutBinding.parse("d")) == nil)
+        check(
+            "shortcut: shift alone is rejected",
+            (try? ShortcutBinding.parse("shift+d")) == nil
+        )
+        check(
+            "shortcut: unknown modifier is rejected",
+            (try? ShortcutBinding.parse("hyper+d")) == nil
+        )
+        check(
+            "shortcut: unknown key is rejected",
+            (try? ShortcutBinding.parse("cmd+banana")) == nil
+        )
+        var missingModifierReason = ""
+        do {
+            _ = try ShortcutBinding.parse("d")
+        } catch let error as ShortcutBindingError {
+            missingModifierReason = error.description
+        } catch {}
+        check(
+            "shortcut: missing modifier error is explainable",
+            missingModifierReason.contains("Command, Control or Option")
+        )
+        check(
+            "shortcut: non-string value is rejected with a reason",
+            (try? ShortcutBinding.parse("cmd+\"d\"")) == nil
+        )
+    }
+
+    // MARK: Layout independence
+
+    private static func layoutChecks(_ check: (String, Bool) -> Void) {
+        let registry = ShortcutRegistry.defaults
+        let usT = event(keyCode: 0x11, characters: "t", flags: [.command])
+        let dvorakT = event(keyCode: 0x11, characters: "y", flags: [.command])
+        check("shortcut: physical T matches on the US layout", registry.action(for: usT) == .newTab)
+        check("shortcut: physical T matches on another layout", registry.action(for: dvorakT) == .newTab)
+
+        let dvorakD = event(keyCode: 0x02, characters: "e", flags: [.command])
+        check("shortcut: physical D matches on another layout", registry.action(for: dvorakD) == .splitRight)
+
+        let shiftedCommand = event(keyCode: 0x02, characters: "E", flags: [.command, .shift])
+        check(
+            "shortcut: modifiers still distinguish bindings",
+            registry.action(for: shiftedCommand) == .splitDown
+        )
+    }
+
+    // MARK: Rebind and unbind
+
+    private static func rebindChecks(_ check: (String, Bool) -> Void) {
+        let override = ShortcutOverride(
+            line: 4,
+            action: .newTab,
+            binding: try? ShortcutBinding.parse("ctrl+1")
+        )
+        let load = ShortcutRegistry.defaults.applying([override])
+        check("shortcut: rebind applies", load.registry.binding(for: .newTab)?.description == "ctrl+1")
+        check("shortcut: rebind has no error", load.errors.isEmpty)
+        check(
+            "shortcut: old chord is free after rebind",
+            load.registry.action(for: event(keyCode: 0x11, characters: "t", flags: [.command])) == nil
+        )
+        check(
+            "shortcut: new chord routes the action",
+            load.registry.action(for: event(keyCode: 0x12, characters: "1", flags: [.control]))
+                == .newTab
+        )
+
+        let unbound = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(line: 5, action: .newTab, binding: nil)
+        ])
+        check("shortcut: an action can be unbound", unbound.registry.binding(for: .newTab) == nil)
+        check(
+            "shortcut: unbound chord reaches the program",
+            unbound.registry.action(for: event(keyCode: 0x11, characters: "t", flags: [.command]))
+                == nil
+        )
+
+        let gentle = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(
+                line: 6,
+                action: .closePane,
+                binding: try? ShortcutBinding.parse("cmd+shift+w")
+            )
+        ])
+        check("shortcut: rebinding one action does not disturb others", gentle.errors.isEmpty)
+        check(
+            "shortcut: untouched action keeps its default",
+            gentle.registry.binding(for: .newTab) == ShortcutAction.newTab.defaultBinding
+        )
+    }
+
+    // MARK: Conflicts
+
+    private static func conflictChecks(_ check: (String, Bool) -> Void) {
+        let clash = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(
+                line: 9,
+                action: .newTab,
+                binding: try? ShortcutBinding.parse("cmd+d")
+            )
+        ])
+        check("shortcut: conflict is reported", clash.errors.count == 1)
+        let message = clash.errors.first?.description ?? ""
+        check("shortcut: conflict names the line", message.contains("line 9"))
+        check("shortcut: conflict names the action", message.contains("New Tab"))
+        check("shortcut: conflict names the other action", message.contains("Split Right"))
+        check("shortcut: conflict names the chord", message.contains("\u{2318}D"))
+        check(
+            "shortcut: conflict keeps the last good binding",
+            clash.registry.binding(for: .newTab) == ShortcutAction.newTab.defaultBinding
+        )
+        check(
+            "shortcut: conflict leaves the other action alone",
+            clash.registry.binding(for: .splitRight) == ShortcutAction.splitRight.defaultBinding
+        )
+
+        let moved = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(line: 10, action: .splitRight, binding: nil),
+            ShortcutOverride(
+                line: 11,
+                action: .newTab,
+                binding: try? ShortcutBinding.parse("cmd+d")
+            ),
+        ])
+        check("shortcut: unbind first lets a chord move", moved.errors.isEmpty)
+        check(
+            "shortcut: moved chord routes to the new action",
+            moved.registry.action(for: event(keyCode: 0x02, characters: "d", flags: [.command]))
+                == .newTab
+        )
+    }
+
+    // MARK: Settings file
+
+    private static func fileChecks(_ check: (String, Bool) -> Void) {
+        let file = """
+        # daVinci configuration
+        appearance = "system"
+
+        # Move new tabs and unbind Find.
+        shortcut.new-tab = "ctrl+1"
+        shortcut.find = "none"
+
+        # A typo must name its line.
+        shortcut.split-right = "hyper+x"
+        shortcut.not-an-action = "cmd+x"
+        shortcut.new-tab = "cmd+2"
+        """
+        let loaded = ShortcutFile.load(Data(file.utf8))
+        check("shortcut file: valid line applies", loaded.load.registry.binding(for: .newTab)?.description == "ctrl+1")
+        check("shortcut file: none unbinds", loaded.load.registry.binding(for: .find) == nil)
+        check("shortcut file: unrelated lines are ignored", loaded.errors.count == 3)
+        check(
+            "shortcut file: bad chord keeps the earlier value",
+            loaded.load.registry.binding(for: .splitRight) == ShortcutAction.splitRight.defaultBinding
+        )
+        check(
+            "shortcut file: errors are ordered and name lines",
+            loaded.errors.map(\.line) == [9, 10, 11]
+        )
+        check(
+            "shortcut file: unknown action is explained",
+            loaded.errors.contains { $0.description.contains("unknown action \"not-an-action\"") }
+        )
+        check(
+            "shortcut file: malformed chord is explained",
+            loaded.errors.contains { $0.description.contains("unknown modifier \"hyper\"") }
+        )
+        check(
+            "shortcut file: duplicate is explained",
+            loaded.errors.contains { $0.description.contains("duplicate shortcut") }
+        )
+
+        let conflictFile = """
+        shortcut.new-tab = "cmd+d"
+        """
+        let conflict = ShortcutFile.load(Data(conflictFile.utf8))
+        check(
+            "shortcut file: conflict from a file is explained",
+            conflict.errors.first?.description.contains("conflicts with Split Right") == true
+        )
+
+        let badBytes = Data([0xFF, 0xFE, 0x00])
+        check(
+            "shortcut file: invalid UTF-8 is rejected",
+            ShortcutFile.parse(badBytes).errors.first?.reason.contains("UTF-8") == true
+        )
+    }
+
+    // MARK: Shared config file
+
+    private static func configChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "shortcut config: the default file parses to the defaults",
+            (try? ConfigLoader.parse(Data(ConfigLoader.defaultFile.utf8)))?.shortcuts
+                == ShortcutRegistry.defaults
+        )
+        check(
+            "shortcut config: the default file documents every action",
+            ShortcutAction.allCases.allSatisfy {
+                ConfigLoader.defaultFile.contains("# shortcut.\($0.rawValue) =")
+            }
+        )
+
+        let text = """
+        appearance = "dark"
+        shortcut.new-tab = "ctrl+1"
+        shortcut.find = "none"
+        """
+        check(
+            "shortcut config: rebinds parse with other settings",
+            (try? ConfigLoader.parse(Data(text.utf8)))?.shortcuts.binding(for: .newTab)?.description
+                == "ctrl+1"
+        )
+        check(
+            "shortcut config: none unbinds in the shared file",
+            (try? ConfigLoader.parse(Data(text.utf8)))?.shortcuts.binding(for: .find) == nil
+        )
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.not-an-action = \"cmd+x\"\n".utf8))
+            check("shortcut config: unknown action is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: unknown action names the line and action",
+                error.line == 1 && error.reason.contains("unknown action \"not-an-action\"")
+            )
+        } catch {
+            check("shortcut config: unknown action is rejected", false)
+        }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = \"cmd+d\"\n".utf8))
+            check("shortcut config: conflict is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: conflict names both actions",
+                error.reason.contains("New Tab") && error.reason.contains("Split Right")
+            )
+        } catch {
+            check("shortcut config: conflict is rejected", false)
+        }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = cmd+t\n".utf8))
+            check("shortcut config: unquoted chord is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: unquoted chord names the line",
+                error.line == 1 && error.reason.contains("quoted string")
+            )
+        } catch {
+            check("shortcut config: unquoted chord is rejected", false)
+        }
+
+        do {
+            _ = try ConfigLoader.parse(Data("shortcut.new-tab = \"cmd+\\q\"\n".utf8))
+            check("shortcut config: bad escape is rejected", false)
+        } catch let error as ConfigError {
+            check(
+                "shortcut config: bad escape names the line",
+                error.line == 1 && error.reason.contains("escape")
+            )
+        } catch {
+            check("shortcut config: bad escape is rejected", false)
+        }
+    }
+
+    // MARK: Finder rows
+
+    private static func finderChecks(_ check: (String, Bool) -> Void) {
+        let defaults = FinderCommandCatalog.items
+        check(
+            "shortcut finder: default rows match the registry",
+            defaults.allSatisfy { item in
+                guard case .runCommand(let name) = item.action,
+                      let action = ShortcutAction(rawValue: name)
+                else {
+                    return false
+                }
+                return item.shortcut == action.defaultBinding.finderShortcut
+            }
+        )
+        check(
+            "shortcut finder: new tab shows Command-T",
+            defaults.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2318}T"
+        )
+
+        let rebound = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(
+                line: 1,
+                action: .newTab,
+                binding: try? ShortcutBinding.parse("ctrl+1")
+            ),
+            ShortcutOverride(line: 2, action: .find, binding: nil),
+        ]).registry
+        let rows = FinderCommandCatalog.items(shortcuts: rebound)
+        check(
+            "shortcut finder: a rebind updates the row",
+            rows.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2303}1"
+        )
+        check(
+            "shortcut finder: a freed action has no row shortcut",
+            rows.first { $0.id == .command("find") }?.shortcut == nil
+        )
+
+        let panel = FinderPanelController()
+        panel.shortcuts = rebound
+        check(
+            "shortcut finder: assigning a registry refreshes the panel",
+            panel.model.results.first { $0.item.id == .command("new-tab") }?.item.shortcut?.display
+                == "\u{2303}1"
+        )
+    }
+
+    // MARK: Dispatcher
+
+    private static func dispatcherChecks(_ check: (String, Bool) -> Void) {
+        var performed: [ShortcutAction] = []
+        let dispatcher = ShortcutDispatcher()
+        dispatcher.handler = { performed.append($0) }
+
+        let bound = event(keyCode: 0x11, characters: "t", flags: [.command])
+        check("shortcut: dispatcher uses a bound chord", dispatcher.handle(bound))
+        check("shortcut: dispatcher runs the action", performed == [.newTab])
+
+        let repeatEvent = event(
+            keyCode: 0x11,
+            characters: "t",
+            flags: [.command],
+            isARepeat: true
+        )
+        check("shortcut: dispatcher consumes a repeat", dispatcher.handle(repeatEvent))
+        check("shortcut: repeat does not fire twice", performed == [.newTab])
+
+        let release = event(
+            keyCode: 0x11,
+            characters: "t",
+            flags: [.command],
+            type: .keyUp
+        )
+        check("shortcut: dispatcher consumes the matching release", dispatcher.handle(release))
+
+        let unbound = event(keyCode: 0x01, characters: "s", flags: [.command])
+        check("shortcut: unbound chord is not consumed", !dispatcher.handle(unbound))
+        check("shortcut: unbound chord runs nothing", performed == [.newTab])
+
+        let plain = event(keyCode: 0x11, characters: "t")
+        check("shortcut: plain typing is never consumed", !dispatcher.handle(plain))
+
+        let controlTab = event(keyCode: 0x30, characters: "\t", flags: [.control])
+        check("shortcut: control-tab is bound", dispatcher.handle(controlTab))
+        check("shortcut: control-tab runs previous/next tab", performed.last == .nextTab)
+
+        dispatcher.registry = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(line: 1, action: .newTab, binding: nil)
+        ]).registry
+        performed.removeAll()
+        check(
+            "shortcut: unbinding immediately frees the chord",
+            !dispatcher.handle(event(keyCode: 0x11, characters: "t", flags: [.command]))
+        )
+    }
+
+    private static func event(
+        keyCode: UInt16,
+        characters: String,
+        flags: NSEvent.ModifierFlags = [],
+        isARepeat: Bool = false,
+        type: NSEvent.EventType = .keyDown
+    ) -> NSEvent {
+        guard let event = NSEvent.keyEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: isARepeat,
+            keyCode: keyCode
+        ) else {
+            fatalError("could not build a synthetic key event")
+        }
+        return event
+    }
+}

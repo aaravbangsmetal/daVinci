@@ -86,6 +86,7 @@ struct DaVinciTestMain {
         BrowserPaneChecks.run(check)
         FirstRunChecks.run(check)
         WindowsChecks.run(check)
+        ShortcutChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
