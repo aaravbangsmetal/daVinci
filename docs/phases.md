@@ -329,7 +329,7 @@ Goal: the small, boring process that never dies.
 
 ## P7 — One-pane app
 
-- [ ] **P7.1 Terminal view.** Needs: P6.2, P0.4. Paths: `macos/Sources/TerminalView/`.
+- [x] (#107) **P7.1 Terminal view.** Needs: P6.2, P0.4. Paths: `macos/Sources/TerminalView/`.
   - CoreText reference renderer drawing `acquire_frame`. Simple and correct. A plain 120×40 page shaped and drew in ~0.85 ms, so this is good enough to ship the milestone and later serves as the test reference.
   - Done when: styles, wide text, cursor shapes, alternate screen and scrollback match fixtures.
 - [ ] **P7.2 Text input.** Needs: P7.1. Paths: `macos/Sources/Input/`.
