@@ -274,7 +274,7 @@ Goal: the small, boring process that never dies.
 - [x] (#50) **P5.2 Socket and peers.** Needs: P3.4.
   - Create runtime directory `0700` and socket `0600`; reject symlinks and foreign owners; `getpeereid` must match. Lock file prevents two daemons; a stale socket is removed only while holding the lock. Set socket buffers explicitly (default here is 8 KiB). Ignore SIGPIPE.
   - Done when: two simultaneous starts produce one daemon.
-- [ ] **P5.3 Panes.** Needs: P1.5, P2.2, P4.1, P5.1.
+- [x] (#68) **P5.3 Panes.** Needs: P1.5, P2.2, P4.1, P5.1.
   - Wire PTY → authority → replies → sequenced event. Reply FIFO shares the input queue's order.
   - Done when: a query flood gets each reply exactly once with 0, 1 and 5 clients attached.
 - [ ] **P5.4 Attach.** Needs: P2.5, P5.2, P5.3.

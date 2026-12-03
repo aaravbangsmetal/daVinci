@@ -1,0 +1,451 @@
+//! One pane's authoritative pipeline: PTY output is applied to the authority,
+//! query replies join the pane input FIFO, and one sequenced event reaches
+//! every attached view. Only the daemon runs this; mirrors never reply.
+
+const std = @import("std");
+const model = @import("model");
+const pty = @import("pty");
+const terminal = @import("terminal");
+const limits = @import("protocol").limits;
+const event_loop = @import("event-loop.zig");
+const EventLoop = event_loop.EventLoop;
+const PaneHandle = event_loop.PaneHandle;
+const Allocator = std.mem.Allocator;
+
+/// Bound on one mutation so a single PTY read cannot stage more replies than
+/// the authority queue holds. A split may land inside UTF-8 or a control
+/// sequence; the engine's continuation tracking carries it to the next slice.
+/// Slices also end after this many ESC bytes, which bounds staged replies
+/// without penalizing ordinary output.
+pub const feed_slice_max = 16 * 1024;
+pub const feed_queries_per_slice = 64;
+
+pub const terminal_limits: terminal.Limits = .{
+    .continuation_bytes = limits.parser_continuation_max,
+    .scrollback_bytes = limits.scrollback_per_pane_max,
+    .image_bytes = limits.image_data_per_pane_max,
+};
+
+/// A live event. `output` borrows the caller's bytes for the duration of the
+/// callback; a subscriber must copy what it needs before returning.
+pub const Event = union(enum) {
+    output: []const u8,
+};
+
+/// Return false to end the subscription. The callback runs on the daemon
+/// thread and must not re-enter this pane.
+pub const Subscriber = struct {
+    context: *anyopaque,
+    send: *const fn (context: *anyopaque, sequence: u64, event: Event) bool,
+};
+
+const SubscriberSlot = struct {
+    id: u64,
+    subscriber: Subscriber,
+};
+
+pub const FeedError = terminal.Error || error{
+    PaneClosed,
+    ReplyOverflow,
+    ReplyInputUnavailable,
+    ReplyQueueFull,
+    ReplyWriteClosed,
+    ReplyRegister,
+    SequenceExhausted,
+};
+
+pub const Pane = struct {
+    gpa: Allocator,
+    loop: *EventLoop,
+    id: model.Id,
+    handle: ?PaneHandle,
+    size: terminal.Size,
+    authority: *terminal.Authority,
+    effects: *terminal.Effects.Queue,
+    last_sequence: u64 = 0,
+    next_subscriber: u64 = 1,
+    subscribers: [limits.clients_max]?SubscriberSlot = @splat(null),
+    reply_error: ?FeedError = null,
+    closed: bool = false,
+
+    /// Allocates the authority and its bounded effect queue. The pane joins
+    /// the event loop through `attachHandle` once it owns a PaneHandle.
+    pub fn create(gpa: Allocator, loop: *EventLoop, id: model.Id, size: pty.Size) !*Pane {
+        const effects = try terminal.Effects.Queue.init(gpa);
+        errdefer effects.deinit(gpa);
+        const authority = try terminal.Authority.initQueued(gpa, terminalSize(size), terminal_limits, effects);
+        errdefer authority.deinit();
+
+        const self = try gpa.create(Pane);
+        self.* = .{
+            .gpa = gpa,
+            .loop = loop,
+            .id = id,
+            .handle = null,
+            .size = terminalSize(size),
+            .authority = authority,
+            .effects = effects,
+        };
+        return self;
+    }
+
+    pub fn init(gpa: Allocator, loop: *EventLoop, handle: PaneHandle, id: model.Id, size: pty.Size) !*Pane {
+        const self = try create(gpa, loop, id, size);
+        self.attachHandle(handle);
+        return self;
+    }
+
+    pub fn attachHandle(self: *Pane, handle: PaneHandle) void {
+        self.handle = handle;
+    }
+
+    pub fn deinit(self: *Pane) void {
+        self.closed = true;
+        const gpa = self.gpa;
+        self.authority.deinit();
+        self.effects.deinit(gpa);
+        gpa.destroy(self);
+    }
+
+    /// The last sequence assigned to an event. A later attach starts at this
+    /// value and receives the next event as `last_sequence + 1`.
+    pub fn sequence(self: *const Pane) u64 {
+        return self.last_sequence;
+    }
+
+    /// Applies PTY output to the authority, writes every resulting terminal
+    /// reply into the shared input FIFO, then publishes one sequenced output
+    /// event per bounded slice. Replies never depend on subscribers.
+    pub fn processOutput(self: *Pane, bytes: []const u8) FeedError!void {
+        if (self.closed) return error.PaneClosed;
+        if (self.handle == null) return error.PaneClosed;
+
+        var offset: usize = 0;
+        while (offset < bytes.len) {
+            const end = feedSliceEnd(bytes, offset);
+            const slice = bytes[offset..end];
+
+            try self.authority.write(slice);
+            self.reply_error = null;
+            const drained = try self.authority.drain(.{
+                .context = self,
+                .reply = stageReply,
+                .effect = dropEffect,
+                .clipboard_write = dropClipboard,
+            });
+            if (drained.reply_overflow) return error.ReplyOverflow;
+            if (self.reply_error) |err| return err;
+
+            try self.publish(.{ .output = slice });
+            offset = end;
+        }
+    }
+
+    /// Queue committed user bytes through the same per-pane FIFO as replies.
+    pub fn sendUser(self: *Pane, bytes: []const u8) FeedError!void {
+        if (self.closed) return error.PaneClosed;
+        const handle = self.handle orelse return error.PaneClosed;
+        self.loop.enqueueInput(handle, .user, bytes) catch |err| return translate(err);
+    }
+
+    /// Registers a view. The pane assigns a never-reused connection-local ID
+    /// so the caller can detach it later.
+    pub fn subscribe(self: *Pane, context: *anyopaque, send: *const fn (*anyopaque, u64, Event) bool) error{SubscriberLimit}!u64 {
+        for (&self.subscribers) |*slot| {
+            if (slot.* != null) continue;
+            if (self.next_subscriber == 0 or self.next_subscriber == std.math.maxInt(u64))
+                return error.SubscriberLimit;
+            const id = self.next_subscriber;
+            self.next_subscriber += 1;
+            slot.* = .{ .id = id, .subscriber = .{ .context = context, .send = send } };
+            return id;
+        }
+        return error.SubscriberLimit;
+    }
+
+    pub fn unsubscribe(self: *Pane, id: u64) void {
+        for (&self.subscribers) |*slot| {
+            if (slot.*) |entry| {
+                if (entry.id == id) slot.* = null;
+            }
+        }
+    }
+
+    fn publish(self: *Pane, event: Event) FeedError!void {
+        if (self.last_sequence == std.math.maxInt(u64)) return error.SequenceExhausted;
+        self.last_sequence += 1;
+        const assigned = self.last_sequence;
+        for (&self.subscribers) |*slot| {
+            const entry = slot.* orelse continue;
+            if (!entry.subscriber.send(entry.subscriber.context, assigned, event)) slot.* = null;
+        }
+    }
+
+    fn stageReply(context: *anyopaque, bytes: []const u8) void {
+        const self: *Pane = @ptrCast(@alignCast(context));
+        if (self.reply_error != null) return;
+        const handle = self.handle orelse {
+            self.reply_error = error.ReplyInputUnavailable;
+            return;
+        };
+        self.loop.enqueueInput(handle, .reply, bytes) catch |err| {
+            self.reply_error = translate(err);
+        };
+    }
+};
+
+fn feedSliceEnd(bytes: []const u8, offset: usize) usize {
+    const limit = @min(offset + feed_slice_max, bytes.len);
+    var escapes: usize = 0;
+    var index = offset;
+    while (index < limit) : (index += 1) {
+        if (bytes[index] != 0x1b) continue;
+        escapes += 1;
+        if (escapes == feed_queries_per_slice) return index + 1;
+    }
+    return limit;
+}
+
+fn translate(err: anyerror) FeedError {
+    return switch (err) {
+        error.InputNotConfigured, error.StalePane => error.ReplyInputUnavailable,
+        error.QueueFull => error.ReplyQueueFull,
+        error.WriteClosed => error.ReplyWriteClosed,
+        error.Register, error.ProcessGone => error.ReplyRegister,
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.ReplyInputUnavailable,
+    };
+}
+
+fn dropEffect(_: *anyopaque, _: terminal.Effects.Effect) void {}
+fn dropClipboard(_: *anyopaque, _: terminal.Effects.ViewToken, _: terminal.Effects.ClipboardWrite) void {}
+
+fn terminalSize(size: pty.Size) terminal.Size {
+    return .{
+        .grid = .{ .columns = size.cols, .rows = size.rows },
+        .cell_width_px = size.x_pixels,
+        .cell_height_px = size.y_pixels,
+    };
+}
+
+const testing = std.testing;
+const c = std.c;
+
+extern "c" fn cfmakeraw(settings: *c.termios) void;
+
+const test_size: pty.Size = .{ .cols = 80, .rows = 24 };
+const test_id = model.Id.fromInt(1);
+const poll: c.timespec = .{ .sec = 0, .nsec = 0 };
+
+const Fixture = struct {
+    loop: *EventLoop,
+    pane: *Pane,
+    handle: PaneHandle,
+    slave: c.fd_t,
+
+    fn init() !Fixture {
+        // The pane retains this address, so the loop must outlive the local
+        // fixture frame rather than move with the returned struct.
+        const loop = try testing.allocator.create(EventLoop);
+        errdefer testing.allocator.destroy(loop);
+        loop.* = try EventLoop.init(testing.allocator);
+        errdefer loop.deinit();
+
+        var opened = try pty.Pty.openWithSlave(test_size, null);
+        errdefer _ = c.close(opened.slave);
+        // Raw mode keeps replies written to the master from being echoed
+        // back as PTY output, matching a program that reads query replies.
+        var settings: c.termios = undefined;
+        if (c.tcgetattr(opened.slave, &settings) != 0) return error.Termios;
+        cfmakeraw(&settings);
+        if (c.tcsetattr(opened.slave, .NOW, &settings) != 0) return error.Termios;
+        const handle = loop.addPane(opened.pty) catch |err| {
+            opened.pty.close();
+            return err;
+        };
+        errdefer loop.removePane(handle) catch {};
+
+        const pane = try Pane.init(testing.allocator, loop, handle, test_id, test_size);
+        errdefer pane.deinit();
+
+        const flags = c.fcntl(opened.slave, c.F.GETFL);
+        if (flags == -1) return error.DescriptorFlags;
+        const nonblock: c_int = @bitCast(c.O{ .NONBLOCK = true });
+        if (c.fcntl(opened.slave, c.F.SETFL, flags | nonblock) == -1) return error.DescriptorFlags;
+
+        return .{ .loop = loop, .pane = pane, .handle = handle, .slave = opened.slave };
+    }
+
+    fn deinit(self: *Fixture) void {
+        self.pane.deinit();
+        self.loop.removePane(self.handle) catch {};
+        _ = c.close(self.slave);
+        self.loop.deinit();
+        testing.allocator.destroy(self.loop);
+    }
+
+    /// Run turns and read everything the PTY wrote back until at least
+    /// `minimum` bytes arrive. The final idle turns make a duplicate reply
+    /// visible before the assertion checks the exact total.
+    fn readReplies(self: *Fixture, out: *std.ArrayList(u8), minimum: usize) !void {
+        var idle: usize = 0;
+        // A missing reply must fail the test, never spin forever. Each turn
+        // can flush the whole pending queue, so this bound is far above the
+        // turns a working pane needs even on a loaded machine.
+        var turns: usize = 0;
+        while (out.items.len < minimum or idle < 8) {
+            turns += 1;
+            if (turns > 10_000) return error.NoReplies;
+            const before = out.items.len;
+            var noop: Noop = .{};
+            try self.loop.runOnce(&poll, &noop);
+
+            var buffer: [4096]u8 = undefined;
+            while (true) {
+                const count = c.read(self.slave, &buffer, buffer.len);
+                if (count > 0) {
+                    try out.appendSlice(testing.allocator, buffer[0..@intCast(count)]);
+                    continue;
+                }
+                if (count < 0 and c.errno(count) == .AGAIN) break;
+                if (count == 0) break;
+                if (c.errno(count) == .INTR) continue;
+                return error.ReadFailed;
+            }
+            if (out.items.len == before) idle += 1 else idle = 0;
+            if (out.items.len > minimum + 8 * 1024) return error.TooManyReplies;
+        }
+    }
+};
+
+const Noop = struct {
+    pub fn onControl(_: *Noop, _: *EventLoop, _: event_loop.ControlHandle, _: event_loop.ControlReady) !void {
+        return error.UnexpectedControl;
+    }
+    pub fn onOutput(_: *Noop, _: *EventLoop, _: PaneHandle, _: []const u8) !void {
+        return error.UnexpectedOutput;
+    }
+    pub fn onStop(_: *Noop, _: *EventLoop, _: PaneHandle, _: event_loop.Stop, _: bool) !void {
+        return error.UnexpectedStop;
+    }
+};
+
+const Counter = struct {
+    count: usize = 0,
+    bytes: usize = 0,
+    first_sequence: u64 = 0,
+    last_sequence: u64 = 0,
+    contiguous: bool = true,
+
+    fn send(context: *anyopaque, sequence: u64, event: Event) bool {
+        const self: *Counter = @ptrCast(@alignCast(context));
+        const bytes = switch (event) {
+            .output => |output| output,
+        };
+        if (self.count == 0) {
+            self.first_sequence = sequence;
+        } else if (sequence != self.last_sequence + 1) {
+            self.contiguous = false;
+        }
+        self.last_sequence = sequence;
+        self.count += 1;
+        self.bytes += bytes.len;
+        return true;
+    }
+};
+
+fn fillQueries(buffer: []u8) void {
+    const query = "\x1b[6n";
+    var offset: usize = 0;
+    while (offset + query.len <= buffer.len) : (offset += query.len)
+        @memcpy(buffer[offset..][0..query.len], query);
+}
+
+fn expectReplies(bytes: []const u8, count: usize) !void {
+    const expected = "\x1b[1;1R";
+    try testing.expectEqual(count * expected.len, bytes.len);
+    var offset: usize = 0;
+    while (offset < bytes.len) : (offset += expected.len)
+        try testing.expectEqualStrings(expected, bytes[offset..][0..expected.len]);
+}
+
+test "a query flood gets every reply exactly once with 0, 1 and 5 views" {
+    for ([_]usize{ 0, 1, 5 }) |view_count| {
+        var fixture = try Fixture.init();
+        defer fixture.deinit();
+
+        var counters: [5]Counter = @splat(.{});
+        for (0..view_count) |index| _ = try fixture.pane.subscribe(&counters[index], Counter.send);
+
+        // 1,200 queries span several bounded feed slices, so subscribers must
+        // see contiguous sequences rather than one merged event.
+        var queries: [1200 * 4]u8 = undefined;
+        fillQueries(&queries);
+        try fixture.pane.processOutput(&queries);
+
+        var replies: std.ArrayList(u8) = .empty;
+        defer replies.deinit(testing.allocator);
+        try fixture.readReplies(&replies, 1200 * 6);
+        try expectReplies(replies.items, 1200);
+
+        const slices = (1200 + feed_queries_per_slice - 1) / feed_queries_per_slice;
+        for (counters[0..view_count]) |counter| {
+            try testing.expectEqual(slices, counter.count);
+            try testing.expectEqual(queries.len, counter.bytes);
+            try testing.expectEqual(@as(u64, 1), counter.first_sequence);
+            try testing.expectEqual(@as(u64, slices), counter.last_sequence);
+            try testing.expect(counter.contiguous);
+        }
+    }
+}
+
+test "replies share one FIFO with user input" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    try fixture.pane.sendUser("A");
+    try fixture.pane.processOutput("\x1b[6n\x1b[6n");
+    try fixture.pane.sendUser("Z");
+
+    var order: std.ArrayList(u8) = .empty;
+    defer order.deinit(testing.allocator);
+    try fixture.readReplies(&order, 1 + 2 * 6 + 1);
+    try testing.expectEqualStrings("A\x1b[1;1R\x1b[1;1RZ", order.items);
+}
+
+test "a subscriber that rejects the event is detached without affecting replies" {
+    const Rejecting = struct {
+        fn send(_: *anyopaque, _: u64, _: Event) bool {
+            return false;
+        }
+    };
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    var marker: u8 = 0;
+    _ = try fixture.pane.subscribe(&marker, Rejecting.send);
+    try fixture.pane.processOutput("\x1b[6n");
+    var replies: std.ArrayList(u8) = .empty;
+    defer replies.deinit(testing.allocator);
+    try fixture.readReplies(&replies, 6);
+    try expectReplies(replies.items, 1);
+
+    // The detached subscriber cannot receive a later event.
+    try fixture.pane.processOutput("\x1b[6n");
+    replies.clearRetainingCapacity();
+    try fixture.readReplies(&replies, 6);
+    try expectReplies(replies.items, 1);
+}
+
+test "pane creation releases everything after allocation failure" {
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+
+    const Run = struct {
+        fn create(allocator: Allocator, event_loop_ptr: *EventLoop) !void {
+            const pane = try Pane.create(allocator, event_loop_ptr, test_id, test_size);
+            pane.deinit();
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Run.create, .{&loop});
+}
