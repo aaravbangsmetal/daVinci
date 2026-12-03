@@ -26,9 +26,6 @@ pub const Relay = struct {
         if (which.len > max_signals) return error.TooManySignals;
         var fds: [2]c.fd_t = undefined;
         if (c.pipe(&fds) != 0) return error.Pipe;
-        errdefer for (fds) |fd| {
-            _ = c.close(fd);
-        };
         for (fds) |fd| {
             _ = c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));
             _ = c.fcntl(fd, c.F.SETFL, @as(c_int, @bitCast(c.O{ .NONBLOCK = true })));
