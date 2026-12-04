@@ -249,6 +249,10 @@ private final class FakeMemoryPage: BrowserMemoryPage {
     var onProcessTerminated: (() -> Void)?
     var onNavigationFailure: ((BrowserNavigationFailure) -> Void)?
     var onNavigationSuccess: (() -> Void)?
+    var onPopupRequest: ((BrowserPopupRequest) -> Void)?
+    var onAuthenticationRequest:
+        ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)?
+    var downloadHandler: BrowserDownloadHandler?
 
     var loads: [URL] = []
     var hasDirtyInput = false
