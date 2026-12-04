@@ -1,0 +1,97 @@
+name: Dogfood report
+description: Record a reason you went back to another terminal during Milestone C dogfood.
+title: "[dogfood] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for a reason you left daVinci during the P11.6 period. One issue per distinct reason. Read [the dogfood guide](https://github.com/aaravbangsmetal/daVinci/blob/main/docs/dogfood.md) for the log format and triage rules.
+
+        Do not paste terminal contents, command output, input, environment values, tokens, cookies or private paths. Use pane IDs or roles instead. Report vulnerabilities privately through [SECURITY.md](https://github.com/aaravbangsmetal/daVinci/blob/main/SECURITY.md).
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why you went back
+      description: The single reason. Say what you were trying to do and why daVinci could not carry it.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Attach and reattach
+        - Resize during restore
+        - Daemon update with live sessions
+        - Browser pane memory
+        - Remote session
+        - Shell integration
+        - Links or keyboard selection
+        - Accessibility
+        - Sleep or display change
+        - Crash or failure state
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: See the triage table in the dogfood guide.
+      options:
+        - Blocker - work stopped, no usable workaround
+        - Serious - a workaround exists but costs meaningful time
+        - Friction - cosmetic, preference or rare case
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps and expected result
+      description: The smallest sequence, what you expected, and what happened instead. Name commands or pane roles, not their output.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Work impact and workaround
+      description: How often it happened, how long it cost, what you did instead, and whether work was lost.
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: daVinci commit
+      description: First 12 hexadecimal digits of the build you used.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and architecture
+      description: For example, macOS 26.5.1 on Apple silicon.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build method
+      options:
+        - scripts/dev bundle
+        - zig build and CLI
+        - Remote daemon
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: log-line
+    attributes:
+      label: Log line
+      description: Paste the one-line log entry with the date, area and duration. Keep it free of terminal contents.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This report contains no terminal contents, input, environment values, tokens or private paths.
+          required: true
