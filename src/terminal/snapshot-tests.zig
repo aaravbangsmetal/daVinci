@@ -280,3 +280,33 @@ test "READY prefix rejects zero-length and undersized snapshots" {
     try testing.expectError(error.LimitExceeded, source.encodeReadySnapshot(testing.allocator, 0));
     try testing.expectError(error.LimitExceeded, source.encodeReadySnapshot(testing.allocator, 4));
 }
+
+/// A snapshot recorded by libghostty-vt-1.0.2. It pins the decoder across an
+/// engine update: the next engine must still restore this screen, or P17.6
+/// requires the previous mirror engine to ship in isolation. The bytes are
+/// opaque; never compare them, only restore them.
+const compat_snapshot = @embedFile("fixtures/snapshot-v1.bin");
+
+test "recorded snapshot restores across an engine update" {
+    try testing.expectEqual(@as(usize, 1314), compat_snapshot.len);
+
+    const mirror = try terminal.Mirror.restore(testing.allocator, compat_snapshot, options);
+    defer mirror.deinit();
+    const text = try screenText(mirror, testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("compat screen \u{FF21}\nsecond line", text);
+    try testing.expectEqual(terminal.Cursor{ .row = 1, .column = 11 }, try mirror.cursor());
+
+    while (true) switch (try mirror.restoreNext()) {
+        .history_page => |rows| try testing.expect(rows > 0),
+        .image_pixels => return error.UnexpectedImage,
+        .finished => break,
+    };
+
+    var wrong_grid = options;
+    wrong_grid.grid = .{ .columns = 81, .rows = 24 };
+    try testing.expectError(
+        error.InvalidValue,
+        terminal.Mirror.restore(testing.allocator, compat_snapshot, wrong_grid),
+    );
+}
