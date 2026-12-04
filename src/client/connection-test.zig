@@ -337,6 +337,189 @@ fn formatSnapshotText(allocator: std.mem.Allocator, snapshot: []const u8) ![]u8 
     return mirror.formatText(allocator, .{ .format = .plain_unwrapped, .max_bytes = 1 << 20 });
 }
 
+const FrameSpan = struct {
+    start: usize,
+    end: usize,
+    message_type: protocol.MessageType,
+};
+
+fn frameSpans(allocator: std.mem.Allocator, script: []const u8) ![]FrameSpan {
+    var spans: std.ArrayList(FrameSpan) = .empty;
+    errdefer spans.deinit(allocator);
+
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = script;
+    var start: usize = 0;
+    while (try decoder.next(allocator, &rest)) |frame| {
+        defer frame.deinit(allocator);
+        const end = script.len - rest.len;
+        try spans.append(allocator, .{
+            .start = start,
+            .end = end,
+            .message_type = frame.header.message_type,
+        });
+        start = end;
+    }
+    return spans.toOwnedSlice(allocator);
+}
+
+fn isFrameBoundary(spans: []const FrameSpan, offset: usize, script_len: usize) bool {
+    if (offset == 0 or offset == script_len) return true;
+    for (spans) |span| {
+        if (span.start == offset or span.end == offset) return true;
+    }
+    return false;
+}
+
+fn isSnapshotOffset(spans: []const FrameSpan, offset: usize) bool {
+    for (spans) |span| {
+        switch (span.message_type) {
+            .snapshot_begin, .snapshot_chunk, .snapshot_end => {},
+            else => continue,
+        }
+        if (offset > span.start and offset < span.end) return true;
+    }
+    return false;
+}
+
+const InputSummary = struct {
+    frames: usize = 0,
+    old: bool = false,
+    next: bool = false,
+};
+
+fn summarizeInput(
+    allocator: std.mem.Allocator,
+    bytes: []const u8,
+    old_input: []const u8,
+    next_input: []const u8,
+) !InputSummary {
+    var summary: InputSummary = .{};
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = bytes;
+    while (try decoder.next(allocator, &rest)) |frame| {
+        defer frame.deinit(allocator);
+        if (frame.header.message_type != .input) continue;
+        summary.frames += 1;
+        if (std.mem.eql(u8, frame.payload, old_input)) summary.old = true;
+        if (std.mem.eql(u8, frame.payload, next_input)) summary.next = true;
+    }
+    return summary;
+}
+
+const DisconnectStats = struct {
+    mid_frame: usize = 0,
+    mid_snapshot: usize = 0,
+    input_drops: usize = 0,
+    recovered: usize = 0,
+};
+
+test "1,000 seeded random disconnects recover the screen and never replay input" {
+    const snapshot = try makeSnapshot(testing.allocator, "build starting\r\n");
+    defer testing.allocator.free(snapshot);
+    const script = try buildSessionScript(testing.allocator, snapshot, "build complete\r\n");
+    defer testing.allocator.free(script);
+    const spans = try frameSpans(testing.allocator, script);
+    defer testing.allocator.free(spans);
+
+    const old_input = "make -j8\n";
+    const next_input = "echo after\n";
+
+    var prng = std.Random.DefaultPrng.init(0x1708_1ead_5eed);
+    const random = prng.random();
+
+    const runs: usize = 1000;
+    var stats: DisconnectStats = .{};
+
+    for (0..runs) |_| {
+        const input_mode = random.uintLessThan(u8, 4) == 0;
+
+        const first = try test_support.Memory.init(testing.allocator);
+        defer first.deinit();
+        const recovery = try test_support.Memory.init(testing.allocator);
+        defer recovery.deinit();
+        try recovery.push(script);
+        recovery.setEof(false);
+
+        var next: NextConnector = .{ .next = recovery };
+        var conn = try connection.Connection.initAt(testing.allocator, .{
+            .machine = machine,
+            .attach = .{ .pane_id = pane, .view_size = view },
+        }, first.transport(), next.connector(), 1000);
+        defer conn.deinit();
+
+        var report: Report = .{};
+        var pump_at: u64 = 1000;
+
+        if (input_mode) {
+            try first.push(script);
+            first.setEof(false);
+            try pump(&conn, pump_at, 3, &report);
+            try testing.expectEqual(@as(usize, 1), report.mirror_ready);
+            try testing.expectEqual(connection.State.ready, conn.state);
+
+            first.clearWritten();
+            const frame_length = try protocol.encodedLen(old_input.len);
+            first.write_fail_after = random.uintLessThan(usize, frame_length);
+            try conn.sendInput(old_input);
+            pump_at = 4000;
+            try pump(&conn, pump_at, 2, &report);
+            try testing.expectEqual(@as(usize, 1), report.input_incomplete);
+            stats.input_drops += 1;
+            pump_at = 8000;
+        } else {
+            const cut = random.uintLessThan(usize, script.len + 1);
+            try first.push(script[0..cut]);
+            first.setEof(true);
+            if (!isFrameBoundary(spans, cut, script.len)) stats.mid_frame += 1;
+            if (isSnapshotOffset(spans, cut)) stats.mid_snapshot += 1;
+            try pump(&conn, pump_at, 8, &report);
+        }
+
+        try testing.expectEqual(@as(usize, 1), report.disconnected);
+        try testing.expectEqual(connection.State.ready, conn.state);
+        try testing.expect(report.mirror_ready >= 1);
+
+        const text = try mirrorText(&conn, testing.allocator);
+        defer testing.allocator.free(text);
+        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "build complete"));
+        try testing.expect(std.mem.indexOf(u8, text, "build starting") != null);
+        stats.recovered += 1;
+
+        const after_reconnect = try summarizeInput(
+            testing.allocator,
+            recovery.written(),
+            old_input,
+            next_input,
+        );
+        try testing.expect(!after_reconnect.old);
+
+        if (input_mode) {
+            try conn.sendInput(next_input);
+            try pump(&conn, pump_at + 4000, 2, &report);
+            const after_input = try summarizeInput(
+                testing.allocator,
+                recovery.written(),
+                old_input,
+                next_input,
+            );
+            try testing.expectEqual(@as(usize, 1), after_input.frames);
+            try testing.expect(after_input.next);
+            try testing.expect(!after_input.old);
+        } else {
+            try testing.expectEqual(@as(usize, 0), after_reconnect.frames);
+        }
+    }
+
+    try testing.expectEqual(runs, stats.recovered);
+    try testing.expect(stats.mid_frame > 0);
+    try testing.expect(stats.mid_snapshot > 0);
+    try testing.expect(stats.input_drops > runs / 8);
+    try testing.expect(stats.input_drops < runs / 2);
+}
+
 test "handshake, attach, snapshot and live output produce a consistent mirror" {
     const snapshot = try makeSnapshot(testing.allocator, "hello\r\n");
     defer testing.allocator.free(snapshot);

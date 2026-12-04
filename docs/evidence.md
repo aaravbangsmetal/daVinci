@@ -45,8 +45,30 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 - The daemon probe had no protocol, persistence, attached flood viewers or real renderer. Rendering spikes used simple text, offscreen Metal, a 60 Hz display.
 - Results from one Mac do not establish Intel, older-macOS or memory behavior.
 - The P17.4 slow-link harness is a virtual-time model of the link and the
-  daemon's window accounting. It does not include SSH, a real PTY or a renderer;
-  P17.8 owns that end-to-end proof.
+  daemon's window accounting. It does not include SSH, a real PTY or a renderer.
+  P17.8's automated disconnect test covers the client side of that gap; the
+  two-Mac run below is still the end-to-end proof.
+
+## P17.8 remote disconnect proof
+
+Measured 4 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1,
+arm64) with Zig 0.17.1. The automated half is the seeded client test
+`1,000 seeded random disconnects recover the screen and never replay input` in
+`src/client/connection-test.zig`; it runs as part of `zig build test`.
+
+| Check | Result |
+|---|---|
+| Seeded random disconnects | 1,000/1,000 reconnected and reached READY with the expected screen |
+| Cut points | handshake, attach response, snapshot, live output and a queued input frame, including mid-frame offsets |
+| Input replay | 0 input frames on any post-disconnect connection; a new key after reattach arrived exactly once |
+| Failure path | a queued input frame cut before it was written was reported incomplete and discarded |
+| Allocations | the client suite's allocation checks passed; the seeded loop runs under `std.testing.allocator` with no leak |
+| `scripts/check` | passed after retrying an unrelated SSH fixture timeout (`ssh-test.test.a password comes from askpass...`) |
+
+Not run: the real two-Mac guest-account run. This host has one logged-in
+account, no second Mac and no root to create a guest account or enable Remote
+Login. The procedure is recorded in
+[remote](remote.md#proof). P17.8 stays open until that run is recorded.
 
 ## P0.6 terminal baselines
 
