@@ -361,6 +361,59 @@ test "live mirror keeps up with ordered resizes" {
     }
 }
 
+const corpus = [_][]const u8{
+    "text",
+    "styles",
+    "alternate-screen",
+    "hyperlink",
+    "image",
+    "split-utf8",
+    "denied-clipboard",
+    "osc-dcs",
+    "modes-and-regions",
+};
+
+fn readCorpusHex(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
+    var buffer: [128]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buffer, "tests/fuzz/corpus/mirror/{s}.hex", .{name});
+    const text = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, allocator, .limited(1024 * 1024));
+    defer allocator.free(text);
+    const digits = std.mem.trim(u8, text, " \t\r\n");
+    if (digits.len % 2 != 0) return error.InvalidHex;
+    const bytes = try allocator.alloc(u8, digits.len / 2);
+    errdefer allocator.free(bytes);
+    for (bytes, 0..) |*byte, index| {
+        const high = std.fmt.charToDigit(digits[index * 2], 16) catch return error.InvalidHex;
+        const low = std.fmt.charToDigit(digits[index * 2 + 1], 16) catch return error.InvalidHex;
+        byte.* = (@as(u8, high) << 4) | @as(u8, low);
+    }
+    return bytes;
+}
+
+test "published terminal corpus survives a snapshot restore" {
+    const initial: terminal.Size = .{
+        .grid = .{ .columns = 40, .rows = 12 },
+        .cell_width_px = 8,
+        .cell_height_px = 16,
+    };
+    for (corpus) |file| {
+        const bytes = try readCorpusHex(testing.allocator, file);
+        defer testing.allocator.free(bytes);
+
+        var sink: Sink = .{};
+        const authority = try terminal.Authority.init(testing.allocator, initial, limits, sink.callbacks());
+        defer authority.deinit();
+        try authority.write(bytes);
+
+        const mirror = try restoreAt(authority, initial.grid, testing.allocator);
+        defer mirror.deinit();
+        if (!try statesEqual(authority, mirror, initial.grid, testing.allocator)) {
+            std.debug.print("mirror corpus mismatch: {s}\n", .{file});
+            return error.StateMismatch;
+        }
+    }
+}
+
 test "a deliberate one-byte fault is caught" {
     var sink: Sink = .{};
     const authority = try terminal.Authority.init(testing.allocator, .{
