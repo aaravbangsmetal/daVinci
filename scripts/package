@@ -1,0 +1,248 @@
+#!/bin/sh
+# Build a reproducible universal release, sign it, notarize it and package it.
+#
+# Usage: scripts/package --version <semver> [options]
+#
+# Options:
+#   --version <semver>       Release version, also the CFBundleShortVersionString.
+#   --build <number>         CFBundleVersion (default: $DAVINCI_BUILD_NUMBER or 1).
+#   --identity <name>        Developer ID Application identity. Use - for an ad
+#                            hoc local check; it cannot be notarized.
+#   --notary-profile <name>  notarytool keychain profile.
+#   --output <dir>           Artifact directory (default: zig-out/release).
+#   --unsigned               Build and bundle without signing or notarizing.
+#   --no-notarize            Sign but skip notarization and stapling.
+#   -h, --help               Show this help.
+#
+# Reproducibility comes from the pinned Zig and Swift toolchains, a fixed
+# deployment target, SOURCE_DATE_EPOCH (the commit time by default), and
+# ZERO_AR_DATE. Developer ID signatures carry an Apple timestamp, so signed
+# artifacts are intentionally not bit-for-bit identical; the unsigned bundle is
+# the reproducible part.
+#
+# Both architectures are built separately and joined with lipo because SwiftPM
+# needs a full Xcode install for a single universal build. The engine archive is
+# already universal, so the two client archives are joined before Swift links.
+#
+# The release profile has no dev state, socket or profile override. The CLI and
+# daemon in the bundle share one copy of the daemon through a relative link.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+version=
+build_number=${DAVINCI_BUILD_NUMBER:-1}
+identity=${DAVINCI_SIGN_IDENTITY:-}
+notary_profile=${DAVINCI_NOTARY_PROFILE:-}
+output=${DAVINCI_PACKAGE_DIR:-"$root/zig-out/release"}
+sign=1
+notarize=1
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'package: %s\n' "$*" >&2
+  exit 1
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --version) [ $# -ge 2 ] || die "--version needs a value"; version=$2; shift 2 ;;
+    --build) [ $# -ge 2 ] || die "--build needs a value"; build_number=$2; shift 2 ;;
+    --identity) [ $# -ge 2 ] || die "--identity needs a value"; identity=$2; shift 2 ;;
+    --notary-profile) [ $# -ge 2 ] || die "--notary-profile needs a value"; notary_profile=$2; shift 2 ;;
+    --output) [ $# -ge 2 ] || die "--output needs a value"; output=$2; shift 2 ;;
+    --unsigned) sign=0; notarize=0; shift ;;
+    --no-notarize) notarize=0; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$version" ] || die "--version is required"
+case $version in
+  *[!0-9A-Za-z.+-]*|.*|*.) die "invalid version: $version" ;;
+esac
+case $build_number in
+  ""|*[!0-9]*) die "build number must be a positive integer: $build_number" ;;
+esac
+[ "$(uname -s)" = Darwin ] || die "release packaging requires macOS"
+
+need zig
+need swift
+need lipo
+need codesign
+need ditto
+need hdiutil
+need shasum
+need xcrun
+
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+if [ "$sign" = 1 ]; then
+  [ -n "$identity" ] || die "release packaging needs --identity or --unsigned"
+fi
+case $identity in
+  ""|-|adhoc)
+    if [ "$notarize" = 1 ]; then
+      die "an ad hoc identity cannot be notarized; pass --no-notarize or --unsigned"
+    fi
+    ;;
+esac
+if [ "$notarize" = 1 ]; then
+  [ -n "$notary_profile" ] || die "notarization needs --notary-profile"
+  xcrun --find notarytool >/dev/null 2>&1 || die "notarytool is not installed"
+  xcrun --find stapler >/dev/null 2>&1 || die "stapler is not installed"
+fi
+
+# A fixed timestamp and ar metadata make repeated unsigned builds comparable.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || printf '0')
+fi
+export SOURCE_DATE_EPOCH
+export ZERO_AR_DATE=1
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-package.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+
+app_name=daVinci
+bundle_id=com.davinci.app
+app="$output/$app_name.app"
+zip="$output/$app_name-$version.zip"
+dmg="$output/$app_name-$version.dmg"
+cask="$output/davinci.rb"
+
+mkdir -p "$output" "$root/zig-out/lib"
+
+printf 'package: building daemon and CLI for arm64 and x86_64\n' >&2
+zig build -Doptimize=ReleaseFast -Dtarget=aarch64-macos --prefix "$work/arm64"
+zig build -Doptimize=ReleaseFast -Dtarget=x86_64-macos --prefix "$work/x86_64"
+
+mkdir -p "$work/daemon" "$work/cli"
+lipo -create "$work/arm64/bin/davincid" "$work/x86_64/bin/davincid" -output "$work/daemon/davincid"
+lipo -create "$work/arm64/bin/davinci" "$work/x86_64/bin/davinci" -output "$work/cli/davinci"
+
+# SwiftPM links ../zig-out/lib/libdavinci_client.a from every invocation. Join
+# both slices there so the arm64 and x86_64 app builds resolve the same ABI.
+lipo -create \
+  "$work/arm64/lib/libdavinci_client.a" \
+  "$work/x86_64/lib/libdavinci_client.a" \
+  -output "$root/zig-out/lib/libdavinci_client.a"
+
+printf 'package: building the app for arm64 and x86_64\n' >&2
+mkdir -p "$work/app"
+for arch in arm64 x86_64; do
+  swift build -c release --package-path macos --product daVinci --arch "$arch"
+  bin=$(swift build -c release --package-path macos --product daVinci --arch "$arch" --show-bin-path)
+  [ -x "$bin/daVinci" ] || die "SwiftPM did not produce $bin/daVinci"
+  cp "$bin/daVinci" "$work/app/daVinci-$arch"
+done
+lipo -create "$work/app/daVinci-arm64" "$work/app/daVinci-x86_64" -output "$work/app/daVinci"
+
+"$root/scripts/bundle" \
+  --profile release \
+  --app "$work/app/daVinci" \
+  --daemon "$work/daemon/davincid" \
+  --cli "$work/cli/davinci" \
+  --output "$output" \
+  --version "$version" \
+  --build "$build_number" \
+  --sign none >/dev/null
+
+for binary in \
+  "$app/Contents/MacOS/$app_name" \
+  "$app/Contents/MacOS/davincid" \
+  "$app/Contents/Resources/bin/davinci"; do
+  archs=$(lipo -archs "$binary")
+  case $archs in
+    *arm64*) ;;
+    *) die "missing arm64 slice in $binary" ;;
+  esac
+  case $archs in
+    *x86_64*) ;;
+    *) die "missing x86_64 slice in $binary" ;;
+  esac
+done
+[ -L "$app/Contents/Resources/bin/davincid" ] || die "CLI daemon link is missing"
+
+if [ "$sign" = 1 ]; then
+  printf 'package: signing with %s\n' "$identity" >&2
+  if [ "$identity" = "-" ] || [ "$identity" = adhoc ]; then
+    identity=-
+    timestamp=--timestamp=none
+  else
+    timestamp=--timestamp
+  fi
+  for helper in "$app/Contents/MacOS/davincid" "$app/Contents/Resources/bin/davinci"; do
+    codesign --force --options runtime "$timestamp" --sign "$identity" \
+      --identifier "$bundle_id.$(basename "$helper")" "$helper"
+  done
+  codesign --force --options runtime "$timestamp" --sign "$identity" \
+    --identifier "$bundle_id" "$app"
+  codesign --verify --deep --strict --verbose=2 "$app" >/dev/null
+  printf 'package: signature verified\n' >&2
+fi
+
+notary_zip="$work/$app_name-$version-notary.zip"
+if [ "$notarize" = 1 ]; then
+  printf 'package: submitting the app for notarization\n' >&2
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$notary_zip"
+  xcrun notarytool submit "$notary_zip" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  printf 'package: app notarized and stapled\n' >&2
+fi
+
+rm -f "$zip" "$dmg" "$cask" "$output/SHA256SUMS"
+# Zip bytes depend only on the tree and SOURCE_DATE_EPOCH, so a published
+# checksum is reproducible from the same source and toolchain.
+"$root/scripts/deterministic-zip" "$app" "$zip"
+
+stage="$work/dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname "$app_name $version" -srcfolder "$stage" -ov -format UDZO "$dmg"
+
+if [ "$notarize" = 1 ]; then
+  printf 'package: signing and notarizing the disk image\n' >&2
+  codesign --force "$timestamp" --sign "$identity" --identifier "$bundle_id.dmg" "$dmg"
+  xcrun notarytool submit "$dmg" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+fi
+
+sha=$(shasum -a 256 "$zip" | awk '{print $1}')
+sed -e "s/^  version .*/  version \"$version\"/" \
+    -e "s/^  sha256 .*/  sha256 \"$sha\"/" \
+    "$root/packaging/homebrew/Casks/davinci.rb" >"$cask"
+grep -q "version \"$version\"" "$cask" || die "cask version substitution failed"
+grep -q "sha256 \"$sha\"" "$cask" || die "cask checksum substitution failed"
+
+{
+  printf 'version=%s\n' "$version"
+  printf 'build=%s\n' "$build_number"
+  printf 'source_date_epoch=%s\n' "$SOURCE_DATE_EPOCH"
+  printf 'zig=%s\n' "$(zig version)"
+  printf 'swift=%s\n' "$(swift --version | sed -n '1p')"
+} >"$output/BUILD_INFO"
+
+(
+  cd "$output"
+  shasum -a 256 "$(basename "$zip")" "$(basename "$dmg")" >SHA256SUMS
+)
+
+printf 'package: wrote %s\n' "$zip" >&2
+printf 'package: wrote %s\n' "$dmg" >&2
+printf 'package: wrote %s\n' "$cask" >&2
+printf 'package: wrote %s\n' "$output/SHA256SUMS" >&2
+printf '%s\n' "$output"

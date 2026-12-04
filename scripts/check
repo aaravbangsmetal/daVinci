@@ -80,6 +80,9 @@ step test zig build test
 # breaks rather than the general library allowlist.
 step forbidden-symbols forbidden_check
 step link-check link_check
+# Package tests use stub binaries, so they stay fast and need no signing
+# identity, network or installed cask.
+step package-tests tests/package/run
 
 # App checks go here once macos/ exists (P0.3): swift build, the swift test
 # executable, and a check that the app links only libdavinci_client.a.

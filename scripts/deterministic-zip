@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Write a zip whose bytes depend only on the input tree and SOURCE_DATE_EPOCH."""
+
+import os
+import stat
+import sys
+import time
+import zipfile
+
+EARLIEST = 315532800  # 1980-01-01, the oldest date a zip can store.
+LATEST = 4354819198   # 2107-12-31 23:59:58.
+
+
+def die(message: str) -> "NoReturn":
+    print(f"deterministic-zip: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        die("usage: scripts/deterministic-zip <directory> <output.zip>")
+    source, output = sys.argv[1], sys.argv[2]
+    if not os.path.isdir(source):
+        die(f"not a directory: {source}")
+    source = os.path.abspath(source)
+    base = os.path.basename(source)
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", str(EARLIEST)))
+    epoch = min(max(epoch, EARLIEST), LATEST)
+    when = time.gmtime(epoch)
+    date_time = (when.tm_year, when.tm_mon, when.tm_mday,
+                 when.tm_hour, when.tm_min, when.tm_sec)
+
+    entries = []
+    for directory, dirs, files in os.walk(source):
+        dirs.sort()
+        files.sort()
+        for name in dirs + files:
+            path = os.path.join(directory, name)
+            relative = os.path.relpath(path, source)
+            entries.append((f"{base}/{relative}", path))
+    entries.sort()
+
+    parent = os.path.dirname(os.path.abspath(output))
+    os.makedirs(parent, exist_ok=True)
+    temporary = output + ".tmp"
+    try:
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=9, allowZip64=True) as archive:
+            def write(arcname: str, path: str, is_dir: bool) -> None:
+                info = zipfile.ZipInfo(arcname.rstrip("/") + ("/" if is_dir else ""),
+                                       date_time)
+                info.create_system = 3
+                info.compress_type = zipfile.ZIP_DEFLATED
+                if is_dir:
+                    info.external_attr = (stat.S_IFDIR | 0o755) << 16
+                    archive.writestr(info, b"")
+                elif os.path.islink(path):
+                    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(info, os.readlink(path).encode())
+                else:
+                    mode = stat.S_IMODE(os.lstat(path).st_mode)
+                    info.external_attr = (stat.S_IFREG | mode) << 16
+                    with open(path, "rb") as handle:
+                        archive.writestr(info, handle.read())
+
+            write(base, source, True)
+            for arcname, path in entries:
+                write(arcname, path, os.path.isdir(path) and not os.path.islink(path))
+        os.replace(temporary, output)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+
+
+if __name__ == "__main__":
+    main()
