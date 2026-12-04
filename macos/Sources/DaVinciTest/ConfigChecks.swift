@@ -4,10 +4,37 @@ import Foundation
 @MainActor
 enum ConfigChecks {
     static func run(_ check: (String, Bool) -> Void) {
+        betaChecks(check)
         parserChecks(check)
         fileChecks(check)
         retentionChecks(check)
         liveReloadChecks(check)
+    }
+
+    private static func betaChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "config: schema version is pinned for the beta",
+            ConfigLoader.schemaVersion == 1
+        )
+
+        let activeKeys = ConfigLoader.defaultFile.split(separator: "\n").compactMap {
+            line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"),
+                let equals = trimmed.firstIndex(of: "=")
+            else { return nil }
+            return String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+        }
+        check(
+            "config: active keys match schema version 1",
+            activeKeys == [
+                "appearance",
+                "window.restoreFrames",
+                "terminal.font.family",
+                "terminal.font.size",
+                "history.save",
+            ]
+        )
     }
 
     private static func parseError(_ text: String) -> ConfigError? {
