@@ -350,6 +350,15 @@ build without them leaves the command disabled. See
 - `RemoteFileDropPlanner`, `RemoteFileUpload` and `RemoteFileUploadSession`
   turn a drop into an explicit `scp` proposal, run it one file at a time and
   paste only the remote paths after every file succeeds.
+- `RemoteFilePath`, `RemoteFolderListingParser` and `RemoteFolderLister` keep
+  received names to one safe component and provide the simple remote folder
+  list the picker uses. `RemoteFolderWalker` flattens a download tree without
+  following symlinks and with bounded entries and depth.
+- `RemoteUploadPlanner` and `RemoteDownloadPlanner` build file and folder
+  transfers with explicit overwrite decisions. `RemoteFileTransferSession`
+  runs them over the system SFTP with progress and cancel, using a staging
+  name so an interrupted transfer never leaves a partial file under its final
+  name.
 
 The app test runner covers these through fake ports, hosts and processes, so
 its checks need no SSH server, network or WebView. See

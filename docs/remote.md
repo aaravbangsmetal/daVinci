@@ -101,7 +101,9 @@ The app-side implementation lives in `macos/Sources/DaVinciKit/Remote`:
 
 Dropping a file on a remote terminal offers to upload it and then inserts the remote path. Never insert a local path that does not exist there. Downloads use SFTP into a folder the user chooses; names from the remote are sanitized and nothing opens automatically.
 
-`RemoteFileDropPlanner` requires an absolute remote directory with no `.` or `..` component, sanitizes local names to one remote component and makes duplicate names unique within a drop. `RemoteFileUpload` builds one `/usr/bin/scp` argument vector per file, with the remote path shell-quoted for the remote shell. `RemoteFileUploadSession` runs the commands in order with progress, cancellation and a failure status; the terminal receives `pasteText` only after every file succeeds. The planner is a proposal the app shows before uploading. Full SFTP folders and downloads remain P17.9.
+`RemoteFileDropPlanner` requires an absolute remote directory with no `.` or `..` component, sanitizes local names to one remote component and makes duplicate names unique within a drop. `RemoteFileUpload` builds one `/usr/bin/scp` argument vector per file, with the remote path shell-quoted for the remote shell. `RemoteFileUploadSession` runs the commands in order with progress, cancellation and a failure status; the terminal receives `pasteText` only after every file succeeds. The planner is a proposal the app shows before uploading.
+
+P17.9 adds the system-SFTP path for files and folders. A remote name from a listing is one path component with no separator, `.`, `..` or control character; malformed names are dropped, not repaired. The download planner resolves every entry below the chosen local folder and refuses a symlink at any level. Upload and download both use a `.davinci-part-` staging name and only write the final name after the bytes are complete, so an interrupted transfer leaves nothing partial under the final name. Existing destinations produce an explicit overwrite question, and the folder picker lists entries without opening them.
 
 ## Many machines
 
