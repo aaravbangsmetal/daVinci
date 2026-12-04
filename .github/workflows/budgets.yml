@@ -1,0 +1,80 @@
+name: budgets
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: budgets-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Must match .zig-version. The hash is the one ziglang.org publishes in
+  # https://ziglang.org/download/index.json for this tarball.
+  ZIG_VERSION: 0.17.1
+  ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+jobs:
+  budgets:
+    # The repository's supported arm64 image. macos-14 currently returns
+    # "configuration is not supported" before any step starts.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig
+        run: |
+          set -eu
+          if [ "$(cat .zig-version)" != "$ZIG_VERSION" ]; then
+            echo "::error::.zig-version is $(cat .zig-version) but the workflow installs $ZIG_VERSION"
+            exit 1
+          fi
+          name="zig-aarch64-macos-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --retry 3 --output "$archive" \
+            "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  $archive" | shasum -a 256 --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+          echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ hashFiles('build.zig.zon') }}
+          restore-keys: |
+            zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
+
+      - name: Check the budget checker
+        run: tests/budgets/run --self-test
+
+      - name: Run the benchmark gate
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/budget-report"
+          cp tests/budgets/baselines.json "$RUNNER_TEMP/budget-report/baselines.json"
+          tests/pacing/run > "$RUNNER_TEMP/budget-report/pacing.json"
+          tests/bench/run > "$RUNNER_TEMP/budget-report/terminal.json"
+          # The ci profile is the documented shared-runner allowance. It fails
+          # on the baselines recorded in tests/budgets/baselines.json.
+          tests/budgets/run \
+            --pacing "$RUNNER_TEMP/budget-report/pacing.json" \
+            --terminal "$RUNNER_TEMP/budget-report/terminal.json" \
+            2>&1 | tee "$RUNNER_TEMP/budget-report/gate.log"
+
+      - name: Upload the budget report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: budget-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/budget-report
+          if-no-files-found: warn
+          retention-days: 30
