@@ -52,6 +52,9 @@ plutil -extract LSApplicationCategoryType raw -o - "$plist" >/dev/null ||
 if plutil -extract LSEnvironment xml1 -o - "$plist" >/dev/null 2>&1; then
   fail "release bundle leaks a dev environment"
 fi
+[ "$(plutil -extract CFBundleIconFile raw -o - "$plist")" = davinci.icns ] ||
+  fail "bundle has no app icon"
+[ -f "$bundle/Contents/Resources/davinci.icns" ] || fail "app icon is missing"
 [ -f "$bundle/Contents/Resources/LICENSE" ] || fail "LICENSE is missing"
 [ -f "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ] || fail "notices are missing"
 agent="$bundle/Contents/Library/LaunchAgents/com.davinci.app.agent.plist"
