@@ -1,6 +1,6 @@
 # Remote machines
 
-Use the daVinci app on your Mac to run terminals on another Mac: your own, or a friend's who gave you an account. The transport, window and machine wiring are still design work. The app-side remote browser and file-drop module is built and tested; P17.3 connects it to remote windows.
+Use the daVinci app on your Mac to run terminals on another Mac: your own, or a friend's who gave you an account. The SSH transport, machine windows, remote install and the app-side browser and file-drop modules are built and tested. Version bridging and the remaining tasks follow.
 
 ```text
 your Mac                                   other Mac
@@ -24,6 +24,44 @@ The other Mac runs the same per-user daemon. Programs live there, so they contin
 3. A window opens with a shell there. Next time it restores with everything still running.
 
 The other Mac needs Remote Login enabled and an account. For a friend's Mac, recommend a **separate standard account** made for the guest: SSH access is full access to whichever account it uses.
+
+## Installing the daemon there
+
+The app never installs silently and never asks for an administrator password.
+Before any remote write it loads the bundled `Contents/MacOS/davincid`, hashes
+it, verifies its code signature and requires both the `arm64` and `x86_64`
+Mach-O slices. It then reads the remote account and presents one proposal
+naming the host, version, SHA-256 and destination. A sheet only authorizes the
+exact proposal it was built from; a version that changed in between asks again.
+
+The remote layout is per user and versioned:
+
+```text
+~/Library/Application Support/daVinci/daemons/<version>/davincid
+~/Library/LaunchAgents/com.davinci.app.remote.agent.plist
+```
+
+Installation uploads to a private staging directory under `daVinci`, then
+checks the uploaded SHA-256, signature and architectures before it moves the
+image into the version directory. Only after those checks does it stop the old
+job, write the agent plist and bootstrap the job in the `gui/$UID` Aqua domain.
+The plist is `ProcessType=Interactive`, `LimitLoadToSessionType=Aqua`,
+`RunAtLoad`, and `KeepAlive SuccessfulExit=false`, matching the local P0.8
+decision. A same-version image with a different hash is refused rather than
+replaced.
+
+A failed upload, hash, signature or architecture check removes its staging
+directory before launchd is touched. A failed start restores the previous plist
+when one existed; a first install that fails leaves no job running.
+
+Uninstall stops the agent, verifies the job is gone, removes the agent plist
+and every daemon image under `daemons/`. It does not remove windows, saved
+history or other state. The operation names the versions it will remove, and a
+list that changed after the sheet was shown asks again.
+
+The install commands run over the SSH command channel; the daemon protocol
+bytes still travel through `davincid bridge`. Host-key and askpass prompts come
+from the P17.1 SSH setup, and the machine flow belongs to P17.3.
 
 ## Slow and broken networks
 
