@@ -799,6 +799,40 @@ test "the client rejects a daemon selecting an unsupported version" {
     try testing.expectEqual(@as(usize, 1), report.disconnected);
 }
 
+const FailConnector = struct {
+    fn open(_: *anyopaque, _: std.mem.Allocator) transport.ConnectError!transport.Transport {
+        return error.Socket;
+    }
+
+    fn connector() connection.Connector {
+        return .{ .context = undefined, .connect = open };
+    }
+};
+
+test "network return keeps each machine on its own retry phase" {
+    var first = try connection.Connection.initAt(testing.allocator, .{
+        .machine = 0x10000000000000000000000000000001,
+    }, null, FailConnector.connector(), 0);
+    defer first.deinit();
+    var second = try connection.Connection.initAt(testing.allocator, .{
+        .machine = 0x20000000000000000000000000000002,
+    }, null, FailConnector.connector(), 0);
+    defer second.deinit();
+
+    first.step(0);
+    second.step(0);
+    first.networkRestored(10_000);
+    second.networkRestored(10_000);
+
+    const first_at = first.nextWake(10_000).?;
+    const second_at = second.nextWake(10_000).?;
+    try testing.expect(first_at >= 10_000 + 250);
+    try testing.expect(first_at < 10_000 + 250 + connection.default_reconnect_stagger_ms);
+    try testing.expect(second_at >= 10_000 + 250);
+    try testing.expect(second_at < 10_000 + 250 + connection.default_reconnect_stagger_ms);
+    try testing.expect(first_at != second_at);
+}
+
 test "session allocations are all released on every failure path" {
     try testing.checkAllAllocationFailures(testing.allocator, exerciseSessionAllocations, .{});
 }

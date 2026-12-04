@@ -24,6 +24,11 @@ const transport = transport_mod.Transport;
 /// Both endpoints are built from the same pinned libghostty-vt release.
 pub const engine_build_id = "libghostty-vt-1.0.2";
 
+/// A shared network outage must not make every machine retry in one tick.
+/// One second of phase also spreads a wake and a link return without making
+/// the first retry feel slow.
+pub const default_reconnect_stagger_ms: u64 = 1_000;
+
 pub const AttachOptions = struct {
     pane_id: u128,
     view_size: attach.ViewSize,
@@ -35,7 +40,7 @@ pub const Options = struct {
     engine_build_id: []const u8 = engine_build_id,
     attach: ?AttachOptions = null,
     session_limits: session_mod.Limits = .{},
-    backoff: backoff.Options = .{},
+    backoff: backoff.Options = .{ .stagger_ms = default_reconnect_stagger_ms },
     resync_backoff: backoff.Options = .{
         .initial_ms = limits.resync_backoff_initial_ms,
         .max_ms = limits.resync_backoff_max_ms,
@@ -201,21 +206,27 @@ pub const Connection = struct {
             return error.InvalidWindow;
         if (!handshake.validEngineId(options.engine_build_id)) return error.InvalidEngineId;
 
+        var effective = options;
+        if (effective.backoff.stagger_ms == 0)
+            effective.backoff.stagger_ms = default_reconnect_stagger_ms;
+        if (effective.backoff.seed == 0)
+            effective.backoff.seed = seedForMachine(options.machine);
+
         var connection: Connection = .{
             .allocator = allocator,
-            .options = options,
+            .options = effective,
             .source = source,
             .state = .disconnected,
             .session = .init(allocator, .{
-                .pane_id = if (options.attach) |options_attach| options_attach.pane_id else 1,
-                .view_size = if (options.attach) |options_attach| options_attach.view_size else .{
+                .pane_id = if (effective.attach) |options_attach| options_attach.pane_id else 1,
+                .view_size = if (effective.attach) |options_attach| options_attach.view_size else .{
                     .cols = 80,
                     .rows = 24,
                 },
-                .limits = options.session_limits,
+                .limits = effective.session_limits,
             }),
-            .reconnect = .init(options.backoff),
-            .reattach = .init(options.resync_backoff),
+            .reconnect = .init(effective.backoff),
+            .reattach = .init(effective.resync_backoff),
         };
         errdefer connection.deinit();
 
@@ -351,6 +362,21 @@ pub const Connection = struct {
     pub fn pollFd(self: *const Connection) ?std.c.fd_t {
         const current = self.transport orelse return null;
         return current.readFd();
+    }
+
+    /// The app observed reachability return. Reconnect on the initial delay
+    /// instead of waiting out a long outage backoff, but keep this machine's
+    /// stable phase so sixty-four machines never connect in one tick.
+    pub fn networkRestored(self: *Connection, now_ms: u64) void {
+        if (self.state != .disconnected or self.source == null) return;
+        self.reconnect.reset();
+        const delay = self.reconnect.peek();
+        self.retry_at = std.math.add(u64, now_ms, delay) catch now_ms;
+        self.pushEvent(.{ .reconnecting = .{
+            .machine = self.options.machine,
+            .attempt = 1,
+            .delay_ms = delay,
+        } });
     }
 
     pub fn nextWake(self: *const Connection, now_ms: u64) ?u64 {
@@ -901,6 +927,10 @@ pub const Connection = struct {
         };
     }
 };
+
+fn seedForMachine(machine: id.MachineId) u64 {
+    return @as(u64, @truncate(machine)) ^ @as(u64, @truncate(machine >> 64));
+}
 
 fn isStreamFrame(message_type: protocol.MessageType) bool {
     return switch (message_type) {

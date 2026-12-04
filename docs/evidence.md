@@ -32,6 +32,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | Cold startup costs | Runtime shader + pipeline 339 ms; spike window 345 ms after main | Do not block first frame on Metal |
 | Screen-only snapshot prefix | READY reached after 7.5–113 KB in four cases, versus totals up to 1.95 MB; a truncated prefix alone decoded to READY; with full history the prefix gzipped to 4.8–20.6 KB | Screen-only catch-up for slow links |
 | P17.4 slow-link simulation, 4 Dec 2026 | Virtual 80 ms RTT, 5 Mbit/s, flooding pane: Ctrl-C p99 48 ms over 199 samples, second-pane echo p99 40 ms over 400 samples, adaptive window held at 64 KiB. `tests/remote/run` (model, not SSH) | Windowed accounting keeps both under 180 ms |
+| P17.10 many-machine simulation, 4 Dec 2026 | 64 in-memory daemons with 4 panes each: client CPU 0.001% of one core, footprint 4.6 MiB, 18.4 wakeups/s over 5 s. Link return spread 64 retries over 978 ms, peak 3 in any 10 ms; one failed machine retried 6 times while 63 recovered. `tests/many-machines/run` (real client scheduling, no SSH) | One poll tick covers the fleet; stable per-machine phases prevent a reconnect storm |
 | WebKit SOCKS proxy | Routed `example.com`; made no proxy request for `localhost` or `127.0.0.1` | Remote loopback needs a port forward |
 | WebKit loading | Loopback HTTP worked; remote HTTP failed with −1022 until web-content HTTP was allowed | Scope the exception to web content |
 | Swift 6 text input | Plain `NSTextInputClient` conformance failed with SDK 15.5; `@preconcurrency` compiled | Use it |
@@ -595,3 +596,51 @@ host noise. Re-measure under controlled load before tightening it.
 Battery power and browser memory remain release-checklist runs: a hosted runner
 has neither a battery nor a reproducible ten-pane session. Their reports use
 the same checker at `--profile release`.
+
+## P17.10 many machines
+
+Measured 4 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
+(25F80), with `tests/many-machines/run` built at `-O ReleaseFast`. The harness
+drives the real client `App` and `Connection` scheduling with 64 in-memory
+daemons. Each daemon models four panes, and every machine attaches one mirror
+through the real handshake, attach response and snapshot decode. It samples
+this process with `proc_pid_rusage(RUSAGE_INFO_V6)`.
+
+Idle budget run:
+
+```sh
+tests/many-machines/run --duration 5
+```
+
+```json
+{"schema":"davinci.many-machines.v1","machines":64,"panes_per_machine":4,"panes":256,"attached":64,"elapsed_ms":5003,"cpu_percent":0.001,"footprint_mib":4.6,"wakeups":92,"wakeups_per_second":18.4,"cpu_budget_percent":5.0,"footprint_budget_mib":128.0,"wakeup_budget_per_second":120.0,"pass":true}
+```
+
+The 92 wakeups are the 50 ms app poll over the 5 s window, about 18 per second
+for the whole fleet. A connected idle machine schedules no timer of its own, so
+the count does not scale with the machine count. The footprint is the 64 real
+client mirrors and their connections; the daemons are in-memory peers.
+
+Reconnect run:
+
+```sh
+tests/many-machines/run --self-test
+```
+
+```text
+ok: simulated machines 64 with 4 panes each (256 panes)
+ok: all 64 machines attached before the outage
+ok: all 64 machines detached for the shared outage
+ok: link return spread 64 retries over 978 ms, peak 3 in 10 ms
+ok: one failing machine retried 6 times without delaying 63 healthy machines
+```
+
+All sixty-four machines lose the same link. After it returns, their stable
+per-machine phases spread the retries across 978 ms; no 10 ms bucket contains
+more than three. One machine is then made permanently unreachable. It keeps
+retrying on its own deadline while all 63 healthy machines return to READY.
+
+Limits: the harness does not run SSH, a second Mac, PTYs or a renderer, and the
+link transition is a generation change on an in-memory transport. It measures
+the client process only, not AppKit, WindowServer or energy. P17.8 owns the
+real two-Mac proof.
