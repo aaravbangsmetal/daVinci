@@ -1,0 +1,9 @@
+version: 2
+updates:
+  # Only the actions used by the workflows above. The repository has no npm,
+  # SwiftPM or other package manager ecosystem to update weekly.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

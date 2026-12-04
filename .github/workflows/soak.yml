@@ -1,0 +1,119 @@
+name: soak
+
+on:
+  schedule:
+    # Nightly, off the top of the hour so it does not compete with the
+    # benchmark gate or maintenance jobs.
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      endurance_seconds:
+        description: Endurance soak length in seconds (60-3600)
+        required: false
+        default: '1800'
+        type: string
+      fuzz_seconds:
+        description: Protocol fuzz length in seconds (60-3600)
+        required: false
+        default: '1800'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+env:
+  # Must match .zig-version. The hash is the one ziglang.org publishes in
+  # https://ziglang.org/download/index.json for this tarball.
+  ZIG_VERSION: 0.17.1
+  ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+jobs:
+  soak:
+    runs-on: macos-14
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig
+        run: |
+          set -eu
+          if [ "$(cat .zig-version)" != "$ZIG_VERSION" ]; then
+            echo "::error::.zig-version is $(cat .zig-version) but the workflow installs $ZIG_VERSION"
+            exit 1
+          fi
+          name="zig-aarch64-macos-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --retry 3 --output "$archive" \
+            "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  $archive" | shasum -a 256 --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+          echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ hashFiles('build.zig.zon') }}
+          restore-keys: |
+            zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
+
+      - name: Run endurance soak
+        env:
+          ENDURANCE_SECONDS: ${{ inputs.endurance_seconds || '1800' }}
+        run: |
+          set -euo pipefail
+          case "$ENDURANCE_SECONDS" in
+            ''|*[!0-9]*)
+              echo "::error::endurance_seconds must be an integer"
+              exit 2
+              ;;
+          esac
+          if [ "$ENDURANCE_SECONDS" -lt 60 ] || [ "$ENDURANCE_SECONDS" -gt 3600 ]; then
+            echo "::error::endurance_seconds must be between 60 and 3600"
+            exit 2
+          fi
+          mkdir -p "$RUNNER_TEMP/soak-logs"
+          tests/endurance/run \
+            --duration "$ENDURANCE_SECONDS" --sample 15 \
+            --resize 60 --attach 120 \
+            2>&1 | tee "$RUNNER_TEMP/soak-logs/endurance.log"
+
+      - name: Run protocol fuzz
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '1800' }}
+        run: |
+          set -euo pipefail
+          case "$FUZZ_SECONDS" in
+            ''|*[!0-9]*)
+              echo "::error::fuzz_seconds must be an integer"
+              exit 2
+              ;;
+          esac
+          if [ "$FUZZ_SECONDS" -lt 60 ] || [ "$FUZZ_SECONDS" -gt 3600 ]; then
+            echo "::error::fuzz_seconds must be between 60 and 3600"
+            exit 2
+          fi
+          zig build fuzz-protocol -Dfuzz-protocol-seconds="$FUZZ_SECONDS" \
+            2>&1 | tee "$RUNNER_TEMP/soak-logs/protocol-fuzz.log"
+
+      - name: Record the benchmark report
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/soak-logs"
+          tests/bench/run > "$RUNNER_TEMP/soak-logs/terminal.json"
+
+      - name: Upload soak logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/soak-logs
+          if-no-files-found: warn
+          retention-days: 14

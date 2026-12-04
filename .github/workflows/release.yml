@@ -1,0 +1,256 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without the leading v (for example 1.0.0)
+        required: true
+        type: string
+      publish:
+        description: Publish the GitHub release instead of leaving it as a draft
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+
+# Read-only by default. Only the release job gets contents: write, after the
+# build job has produced and uploaded the artifacts.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Must match .zig-version. The hash is the one ziglang.org publishes in
+  # https://ziglang.org/download/index.json for this tarball.
+  ZIG_VERSION: 0.17.1
+  ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve version and publish mode
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            version=$INPUT_VERSION
+          else
+            version=${REF_NAME#v}
+          fi
+          case "$version" in
+            ''|*[!0-9A-Za-z.+-]*|.*|*.)
+              echo "::error::invalid release version: $version"
+              exit 1
+              ;;
+          esac
+          publish=false
+          if [ "$EVENT_NAME" = push ] || [ "$INPUT_PUBLISH" = true ]; then
+            publish=true
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Zig
+        run: |
+          set -eu
+          if [ "$(cat .zig-version)" != "$ZIG_VERSION" ]; then
+            echo "::error::.zig-version is $(cat .zig-version) but the workflow installs $ZIG_VERSION"
+            exit 1
+          fi
+          name="zig-aarch64-macos-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --retry 3 --output "$archive" \
+            "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  $archive" | shasum -a 256 --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+          echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-${{ hashFiles('build.zig.zon') }}
+          restore-keys: |
+            zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
+
+      # SwiftPM has no external packages yet, but the two architecture builds
+      # share compiled objects and the Swift compiler cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            macos/.build
+            ~/Library/Caches/org.swift.swiftpm
+          # The Swift build links the Zig client archive, so include the Zig
+          # sources and public header in the key instead of reusing objects
+          # linked against an older ABI.
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('macos/Package.swift', 'include/**', 'src/**', 'build.zig', 'build.zig.zon') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cross-build both architectures
+        run: |
+          set -eu
+          zig build -Dtarget=aarch64-macos
+          zig build -Dtarget=x86_64-macos
+
+      - name: Package universal app
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -eu
+          keychain=
+          cert=
+          api_key=
+          cleanup() {
+            rm -f "${cert:-}" "${api_key:-}"
+            if [ -n "${keychain:-}" ]; then
+              security delete-keychain "$keychain" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          # Start unsigned and reproducible. Add signing and notarization only
+          # when the matching secrets exist; a fork or an unconfigured repo
+          # still gets a usable, clearly unsigned artifact.
+          set -- --version "$VERSION" --build "$BUILD_NUMBER"
+          if [ -n "${MACOS_CERTIFICATE:-}" ] && [ -n "${MACOS_CERTIFICATE_PASSWORD:-}" ]; then
+            keychain="$RUNNER_TEMP/davinci-signing.keychain-db"
+            cert="$RUNNER_TEMP/davinci-cert.p12"
+            keychain_password=$(openssl rand -hex 24)
+            printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$cert"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            security import "$cert" -k "$keychain" \
+              -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list \
+              -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+            # Preserve the existing search list and put the temporary keychain
+            # first so codesign can find the imported identity.
+            security list-keychains -d user -s "$keychain" \
+              $(security list-keychains -d user | tr -d '"')
+            identity=$(security find-identity -v -p codesigning "$keychain" |
+              sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)
+            [ -n "$identity" ] || {
+              echo "::error::no codesigning identity found in MACOS_CERTIFICATE"
+              exit 1
+            }
+            set -- "$@" --identity "$identity"
+
+            if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+              xcrun notarytool store-credentials davinci-ci \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_PASSWORD"
+              set -- "$@" --notary-profile davinci-ci
+            elif [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+              api_key="$RUNNER_TEMP/davinci-notary.p8"
+              printf '%s' "$APPLE_API_KEY" > "$api_key"
+              xcrun notarytool store-credentials davinci-ci \
+                --key "$api_key" --key-id "$APPLE_API_KEY_ID" \
+                --issuer "$APPLE_API_ISSUER"
+              set -- "$@" --notary-profile davinci-ci
+            else
+              echo "::notice::Apple notary secrets are absent; signing without notarization."
+              set -- "$@" --no-notarize
+            fi
+          else
+            echo "::notice::Signing secrets are absent; building an unsigned, un-notarized artifact."
+            set -- "$@" --unsigned
+          fi
+
+          scripts/package "$@"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ steps.release.outputs.version }}
+          path: |
+            zig-out/release/daVinci-*.zip
+            zig-out/release/daVinci-*.dmg
+            zig-out/release/SHA256SUMS
+            zig-out/release/BUILD_INFO
+            zig-out/release/davinci.rb
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: build
+    runs-on: macos-14
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Verify downloaded checksums
+        working-directory: dist
+        run: |
+          set -eu
+          shasum -a 256 --check --strict SHA256SUMS
+
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PUBLISH: ${{ needs.build.outputs.publish }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            # Only promote a draft. A manual run without publish leaves an
+            # existing or new release as a draft instead of downgrading a
+            # release that someone already published.
+            if [ "$PUBLISH" = true ]; then
+              gh release edit "$TAG" --draft=false
+            fi
+          else
+            set -- "$TAG"
+            if [ "$EVENT_NAME" != push ]; then
+              set -- "$@" --target "$GITHUB_SHA"
+            fi
+            set -- "$@" --title "daVinci $VERSION" --generate-notes
+            if [ "$PUBLISH" != true ]; then
+              set -- "$@" --draft
+            fi
+            set -- "$@" dist/*
+            gh release create "$@"
+          fi
