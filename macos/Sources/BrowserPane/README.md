@@ -56,6 +56,34 @@ never loads a page; this target is linked only by the app.
 - The workspace supplies open panes and performs placement through
   `OpenHereHost`. The coordinator only decides; it never owns a pane.
 
+## Memory
+
+`BrowserMemoryCoordinator` releases web views for hidden pages when macOS
+reports memory pressure (P12.7):
+
+- The workspace registers each page and tells the coordinator when it is
+  visible. A page that has never been seen or is on screen is never released.
+- Warning pressure suspends pages hidden for 10 minutes; critical pressure
+  uses 60 seconds. The intervals are policy values, and both are compared
+  against the last time the page was visible.
+- Before releasing anything the coordinator asks the page whether it holds
+  unsaved form input. The check walks inputs, textareas, selects, checkboxes,
+  contenteditable regions, file choices and same-origin frames. An unreadable
+  page, a missing answer or a cross-origin frame counts as dirty.
+- A dirty page stays live at every pressure level. `onKeptForUnsavedInput`
+  lets the workspace say so; `onSuspend` lets it note that a page was
+  reloaded to free memory.
+- `WebKitBrowserPage` keeps the URL, zoom and inspector setting while the
+  `WKWebView` is gone. Becoming visible again, or asking to reload, builds a
+  fresh web view and reopens that URL. A pending dirty check is cancelled if
+  the page becomes visible or leaves the workspace first.
+- `startMonitoring` subscribes to the system pressure source. Tests and the
+  workspace can also drive `handleMemoryPressure` directly.
+- Suspension returns the web view and its page memory to WebKit. WebKit exits
+  its content processes on its own schedule, so the pane promises that the URL
+  survives, not an immediate drop in the process footprint. The measured
+  ten-page baseline and budget are in [evidence](../../../docs/evidence.md).
+
 ## Failure
 
 WebKit runs page content out of process. When that process terminates,
@@ -79,5 +107,5 @@ so the app test runner can fire it without waiting.
 `BrowserPaneChecks.run` covers address parsing, zoom bounds, lazy creation,
 navigation, find, inspector, external opening, crash isolation, reload,
 restore, retry success, failure and visibility, download naming and state,
-popup gestures, HTTP authentication and the limits notice in the app test
-runner.
+popup gestures, HTTP authentication, the limits notice, and memory pressure
+across ten pages in the app test runner.

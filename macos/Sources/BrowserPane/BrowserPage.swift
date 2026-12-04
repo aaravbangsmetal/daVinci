@@ -74,12 +74,18 @@ public protocol BrowserPage: AnyObject {
 /// page. Moving the pane moves the same view and keeps the live page; it never
 /// builds a second one.
 @MainActor
-public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegate, WKUIDelegate {
+public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, WKNavigationDelegate, WKUIDelegate {
     public let view: NSView
 
     private var webView: WKWebView?
     private let configuration: WKWebViewConfiguration
     private var requestedURL: URL?
+
+    /// Kept while the web view is released so a return restores the same place.
+    private var suspendedURL: URL?
+    private var suspendedZoom: Double = 1.0
+    private var suspendedInspectable = true
+    private var isSuspensionActive = false
 
     public var onStateChange: (() -> Void)?
     public var onProcessTerminated: (() -> Void)?
@@ -93,6 +99,8 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     /// True once the lazy web view has been constructed.
     public var hasCreatedWebView: Bool { webView != nil }
 
+    public var isSuspendedForMemory: Bool { isSuspensionActive }
+
     public init(configuration: WKWebViewConfiguration = WKWebViewConfiguration()) {
         self.configuration = configuration
         view = NSView(frame: .zero)
@@ -105,24 +113,32 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         nil
     }
 
-    public var currentURL: URL? { webView?.url }
+    public var currentURL: URL? { webView?.url ?? suspendedURL }
     public var title: String? { webView?.title }
     public var isLoading: Bool { webView?.isLoading ?? false }
     public var canGoBack: Bool { webView?.canGoBack ?? false }
     public var canGoForward: Bool { webView?.canGoForward ?? false }
 
     public var pageZoom: Double {
-        get { Double(webView?.pageZoom ?? 1.0) }
-        set { makeWebView().pageZoom = CGFloat(BrowserZoom.clamped(newValue)) }
+        get { webView.map { Double($0.pageZoom) } ?? suspendedZoom }
+        set {
+            suspendedZoom = BrowserZoom.clamped(newValue)
+            webView?.pageZoom = CGFloat(suspendedZoom)
+        }
     }
 
     public var isInspectable: Bool {
-        get { webView?.isInspectable ?? true }
-        set { makeWebView().isInspectable = newValue }
+        get { webView?.isInspectable ?? suspendedInspectable }
+        set {
+            suspendedInspectable = newValue
+            webView?.isInspectable = newValue
+        }
     }
 
     public func load(_ url: URL) {
         requestedURL = url
+        isSuspensionActive = false
+        suspendedURL = url
         makeWebView().load(URLRequest(url: url))
         onStateChange?()
     }
@@ -138,6 +154,10 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
     }
 
     public func reload() {
+        if isSuspensionActive {
+            restoreAfterMemorySuspension()
+            return
+        }
         let webView = makeWebView()
         if let url = webView.url {
             requestedURL = url
@@ -164,6 +184,104 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         }
     }
 
+    public func suspendForMemory() {
+        guard let webView, !isSuspensionActive else { return }
+        suspendedURL = webView.url ?? suspendedURL
+        requestedURL = suspendedURL ?? requestedURL
+        suspendedZoom = Double(webView.pageZoom)
+        suspendedInspectable = webView.isInspectable
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.removeFromSuperview()
+        self.webView = nil
+        isSuspensionActive = true
+        onStateChange?()
+    }
+
+    public func restoreAfterMemorySuspension() {
+        guard isSuspensionActive else { return }
+        let url = suspendedURL
+        isSuspensionActive = false
+        let webView = makeWebView()
+        if let url {
+            requestedURL = url
+            webView.load(URLRequest(url: url))
+        }
+        onStateChange?()
+    }
+
+    public func hasUnsavedFormInput(
+        completion: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        guard let webView, !isSuspensionActive else {
+            completion(false)
+            return
+        }
+        webView.evaluateJavaScript(Self.unsavedFormScript) { result, error in
+            guard error == nil else {
+                // An unreadable page cannot prove it is clean, so keep it.
+                completion(true)
+                return
+            }
+            if let value = result as? NSNumber {
+                completion(value.boolValue)
+            } else if let value = result as? Bool {
+                completion(value)
+            } else {
+                completion(true)
+            }
+        }
+    }
+
+    /// Runs in the page's web process. This asks the page a question; it adds
+    /// no message handler, so content still cannot call into native code.
+    private static let unsavedFormScript = """
+    (() => {
+      const maximumDepth = 8;
+      const isDirty = (doc, depth) => {
+        if (depth > maximumDepth) return true;
+        const fields = doc.querySelectorAll('input, textarea, select');
+        if (fields.length > 10000) return true;
+        for (const field of fields) {
+          const tag = field.tagName;
+          if (field.type === 'file') {
+            // File inputs keep their chosen files outside defaultValue.
+            if (field.files && field.files.length > 0) return true;
+            continue;
+          }
+          if (tag === 'SELECT') {
+            for (const option of field.options) {
+              if (option.selected !== option.defaultSelected) return true;
+            }
+          } else if (field.type === 'checkbox' || field.type === 'radio') {
+            if (field.checked !== field.defaultChecked) return true;
+          } else if (field.value !== field.defaultValue) {
+            return true;
+          }
+        }
+        const editors = doc.querySelectorAll('[contenteditable]');
+        for (const editor of editors) {
+          if ((editor.textContent || '').trim().length > 0) return true;
+        }
+        // Embedded objects cannot be inspected, so a page holding one is
+        // treated as possibly dirty rather than silently reloaded.
+        if (doc.querySelector('object, embed')) return true;
+        for (const frame of doc.querySelectorAll('iframe, frame')) {
+          let child;
+          try {
+            child = frame.contentDocument;
+          } catch (error) {
+            return true;
+          }
+          if (!child) return true;
+          if (isDirty(child, depth + 1)) return true;
+        }
+        return false;
+      };
+      return isDirty(document, 0);
+    })()
+    """
+
     @discardableResult
     private func makeWebView() -> WKWebView {
         if let webView {
@@ -173,7 +291,8 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, WKNavigationDelegat
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.isInspectable = true
+        webView.pageZoom = CGFloat(suspendedZoom)
+        webView.isInspectable = suspendedInspectable
         view.addSubview(webView)
         self.webView = webView
         return webView
