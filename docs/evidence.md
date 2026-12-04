@@ -488,3 +488,25 @@ and WebKit data under a temporary home, runs `scripts/uninstall --yes
 sentinel survives. It is a clean-home proxy, not a clean Mac with Gatekeeper
 and notarization. That run still needs a Developer ID identity on a machine
 without prior daVinci state.
+
+## P14.6 live handoff
+
+Measured 4 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1, arm64)
+with the pinned Zig 0.17.1. `tests/integration/live-handoff` builds a probe
+that alternates process images with `execve` while one direct child floods a
+PTY. Before each `exec` the probe drains ready bytes, advances a fixed-width
+record parser, writes and verifies the bounded journal, and carries any
+partial record. The next image validates the journal, restores
+close-on-exec and continues. It deliberately corrupts the journal at handoff
+500 in a second run.
+
+| Probe | Command | Result |
+|---|---|---|
+| Handoffs under flood | `tests/integration/live-handoff` | 1,000 handoffs, 1,001 complete 1,024-byte records, one PID throughout; 9.9 s wall |
+| Safe fallback | same command, corrupting the journal at handoff 500 | new image rejected the journal, printed `safe fallback (journal rejected)` and exited 75 without adopting the inherited descriptor |
+| Journal unit tests | `zig test src/daemon/handoff.zig -lc` | 8/8 passed: round-trip, determinism, every truncation and single-byte corruption, unknown version, bounds, atomic replace, failed save keeps the old record, 1,000 in-memory cycles, descriptor flags |
+
+The probe measures an inherited PTY master and a live child across `exec`; it
+does not restore an authoritative terminal from the snapshot payload. The
+public terminal API can restore a mirror today, so wiring authoritative
+restore remains a follow-up before enabling handoff in `davincid`.

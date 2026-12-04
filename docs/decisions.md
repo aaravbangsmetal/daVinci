@@ -148,3 +148,19 @@ because `unregister()` stops the running job. The daemon protocol still carries
 no release version; the app derives it from the shipping release and the
 on-disk image identity. Revisit if P14.6 live handoff makes an in-place upgrade
 safe.
+## D28 — Bounded, non-adopting handoff journal
+
+**Accepted for the P14.6 experiment.** An in-place `exec` may replace the
+daemon image without ending sessions, but only through a bounded journal. The
+writer serializes generation, PID, each pane identity, inherited master
+descriptor, size, sequence, partial input and an opaque snapshot payload to a
+same-directory temporary file, syncs it, decodes it back, then atomically
+renames it and syncs the directory. The new image validates the same record
+and the descriptor identity before adoption, restores close-on-exec, and
+removes the journal. Any missing, truncated, oversized, corrupt or
+unknown-version record is not adopted; the caller continues without the
+inherited panes instead of guessing. The journal is private to one `exec`, is
+not the saved-layout format, and does not add a protocol message. This costs
+one file write and fsync per handoff. Revisit when the public terminal API can
+restore an authoritative pane from a snapshot and the P14.5 update gate wires
+the handoff into `davincid`.
