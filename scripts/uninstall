@@ -1,0 +1,157 @@
+#!/bin/sh
+# Remove an installed daVinci release and its per-user state.
+#
+# Usage: scripts/uninstall [options]
+#
+# Options:
+#   --yes            Do not ask for confirmation.
+#   --dry-run        Print what would be removed; change nothing.
+#   --app <path>     App bundle (default: /Applications/daVinci.app).
+#   --home <dir>     Home directory holding Library state (default: $HOME).
+#   --no-stop        Do not stop a running app or daemon first.
+#   -h, --help       Show this help.
+#
+# This is the complete-uninstall path for a manual install. Homebrew users can
+# run `brew uninstall --cask --zap davinci`, which removes the same app, state,
+# preferences and caches through the cask's uninstall and zap stanzas.
+#
+# Only release paths are touched. The development profile keeps a separate
+# `daVinci Dev` state directory, so a developer loop is not affected.
+
+set -eu
+
+app=${DAVINCI_APP_PATH:-/Applications/daVinci.app}
+home=${HOME:-}
+yes=0
+dry_run=0
+stop=1
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'uninstall: %s\n' "$*" >&2
+  exit 1
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --yes) yes=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    --app) [ $# -ge 2 ] || die "--app needs a value"; app=$2; shift 2 ;;
+    --home) [ $# -ge 2 ] || die "--home needs a value"; home=$2; shift 2 ;;
+    --no-stop) stop=0; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$home" ] || die "HOME is not set"
+[ "$home" != / ] || die "refusing to use / as the home directory"
+case $home in
+  /*) ;;
+  *) die "home directory must be absolute: $home" ;;
+esac
+case $app in
+  /*) ;;
+  *) die "app path must be absolute: $app" ;;
+esac
+
+state="$home/Library/Application Support/daVinci"
+socket="$state/run/davincid.sock"
+
+caches="$home/Library/Caches"
+http="$home/Library/HTTPStorages"
+saved="$home/Library/Saved Application State"
+
+# Every release path, spelled out so a home directory containing spaces stays
+# one path. Development state under `daVinci Dev` is intentionally absent.
+remove_paths() {
+  remove_one "$app"
+  remove_one "$state"
+  remove_one "$caches/com.davinci.app"
+  remove_one "$caches/daVinci"
+  remove_one "$home/Library/Cookies/com.davinci.app.binarycookies"
+  remove_one "$http/com.davinci.app"
+  remove_one "$http/com.davinci.app.binarycookies"
+  remove_one "$home/Library/LaunchAgents/com.davinci.agent.plist"
+  remove_one "$home/Library/LaunchAgents/com.davinci.app.agent.plist"
+  remove_one "$home/Library/Logs/daVinci"
+  remove_one "$home/Library/Preferences/com.davinci.app.plist"
+  remove_one "$saved/com.davinci.app.savedState"
+  remove_one "$home/Library/WebKit/com.davinci.app"
+}
+
+check_paths() {
+  check_one "$app"
+  check_one "$state"
+  check_one "$caches/com.davinci.app"
+  check_one "$caches/daVinci"
+  check_one "$home/Library/Cookies/com.davinci.app.binarycookies"
+  check_one "$http/com.davinci.app"
+  check_one "$http/com.davinci.app.binarycookies"
+  check_one "$home/Library/LaunchAgents/com.davinci.agent.plist"
+  check_one "$home/Library/LaunchAgents/com.davinci.app.agent.plist"
+  check_one "$home/Library/Logs/daVinci"
+  check_one "$home/Library/Preferences/com.davinci.app.plist"
+  check_one "$saved/com.davinci.app.savedState"
+  check_one "$home/Library/WebKit/com.davinci.app"
+}
+
+if [ "$dry_run" = 0 ] && [ "$yes" = 0 ]; then
+  printf 'Remove %s and all release state under %s? [y/N] ' "$app" "$home" >&2
+  answer=
+  read -r answer || answer=
+  case $answer in
+    y|Y|yes|YES) ;;
+    *) printf 'uninstall: cancelled\n' >&2; exit 1 ;;
+  esac
+fi
+
+if [ "$dry_run" = 0 ] && [ "$stop" = 1 ]; then
+  if pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1; then
+    printf 'uninstall: quitting the app\n' >&2
+    pkill -f "$app/Contents/MacOS/" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  if [ -x "$app/Contents/Resources/bin/davinci" ] && [ -S "$socket" ]; then
+    printf 'uninstall: stopping the daemon\n' >&2
+    "$app/Contents/Resources/bin/davinci" stop >/dev/null 2>&1 || true
+  fi
+  launchctl bootout "gui/$(id -u)/com.davinci.app.agent" >/dev/null 2>&1 || true
+fi
+
+removed=0
+remove_one() {
+  path=$1
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    if [ "$dry_run" = 1 ]; then
+      printf 'would remove %s\n' "$path"
+    else
+      printf 'uninstall: removing %s\n' "$path" >&2
+      rm -rf "$path"
+    fi
+    removed=$((removed + 1))
+  fi
+}
+remove_paths
+
+if [ "$dry_run" = 1 ]; then
+  printf 'uninstall: %s path(s) would be removed\n' "$removed"
+  exit 0
+fi
+
+leftover=
+check_one() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    leftover="$leftover
+$1"
+  fi
+}
+check_paths
+if [ -n "$leftover" ]; then
+  die "some paths remain:$leftover"
+fi
+
+printf 'uninstall: removed %s path(s)\n' "$removed"

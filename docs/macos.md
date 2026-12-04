@@ -84,8 +84,25 @@ App quit closes its socket only. “Stop all sessions” calls `server.stop` aft
 
 macOS's responsible-process lookup is not documented well enough to assume behavior. In P0.7, test a signed, installed build in a clean VM or account: Files and Folders, Automation, Local Network, notifications, clipboard, Keychain and SSH agent. Record the prompting identity and behavior after update. Do not request Full Disk Access at launch.
 
+## Release and install
+
+`scripts/package` builds the same universal bundle for both architectures,
+signs the daemon, CLI and app with Developer ID and the hardened runtime, then
+notarizes and staples the app and disk image. It also writes a Homebrew cask
+with a fixed checksum. The cask installs `daVinci.app` and links `davinci` into
+Homebrew's bin; the bundled CLI finds its daemon through a relative link. A
+manual install adds `Contents/Resources/bin` to `PATH` instead.
+
+The release bundle has no development profile or override environment. State,
+logs and the socket stay under `~/Library/Application Support/daVinci/`.
+Complete removal is `brew uninstall --cask --zap davinci` or
+`scripts/uninstall` for a manual install; both remove the app, release state,
+preferences, caches, WebKit data and logs. The dev profile under `daVinci Dev`
+is separate and untouched. See [release packaging](release.md).
+
+Release builds use Developer ID, hardened runtime and notarization. App Sandbox
+is not a v1 target because general shells need user-selected system access.
+
 ## Updates
 
 Start with a versioned control protocol and explicit “update after sessions end.” In-place `exec` is a later option: serialize state, keep only selected PTY descriptors, clear close-on-exec immediately before `exec`, rebuild `kqueue`, adopt known children and verify state. A minimal PTY/child handoff worked in our spike; a complete daemon upgrade is unproven.
-
-Release builds use Developer ID, hardened runtime and notarization. App Sandbox is not a v1 target because general shells need user-selected system access.

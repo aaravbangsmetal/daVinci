@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble and ad hoc sign a development app bundle from built binaries.
+# Assemble an app bundle from built binaries.
 #
 # Usage: scripts/bundle --app <executable> [options]
 #
@@ -10,16 +10,21 @@
 #                      CLI named daVinci/davinci collide on a case-insensitive
 #                      volume, so they cannot share Contents/MacOS).
 #   --launch-agent     Add the per-user agent plist from
-#                      macos/LaunchAgents/agent.plist.in. The dev bundle leaves
-#                      this off so it never registers a login item.
-#   --output <dir>     Bundle parent directory (default: zig-out/dev).
-#   --name <name>      App name without .app (default: daVinci Dev).
-#   --bundle-id <id>   Bundle identifier (default: com.davinci.app.dev).
+#                      macos/LaunchAgents/agent.plist.in. The release profile
+#                      enables this; the dev profile leaves it off so it never
+#                      registers a login item.
+#   --output <dir>     Bundle parent directory (default: profile's zig-out dir).
+#   --name <name>      App name without .app (default: profile's name).
+#   --bundle-id <id>   Bundle identifier (default: profile's identifier).
+#   --version <semver> CFBundleShortVersionString (default: $DAVINCI_VERSION).
+#   --build <number>   CFBundleVersion (default: $DAVINCI_BUILD_NUMBER or 1).
+#   --profile <p>      dev or release (default: dev).
+#   --sign <mode>      none or adhoc (default: dev adhoc, release none).
 #   -h, --help         Show this help.
 #
-# Only the dev profile exists here. The release bundle, Developer ID and
-# notarization belong to P14.3, and a developer loop must never sign or replace
-# a release bundle.
+# The dev profile gets its own bundle identifier, state directory and socket so
+# it cannot attach to an installed release. The release profile is unsigned
+# here; scripts/package adds Developer ID, a hardened runtime and notarization.
 #
 # The bundle path is the only thing written to stdout; progress goes to stderr.
 
@@ -31,11 +36,14 @@ root=$(pwd)
 app=
 daemon=
 cli=
-launch_agent=0
-output=${DAVINCI_BUNDLE_DIR:-"$root/zig-out/dev"}
-name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
-bundle_id=${DAVINCI_DEV_BUNDLE_ID:-com.davinci.app.dev}
+launch_agent=
+output=
+name=
+bundle_id=
+profile=dev
 version=${DAVINCI_VERSION:-0.0.0}
+build_number=${DAVINCI_BUILD_NUMBER:-1}
+signature=
 
 usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
@@ -55,6 +63,10 @@ while [ $# -gt 0 ]; do
     --output) [ $# -ge 2 ] || die "--output needs a value"; output=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || die "--name needs a value"; name=$2; shift 2 ;;
     --bundle-id) [ $# -ge 2 ] || die "--bundle-id needs a value"; bundle_id=$2; shift 2 ;;
+    --version) [ $# -ge 2 ] || die "--version needs a value"; version=$2; shift 2 ;;
+    --build) [ $# -ge 2 ] || die "--build needs a value"; build_number=$2; shift 2 ;;
+    --profile) [ $# -ge 2 ] || die "--profile needs a value"; profile=$2; shift 2 ;;
+    --sign) [ $# -ge 2 ] || die "--sign needs a value"; signature=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -64,21 +76,52 @@ done
 [ -x "$app" ] || die "app executable is not executable: $app"
 [ -n "${HOME:-}" ] || die "HOME is not set"
 
+case $profile in
+  dev)
+    output=${output:-${DAVINCI_BUNDLE_DIR:-"$root/zig-out/dev"}}
+    name=${name:-${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}}
+    bundle_id=${bundle_id:-${DAVINCI_DEV_BUNDLE_ID:-com.davinci.app.dev}}
+    signature=${signature:-adhoc}
+    launch_agent=${launch_agent:-0}
+    ;;
+  release)
+    output=${output:-${DAVINCI_BUNDLE_DIR:-"$root/zig-out/release"}}
+    name=${name:-${DAVINCI_RELEASE_APP_NAME:-daVinci}}
+    bundle_id=${bundle_id:-${DAVINCI_RELEASE_BUNDLE_ID:-com.davinci.app}}
+    signature=${signature:-none}
+    launch_agent=${launch_agent:-1}
+    ;;
+  *) die "unknown profile: $profile" ;;
+esac
+
+case $build_number in
+  ""|*[!0-9]*) die "build number must be a positive integer: $build_number" ;;
+esac
+case $profile in
+  release)
+    [ "$version" != "0.0.0" ] || die "release bundle needs --version"
+    ;;
+esac
+
 # The dev profile's socket and state live beside, not inside, the release
 # profile. Refuse anything that resolves into the release directory so a
 # mistake in the environment cannot reuse installed-app sessions.
-release_dir="$HOME/Library/Application Support/daVinci"
-state_dir=${DAVINCI_STATE_DIR:-"$HOME/Library/Application Support/daVinci Dev"}
-socket=${DAVINCI_SOCKET:-"$state_dir/run/davincid.sock"}
-case $state_dir in
-  "$release_dir"|"$release_dir"/*) die "refusing release state directory: $state_dir" ;;
-esac
-case $socket in
-  "$release_dir"/*) die "refusing release socket: $socket" ;;
-esac
-case $bundle_id in
-  ""|com.davinci.app) die "refusing release bundle identifier: $bundle_id" ;;
-esac
+state_dir=
+socket=
+if [ "$profile" = dev ]; then
+  release_dir="$HOME/Library/Application Support/daVinci"
+  state_dir=${DAVINCI_STATE_DIR:-"$HOME/Library/Application Support/daVinci Dev"}
+  socket=${DAVINCI_SOCKET:-"$state_dir/run/davincid.sock"}
+  case $state_dir in
+    "$release_dir"|"$release_dir"/*) die "refusing release state directory: $state_dir" ;;
+  esac
+  case $socket in
+    "$release_dir"/*) die "refusing release socket: $socket" ;;
+  esac
+  case $bundle_id in
+    ""|com.davinci.app) die "refusing release bundle identifier: $bundle_id" ;;
+  esac
+fi
 
 bundle="$output/$name.app"
 exe=$(basename "$app")
@@ -103,6 +146,12 @@ if [ -n "$cli" ]; then
   mkdir -p "$bundle/Contents/Resources/bin"
   cp "$cli" "$bundle/Contents/Resources/bin/davinci"
   chmod 755 "$bundle/Contents/Resources/bin/davinci"
+  # The CLI starts a sibling davincid. The daemon lives in Contents/MacOS to
+  # match the app's executable layout; a relative link keeps the bundled CLI
+  # self-contained without a second copy of the daemon.
+  if [ -f "$bundle/Contents/MacOS/davincid" ]; then
+    ln -s ../../MacOS/davincid "$bundle/Contents/Resources/bin/davincid"
+  fi
 fi
 
 if [ "$launch_agent" = 1 ]; then
@@ -119,6 +168,12 @@ if [ "$launch_agent" = 1 ]; then
   plutil -lint "$agent_plist" >/dev/null
 fi
 
+for document in LICENSE THIRD_PARTY_NOTICES.md; do
+  if [ -f "$root/$document" ]; then
+    cp "$root/$document" "$bundle/Contents/Resources/$document"
+  fi
+done
+
 plist="$bundle/Contents/Info.plist"
 {
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
@@ -133,8 +188,12 @@ plist="$bundle/Contents/Info.plist"
   printf '\t<key>CFBundleName</key><string>%s</string>\n' "$(xml_escape "$name")"
   printf '\t<key>CFBundlePackageType</key><string>APPL</string>\n'
   printf '\t<key>CFBundleShortVersionString</key><string>%s</string>\n' "$(xml_escape "$version")"
-  printf '\t<key>CFBundleVersion</key><string>1</string>\n'
+  printf '\t<key>CFBundleVersion</key><string>%s</string>\n' "$(xml_escape "$build_number")"
   printf '\t<key>LSMinimumSystemVersion</key><string>14.0</string>\n'
+  if [ "$profile" = release ]; then
+    printf '\t<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>\n'
+    printf '\t<key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 daVinci contributors. MIT licensed.</string>\n'
+  fi
   printf '\t<key>NSHighResolutionCapable</key><true/>\n'
   # Plain HTTP is a browser-pane concern. Native loads keep App Transport
   # Security's TLS defaults; only web content may load HTTP, and the pane
@@ -145,32 +204,40 @@ plist="$bundle/Contents/Info.plist"
   printf '\t\t<key>NSAllowsArbitraryLoadsInWebContent</key><true/>\n'
   printf '\t</dict>\n'
   printf '\t<key>NSPrincipalClass</key><string>NSApplication</string>\n'
-  printf '\t<key>LSEnvironment</key>\n'
-  printf '\t<dict>\n'
-  printf '\t\t<key>DAVINCI_PROFILE</key><string>dev</string>\n'
-  printf '\t\t<key>DAVINCI_STATE_DIR</key><string>%s</string>\n' "$(xml_escape "$state_dir")"
-  printf '\t\t<key>DAVINCI_SOCKET</key><string>%s</string>\n' "$(xml_escape "$socket")"
-  printf '\t</dict>\n'
+  if [ "$profile" = dev ]; then
+    printf '\t<key>LSEnvironment</key>\n'
+    printf '\t<dict>\n'
+    printf '\t\t<key>DAVINCI_PROFILE</key><string>dev</string>\n'
+    printf '\t\t<key>DAVINCI_STATE_DIR</key><string>%s</string>\n' "$(xml_escape "$state_dir")"
+    printf '\t\t<key>DAVINCI_SOCKET</key><string>%s</string>\n' "$(xml_escape "$socket")"
+    printf '\t</dict>\n'
+  fi
   printf '%s\n' '</dict>'
   printf '%s\n' '</plist>'
 } >"$plist"
 
 plutil -lint "$plist" >/dev/null
 
-# Sign inside out: nested executables first, then the bundle that seals them.
-# Ad hoc signing is enough for a local dev loop; the identity is intentionally
-# not stable across rebuilds.
-for helper in "$bundle/Contents/MacOS/davincid" "$bundle/Contents/Resources/bin/davinci"; do
-  if [ -f "$helper" ]; then
-    codesign --force --sign - --timestamp=none --identifier "$bundle_id.$(basename "$helper")" \
-      "$helper" >/dev/null 2>&1 ||
-      die "could not ad hoc sign $helper"
-  fi
-done
-codesign --force --sign - --timestamp=none --identifier "$bundle_id" "$bundle" >/dev/null 2>&1 ||
-  die "could not ad hoc sign the app bundle"
-codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 ||
-  die "signature verification failed for $bundle"
+case $signature in
+  none) ;;
+  adhoc)
+    # Sign inside out: nested executables first, then the bundle that seals
+    # them. Ad hoc signing is enough for a local dev loop; the identity is
+    # intentionally not stable across rebuilds.
+    for helper in "$bundle/Contents/MacOS/davincid" "$bundle/Contents/Resources/bin/davinci"; do
+      if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+        codesign --force --sign - --timestamp=none --identifier "$bundle_id.$(basename "$helper")" \
+          "$helper" >/dev/null 2>&1 ||
+          die "could not ad hoc sign $helper"
+      fi
+    done
+    codesign --force --sign - --timestamp=none --identifier "$bundle_id" "$bundle" >/dev/null 2>&1 ||
+      die "could not ad hoc sign the app bundle"
+    codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 ||
+      die "signature verification failed for $bundle"
+    ;;
+  *) die "unknown signing mode: $signature" ;;
+esac
 
 printf 'bundle: %s\n' "$bundle" >&2
 printf '%s\n' "$bundle"

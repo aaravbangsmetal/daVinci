@@ -1,0 +1,175 @@
+#!/bin/sh
+# Package checks: release bundle layout, universal slices, cask shape and a
+# complete uninstall in a throwaway home. No signing identity, network or
+# installed Homebrew cask is required.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+
+if [ "$(uname -s)" != Darwin ]; then
+  echo "tests/package requires macOS" >&2
+  exit 1
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-package-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+fail() {
+  printf 'package-test: %s\n' "$*" >&2
+  exit 1
+}
+
+cat >"$tmp/stub.c" <<'C'
+int main(void) { return 0; }
+C
+mkdir -p "$tmp/app" "$tmp/daemon" "$tmp/cli"
+cc -arch arm64 -arch x86_64 -o "$tmp/app/daVinci" "$tmp/stub.c"
+cp "$tmp/app/daVinci" "$tmp/daemon/davincid"
+cp "$tmp/app/daVinci" "$tmp/cli/davinci"
+[ "$(lipo -archs "$tmp/app/daVinci" | tr ' ' '\n' | grep -c arm64)" = 1 ] || fail "stub lacks arm64"
+[ "$(lipo -archs "$tmp/app/daVinci" | tr ' ' '\n' | grep -c x86_64)" = 1 ] || fail "stub lacks x86_64"
+
+bundle=$("$root/scripts/bundle" \
+  --profile release \
+  --app "$tmp/app/daVinci" \
+  --daemon "$tmp/daemon/davincid" \
+  --cli "$tmp/cli/davinci" \
+  --output "$tmp/out" \
+  --version 1.2.3 \
+  --build 7 \
+  --sign none 2>"$tmp/bundle.log")
+[ "$bundle" = "$tmp/out/daVinci.app" ] || fail "unexpected bundle path: $bundle"
+[ -d "$bundle" ] || fail "bundle was not created"
+plutil -lint "$bundle/Contents/Info.plist" >/dev/null
+plist="$bundle/Contents/Info.plist"
+[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = com.davinci.app ] || fail "wrong bundle id"
+[ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = 1.2.3 ] || fail "wrong version"
+[ "$(plutil -extract CFBundleVersion raw -o - "$plist")" = 7 ] || fail "wrong build"
+[ "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" = 14.0 ] || fail "wrong minimum macOS"
+plutil -extract LSApplicationCategoryType raw -o - "$plist" >/dev/null ||
+  fail "release bundle has no category"
+if plutil -extract LSEnvironment xml1 -o - "$plist" >/dev/null 2>&1; then
+  fail "release bundle leaks a dev environment"
+fi
+[ -f "$bundle/Contents/Resources/LICENSE" ] || fail "LICENSE is missing"
+[ -f "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ] || fail "notices are missing"
+agent="$bundle/Contents/Library/LaunchAgents/com.davinci.app.agent.plist"
+[ -f "$agent" ] || fail "release bundle has no launch agent"
+plutil -lint "$agent" >/dev/null
+[ "$(plutil -extract Label raw -o - "$agent")" = com.davinci.app.agent ] ||
+  fail "launch agent has the wrong label"
+[ "$(plutil -extract ProcessType raw -o - "$agent")" = Interactive ] ||
+  fail "launch agent is not interactive"
+[ -L "$bundle/Contents/Resources/bin/davincid" ] || fail "CLI daemon link is missing"
+[ -x "$bundle/Contents/Resources/bin/davincid" ] || fail "CLI daemon link does not resolve"
+for binary in \
+  "$bundle/Contents/MacOS/daVinci" \
+  "$bundle/Contents/MacOS/davincid" \
+  "$bundle/Contents/Resources/bin/davinci"; do
+  case $(lipo -archs "$binary") in
+    *arm64*) ;;
+    *) fail "missing arm64: $binary" ;;
+  esac
+  case $(lipo -archs "$binary") in
+    *x86_64*) ;;
+    *) fail "missing x86_64: $binary" ;;
+  esac
+done
+
+# Ad hoc signing is the local analogue of the release Developer ID step.
+"$root/scripts/bundle" \
+  --profile release \
+  --app "$tmp/app/daVinci" \
+  --daemon "$tmp/daemon/davincid" \
+  --cli "$tmp/cli/davinci" \
+  --output "$tmp/signed" \
+  --version 1.2.3 \
+  --build 7 \
+  --sign adhoc >/dev/null 2>&1
+codesign --verify --deep --strict "$tmp/signed/daVinci.app" >/dev/null 2>&1 ||
+  fail "ad hoc signature did not verify"
+
+# A release bundle must not silently call itself 0.0.0.
+if "$root/scripts/bundle" --profile release --app "$tmp/app/daVinci" --output "$tmp/bad" --sign none >/dev/null 2>&1; then
+  fail "release bundle accepted the default version"
+fi
+# The dev profile must never claim the release identifier.
+if "$root/scripts/bundle" --app "$tmp/app/daVinci" --bundle-id com.davinci.app --output "$tmp/bad" >/dev/null 2>&1; then
+  fail "dev bundle accepted the release identifier"
+fi
+
+# A deterministic zip keeps the cask checksum meaningful across builds.
+mkdir -p "$tmp/zip-input/sub"
+printf 'payload\n' >"$tmp/zip-input/file"
+ln -s file "$tmp/zip-input/link"
+SOURCE_DATE_EPOCH=1000000000 "$root/scripts/deterministic-zip" "$tmp/zip-input" "$tmp/one.zip"
+SOURCE_DATE_EPOCH=1000000000 "$root/scripts/deterministic-zip" "$tmp/zip-input" "$tmp/two.zip"
+[ "$(shasum -a 256 "$tmp/one.zip" | awk '{print $1}')" = "$(shasum -a 256 "$tmp/two.zip" | awk '{print $1}')" ] ||
+  fail "deterministic zip is not repeatable"
+mkdir "$tmp/zip-out"
+ditto -x -k "$tmp/one.zip" "$tmp/zip-out"
+[ "$(readlink "$tmp/zip-out/zip-input/link")" = file ] || fail "zip lost a symlink"
+
+if command -v ruby >/dev/null 2>&1; then
+  ruby -c "$root/packaging/homebrew/Casks/davinci.rb" >/dev/null
+fi
+grep -q 'app "daVinci.app"' "$root/packaging/homebrew/Casks/davinci.rb" ||
+  fail "cask does not install the app"
+grep -q 'binary "#{appdir}/daVinci.app/Contents/Resources/bin/davinci"' "$root/packaging/homebrew/Casks/davinci.rb" ||
+  fail "cask does not put the CLI on PATH"
+grep -q 'zap trash:' "$root/packaging/homebrew/Casks/davinci.rb" ||
+  fail "cask has no complete-removal stanza"
+
+# Complete uninstall in a throwaway home, including the paths the cask zaps.
+home="$tmp/home"
+appdir="$tmp/Applications"
+mkdir -p \
+  "$appdir/daVinci.app/Contents/MacOS" \
+  "$home/Library/Application Support/daVinci/run" \
+  "$home/Library/Caches/com.davinci.app" \
+  "$home/Library/Caches/daVinci" \
+  "$home/Library/Logs/daVinci" \
+  "$home/Library/Preferences" \
+  "$home/Library/Saved Application State/com.davinci.app.savedState" \
+  "$home/Library/WebKit/com.davinci.app" \
+  "$home/Library/Application Support/daVinci Dev"
+printf 'state\n' >"$home/Library/Application Support/daVinci/state.json"
+printf 'dev\n' >"$home/Library/Application Support/daVinci Dev/sentinel"
+printf 'plist\n' >"$home/Library/Preferences/com.davinci.app.plist"
+cp "$bundle/Contents/Info.plist" "$appdir/daVinci.app/Contents/Info.plist"
+
+"$root/scripts/uninstall" --dry-run --no-stop --app "$appdir/daVinci.app" --home "$home" >/dev/null
+[ -f "$home/Library/Application Support/daVinci/state.json" ] || fail "dry run removed state"
+
+"$root/scripts/uninstall" --yes --no-stop --app "$appdir/daVinci.app" --home "$home" >/dev/null
+for path in \
+  "$appdir/daVinci.app" \
+  "$home/Library/Application Support/daVinci" \
+  "$home/Library/Caches/com.davinci.app" \
+  "$home/Library/Caches/daVinci" \
+  "$home/Library/Logs/daVinci" \
+  "$home/Library/Preferences/com.davinci.app.plist" \
+  "$home/Library/Saved Application State/com.davinci.app.savedState" \
+  "$home/Library/WebKit/com.davinci.app"; do
+  [ ! -e "$path" ] || fail "uninstall left $path"
+done
+[ -f "$home/Library/Application Support/daVinci Dev/sentinel" ] ||
+  fail "uninstall removed development state"
+
+# A second uninstall succeeds and changes nothing.
+"$root/scripts/uninstall" --yes --no-stop --app "$appdir/daVinci.app" --home "$home" >/dev/null
+
+# Destructive and signing paths reject unsafe combinations before doing work.
+if "$root/scripts/uninstall" --yes --no-stop --home / >/dev/null 2>&1; then
+  fail "uninstall accepted / as the home directory"
+fi
+if "$root/scripts/package" --version 1.2.3 --identity - --notary-profile test >/dev/null 2>&1; then
+  fail "package tried to notarize an ad hoc identity"
+fi
+
+"$root/scripts/package" --help | grep -q -- '--unsigned' || fail "package help is incomplete"
+grep -q 'notarytool submit' "$root/scripts/package" || fail "package has no notarization path"
+grep -q 'options runtime' "$root/scripts/package" || fail "package has no hardened runtime"
+
+echo "package-test: all passed"

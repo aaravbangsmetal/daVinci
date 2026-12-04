@@ -320,6 +320,9 @@ remain unmeasured.
 4. Accurate text, IME, accessibility and low-power rendering.
 5. Browser-pane compatibility and permission behavior; only page loading and a pre-integration memory probe have been measured.
 6. Reliable daemon upgrade with live sessions.
+7. A Developer ID-signed, notarized release installed on a clean Mac. P14.3
+   exercises the pipeline and install/uninstall paths, but this host has no
+   signing identity and no notary profile.
 
 Primary references: local `launchd.plist(5)`, [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice), [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview), [engine documentation](https://lib.ghostty.org/).
 
@@ -343,3 +346,31 @@ blocking.
 The same probe in a release build passed with the same checks. These numbers
 cover literal find over retained rows; they do not include rendering the
 highlights or drawing a real pane.
+
+## P14.3 release packaging
+
+Measured 4 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1, arm64)
+with Command Line Tools 26.5 and the pinned Zig 0.17.1. The host had no Apple
+code-signing identity (`security find-identity -v -p codesigning` returned 0
+valid identities), so Developer ID signing, notarization and the clean-Mac
+Gatekeeper check could not be run. The unsigned universal bundle, the hardened
+runtime command path and the install/uninstall behavior were measured.
+
+| Probe | Command | Result |
+|---|---|---|
+| Fully universal bundle | `scripts/package --version 0.1.0 --build 1 --unsigned` | `daVinci`, `davincid` and `davinci` each report `x86_64 arm64`; the CLI-to-daemon symlink resolves and the P14.1 launch agent is present |
+| Unsigned reproducibility | the same command twice, comparing `sha256(daVinci-0.1.0.zip)` | `9f8c52de6d19b63a764c9120c03fa8f2465dd9a407c694a42c833729e62a9e5c` both times |
+| Hardened runtime | `scripts/package --version 0.1.0 --build 1 --identity - --no-notarize` | `codesign --verify --deep --strict` passes; CodeDirectory flags are `adhoc,runtime` |
+| Package checks | `tests/package/run` | all passed: release plist, universal slices, launch agent, daemon link, signed ad hoc bundle, deterministic zip, cask shape, complete uninstall in a throwaway home and idempotent second uninstall |
+
+The deterministic zip normalizes entry timestamps to `SOURCE_DATE_EPOCH`, sorts
+paths and preserves symlinks and mode bits. Developer ID signatures carry an
+Apple timestamp, so only the unsigned bundle and zip are expected to match
+across runs; the signed artifacts are not.
+
+The install test creates the app plus state, caches, preferences, saved state
+and WebKit data under a temporary home, runs `scripts/uninstall --yes
+--no-stop`, and requires every release path to be gone while a `daVinci Dev`
+sentinel survives. It is a clean-home proxy, not a clean Mac with Gatekeeper
+and notarization. That run still needs a Developer ID identity on a machine
+without prior daVinci state.
