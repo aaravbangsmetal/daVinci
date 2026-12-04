@@ -5,8 +5,7 @@ const std = @import("std");
 pub const text =
     \\daVinci controls sessions that keep running in the background.
     \\
-    \\Usage: davinci [--json] <command> [options]
-    \\
+    \\Usage: davinci [--json] [--on <host>] <command> [options]
     \\Commands:
     \\  new                 Create a window, tab and terminal pane
     \\  ls                  List windows, tabs and panes

@@ -67,6 +67,9 @@ pub const Command = union(enum) {
 pub const Parsed = struct {
     command: Command,
     json: bool = false,
+    /// `--on <host>` runs the same command on a remote machine through the
+    /// system SSH client. Nil means this Mac.
+    on: ?[]const u8 = null,
 };
 
 pub const ParseError = error{
@@ -80,6 +83,7 @@ pub const ParseError = error{
     InvalidUrl,
     InvalidValue,
     MissingWaitCondition,
+    InvalidHost,
 };
 
 pub fn message(err: ParseError) []const u8 {
@@ -94,12 +98,14 @@ pub fn message(err: ParseError) []const u8 {
         error.InvalidUrl => "invalid URL",
         error.InvalidValue => "value is invalid for this option",
         error.MissingWaitCondition => "wait needs --exit, --text or --prompt",
+        error.InvalidHost => "host must be user@host without options, spaces or control characters",
     };
 }
 
 /// `args` includes argv[0].
 pub fn parse(args: []const []const u8) ParseError!Parsed {
     var json = false;
+    var on: ?[]const u8 = null;
     var index: usize = if (args.len == 0) 0 else 1;
 
     var name: ?[]const u8 = null;
@@ -109,8 +115,16 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             json = true;
             continue;
         }
+        if (std.mem.eql(u8, token, "--on")) {
+            if (on != null) return error.InvalidValue;
+            if (index + 1 >= args.len) return error.MissingValue;
+            index += 1;
+            on = args[index];
+            try validHost(on.?);
+            continue;
+        }
         if (std.mem.eql(u8, token, "--help") or std.mem.eql(u8, token, "-h") or std.mem.eql(u8, token, "help")) {
-            return .{ .command = .help, .json = json };
+            return .{ .command = .help, .json = json, .on = on };
         }
         if (std.mem.startsWith(u8, token, "-")) return error.UnknownOption;
         name = token;
@@ -118,7 +132,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         break;
     }
 
-    const command = name orelse return .{ .command = .help, .json = json };
+    const command = name orelse return .{ .command = .help, .json = json, .on = on };
     var cursor: Cursor = .{ .args = args, .index = index };
 
     if (std.mem.eql(u8, command, "new")) {
@@ -137,22 +151,22 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         if (options.title) |title| try validText(title, protocol.limits.title_max);
         if (options.tab_title) |title| try validText(title, protocol.limits.title_max);
         if (options.cwd) |cwd| try validText(cwd, protocol.limits.path_max);
-        return .{ .command = .{ .new = options }, .json = json };
+        return .{ .command = .{ .new = options }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "ls")) {
         try onlyJson(&cursor, &json);
-        return .{ .command = .ls, .json = json };
+        return .{ .command = .ls, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "status")) {
         try onlyJson(&cursor, &json);
-        return .{ .command = .status, .json = json };
+        return .{ .command = .status, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "stop")) {
         try onlyJson(&cursor, &json);
-        return .{ .command = .stop, .json = json };
+        return .{ .command = .stop, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "doctor")) {
@@ -165,7 +179,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             } else return error.UnknownOption;
         }
         if (options.bundle) |bundle| try validText(bundle, protocol.limits.path_max);
-        return .{ .command = .{ .doctor = options }, .json = json };
+        return .{ .command = .{ .doctor = options }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "attach")) {
@@ -181,7 +195,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         }
         const target = pane orelse return error.MissingArgument;
         try validIdPrefix(target);
-        return .{ .command = .{ .attach = .{ .pane = target } }, .json = json };
+        return .{ .command = .{ .attach = .{ .pane = target } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "split")) {
@@ -214,7 +228,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         }
         const target = pane orelse return error.MissingArgument;
         try validIdPrefix(target);
-        return .{ .command = .{ .split = .{ .pane = target, .direction = direction } }, .json = json };
+        return .{ .command = .{ .split = .{ .pane = target, .direction = direction } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "close")) {
@@ -240,7 +254,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         }
         const value = id orelse return error.MissingArgument;
         try validIdPrefix(value);
-        return .{ .command = .{ .close = .{ .id = value, .target = target } }, .json = json };
+        return .{ .command = .{ .close = .{ .id = value, .target = target } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "undo")) {
@@ -258,7 +272,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             if (id.len != 32) return error.InvalidId;
             try validIdPrefix(id);
         }
-        return .{ .command = .{ .undo = .{ .closed_id = closed_id } }, .json = json };
+        return .{ .command = .{ .undo = .{ .closed_id = closed_id } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "open")) {
@@ -280,7 +294,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         if (value.len == 0 or std.mem.indexOf(u8, value, "://") == null and value[0] != '/')
             return error.InvalidUrl;
         if (title) |text| try validText(text, protocol.limits.title_max);
-        return .{ .command = .{ .open = .{ .url = value, .title = title } }, .json = json };
+        return .{ .command = .{ .open = .{ .url = value, .title = title } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "send")) {
@@ -309,7 +323,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         if (key_spec) |value| {
             _ = key.parse(value) catch return error.InvalidValue;
         }
-        return .{ .command = .{ .send = .{ .pane = target, .text = text, .key = key_spec } }, .json = json };
+        return .{ .command = .{ .send = .{ .pane = target, .text = text, .key = key_spec } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "read")) {
@@ -339,7 +353,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             .pane = target,
             .source = source,
             .limit_bytes = limit,
-        } }, .json = json };
+        } }, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "wait")) {
@@ -375,7 +389,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             .kind = wait_kind,
             .text = text,
             .timeout_ms = timeout,
-        } }, .json = json };
+        } }, .json = json, .on = on };
     }
 
     return error.UnknownCommand;
@@ -403,6 +417,21 @@ fn onlyJson(cursor: *Cursor, json: *bool) ParseError!void {
         } else if (std.mem.startsWith(u8, token, "-")) {
             return error.UnknownOption;
         } else return error.UnexpectedArgument;
+    }
+}
+
+fn validHost(text: []const u8) ParseError!void {
+    if (text.len == 0 or text.len > 255) return error.InvalidHost;
+    if (text[0] == '-') return error.InvalidHost;
+    if (std.mem.indexOfScalar(u8, text, '/') != null) return error.InvalidHost;
+    for (text) |byte| {
+        if (byte <= 0x20 or byte == 0x7f) return error.InvalidHost;
+    }
+    const at = std.mem.lastIndexOfScalar(u8, text, '@');
+    const address = if (at) |index| text[index + 1 ..] else text;
+    if (address.len == 0) return error.InvalidHost;
+    if (at) |index| {
+        if (index == 0 or index + 1 == text.len) return error.InvalidHost;
     }
 }
 
@@ -486,6 +515,25 @@ test "doctor selects a bundle without connecting" {
     try testing.expect(explicit.json);
     try testing.expectError(error.UnknownOption, parseArgs(&.{ "davinci", "doctor", "--wat" }));
     try testing.expectError(error.MissingValue, parseArgs(&.{ "davinci", "doctor", "--bundle" }));
+}
+
+test "on selects a remote host before the command" {
+    const remote = try parseArgs(&.{ "davinci", "--on", "you@mac.local", "ls", "--json" });
+    try testing.expectEqualStrings("you@mac.local", remote.on.?);
+    try testing.expect(remote.json);
+    try testing.expect(remote.command == .ls);
+
+    const beforeJson = try parseArgs(&.{ "davinci", "--json", "--on", "mac", "status" });
+    try testing.expectEqualStrings("mac", beforeJson.on.?);
+    try testing.expect(beforeJson.command == .status);
+
+    const local = try parseArgs(&.{ "davinci", "ls" });
+    try testing.expect(local.on == null);
+
+    try testing.expectError(error.MissingValue, parseArgs(&.{ "davinci", "--on" }));
+    try testing.expectError(error.InvalidHost, parseArgs(&.{ "davinci", "--on", "-oProxyCommand=x", "ls" }));
+    try testing.expectError(error.InvalidHost, parseArgs(&.{ "davinci", "--on", "user@host name", "ls" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "--on", "a", "--on", "b", "ls" }));
 }
 
 test "usage failures" {

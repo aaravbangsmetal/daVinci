@@ -13,6 +13,7 @@ pub const attach = @import("attach.zig");
 pub const key = @import("key.zig");
 pub const scripting = @import("scripting.zig");
 pub const unix = @import("unix.zig");
+pub const remote = @import("remote.zig");
 
 pub const run = @import("run.zig").run;
 pub const Options = @import("run.zig").Options;
@@ -26,6 +27,7 @@ test {
     _ = key;
     _ = scripting;
     _ = doctor;
+    _ = remote;
     _ = @import("test-server.zig");
     _ = @import("run-test.zig");
     _ = @import("screen.zig");

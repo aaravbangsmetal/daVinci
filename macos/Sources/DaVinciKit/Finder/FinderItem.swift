@@ -21,6 +21,8 @@ public struct FinderItemID: Hashable, Sendable, Comparable {
     public static func window(_ id: UUID) -> FinderItemID { .init("window:\(id.uuidString)") }
     public static func directory(_ path: String) -> FinderItemID { .init("directory:\(path)") }
     public static func command(_ name: String) -> FinderItemID { .init("command:\(name)") }
+    public static func machine(_ host: MachineHost) -> FinderItemID { .init("machine:\(host.rawValue)") }
+    public static let connectMachine = FinderItemID("machine:connect")
 }
 
 /// What a finder row points at. The order is the order rows are grouped in
@@ -31,6 +33,7 @@ public enum FinderItemKind: String, CaseIterable, Sendable {
     case hiddenWindow
     case recentDirectory
     case command
+    case machine
 
     /// Short label shown at the leading edge of a row.
     public var label: String {
@@ -40,6 +43,7 @@ public enum FinderItemKind: String, CaseIterable, Sendable {
         case .hiddenWindow: "Window"
         case .recentDirectory: "Directory"
         case .command: "Command"
+        case .machine: "Machine"
         }
     }
 }
@@ -114,6 +118,12 @@ public enum FinderAction: Equatable, Sendable {
     case showHiddenWindow(UUID)
     case openDirectory(String)
     case runCommand(String)
+    /// Open a window on an existing machine.
+    case focusMachine(MachineID)
+    /// Connect to a host typed into the field.
+    case connectMachine(MachineHost)
+    /// Ask for a host, then connect.
+    case promptConnectMachine
 }
 
 /// One searchable row.
@@ -173,6 +183,43 @@ extension FinderItem {
             title: title,
             detail: detail,
             action: .showHiddenWindow(id)
+        )
+    }
+
+    /// The always-present row that starts the connect flow from ⌘K.
+    public static func connectMachinePrompt() -> FinderItem {
+        FinderItem(
+            id: .connectMachine,
+            kind: .machine,
+            title: "Connect to a Machine…",
+            detail: "Type user@host or pick a Mac you already use",
+            keywords: ["ssh", "remote", "host", "machine", "connect"],
+            action: .promptConnectMachine
+        )
+    }
+
+    /// A row for a host the user typed into the same field.
+    public static func connectMachine(host: MachineHost) -> FinderItem {
+        FinderItem(
+            id: .machine(host),
+            kind: .machine,
+            title: "Connect to \(host.displayName)",
+            detail: host.rawValue,
+            keywords: ["ssh", "remote", "host", "machine", "connect"],
+            action: .connectMachine(host)
+        )
+    }
+
+    public static func machine(_ machine: Machine, hiddenWindows: Int = 0) -> FinderItem {
+        FinderItem(
+            id: .init("machine:\(machine.id)"),
+            kind: .machine,
+            title: machine.displayName,
+            detail: machine.isLocal
+                ? "This Mac"
+                : "\(machine.state.label)\(hiddenWindows > 0 ? " · \(hiddenWindows) hidden" : "")",
+            keywords: ["ssh", "remote", "host", "machine"],
+            action: .focusMachine(machine.id)
         )
     }
 }

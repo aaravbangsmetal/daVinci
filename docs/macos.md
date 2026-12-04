@@ -38,6 +38,14 @@ Implement `NSTextInputClient` before declaring text input complete. Preserve phy
 
 SSH runs as a child of the app's client, never of the daemon. See [remote](remote.md).
 
+⌘K offers **Connect to a Machine…**, and a typed `user@host` becomes a
+connection row. A window belongs to one machine; its title names that machine,
+and the Window menu groups hidden windows under their machine. While a
+connection is down the last exact screen stays visible and is marked
+reconnecting. Keys typed then are dropped, never queued or replayed. After app
+quit, network loss or sleep the app reattaches the same pane at the same view
+size and replaces the screen with the daemon's next snapshot as a whole.
+
 ## Browser panes
 
 Use `WKWebView` for the page and AppKit for controls. Create it lazily; releasing a background page must preserve its URL.
