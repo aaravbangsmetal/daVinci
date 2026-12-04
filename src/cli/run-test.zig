@@ -100,6 +100,7 @@ fn runWithOpenPane(
 
     const code = run_mod.run(allocator, argv, .{
         .connector = fake.connector(),
+        .io = std.testing.io,
         .attach_runner = .{ .run = fakeAttach },
         .open_pane = open_pane,
     }, &out.writer, &err.writer);
@@ -124,6 +125,21 @@ test "help is one screen and does not connect" {
     defer result.deinit(testing.allocator);
     try testing.expectEqual(commands.exit_ok, result.code);
     try testing.expect(std.mem.indexOf(u8, result.out, "Usage: davinci") != null);
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}
+
+test "doctor does not connect to the daemon" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(
+        testing.allocator,
+        &.{ "davinci", "doctor", "--bundle", "/nonexistent/davinci.app" },
+        &script,
+        null,
+    );
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_error, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.err, "doctor") != null);
     try testing.expectEqual(@as(usize, 0), script.calls.items.len);
 }
 
@@ -484,6 +500,7 @@ test "a connection timeout is exit 4" {
 
     const code = run_mod.run(testing.allocator, &.{ "davinci", "status" }, .{
         .connector = .{ .ctx = undefined, .connectFn = timeoutConnect },
+        .io = testing.io,
         .timeout_ms = 10,
     }, &out.writer, &err.writer);
     try testing.expectEqual(commands.exit_timeout, code);

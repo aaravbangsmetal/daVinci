@@ -54,6 +54,8 @@ pub const Runner = struct {
             .wait => |value| return self.wait(value),
             .status => return self.status(),
             .stop => return self.stop(),
+            // `run` answers doctor before connecting; it has no daemon method.
+            .doctor => return exit_ok,
         }
         return exit_ok;
     }

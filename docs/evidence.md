@@ -177,6 +177,120 @@ Not measured:
 - A locked keychain, and privacy prompts from a signed app identity (P0.7).
 - The real daemon: the probe was a shell script.
 
+## P14.2 privacy identity and prompt matrix
+
+Measured 4 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1,
+25F80, arm64). The account is a normal administrator account, **not** a fresh
+account. `security find-identity -v -p codesigning` returned `0 valid
+identities found`, and this host has no noninteractive admin access, so a
+Developer ID build and a second clean account could not be created. That is the
+same limit recorded in P0.7; the rows below separate what this host measured
+from what still needs a clean account and a signed release build.
+
+The bundle was built with `scripts/dev --no-launch`, which runs `zig build`,
+`swift build` and `scripts/bundle` to produce
+`zig-out/dev/daVinci Dev.app` (ad hoc signed, `com.davinci.app.dev`, no
+LaunchAgent because the dev loop starts the daemon directly). The command under
+test was:
+
+```sh
+zig-out/bin/davinci doctor --bundle "zig-out/dev/daVinci Dev.app"
+```
+
+It exited `0` with `0 failure(s), 2 warning(s)`:
+
+| Check | Result |
+|---|---|
+| identity | ok: `com.davinci.app.dev (daVinci Dev) 0.0.0` |
+| usage | ok: camera, microphone, folders and local network descriptions are present |
+| signature | warning: ad-hoc signature; a development rebuild changes the prompt identity |
+| launch-agent | warning: no bundled LaunchAgent; the development app starts the daemon directly |
+| location | ok: location stays unavailable and is not declared |
+
+After P14.1 merged, the same app bundled with
+`scripts/bundle --launch-agent` reported:
+
+```sh
+zig-out/bin/davinci doctor --bundle /tmp/p142-bundle/daVinci Dev.app
+# [ok] launch-agent: com.davinci.app.dev.agent -> Contents/MacOS/davincid
+# doctor: 0 failure(s), 1 warning(s)
+```
+
+The remaining warning is the ad hoc signature. The bundled agent matches the
+P14.1 template: `ProcessType=Interactive`, an
+`AssociatedBundleIdentifiers` entry for the app, and `KeepAlive` with
+`SuccessfulExit=false`.
+
+After P14.3 merged, a release-profile bundle built with
+`scripts/bundle --profile release --version 0.1.0 --build 7 --sign adhoc
+--launch-agent` carried every usage description with the release identity and
+agent:
+
+```sh
+zig-out/bin/davinci doctor --bundle /tmp/p142-release/daVinci.app
+# [ok] identity: com.davinci.app (daVinci) 0.1.0
+# [ok] usage: camera, microphone, folders and local network descriptions are present
+# [FAIL] signature: a release bundle needs a Developer ID Application signature
+# [ok] launch-agent: com.davinci.app.agent -> Contents/MacOS/davincid
+# [ok] location: location stays unavailable and is not declared
+```
+
+The one failure is the unsigned release signature this host cannot provide, not
+a bundle-shape regression.
+
+The same command with `--json` printed the same five checks and `"ok":true`. A
+missing bundle (`--bundle /nonexistent/daVinci.app`) exited `1` with
+`davinci: doctor: BundleNotFound`.
+
+The identity and description fields in the bundled `Info.plist` are:
+
+| Field | Value |
+|---|---|
+| `CFBundleIdentifier` | `com.davinci.app.dev` (release: `com.davinci.app`) |
+| `CFBundleDisplayName` | `daVinci Dev` (release: `daVinci`) |
+| `CFBundleExecutable` | `daVinci` |
+| `NSCameraUsageDescription` | present, names a browser-pane site |
+| `NSMicrophoneUsageDescription` | present, names a browser-pane site |
+| `NSDesktopFolderUsageDescription` | present, names folder access |
+| `NSDocumentsFolderUsageDescription` | present, names folder access |
+| `NSDownloadsFolderUsageDescription` | present, names folder access |
+| `NSRemovableVolumesUsageDescription` | present, names folder access |
+| `NSNetworkVolumesUsageDescription` | present, names folder access |
+| `NSLocalNetworkUsageDescription` | present, names an SSH host the person chose |
+| location keys | absent on purpose |
+
+### Prompt matrix
+
+"Launch" is whether the app asks when it starts. Code inspection of
+`macos/Sources` finds no capture, location or TCC request on the startup path;
+the only media callback is
+`BrowserIsolationUIDelegate.webView(_:requestMediaCapturePermissionFor:...)`,
+which WebKit calls after a site asks for a device.
+
+| Capability | When it can be requested | Launch request? | Responsible identity | Clean-account result |
+|---|---|---|---|---|
+| Camera | A browser-pane site calls `getUserMedia` and the pane grants it | no | signed app bundle | not measured; needs Developer ID and clean account |
+| Microphone | Same as camera | no | signed app bundle | not measured; needs Developer ID and clean account |
+| Desktop folder | A program reads or writes `~/Desktop` | no | signed app bundle | not measured; P0.7 saw allowed TCC rows in a non-clean account |
+| Documents folder | A program reads or writes `~/Documents` | no | signed app bundle | not measured; P0.7 saw one first access time out at 8 s |
+| Downloads folder | A program reads or writes `~/Downloads` | no | signed app bundle | not measured; P0.7 saw allowed TCC rows in a non-clean account |
+| Removable volumes | A program opens a volume under `/Volumes` | no | signed app bundle | not measured |
+| Network volumes | A program opens a network mount | no | signed app bundle | not measured |
+| Local network | A program or the SSH transport reaches a host | no | signed app bundle | not measured |
+| Location | Never: browser panes do not grant location | no | none declared | not applicable; the app declares no location key |
+| Notifications | A long command finishes and the person enabled the notice | no | signed app bundle | not measured; P0.7 could not grant in a non-clean account |
+| Automation / Apple Events | No path in the daemon or app | no | not used | not applicable |
+| Full Disk Access | Never requested | no | not requested | not applicable |
+| Screen Recording | Never requested; rendering uses the app's own surfaces | no | not requested | not applicable |
+| Accessibility | Never requested; the app exposes its own accessibility tree | no | not requested | not applicable |
+| Clipboard | The person pastes or copies; reads are denied by the terminal engine | no | signed app bundle | not measured |
+
+The matrix is recorded, but the clean-account column cannot be filled honestly
+without a Developer ID build and a fresh account. P14.3 merged the packaging
+pipeline, but this host still has no signing identity; until a signed release
+is installed on a clean account these rows stay unverified and the release risk
+stays open.
+
 ## P8.4 pacing
 
 Measured 4 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1

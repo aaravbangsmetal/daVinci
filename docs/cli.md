@@ -30,6 +30,7 @@ Commands:
   wait <pane>         Wait for --exit, --text or --prompt
   status              Show the daemon and layout revision
   stop                Stop the daemon and all sessions
+  doctor              Check the app's privacy identity and descriptions
   help                Show this help
 
 IDs accept a short hexadecimal prefix. Options:
@@ -39,6 +40,7 @@ IDs accept a short hexadecimal prefix. Options:
   --cwd <path>        new: pane directory
   --key <key>         send: Enter, C-c, M-x
   --timeout <ms>      wait: deadline (default 30000)
+  --bundle <path>     doctor: app bundle to inspect
 Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ```
 <!-- END davinci help -->
@@ -265,6 +267,40 @@ davinci stop
 The app's **Stop Everything** command confirms first and calls the same
 operation. Closing a window or quitting the app does not stop sessions.
 
+### `davinci doctor [--bundle <path>]`
+
+Check the installed app's privacy identity without connecting to the daemon.
+This is a local, read-only command: it never starts `davincid`, so it also
+works before the first session exists.
+
+```sh
+davinci doctor
+davinci doctor --bundle /Applications/daVinci.app
+davinci doctor --json
+```
+
+The check reads `Contents/Info.plist` and the bundled LaunchAgent, then
+verifies the code signature with `/usr/bin/codesign`. It reports five groups:
+
+- `identity`: bundle identifier, display name shown in a prompt, executable and
+  version.
+- `usage`: the privacy usage descriptions the app can show (camera,
+  microphone, the Desktop, Documents and Downloads folders, removable and
+  network volumes, and local network).
+- `signature`: whether the bundle verifies and uses a Developer ID Application
+  signature for a release build. A development build may be ad hoc.
+- `launch-agent`: the bundled LaunchAgent label, `BundleProgram`,
+  `ProcessType=Interactive` and `AssociatedBundleIdentifiers`.
+- `location`: warns when a location description is declared, because browser
+  panes never grant location.
+
+Without `--bundle`, it uses `$DAVINCI_APP_BUNDLE`, the bundle that contains the
+running executable, the dev bundle beside it, then `/Applications`. The command
+exits `0` when there is no failure and `1` when a check fails. Warnings do not
+change the exit code. `--json` prints one object with `ok`, `bundle` and
+`checks`, each check having `name`, `status` (`ok`, `warning`, `failure` or
+`skipped`) and `detail`.
+
 ### `davinci help`
 
 Print the one-screen help. `--help`, `-h` and `help` are equivalent.
@@ -287,6 +323,7 @@ standard error and use the same exit codes; they are not wrapped in JSON.
 | `wait` | `matched`, and `exit` when the condition was an exit |
 | `status` | `daemon_id`, `revision` |
 | `stop` | Empty object |
+| `doctor` | `ok`, `bundle`, `checks` |
 
 ## Scripting example
 

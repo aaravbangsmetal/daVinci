@@ -20,6 +20,7 @@ pub const text =
     \\  wait <pane>         Wait for --exit, --text or --prompt
     \\  status              Show the daemon and layout revision
     \\  stop                Stop the daemon and all sessions
+    \\  doctor              Check the app's privacy identity and descriptions
     \\  help                Show this help
     \\
     \\IDs accept a short hexadecimal prefix. Options:
@@ -29,6 +30,7 @@ pub const text =
     \\  --cwd <path>        new: pane directory
     \\  --key <key>         send: Enter, C-c, M-x
     \\  --timeout <ms>      wait: deadline (default 30000)
+    \\  --bundle <path>     doctor: app bundle to inspect
     \\Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ;
 

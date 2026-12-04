@@ -84,6 +84,8 @@ App quit closes its socket only. “Stop all sessions” calls `server.stop` aft
 
 macOS's responsible-process lookup is not documented well enough to assume behavior. In P0.7, test a signed, installed build in a clean VM or account: Files and Folders, Automation, Local Network, notifications, clipboard, Keychain and SSH agent. Record the prompting identity and behavior after update. Do not request Full Disk Access at launch.
 
+The bundle declares camera, microphone, folder, volume and local-network usage descriptions. It does not declare location. `davinci doctor` checks the installed bundle's identifier, display name, usage descriptions, signature and bundled LaunchAgent without starting the daemon; use it before recording the prompt matrix. The clean-account rows in [evidence](evidence.md#p142-privacy-identity-and-prompt-matrix) remain open until a Developer ID-signed release is available.
+
 ## Release and install
 
 `scripts/package` builds the same universal bundle for both architectures,
