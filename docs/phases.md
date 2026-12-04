@@ -441,7 +441,7 @@ Scope: localhost and docs beside your terminal, and little else.
 
 Part of the first public release; built in Milestone D despite its number. Design: [remote](remote.md).
 
-- [ ] **P17.1 SSH transport.** Needs: P0.8, P5.9, P6.1. Paths: `src/client/ssh*`. Spawn `/usr/bin/ssh` with an argument vector and user config; one connection per machine; askpass and host-key UI; stderr never parsed as protocol. Done when: keys, agent, password, jump host, changed host key, and hostile host strings are tested.
+- [x] **P17.1 SSH transport.** Needs: P0.8, P5.9, P6.1. Paths: `src/client/ssh*`. Spawn `/usr/bin/ssh` with an argument vector and user config; one connection per machine; askpass and host-key UI; stderr never parsed as protocol. Done when: keys, agent, password, jump host, changed host key, and hostile host strings are tested.
 - [ ] **P17.2 Install there.** Needs: P17.1, P14.3. With consent, copy the matching signed universal daemon into that account's Application Support by version, verify hash and architecture, start it as P0.8 decided, uninstall cleanly. Done when: no admin rights, no silent change, and a failed copy leaves nothing running.
 - [x] (#227) **P17.3 Machines in the app.** Needs: P17.1, P10.5. Connect from ⌘K; one machine per window; machine in title; reconnect states; hidden windows grouped by machine. `davinci --on <host>` for every CLI command. Done when: app quit, network loss and sleep all return to the exact remote screen.
 - [x] **P17.4 Slow links.** Needs: P17.1, P5.5. Adaptive window, READY-only catch-up, history on demand, compression. Done when: at 80 ms and 5 Mbit/s with a flooding pane, Ctrl-C and another pane's echo stay under 80 ms + 100 ms p99, and a link drop at any byte never repeats input.
