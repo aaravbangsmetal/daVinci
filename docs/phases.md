@@ -469,7 +469,7 @@ Part of the first public release; built in Milestone D despite its number. Desig
 ## P16 — Release
 
 - [x] **P16.1 Docs.** Needs: P13.5. One-page guide, CLI reference generated from code, troubleshooting, privacy statement. Done when: a new user succeeds without asking.
-- [ ] **P16.2 Name and brand.** Needs: none. Trademark check, original icon and site. Done when: the maintainer records a decision.
+- [x] **P16.2 Name and brand.** Needs: none. Trademark check, original icon and site. Done when: the maintainer records a decision.
 - [ ] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5, P17.6–P17.11. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
 - [ ] **P16.4 First public release.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
 

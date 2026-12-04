@@ -1,0 +1,11 @@
+# Site
+
+`index.html` is the daVinci product page: one static file with inline CSS, no
+JavaScript, no analytics, no cookies, no third-party fonts or scripts, and no
+request to a host other than the one serving the page. The copy and artwork are
+original; see [brand](../docs/brand.md).
+
+The page is source-controlled so the words and layout are reviewed with the
+code. Hosting the domain is part of P16.4, not this task. Serve it from the
+repository root, or copy `brand/` beside it, so the icon path resolves. The
+links point at the repository and its docs; update them if the project moves.

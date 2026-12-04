@@ -170,3 +170,22 @@ the handoff into `davincid`.
 **Accepted for v1.** Use a small in-repo updater instead of adding Sparkle or another update framework. The feed is a bounded JSON envelope whose Ed25519 signature covers the exact payload bytes; the payload names the bundle, version, build, HTTPS artifact URL, SHA-256 and size. The app verifies the feed key before reading any field, downloads only after the user chooses an available release, checks the archive size and digest, extracts with the system `ditto`, validates the extracted bundle's identity and code signature with the Security framework, and atomically replaces only the app bundle. Packaging supplies the feed URL and public key, so a development build without them has updates disabled and does no network work.
 
 An app update has no daemon, PTY or session interface and never signals or restarts a daemon, so a build in a pane keeps running while the app bundle is replaced; the new app image is used at the next launch. Daemon replacement follows D27/P14.5. This costs a small amount of security-sensitive parsing and installation code to maintain. Revisit if maintaining the verifier becomes riskier than adopting a framework with an auditable, pinned release.
+
+## D30 — Keep the working name daVinci with a release rename gate
+
+**Accepted for pre-release.** Keep `daVinci` and adopt the original split-pane
+V icon and the static site recorded in [brand](brand.md). The 2026-12-04 search
+found live software-class word marks for `DA VINCI` and `DAVINCI`, including
+Blackmagic Design's Class 9 film/video family, Vector Informatik's Classes
+9/35/42 software-development marks, Ping Identity's Class 42 SaaS mark, Da Vinci
+Media's Class 9 streaming mark, and others. The historical name itself is in the
+public domain, but the spellings are identical and the classes overlap. The
+project therefore uses a distinct one-word spelling and its own copy, icon and
+site; it never uses `Resolve`, film/video language, a Leonardo likeness or
+another owner's visual identity, and it claims no trademark rights. That is
+enough for a pre-release repository, not for a public product, so the first
+public release (P16.4) is gated on a written clearance opinion or a rename. A
+rename must update the product name and prose, `com.davinci.app`,
+`davincid`/`davinci`, `DAVINCI_` and every state path, the icon and the site.
+Revisit on a credible objection (rename immediately), before P16.4, or when a
+registrable name is chosen.
