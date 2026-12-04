@@ -7,6 +7,7 @@ const run_mod = @import("run.zig");
 const commands = @import("commands.zig");
 const connection = @import("connection.zig");
 const Fake = @import("test-server.zig");
+const run_many = @import("run-many.zig");
 
 const testing = std.testing;
 
@@ -664,5 +665,49 @@ test "scripting usage failures never connect" {
         defer result.deinit(testing.allocator);
         try testing.expectEqual(commands.exit_usage, result.code);
     }
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}
+
+test "run dispatches every target and reflects a partial failure" {
+    const FakeRunner = struct {
+        fn run(
+            context: *anyopaque,
+            allocator: std.mem.Allocator,
+            host: []const u8,
+            _: []const []const u8,
+            _: u32,
+            _: *std.atomic.Value(bool),
+        ) run_many.HostOutcome {
+            const seen: *std.ArrayList([]const u8) = @ptrCast(@alignCast(context));
+            seen.append(allocator, host) catch {};
+            const output = std.fmt.allocPrint(allocator, "{s} ran\n", .{host}) catch &.{};
+            return .{
+                .output = output,
+                .exit_code = if (std.mem.eql(u8, host, "b")) 9 else 0,
+            };
+        }
+    };
+    var seen: std.ArrayList([]const u8) = .empty;
+    defer seen.deinit(testing.allocator);
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    var fake = Fake.Fake.init(testing.allocator, &script);
+    defer fake.deinit();
+
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer err.deinit();
+
+    const code = run_mod.run(testing.allocator, &.{ "davinci", "run", "--on", "a,b", "--jobs", "1", "--", "true" }, .{
+        .connector = fake.connector(),
+        .io = testing.io,
+        .host_runner = .{ .context = &seen, .runFn = FakeRunner.run },
+    }, &out.writer, &err.writer);
+    try testing.expectEqual(commands.exit_error, code);
+    try testing.expectEqual(@as(usize, 2), seen.items.len);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "a: exit 0") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "b: exit 9") != null);
+    try testing.expect(std.mem.indexOf(u8, err.written(), "1 of 2 targets failed") != null);
     try testing.expectEqual(@as(usize, 0), script.calls.items.len);
 }

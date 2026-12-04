@@ -10,6 +10,7 @@ const unix = @import("unix.zig");
 const client = @import("client");
 const key_mod = @import("key.zig");
 const scripting = @import("scripting.zig");
+const run_local = @import("run-local.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_error: u8 = 1;
@@ -54,6 +55,7 @@ pub const Runner = struct {
             .wait => |value| return self.wait(value),
             .status => return self.status(),
             .stop => return self.stop(),
+            .run => |value| return self.runHere(value),
             // `run` answers doctor before connecting; it has no daemon method.
             .doctor => return exit_ok,
         }
@@ -384,6 +386,50 @@ pub const Runner = struct {
             }
         }
         return exit_ok;
+    }
+
+    fn runHere(self: *Runner, options: args.RunOptions) u8 {
+        var outcome = run_local.execute(
+            self.allocator,
+            self.client,
+            options.command,
+            options.timeout_ms,
+        ) catch |failure| {
+            self.reportTransport(failure);
+            return self.exit;
+        };
+        defer outcome.deinit(self.allocator);
+
+        if (self.json) {
+            const Payload = struct {
+                output: []const u8,
+                diagnostic: ?[]const u8 = null,
+                exit_code: u8,
+                truncated: bool,
+                timed_out: bool,
+            };
+            const text = std.json.Stringify.valueAlloc(self.allocator, Payload{
+                .output = outcome.output,
+                .diagnostic = outcome.diagnostic,
+                .exit_code = outcome.exit_code,
+                .truncated = outcome.truncated,
+                .timed_out = outcome.timed_out,
+            }, .{ .emit_null_optional_fields = false }) catch return self.internal();
+            defer self.allocator.free(text);
+            self.emit(text);
+            self.emit("\n");
+        } else {
+            self.emit(outcome.output);
+            if (outcome.output.len != 0 and outcome.output[outcome.output.len - 1] != '\n') {
+                self.emit("\n");
+            }
+            if (outcome.truncated) self.emitError("output was truncated");
+        }
+        if (outcome.diagnostic) |text| {
+            self.err.print("davinci: {s}\n", .{text}) catch {};
+        }
+        self.exit = outcome.exit_code;
+        return self.exit;
     }
 
     const Kind = enum { pane, tab, window };

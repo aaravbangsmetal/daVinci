@@ -7,6 +7,7 @@ const connection = @import("connection.zig");
 const doctor = @import("doctor.zig");
 const help = @import("help.zig");
 const remote = @import("remote.zig");
+const run_many = @import("run-many.zig");
 
 pub const Options = struct {
     connector: connection.Connector,
@@ -20,6 +21,8 @@ pub const Options = struct {
     /// at a script.
     ssh_path: [:0]const u8 = "/usr/bin/ssh",
     remote_program: []const u8 = "davinci",
+    /// Tests replace the per-target runner instead of starting SSH.
+    host_runner: ?run_many.HostRunner = null,
 };
 
 pub fn run(
@@ -38,6 +41,27 @@ pub fn run(
     if (std.meta.activeTag(parsed.command) == .help) {
         help.write(out) catch {};
         return commands.exit_ok;
+    }
+
+    // `run` owns its own targets. It either runs here through the daemon or
+    // starts one SSH process per named machine; a leading `--on` was already
+    // folded into the parsed command by `args`.
+    if (std.meta.activeTag(parsed.command) == .run) {
+        const value = parsed.command.run;
+        if (!value.here) {
+            const hosts = value.hosts orelse {
+                err.print("davinci: run needs --on <hosts>\n", .{}) catch {};
+                return commands.exit_usage;
+            };
+            return run_many.run(allocator, .{
+                .ssh_path = options.ssh_path,
+                .remote_program = options.remote_program,
+                .jobs = value.jobs,
+                .timeout_ms = value.timeout_ms,
+                .json = parsed.json,
+                .runner = options.host_runner,
+            }, hosts, value.command, out, err);
+        }
     }
 
     // `--on` forwards the whole command to the remote CLI over SSH. Every

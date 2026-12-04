@@ -14,6 +14,9 @@ pub const key = @import("key.zig");
 pub const scripting = @import("scripting.zig");
 pub const unix = @import("unix.zig");
 pub const remote = @import("remote.zig");
+pub const shell = @import("shell.zig");
+pub const run_many = @import("run-many.zig");
+pub const run_local = @import("run-local.zig");
 
 pub const run = @import("run.zig").run;
 pub const Options = @import("run.zig").Options;
@@ -28,6 +31,9 @@ test {
     _ = scripting;
     _ = doctor;
     _ = remote;
+    _ = shell;
+    _ = run_many;
+    _ = run_local;
     _ = @import("test-server.zig");
     _ = @import("run-test.zig");
     _ = @import("screen.zig");
