@@ -1,0 +1,52 @@
+{
+  "schema": "davinci.budgets.v1",
+  "recorded": "2026-12-04",
+  "host": "Mac14,2 (Apple M2, 8 GiB), macOS 26.5.1, native arm64",
+  "notes": [
+    "Targets come from docs/testing.md; limits start from the recorded baselines in docs/evidence.md.",
+    "The ci profile keeps the median frame work at the target and gives the p99 a 5x allowance for shared-host scheduling spikes. The release profile uses the target for both.",
+    "Structural guarantees such as the idle pacing fast path are never scaled.",
+    "A change that misses a limit updates the baseline in the same PR only with a recorded measurement and reviewer agreement; never weaken a target there."
+  ],
+  "profiles": {
+    "ci": {
+      "timing_scale": 5.0,
+      "note": "Hosted macOS runners are shared; the p99 gets a 5x allowance for scheduler spikes. The p50 stays at the target, so a real slowdown still fails."
+    },
+    "release": {
+      "timing_scale": 1.0,
+      "note": "Release checklist profile: the target is the limit."
+    }
+  },
+  "pacing": {
+    "evidence": "docs/evidence.md#p84-pacing",
+    "idle_wait_p99_max_us": 1000,
+    "frame_work_target_us": 8000,
+    "min_samples": 50
+  },
+  "terminal": {
+    "evidence": "docs/evidence.md#p06-terminal-baselines",
+    "factor": 3.0,
+    "recorded_p99_ns": {
+      "parse": 13872167,
+      "encode": 50689250,
+      "decode": 162697958,
+      "socket": 556208
+    },
+    "min_samples": {
+      "parse": 500,
+      "encode": 300,
+      "decode": 300,
+      "socket": 4000
+    }
+  },
+  "power": {
+    "evidence": "docs/evidence.md#p156-idle-power-baseline",
+    "projected_24h_max_percent": 1.0,
+    "cpu_fraction_max": 0.005
+  },
+  "memory": {
+    "evidence": "docs/evidence.md#p127-browser-memory-baseline",
+    "total_max_mib": 640
+  }
+}

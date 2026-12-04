@@ -459,7 +459,7 @@ Part of the first public release; built in Milestone D despite its number. Desig
 
 ## P15 — Harden
 
-- [ ] **P15.1 Budgets.** Needs: P8.4, P12.7. Turn [testing](testing.md) targets into gates from recorded baselines. Done when: CI or the release checklist blocks regressions.
+- [x] (#213) **P15.1 Budgets.** Needs: P8.4, P12.7. Turn [testing](testing.md) targets into gates from recorded baselines. Done when: CI or the release checklist blocks regressions.
 - [x] (#119) **P15.2 Fault injection.** Needs: P5.8. Allocation, I/O, disk-full, descriptor exhaustion, socket kill at every step. Done when: no data loss outside documented limits.
 - [x] (#218) **P15.3 Endurance.** Needs: P10.3. 72 hours, 100 panes, floods, sleep/wake, display changes. Done when: footprint is flat and descriptors return to baseline.
 - [ ] **P15.4 Security review.** Needs: P12.3, P14.2, P17.7, P17.9. Independent review against `SECURITY.md`; fuzz corpus published without private data. Done when: no high-severity issue is open.

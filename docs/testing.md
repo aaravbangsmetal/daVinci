@@ -19,7 +19,10 @@ Fuzz protocol decode, persistence decode and event/snapshot sequences. Use gener
 
 ## Pre-release budgets
 
-Targets on an 8 GB M2, release build, 120×40 panes. P0.6 must publish the harness before these become gates.
+Targets on an 8 GB M2, release build, 120×40 panes. P0.6 published the harness
+and P15.1 turned the recorded results into gates: `scripts/check` runs
+[`tests/budgets`](../tests/budgets/README.md) on every change. A target without
+a harness yet is listed here and remains a release-checklist measurement.
 
 | Measure | Target |
 |---|---:|
@@ -34,6 +37,15 @@ Targets on an 8 GB M2, release build, 120×40 panes. P0.6 must publish the harne
 | Slow client | memory stays below configured limit; other panes pass budgets |
 
 Also report energy impact, wakeups, physical footprint and process count. Set a footprint budget after a real ten-pane baseline. Do not weaken a target in the same PR that misses it.
+
+The CI profile keeps median frame work at the target and gives only the p99 a
+5× allowance for scheduling spikes on a shared hosted runner; the release
+profile uses the target for both. Idle pacing's immediate-present path and the
+sample counts are structural and are never scaled. The recorded ten-page
+memory budget is 640 MiB; energy, CPU and memory stay release-checklist runs
+because CI has no battery and no reproducible ten-pane session. The exact
+commands, report formats and baseline-change rules are in
+[budgets](../tests/budgets/README.md).
 
 ## Protocol model
 

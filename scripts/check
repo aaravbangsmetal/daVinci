@@ -83,6 +83,9 @@ step link-check link_check
 # Package tests use stub binaries, so they stay fast and need no signing
 # identity, network or installed cask.
 step package-tests tests/package/run
+# Compare the recorded P8.4 pacing and P0.6 terminal baselines with their
+# targets. See tests/budgets/README.md.
+step budgets tests/budgets/run
 
 # App checks go here once macos/ exists (P0.3): swift build, the swift test
 # executable, and a check that the app links only libdavinci_client.a.
