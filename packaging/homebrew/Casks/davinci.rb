@@ -19,7 +19,7 @@ cask "davinci" do
   binary "#{appdir}/daVinci.app/Contents/Resources/bin/davinci"
 
   uninstall launchctl: "com.davinci.app.agent",
-            quit: "com.davinci.app"
+            quit:      "com.davinci.app"
 
   zap trash: [
     "~/Library/Application Support/daVinci",
@@ -29,6 +29,7 @@ cask "davinci" do
     "~/Library/HTTPStorages/com.davinci.app",
     "~/Library/HTTPStorages/com.davinci.app.binarycookies",
     "~/Library/LaunchAgents/com.davinci.agent.plist",
+    "~/Library/LaunchAgents/com.davinci.app.agent.plist",
     "~/Library/Logs/daVinci",
     "~/Library/Preferences/com.davinci.app.plist",
     "~/Library/Saved Application State/com.davinci.app.savedState",

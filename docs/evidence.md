@@ -358,10 +358,10 @@ runtime command path and the install/uninstall behavior were measured.
 
 | Probe | Command | Result |
 |---|---|---|
-| Fully universal bundle | `scripts/package --version 0.1.0 --build 1 --unsigned` | `daVinci`, `davincid` and `davinci` each report `x86_64 arm64`; the CLI-to-daemon symlink resolves |
-| Unsigned reproducibility | the same command twice, comparing `sha256(daVinci-0.1.0.zip)` | `afc524bf702c5a57a0ef9f5b8137003911767dd080ebdcd4d37376418342483b` both times |
+| Fully universal bundle | `scripts/package --version 0.1.0 --build 1 --unsigned` | `daVinci`, `davincid` and `davinci` each report `x86_64 arm64`; the CLI-to-daemon symlink resolves and the P14.1 launch agent is present |
+| Unsigned reproducibility | the same command twice, comparing `sha256(daVinci-0.1.0.zip)` | `9f8c52de6d19b63a764c9120c03fa8f2465dd9a407c694a42c833729e62a9e5c` both times |
 | Hardened runtime | `scripts/package --version 0.1.0 --build 1 --identity - --no-notarize` | `codesign --verify --deep --strict` passes; CodeDirectory flags are `adhoc,runtime` |
-| Package checks | `tests/package/run` | all passed: release plist, universal slices, daemon link, signed ad hoc bundle, deterministic zip, cask shape, complete uninstall in a throwaway home and idempotent second uninstall |
+| Package checks | `tests/package/run` | all passed: release plist, universal slices, launch agent, daemon link, signed ad hoc bundle, deterministic zip, cask shape, complete uninstall in a throwaway home and idempotent second uninstall |
 
 The deterministic zip normalizes entry timestamps to `SOURCE_DATE_EPOCH`, sorts
 paths and preserves symlinks and mode bits. Developer ID signatures carry an

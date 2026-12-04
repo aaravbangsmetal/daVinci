@@ -36,7 +36,9 @@ and stapling are the non-reproducible tail.
 The release bundle has no `DAVINCI_PROFILE`, state directory or socket
 override. `Contents/Resources/bin/davincid` is a relative link to
 `Contents/MacOS/davincid`, so the CLI in `Contents/Resources/bin` starts the
-bundled daemon without a second copy. Homebrew installs that CLI on `PATH`.
+bundled daemon without a second copy. The release profile also adds the P14.1
+`Contents/Library/LaunchAgents/com.davinci.app.agent.plist`; the dev profile
+does not. Homebrew installs the CLI on `PATH`.
 
 ## Build an unsigned local artifact
 
@@ -81,8 +83,8 @@ ad hoc signing. `--no-notarize` is available for a signed local check.
 ## Homebrew cask
 
 [`packaging/homebrew/Casks/davinci.rb`](../packaging/homebrew/Casks/davinci.rb)
-installs `daVinci.app`, links `davinci` into Homebrew's bin and quits the app on
-uninstall. The repository copy is a shape used by tests and package generation;
+installs `daVinci.app`, links `davinci` into Homebrew's bin, unloads the launch
+agent and quits the app on uninstall. The repository copy is a shape used by tests and package generation;
 `scripts/package` writes the versioned, checksummed cask into its artifact
 directory. Put that generated file in a tap and publish the matching GitHub
 release assets.
