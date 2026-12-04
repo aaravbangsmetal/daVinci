@@ -325,7 +325,7 @@ fn collect(allocator: std.mem.Allocator, io: std.Io, explicit: ?[]const u8) !Rep
     };
 
     const signature = try readSignature(allocator, io, bundle);
-    defer allocator.free(signature.text);
+    defer signature.deinit(allocator);
 
     var facts: Facts = .{
         .bundle = bundle,
@@ -345,6 +345,13 @@ fn collect(allocator: std.mem.Allocator, io: std.Io, explicit: ?[]const u8) !Rep
 const SignatureResult = struct {
     value: Signature,
     text: []u8,
+    /// Owns `value.error_detail` when codesign verification failed.
+    error_text: ?[]u8 = null,
+
+    fn deinit(self: SignatureResult, allocator: std.mem.Allocator) void {
+        allocator.free(self.text);
+        if (self.error_text) |text| allocator.free(text);
+    }
 };
 
 fn readSignature(allocator: std.mem.Allocator, io: std.Io, bundle: []const u8) !SignatureResult {
@@ -375,11 +382,20 @@ fn readSignature(allocator: std.mem.Allocator, io: std.Io, bundle: []const u8) !
 
     var signature = parseSignature(combined);
     signature.verified = verify.term.success();
+    var error_text: ?[]u8 = null;
     if (!signature.verified) {
         const detail = std.mem.trim(u8, verify.stderr, " \t\r\n");
-        signature.error_detail = if (detail.len != 0) detail else "codesign verification failed";
+        if (detail.len != 0) {
+            // The verify output is freed when this function returns, so the
+            // detail the report shows must own its own copy.
+            const copy = try allocator.dupe(u8, detail);
+            signature.error_detail = copy;
+            error_text = copy;
+        } else {
+            signature.error_detail = "codesign verification failed";
+        }
     }
-    return .{ .value = signature, .text = combined };
+    return .{ .value = signature, .text = combined, .error_text = error_text };
 }
 
 fn parseSignature(text: []const u8) Signature {
@@ -872,6 +888,23 @@ test "readPlist owns strings after the process output is freed" {
         else => return error.NotADictionary,
     };
     try testing.expectEqualStrings("com.davinci.app", stringField(object, "CFBundleIdentifier").?);
+}
+
+test "readSignature owns its verification error" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPath(testing.io, &path_buffer);
+    const result = try readSignature(testing.allocator, testing.io, path_buffer[0..length]);
+    defer result.deinit(testing.allocator);
+
+    try testing.expect(!result.value.verified);
+    try testing.expect(result.value.error_detail.len != 0);
+    // An owned detail proves it does not point into the freed codesign output.
+    if (result.error_text) |text| {
+        try testing.expectEqual(result.value.error_detail.ptr, text.ptr);
+    }
 }
 
 test "launch agent facts free the exact allocation" {

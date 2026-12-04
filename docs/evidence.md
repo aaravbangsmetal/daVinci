@@ -221,6 +221,23 @@ P14.1 template: `ProcessType=Interactive`, an
 `AssociatedBundleIdentifiers` entry for the app, and `KeepAlive` with
 `SuccessfulExit=false`.
 
+After P14.3 merged, a release-profile bundle built with
+`scripts/bundle --profile release --version 0.1.0 --build 7 --sign adhoc
+--launch-agent` carried every usage description with the release identity and
+agent:
+
+```sh
+zig-out/bin/davinci doctor --bundle /tmp/p142-release/daVinci.app
+# [ok] identity: com.davinci.app (daVinci) 0.1.0
+# [ok] usage: camera, microphone, folders and local network descriptions are present
+# [FAIL] signature: a release bundle needs a Developer ID Application signature
+# [ok] launch-agent: com.davinci.app.agent -> Contents/MacOS/davincid
+# [ok] location: location stays unavailable and is not declared
+```
+
+The one failure is the unsigned release signature this host cannot provide, not
+a bundle-shape regression.
+
 The same command with `--json` printed the same five checks and `"ok":true`. A
 missing bundle (`--bundle /nonexistent/daVinci.app`) exited `1` with
 `davinci: doctor: BundleNotFound`.
