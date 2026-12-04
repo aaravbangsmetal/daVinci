@@ -1,3 +1,4 @@
+import AppKit
 import CDavinci
 import DaVinciKit
 import Darwin
@@ -9,10 +10,218 @@ import TerminalView
 enum TerminalPaneChecks {
     static func run(_ check: (String, Bool) -> Void) {
         frameConversionChecks(check)
+        renderChecks(check)
         liveSocketChecks(check)
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
+            liveRenderChecks(check)
             liveDaemonChecks(check)
         }
+    }
+
+    /// Proves the pane builds a real, drawable surface: the surface is in the
+    /// window hierarchy, fills the pane, and renders a synthetic frame through
+    /// the same draw path the app uses.
+    private static func renderChecks(_ check: (String, Bool) -> Void) {
+        guard let session = try? TerminalWindowSession() else {
+            check("pane: session allocates for a render check", false)
+            return
+        }
+        let window = AppWindow.make(version: "test")
+        session.attach(to: window)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        session.paneView.surface.isRenderVisible = true
+        session.paneView.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        session.paneView.layoutSubtreeIfNeeded()
+        let pane = session.paneView
+
+        check("pane: pane has the window content size", pane.bounds.width > 0 && pane.bounds.height > 0)
+        check("pane: surface is a subview of the pane", pane.surface.superview === pane)
+        check("pane: surface shares the pane's window", pane.surface.window === window)
+        check(
+            "pane: surface fills the pane",
+            pane.surface.frame == pane.bounds && pane.surface.bounds.width > 0
+        )
+        check("pane: laid-out surface is drawable", pane.surface.renderGate.isVisible)
+
+        let prompt = "bunny@host % ls"
+        let stub = ScratchFrameSource(frame: syntheticFrame(text: prompt))
+        pane.surface.frameSource = stub
+        pane.surface.invalidateFrame()
+        pane.surface.layoutSubtreeIfNeeded()
+        pane.surface.displayIfNeeded()
+        let capture = capturePixels(of: pane.surface)
+
+        check("pane: view draw produces a plan", pane.surface.lastPlan != nil)
+        check(
+            "pane: plan carries the synthesized prompt",
+            pane.surface.lastPlan?.textRows.first?.hasPrefix(prompt) == true
+        )
+        check("pane: synthetic frame draws non-background pixels", (capture?.nonBackground ?? 0) > 20)
+        check(
+            "pane: synthetic frame keeps its background",
+            (capture?.backgroundPixels ?? 0) > (capture?.nonBackground ?? 0)
+        )
+        window.orderOut(nil as Any?)
+    }
+
+    /// Opt-in probe against the real daemon: attach a pane view, wait for the
+    /// shell prompt to be drawn, then type a marker and require it to draw.
+    private static func liveRenderChecks(_ check: (String, Bool) -> Void) {
+        do {
+            let client = try DavinciClient(onWake: {})
+            try client.connect(socketPath: TerminalDaemonLocator.selectedSocketPath())
+            let created = try client.request(method: "window.create")
+            guard let paneID = created["pane_id"] as? String else {
+                check("pane: live render creates a pane", false)
+                return
+            }
+
+            let window = AppWindow.make(version: "test")
+            let container = NSView(frame: window.contentLayoutRect)
+            let pane = TerminalPaneView(client: client)
+            container.addSubview(pane)
+            pane.frame = container.bounds
+            pane.autoresizingMask = [.width, .height]
+            window.contentView = container
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            pane.surface.isRenderVisible = true
+            client.setWakeHandler { pane.refresh() }
+
+            let stream = try client.attach(paneID: paneID, size: pane.measuredViewSize())
+            pane.begin(streamID: stream)
+
+            let prompt = waitForPlan(pane.surface, timeout: 5) { plan in
+                plan.textRows.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            }
+            check("pane: live daemon draws the shell prompt", prompt)
+            let promptCapture = capturePixels(of: pane.surface)
+            check(
+                "pane: live prompt draws non-background pixels",
+                (promptCapture?.nonBackground ?? 0) > 20
+            )
+
+            try client.sendText(streamID: stream, text: "echo LIVE_DRAW_OK\r")
+            let marker = waitForPlan(pane.surface, timeout: 3) { plan in
+                plan.textRows.contains { $0.contains("LIVE_DRAW_OK") }
+            }
+            check("pane: live echo redraws the marker", marker)
+
+            try client.detach(streamID: stream)
+            if let revision = created["revision"] as? NSNumber {
+                _ = try? client.request(
+                    method: "pane.close",
+                    params: ["pane_id": paneID, "expected_revision": revision.uint64Value]
+                )
+            }
+            window.orderOut(nil as Any?)
+        } catch {
+            check("pane: live render probe (\(error))", false)
+        }
+    }
+
+    private static func waitForPlan(
+        _ view: TerminalView,
+        timeout: TimeInterval,
+        where predicate: (TerminalRenderPlan) -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let plan = view.lastPlan, predicate(plan) { return true }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        return view.lastPlan.map(predicate) ?? false
+    }
+
+    private struct PixelCapture {
+        var nonBackground: Int
+        var backgroundPixels: Int
+    }
+
+    /// Draws the view into an offscreen bitmap and compares every sample to the
+    /// frame's own background, so the check does not depend on the desktop,
+    /// window visibility or the window server.
+    private static func capturePixels(of view: TerminalView) -> PixelCapture? {
+        guard !view.bounds.isEmpty else { return nil }
+        let width = max(1, Int(view.bounds.width))
+        let height = max(1, Int(view.bounds.height))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        view.draw(view.bounds)
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard let data = rep.bitmapData else { return nil }
+        let background = view.lastPlan?.background ?? view.renderer.palette.background
+        let samples = rep.samplesPerPixel
+        let rowBytes = rep.bytesPerRow
+        var nonBackground = 0
+        var backgroundPixels = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                let offset = y * rowBytes + x * samples
+                guard samples >= 3 else { continue }
+                let r = CGFloat(data[offset]) / 255
+                let g = CGFloat(data[offset + 1]) / 255
+                let b = CGFloat(data[offset + 2]) / 255
+                let distance = abs(r - background.red)
+                    + abs(g - background.green)
+                    + abs(b - background.blue)
+                if distance > 0.15 {
+                    nonBackground += 1
+                } else if distance < 0.06 {
+                    backgroundPixels += 1
+                }
+            }
+        }
+        return PixelCapture(
+            nonBackground: nonBackground,
+            backgroundPixels: backgroundPixels
+        )
+    }
+
+    private static func syntheticFrame(text: String) -> TerminalFrame {
+        let columns = max(text.count, 1)
+        let cells = UnsafeMutablePointer<davinci_cell>.allocate(capacity: columns)
+        defer { cells.deallocate() }
+        let characters = Array(text)
+        for index in 0..<columns {
+            var cell = davinci_cell()
+            cell.text = index < characters.count
+                ? String(characters[index]).unicodeScalars.first!.value
+                : 0x20
+            cell.fg = UInt32(DAVINCI_COLOR_DEFAULT)
+            cell.bg = UInt32(DAVINCI_COLOR_DEFAULT)
+            cell.width = 1
+            cells[index] = cell
+        }
+
+        var frame = davinci_frame()
+        frame.size = MemoryLayout<davinci_frame>.size
+        frame.cols = UInt32(columns)
+        frame.rows = 1
+        frame.row_count = 1
+        frame.cursor_col = 0
+        frame.cursor_visible = 0
+        frame.default_fg = UInt32(DAVINCI_COLOR_DEFAULT)
+        frame.default_bg = UInt32(DAVINCI_COLOR_DEFAULT)
+        frame.cells = UnsafePointer(cells)
+        return TerminalFrame.from(davinciFrame: &frame)
     }
 
     /// Opt-in probe against the account daemon. It creates its own pane, types
@@ -368,4 +577,12 @@ private final class InputRecorder: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return payloads[type]
     }
+}
+
+@MainActor
+private final class ScratchFrameSource: TerminalFrameSource {
+    var frame: TerminalFrame
+    init(frame: TerminalFrame) { self.frame = frame }
+    func acquireFrame() -> TerminalFrame? { frame }
+    func releaseFrame() {}
 }

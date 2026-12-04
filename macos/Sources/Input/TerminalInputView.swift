@@ -18,11 +18,9 @@ open class TerminalInputView: NSView {
     /// the drawing view is a subview.
     public var contentView: NSView? {
         didSet {
+            guard oldValue !== contentView else { return }
             oldValue?.removeFromSuperview()
-            guard let contentView else { return }
-            contentView.frame = bounds
-            contentView.autoresizingMask = [.width, .height]
-            addSubview(contentView)
+            installContentView()
         }
     }
 
@@ -38,7 +36,17 @@ open class TerminalInputView: NSView {
         super.init(frame: frame)
         input.attach(to: self)
         mouse.keySink = input
+        // Swift does not fire a property observer for an assignment inside the
+        // declaring initializer, so install the content view explicitly.
         self.contentView = contentView
+        installContentView()
+    }
+
+    private func installContentView() {
+        guard let contentView else { return }
+        contentView.frame = bounds
+        contentView.autoresizingMask = [.width, .height]
+        addSubview(contentView)
     }
 
     @available(*, unavailable)

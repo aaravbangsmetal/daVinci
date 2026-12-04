@@ -265,6 +265,7 @@ struct InputTestsMain {
         window.contentView = host
         window.makeFirstResponder(host)
         check("host fills its content view", terminal.frame == host.bounds)
+        check("host installs its content view", terminal.superview === host)
         host.keyDown(with: event(keyCode: 0x00, characters: "a", windowNumber: window.windowNumber))
         check(
             "host forwards keys through the real terminal view",
