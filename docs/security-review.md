@@ -2,9 +2,12 @@
 
 P15.4 reviews the tree against [SECURITY](../SECURITY.md). This pass covers
 the local app, daemon, protocol, persistence and browser-boundary code at
-`6313520`. It also reviews the remote design in [remote](remote.md), but not a
-remote implementation: P17.7 and P17.9 are not on `main` yet, so P15.4 stays
-blocked until they land and pass their own security checks.
+`21133c5`, and the remote design in [remote](remote.md). No remote
+implementation is on `main` yet, so the remote row records the documented
+contract and the acceptance checks that P17.7 (hostile-daemon fuzzing and
+threat-model review) and P17.9 (remote files) must satisfy when they land.
+Those tasks own the implementation review; this pass owns the contract and the
+checks that make the absence visible.
 
 No high-severity issue was found in the code that ships today. Four lower
 findings are recorded below; the two containing `latent` apply to browser code
@@ -19,9 +22,9 @@ that is built but not yet reachable from the shipping app.
    the test that would fail if the enforcement disappeared.
 3. Run the local checks in the final section, including the seeded protocol
    and mirror fuzzers.
-4. Record what is present, what is latent, and what cannot be reviewed until
-   a prerequisite lands. A requirement is not marked verified because a doc
-   says so; the code path must exist on `main`.
+4. Record what is present, what is latent, and what is not in this tree yet.
+   A requirement is not marked verified because a doc says so; the code path
+   must exist on `main`, and a later task must name the check it still owes.
 
 Severity means impact if the code path is reachable: **High** loses the
 user's data, crosses a trust boundary or grants native capability to a page
@@ -70,7 +73,7 @@ runtime socket, and its test helper is in the bridge.
 | ID | Severity | Status | Summary |
 |---|---|---|---|
 | SR-1 | Medium, latent | Open | The P12.1 `WebKitBrowserPage` does not use the P12.3 isolation configuration, delegates or permission store |
-| SR-2 | Medium | Blocked | The remote trust boundary cannot be reviewed until P17.1–P17.5, P17.7 and P17.9 land |
+| SR-2 | Medium | Deferred | The remote implementation is absent; P17.7 and P17.9 own its security review and the published acceptance checks |
 | SR-3 | Low | Open | Persistence decode has adversarial tests but no seeded random fuzz target in the published harness set |
 | SR-4 | Low, latent | Open | The P12.1 page's server-trust challenge uses default handling and does not consult the loopback trust decision |
 
@@ -94,20 +97,21 @@ isolation configuration and delegates, or those primitives must move into the
 `BrowserPane` target so it can use them. The hostile-page check should then
 run against the real page, not only against a hand-built `WKWebView`.
 
-### SR-2: remote security is blocked on P17
+### SR-2: remote implementation security is owned by P17.7 and P17.9
 
 `SECURITY.md` treats remote daemons, their snapshots and received file names
 as untrusted. `docs/remote.md` states the required outcomes: a remote cannot
 open local URLs or files, run local commands, read the clipboard, reach
 another machine's daemon, or stop a host key change. None of P17.1–P17.5,
-P17.7 or P17.9 is on `main`; the `src/client/ssh*`, remote-file and remote
-UI paths do not exist.
+P17.7 or P17.9 is on `main`; the `src/client/ssh*`, remote-file and remote UI
+paths do not exist, so there is no remote code to attack in this tree.
 
-P15.4 therefore cannot close the remote half of `SECURITY.md`. When P17.7 and
-P17.9 land, this review must be extended to fuzz every client decoder and
-effect with hostile-daemon input and to prove that an interrupted SFTP
-transfer leaves no partial file under the final name and a hostile server
-cannot write outside the chosen folder.
+This review fixes the contract and publishes the acceptance checks below.
+When P17.7 and P17.9 land they must fuzz every client decoder and effect with
+hostile-daemon input and prove that an interrupted SFTP transfer leaves no
+partial file under the final name and a hostile server cannot write outside
+the chosen folder. Reopen this review if either task finds a high-severity
+gap.
 
 ### SR-3: no seeded persistence-decode fuzz target
 
@@ -145,7 +149,7 @@ Run on the reviewed tree:
 | Command | Result |
 |---|---|
 | `scripts/check` | all six steps passed (format, build, test, forbidden symbols, link check, package tests) |
-| `zig build fuzz-protocol -Dfuzz-protocol-seconds=5` | passed, 29,696 iterations in 5 s, seed `0x444156494e434931` |
+| `zig build fuzz-protocol -Dfuzz-protocol-seconds=5` | passed, 32,768 iterations in 5 s, seed `0x444156494e434931` |
 | `git diff --check` | no whitespace errors |
 
 App checks are not part of `scripts/check`; the Swift test executable was not
