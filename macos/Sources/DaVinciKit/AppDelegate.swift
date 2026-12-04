@@ -11,6 +11,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowMenuController: WindowMenuController?
     private var shortcuts: ShortcutDispatcher?
     private var settingsWindow: SettingsWindowController?
+    private var launchAgent: LaunchAgentController?
+    private let launchAgentQueue = DispatchQueue(label: "davinci.launch-agent")
 
     public var quitsAfterLaunch = false
     public private(set) var version = ""
@@ -29,6 +31,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         startConfig()
+        startLaunchAgent()
 
         let window = AppWindow.make(version: version)
         let hideDelegate = WindowHideDelegate()
@@ -100,6 +103,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         configStore = store
         store.start()
+    }
+
+    private func startLaunchAgent() {
+        // Registration validates and rewrites small files; keep that off the
+        // main thread and report only the result here.
+        launchAgentQueue.async { [weak self] in
+            guard let controller = LaunchAgentController.standard() else { return }
+            let state = controller.ensureRegistered()
+            let warning = controller.lastWarning
+            DispatchQueue.main.async { [weak self] in
+                self?.launchAgent = controller
+                self?.reportLaunchAgent(state, warning: warning)
+            }
+        }
+    }
+
+    private func reportLaunchAgent(
+        _ state: LaunchAgentState,
+        warning: LaunchAgentError?
+    ) {
+        switch state {
+        case .registered:
+            break
+        case .requiresApproval:
+            FileHandle.standardError.write(
+                Data("daVinci: launch agent needs approval in Login Items\n".utf8)
+            )
+        case let .failed(error):
+            FileHandle.standardError.write(
+                Data("daVinci: launch agent \(error.code)\n".utf8)
+            )
+        case .idle, .disabled:
+            break
+        }
+        if let warning {
+            FileHandle.standardError.write(
+                Data("daVinci: launch agent record \(warning.code)\n".utf8)
+            )
+        }
     }
 
     private func startTheme(for window: NSWindow) {

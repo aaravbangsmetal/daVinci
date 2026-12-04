@@ -428,7 +428,7 @@ Scope: localhost and docs beside your terminal, and little else.
 
 ## P14 — Install and update
 
-- [ ] **P14.1 Launch agent.** Needs: P0.7, P5.8. `SMAppService`, `ProcessType=Interactive`, restart only on failure, environment rules from P1.5. Done when: logout/login, crash loop, app moved and app deleted are handled.
+- [x] **P14.1 Launch agent.** Needs: P0.7, P5.8. `SMAppService`, `ProcessType=Interactive`, restart only on failure, environment rules from P1.5. Done when: logout/login, crash loop, app moved and app deleted are handled.
 - [ ] **P14.2 Privacy.** Needs: P14.1. Usage descriptions, correct identity in prompts, a `davinci doctor` check. No launch-time permission requests. Done when: a clean-account matrix is recorded.
 - [ ] **P14.3 Package.** Needs: P0.5. Reproducible universal bundle, hardened runtime, Developer ID, notarization, Homebrew cask, CLI on PATH. Done when: a clean Mac installs and uninstalls completely.
 - [ ] **P14.4 App updates.** Needs: P14.3. Signed feed, user-controlled; app updates never touch a running daemon. Adding an updater dependency needs a decision. Done when: updating mid-build leaves the build running.
