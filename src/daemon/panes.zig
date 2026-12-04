@@ -67,6 +67,11 @@ pub const Pane = struct {
     subscribers: [limits.clients_max]?SubscriberSlot = @splat(null),
     reply_error: ?FeedError = null,
     closed: bool = false,
+    /// Set once the direct child is reaped. The pane stays readable so a
+    /// script can still collect its final screen and exit status.
+    exit_status: ?pty.ExitStatus = null,
+    /// Monotonic count of prompt starts seen in the authoritative terminal.
+    prompt_count: u64 = 0,
 
     /// Allocates the authority and its bounded effect queue. The pane joins
     /// the event loop through `attachHandle` once it owns a PaneHandle.
@@ -130,7 +135,7 @@ pub const Pane = struct {
             const drained = try self.authority.drain(.{
                 .context = self,
                 .reply = stageReply,
-                .effect = dropEffect,
+                .effect = countEffect,
                 .clipboard_write = dropClipboard,
             });
             if (drained.reply_overflow) return error.ReplyOverflow;
@@ -146,6 +151,16 @@ pub const Pane = struct {
         if (self.closed) return error.PaneClosed;
         const handle = self.handle orelse return error.PaneClosed;
         self.loop.enqueueInput(handle, .user, bytes) catch |err| return translate(err);
+    }
+
+    /// Record the direct child's normalized status. Pending exit waits read
+    /// this through their target after the loop has already drained output.
+    pub fn recordExit(self: *Pane, status: pty.ExitStatus) void {
+        self.exit_status = status;
+    }
+
+    pub fn promptCount(self: *const Pane) u64 {
+        return self.prompt_count;
     }
 
     /// Registers a view. The pane assigns a never-reused connection-local ID
@@ -217,7 +232,17 @@ fn translate(err: anyerror) FeedError {
     };
 }
 
-fn dropEffect(_: *anyopaque, _: terminal.Effects.Effect) void {}
+fn countEffect(context: *anyopaque, effect: terminal.Effects.Effect) void {
+    const self: *Pane = @ptrCast(@alignCast(context));
+    switch (effect) {
+        .semantic_prompt => |prompt| switch (prompt) {
+            .prompt_start => self.prompt_count +|= 1,
+            else => {},
+        },
+        else => {},
+    }
+}
+
 fn dropClipboard(_: *anyopaque, _: terminal.Effects.ViewToken, _: terminal.Effects.ClipboardWrite) void {}
 
 fn terminalSize(size: pty.Size) terminal.Size {
