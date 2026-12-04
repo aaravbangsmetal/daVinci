@@ -139,6 +139,24 @@ pub const App = struct {
         }
     }
 
+    /// The app observed reachability return. Every disconnected machine gets
+    /// its own phase-derived retry deadline instead of a shared instant.
+    pub fn networkRestored(self: *App, now_ms: u64) void {
+        for (self.connections.items) |item| item.networkRestored(now_ms);
+    }
+
+    /// The earliest deadline across every machine. A fully connected and idle
+    /// fleet returns null, so idle cost is one fixed poll tick for the whole
+    /// app, not one heartbeat per machine.
+    pub fn nextWake(self: *const App, now_ms: u64) ?u64 {
+        var earliest: ?u64 = null;
+        for (self.connections.items) |item| {
+            const wake = item.nextWake(now_ms) orelse continue;
+            earliest = if (earliest) |value| @min(value, wake) else wake;
+        }
+        return earliest;
+    }
+
     /// Services every connection once, then waits for readiness or the next
     /// reconnect/attach deadline. `max_wait_ms` is negative for no limit.
     pub fn step(self: *App, max_wait_ms: i32) !void {

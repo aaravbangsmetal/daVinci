@@ -1,0 +1,67 @@
+#!/bin/sh
+# Build and run the P17.10 many-machine simulation.
+#
+# Usage: tests/many-machines/run [--self-test] [--duration seconds]
+#
+# The harness drives the real client `App` and `Connection` scheduling with
+# sixty-four in-memory daemons, each modelling four panes. It measures this
+# process's CPU, physical footprint and wakeups and checks that a shared link
+# return spreads reconnects. It does not run SSH, PTYs or a renderer; see
+# README.md for what that leaves to P17.8.
+#
+# Run from the repository root on macOS 14 or later with the Zig version in
+# .zig-version. The harness is built in a temporary directory so the repository
+# build files stay untouched.
+
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0
+fi
+
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/many-machines/run requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/many-machines/run requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+# Resolve the pinned engine the same way the project build does.
+pkg_dir=${ZIG_LOCAL_PKG_DIR:-"$PWD/zig-pkg"}
+engine_hash=$(awk '
+    /[.]ghostty_vt[[:space:]]*=/ { engine = 1; next }
+    engine && /^[[:space:]]*},/ { exit }
+    engine && /[.]hash[[:space:]]*=/ { split($0, fields, "\""); print fields[2]; exit }
+' build.zig.zon)
+if [ -z "$engine_hash" ]; then
+    echo "tests/many-machines/run could not read the ghostty_vt pin" >&2
+    exit 1
+fi
+ZIG_LOCAL_PKG_DIR="$pkg_dir" zig build --fetch >&2
+engine="$pkg_dir/$engine_hash/macos-arm64_x86_64"
+if [ ! -f "$engine/libghostty-vt.a" ]; then
+    echo "tests/many-machines/run is missing the engine archive" >&2
+    exit 1
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-many-machines.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+zig translate-c -I"$engine/Headers" src/terminal/engine.h >"$work/engine_c.zig"
+
+zig build-exe -O ReleaseFast \
+    --dep client --dep terminal --dep protocol -Mroot="$PWD/tests/many-machines/many-machines.zig" \
+    --dep terminal --dep protocol -Mclient="$PWD/src/client/root.zig" \
+    --dep engine_c -Mterminal="$PWD/src/terminal/root.zig" \
+    -Mengine_c="$work/engine_c.zig" \
+    -Mprotocol="$PWD/src/protocol/root.zig" \
+    "$engine/libghostty-vt.a" -lc -femit-bin="$work/many-machines" >&2
+
+exec "$work/many-machines" "$@"

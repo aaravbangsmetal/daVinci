@@ -107,6 +107,13 @@ Dropping a file on a remote terminal offers to upload it and then inserts the re
 
 One Mac can be the control panel for many: up to 64 connected, listed in ⌘K. Connections are independent and reconnects are staggered. `davinci run --on a,b,c -- <command>` runs a command on named machines and reports each result. daVinci controls terminals and files, not screens.
 
+Each machine keeps a stable retry phase derived from its identity, so a shared
+outage that ends does not make all sixty-four retry in one tick. The client's
+one I/O thread services every machine without a per-machine idle timer; a
+connected idle machine schedules no wakeup, so idle cost does not grow with the
+machine count. One machine that keeps failing retries on its own deadline and
+does not delay a healthy machine's attach.
+
 ## Trust
 
 A remote daemon is **untrusted input** to your Mac.
