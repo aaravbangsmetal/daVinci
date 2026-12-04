@@ -395,6 +395,112 @@ test "a failed snapshot or exhausted table leaves the size applied and no stream
     try testing.expectEqual(subscriptions.max_streams, table.count);
 }
 
+test "compressed attach declares the plain length and shrinks the chunks" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    var line: [1200]u8 = undefined;
+    const pattern = "history history history history history history\r\n";
+    for (&line, 0..) |*byte, index| byte.* = pattern[index % pattern.len];
+    _ = try pane.writeEvent(&line);
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .compression = true,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expect(attachment.compressed);
+    try testing.expectEqual(@as(usize, line.len), attachment.snapshot_length);
+    try testing.expect(attachment.snapshot.len < line.len);
+    try testing.expectEqual(@as(u8, protocol.snapshot_compressed), attachment.beginFlags());
+
+    const compressed = try joinEncoded(testing.allocator, &attachment.snapshot);
+    defer testing.allocator.free(compressed);
+    const restored = try protocol.compression.decompress(testing.allocator, compressed, line.len);
+    defer testing.allocator.free(restored);
+    try testing.expectEqualStrings(&line, restored);
+
+    var begin_buffer: [20]u8 = undefined;
+    const begin = try attachment.encodeBegin(&begin_buffer);
+    const decoded = (try protocol.binary.decode(.snapshot_begin, begin)).snapshot_begin;
+    try testing.expectEqual(@as(u64, line.len), decoded.length);
+}
+
+test "compression combines with READY-only catch-up" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history history history history history history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .screen_only = true,
+        .compression = true,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expect(attachment.prefix_only);
+    // The fake READY prefix is three bytes, so compression correctly falls
+    // back to the plain transfer.
+    try testing.expect(!attachment.compressed);
+    try testing.expectEqual(protocol.snapshot_prefix_only, attachment.beginFlags());
+    const restored = try joinEncoded(testing.allocator, &attachment.snapshot);
+    defer testing.allocator.free(restored);
+    try testing.expectEqualStrings(pane.log.items[0..3], restored);
+}
+
+test "incompressible snapshots fall back to an uncompressed transfer" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    var noise: [512]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0x5051342e);
+    prng.random().bytes(&noise);
+    _ = try pane.writeEvent(&noise);
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    var attachment = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .compression = true,
+    }, &table, max_snapshot);
+    defer attachment.deinit();
+
+    try testing.expect(!attachment.compressed);
+    try testing.expectEqual(@as(u8, 0), attachment.beginFlags());
+    try testing.expectEqual(@as(usize, noise.len), attachment.snapshot_length);
+}
+
+test "compression requires an opted-in window" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    try testing.expectError(error.CompressionRequiresWindow, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        view,
+        .{ .compression = true },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectEqual(@as(usize, 0), pane.apply_calls);
+    try testing.expectEqual(@as(usize, 0), table.count);
+}
+
 test "begin releases its snapshot at every allocation failure site" {
     try testing.checkAllAllocationFailures(testing.allocator, exerciseBeginAllocations, .{});
 }

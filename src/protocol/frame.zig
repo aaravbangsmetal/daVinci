@@ -60,10 +60,14 @@ pub const MessageType = enum(u8) {
 /// `SNAPSHOT_BEGIN` bit 0: the transfer carries only the renderable prefix.
 pub const snapshot_prefix_only: u8 = 0x01;
 
+/// `SNAPSHOT_BEGIN` bit 1: snapshot chunks are gzip-compressed. The declared
+/// length is always the decompressed snapshot length.
+pub const snapshot_compressed: u8 = 0x02;
+
 pub const Header = struct {
     message_type: MessageType,
     payload_len: u32,
-    /// Only `SNAPSHOT_BEGIN` defines a flag (bit 0, prefix-only).
+    /// Only `SNAPSHOT_BEGIN` defines flags (bit 0 prefix-only, bit 1 gzip).
     flags: u8 = 0,
     /// Zero for control messages.
     stream_id: u64 = 0,
@@ -88,13 +92,22 @@ pub const Header = struct {
         return self.message_type == .snapshot_begin and
             self.flags & snapshot_prefix_only != 0;
     }
+
+    pub fn compressed(self: Header) bool {
+        return self.message_type == .snapshot_begin and
+            self.flags & snapshot_compressed != 0;
+    }
 };
 
 pub const ControlHeaderError = error{ InvalidStreamId, InvalidSequence };
 
-/// Unknown bits are protocol violations; bit 0 belongs only to `SNAPSHOT_BEGIN`.
+/// Unknown bits are protocol violations; bits 0 and 1 belong only to
+/// `SNAPSHOT_BEGIN`.
 pub fn validateFlags(message_type: MessageType, flags: u8) error{NonzeroFlags}!void {
-    const allowed: u8 = if (message_type == .snapshot_begin) snapshot_prefix_only else 0;
+    const allowed: u8 = if (message_type == .snapshot_begin)
+        snapshot_prefix_only | snapshot_compressed
+    else
+        0;
     if (flags & ~allowed != 0) return error.NonzeroFlags;
 }
 

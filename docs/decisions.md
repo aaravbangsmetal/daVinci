@@ -189,3 +189,10 @@ rename must update the product name and prose, `com.davinci.app`,
 `davincid`/`davinci`, `DAVINCI_` and every state path, the icon and the site.
 Revisit on a credible objection (rename immediately), before P16.4, or when a
 registrable name is chosen.
+
+
+## D31 — Adaptive windows and gzip snapshot transfers for slow links
+
+**Accepted for v0.** A windowed subscription starts at the 64 KiB minimum and grows only toward the bandwidth-delay product measured from cumulative acknowledgments, stopping at the granted 4 MiB ceiling. A local round trip or a stalled sample takes the fast path: local links use the full grant, and a stall returns to the minimum instead of waiting for an overflow. The daemon continues to enforce the existing byte accounting; adaptation only lowers the effective window, so overflow, RESYNC and screen-only catch-up are unchanged.
+
+Snapshot transfers may gzip their chunks when the attach subscription asks for compression. Bit 1 of `SNAPSHOT_BEGIN` marks a compressed transfer and the declared length remains the decompressed size; a transfer that does not shrink is sent plain with the bit clear. The codec is Zig's standard-library flate implementation, so there is no new library dependency and the daemon's link set is unchanged. Clients bound decompression by the declared snapshot ceiling and reject corrupt or oversized output. History is fetched by a later full attach, never by appending to a READY-only boundary. Revisit the codec only with measured compression and CPU data on a real slow link.

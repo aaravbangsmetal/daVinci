@@ -369,16 +369,16 @@ pub const Service = struct {
     fn onPeerFrame(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
         switch (frame.header.message_type) {
             .request => try self.handleRequest(entry, frame),
-            .output_ack => try applyOutputAck(entry, frame),
+            .output_ack => try applyOutputAck(entry, frame, peer.monotonicMs()),
             else => {},
         }
     }
 
     /// The protocol codec validates the 16-byte payload; the subscription
     /// table alone decides whether the stream and counters are valid.
-    fn applyOutputAck(entry: *Peer, frame: protocol.Frame) !void {
+    fn applyOutputAck(entry: *Peer, frame: protocol.Frame, now_ms: u64) !void {
         const ack = (try protocol.binary.decode(.output_ack, frame.payload)).output_ack;
-        _ = try entry.subscriptions.ackPayload(frame.header.stream_id, ack);
+        _ = try entry.subscriptions.ackPayloadAt(frame.header.stream_id, ack, now_ms);
     }
 
     /// Structural errors close the connection. Valid requests are dispatched

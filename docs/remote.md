@@ -29,10 +29,10 @@ The other Mac needs Remote Login enabled and an account. For a friend's Mac, rec
 
 Remote output can exceed the connection for long periods; local attach rarely does.
 
-- **Windowed output.** The client sends `OUTPUT_ACK`. The daemon keeps at most the subscription window in flight, so a keystroke's echo does not sit behind megabytes in SSH buffers. The window adapts between 64 KiB and 4 MiB.
+- **Windowed output.** The client sends `OUTPUT_ACK`. The daemon starts at 64 KiB and grows the effective window toward the measured bandwidth-delay product, capped by the 4 MiB grant. A keystroke's echo therefore does not sit behind megabytes in SSH buffers, and a long stall shrinks the window instead of waiting for an overflow.
 - **Catch up, don't replay.** When a remote client falls behind, drop queued output and send a screen-only snapshot: the prefix through READY. In probes that was 8–113 KB, 5–20 KB gzip-compressed with full history behind it, versus 1.9 MB for everything.
-- **History on demand.** Full snapshot pages load only when the user scrolls or searches.
-- Compress snapshot bytes; the codec is a P17 decision. Do not compress twice.
+- **History on demand.** A READY-only catch-up stays screen-only until the user scrolls or searches; that request attaches again with `screen_only: false` from a fresh full-snapshot boundary.
+- Snapshot bytes use gzip (RFC 1952) when both ends opt in, never live output and never twice. P17.4 selects the codec; `SNAPSHOT_BEGIN` bit 1 marks a compressed transfer and the declared length stays the decompressed size.
 - Reconnect with backoff and on network change or wake. The window keeps the last screen, dimmed, marked **Reconnecting**. Keys typed while disconnected are not sent and never replayed.
 - Prediction of typed characters is not in scope. Measure typing at 20, 80 and 200 ms round trip first.
 

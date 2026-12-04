@@ -43,6 +43,10 @@ pub const Options = struct {
     max_outgoing_bytes: usize = limits.live_queue_per_client_max,
     read_budget: usize = limits.pty_read_budget,
     write_budget: usize = limits.pty_read_budget,
+    /// Window requested for a full attach and for READY-only catch-up.
+    initial_window_bytes: u32 = limits.remote_output_window_max,
+    catch_up_window_bytes: u32 = limits.remote_output_window_min,
+    compression: bool = true,
     handshake_deadline_ms: u64 = limits.handshake_deadline_ms,
     partial_frame_deadline_ms: u64 = limits.partial_frame_deadline_ms,
 };
@@ -168,6 +172,15 @@ pub const Connection = struct {
     frame_generation: u64 = 0,
     exit_reported: bool = false,
 
+    /// Set only when the daemon echoed a window, which is what distinguishes
+    /// a windowed attach from legacy attach. Without it the client never
+    /// sends OUTPUT_ACK and never expects a prefix-only flag.
+    flow_window: ?u32 = null,
+    last_ack: ?protocol.binary.OutputAck = null,
+    deferred_ack: ?protocol.binary.OutputAck = null,
+    catch_up: bool = false,
+    history_requested: bool = false,
+
     pub fn initAt(
         allocator: std.mem.Allocator,
         options: Options,
@@ -180,6 +193,12 @@ pub const Connection = struct {
             if (options_attach.pane_id == 0) return error.InvalidAttach;
             try options_attach.view_size.validate();
         }
+        if (options.initial_window_bytes < limits.remote_output_window_min or
+            options.initial_window_bytes > limits.remote_output_window_max)
+            return error.InvalidWindow;
+        if (options.catch_up_window_bytes < limits.remote_output_window_min or
+            options.catch_up_window_bytes > limits.remote_output_window_max)
+            return error.InvalidWindow;
         if (!handshake.validEngineId(options.engine_build_id)) return error.InvalidEngineId;
 
         var connection: Connection = .{
@@ -241,6 +260,26 @@ pub const Connection = struct {
     /// Changes whenever the mirror content a renderer should draw changes.
     pub fn generation(self: *const Connection) u64 {
         return self.frame_generation;
+    }
+
+    /// Request the full-history snapshot after a READY-only catch-up. This is
+    /// a user action (scroll or search); the client never fetches history on
+    /// its own while a slow link is recovering.
+    pub fn requestHistory(self: *Connection) !void {
+        if (self.options.attach == null) return error.NoAttach;
+        if (self.state != .ready) return error.NotConnected;
+        self.history_requested = true;
+        self.catch_up = false;
+        // A response for the attach already in flight must not become
+        // unsolicited. Let it land, then ask again from `handleUpdate`.
+        if (self.pending_attach != null) return;
+        self.session.requestReattach();
+        self.reattach_at = monotonicMs();
+        self.maybeAttach(self.reattach_at);
+    }
+
+    pub fn isScreenOnly(self: *const Connection) bool {
+        return self.session.isScreenOnly();
     }
 
     pub fn beginFrame(self: *Connection, render: *terminal.RenderState) !bool {
@@ -444,6 +483,9 @@ pub const Connection = struct {
         self.next_input_sequence = 1;
         self.exit_reported = false;
         self.frame_started = null;
+        self.flow_window = null;
+        self.last_ack = null;
+        self.deferred_ack = null;
         self.handshake_deadline = now_ms + self.options.handshake_deadline_ms;
         self.session.disconnected();
         self.sendHello(now_ms);
@@ -555,7 +597,7 @@ pub const Connection = struct {
             .hello, .welcome => return error.UnexpectedHandshake,
             .response => try self.handleResponse(frame, now_ms),
             .snapshot_begin => {
-                const update = self.session.onSnapshotBegin(header.stream_id, header.sequence, frame.payload);
+                const update = self.session.onSnapshotBegin(header.stream_id, header.sequence, header.flags, frame.payload);
                 try self.handleUpdate(update, now_ms);
             },
             .snapshot_chunk => {
@@ -614,10 +656,14 @@ pub const Connection = struct {
         }
 
         const attached = attach.readResponse(&response) catch return error.InvalidResponse;
+        self.flow_window = attached.output_window_bytes;
+        self.last_ack = null;
+        self.deferred_ack = null;
         self.session.beginAttach(attached.stream_id, attached.epoch);
         self.exit_reported = false;
         self.reattach.reset();
         self.reattach_at = 0;
+        self.catch_up = false;
         self.pushEvent(.{ .attached = .{
             .machine = self.options.machine,
             .stream_id = attached.stream_id,
@@ -649,18 +695,57 @@ pub const Connection = struct {
             self.last_ready_generation = self.session.generation;
             self.reattach.reset();
             self.reattach_at = 0;
+            if (!self.session.isScreenOnly()) self.history_requested = false;
             self.pushEvent(.{ .mirror_ready = .{
                 .machine = self.options.machine,
                 .stream_id = self.session.stream_id,
                 .generation = self.session.generation,
             } });
+            if (self.history_requested and self.session.isScreenOnly()) {
+                self.session.requestReattach();
+                self.reattach_at = now_ms;
+                self.maybeAttach(now_ms);
+            }
         }
         if (update.changed) self.frame_generation +%= 1;
+        self.maybeAck();
+    }
+
+    fn maybeAck(self: *Connection) void {
+        if (self.flow_window == null) return;
+        if (self.state != .ready) return;
+
+        if (self.deferred_ack) |ack| {
+            if (!self.sendAck(ack)) return;
+            self.deferred_ack = null;
+        }
+
+        const ack = self.session.takeAck() orelse return;
+        if (self.last_ack) |previous| {
+            if (previous.highest_sequence_applied == ack.highest_sequence_applied and
+                previous.total_output_bytes_consumed == ack.total_output_bytes_consumed)
+                return;
+        }
+        if (!self.sendAck(ack)) {
+            self.deferred_ack = ack;
+            return;
+        }
+    }
+
+    fn sendAck(self: *Connection, ack: protocol.binary.OutputAck) bool {
+        var payload: [16]u8 = undefined;
+        const encoded = protocol.binary.encode(&payload, .{ .output_ack = ack }) catch return false;
+        self.queueFrame(.output_ack, self.session.stream_id, 0, encoded, .administrative) catch return false;
+        self.last_ack = ack;
+        return true;
     }
 
     fn scheduleReattach(self: *Connection, now_ms: u64) void {
         const delay = self.reattach.next();
         self.reattach_at = std.math.add(u64, now_ms, delay) catch now_ms;
+        // Every gap or RESYNC is a fall-behind event: the next attach asks
+        // only for the renderable screen, then history is fetched on demand.
+        self.catch_up = true;
     }
 
     fn maybeAttach(self: *Connection, now_ms: u64) void {
@@ -670,12 +755,21 @@ pub const Connection = struct {
         if (now_ms < self.reattach_at) return;
         const options_attach = self.options.attach orelse return;
 
+        const screen_only = self.catch_up and !self.history_requested;
         const request_id = self.next_request_id;
         self.next_request_id +%= 1;
         const payload = (attach.Request{
             .request_id = request_id,
             .pane_id = options_attach.pane_id,
             .view_size = options_attach.view_size,
+            .subscription = .{
+                .initial_window_bytes = if (screen_only)
+                    self.options.catch_up_window_bytes
+                else
+                    self.options.initial_window_bytes,
+                .screen_only = screen_only,
+                .compression = self.options.compression,
+            },
         }).encode(self.allocator) catch return;
         defer self.allocator.free(payload);
         self.queueFrame(.request, 0, 0, payload, .administrative) catch return;
@@ -751,9 +845,13 @@ pub const Connection = struct {
         }
         self.dropTransport();
         self.clearOutgoing();
+        self.catch_up = self.session.mirror != null;
         self.session.disconnected();
         self.pending_attach = null;
         self.frame_started = null;
+        self.flow_window = null;
+        self.last_ack = null;
+        self.deferred_ack = null;
         self.pushEvent(.{ .disconnected = .{ .machine = self.options.machine, .reason = reason } });
         if (input_frames != 0) {
             self.pushEvent(.{ .input_incomplete = .{

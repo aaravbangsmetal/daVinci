@@ -514,6 +514,9 @@ test "attach subscription options enforce bounds, types and the legacy default" 
     try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":false}}", true);
     try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":0}}", false);
     try expectRequest("pane.attach", view ++ ",\"subscription\":{\"screen_only\":null}}", false);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"compression\":true}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"compression\":false}}", true);
+    try expectRequest("pane.attach", view ++ ",\"subscription\":{\"compression\":0}}", false);
     try expectRequest("pane.attach", view ++ ",\"subscription\":null}", false);
     try expectRequest("pane.attach", view ++ ",\"subscription\":[]}", false);
     // Unknown fields are ignored, as the control JSON contract requires.
@@ -536,10 +539,12 @@ test "subscription option helper supplies the contract default" {
     const defaults = control_schema.readSubscriptionOptions(empty.value.object).?;
     try testing.expectEqual(limits.remote_output_window_max, defaults.initial_window_bytes);
     try testing.expect(!defaults.screen_only);
+    try testing.expect(!defaults.compression);
 
-    const chosen = try control.parseObject(gpa, "{\"initial_window_bytes\":65536,\"screen_only\":true}");
+    const chosen = try control.parseObject(gpa, "{\"initial_window_bytes\":65536,\"screen_only\":true,\"compression\":true}");
     defer chosen.deinit();
     const options = control_schema.readSubscriptionOptions(chosen.value.object).?;
     try testing.expectEqual(@as(u32, 65536), options.initial_window_bytes);
     try testing.expect(options.screen_only);
+    try testing.expect(options.compression);
 }

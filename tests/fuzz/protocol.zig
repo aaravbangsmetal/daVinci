@@ -129,9 +129,10 @@ fn exercise(gpa: std.mem.Allocator, random: std.Random, iteration: u64) !void {
                 break :blk error.UnknownType;
             },
             .flags => blk: {
-                // SNAPSHOT_BEGIN owns bit 0; every higher bit is unsupported.
+                // SNAPSHOT_BEGIN owns bits 0 and 1; every higher bit is
+                // unsupported and no other frame defines a flag.
                 buffer[last_start + 5] = if (buffer[last_start + 4] == @backingInt(protocol.MessageType.snapshot_begin))
-                    random.intRangeAtMost(u8, 2, 255)
+                    random.intRangeAtMost(u8, 4, 255)
                 else
                     random.intRangeAtMost(u8, 1, 255);
                 break :blk error.NonzeroFlags;

@@ -12,9 +12,12 @@ pub const module_name = "protocol";
 pub const limits = @import("limits.zig");
 pub const binary = @import("binary.zig");
 pub const control = @import("control.zig");
+pub const compression = @import("compression.zig");
 pub const handshake = @import("handshake.zig");
 
 const frame = @import("frame.zig");
+pub const snapshot_prefix_only = frame.snapshot_prefix_only;
+pub const snapshot_compressed = frame.snapshot_compressed;
 pub const header_len = frame.header_len;
 pub const MessageType = frame.MessageType;
 pub const Header = frame.Header;

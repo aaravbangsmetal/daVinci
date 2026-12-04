@@ -43,14 +43,25 @@ test "the prefix-only flag is confined to snapshot_begin and carries its length"
     const decoded = (try binary.decode(.snapshot_begin, wire[frame.header_len..])).snapshot_begin;
     try testing.expectEqual(@as(u64, prefix.len), decoded.length);
 
+    // Compression is a second snapshot-only bit and may be combined.
+    const compressed = try encoder.encodeHeader(.{
+        .message_type = .snapshot_begin,
+        .flags = frame.snapshot_compressed,
+        .stream_id = 1,
+        .sequence = 41,
+        .payload = encoded,
+    });
+    try testing.expect(!(try frame.decodeHeader(&compressed, limits.frame_payload_max)).prefixOnly());
+    try testing.expect((try frame.decodeHeader(&compressed, limits.frame_payload_max)).compressed());
+
     // Unknown flag bits and flag bits on other frames are rejected.
     try testing.expectError(error.NonzeroFlags, encoder.encodeHeader(.{
         .message_type = .snapshot_begin,
-        .flags = 0x02,
+        .flags = 0x04,
     }));
     try testing.expectError(error.NonzeroFlags, encoder.encodeHeader(.{
         .message_type = .snapshot_begin,
-        .flags = 0x03,
+        .flags = 0x05,
     }));
     try testing.expectError(error.NonzeroFlags, encoder.encodeHeader(.{
         .message_type = .output,
@@ -62,7 +73,7 @@ test "the prefix-only flag is confined to snapshot_begin and carries its length"
     invalid[4] = @backingInt(frame.MessageType.output);
     try testing.expectError(error.NonzeroFlags, frame.decodeHeader(&invalid, limits.frame_payload_max));
     invalid = wire[0..frame.header_len].*;
-    invalid[5] = 0x02;
+    invalid[5] = 0x04;
     try testing.expectError(error.NonzeroFlags, frame.decodeHeader(&invalid, limits.frame_payload_max));
 
     // A full snapshot leaves the flag clear.

@@ -40,6 +40,7 @@ pub const Error = error{
     InvalidTarget,
     InvalidAttach,
     InvalidViewSize,
+    InvalidWindow,
     InvalidEngineId,
 } || std.mem.Allocator.Error || std.Thread.SpawnError;
 
