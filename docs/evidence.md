@@ -189,8 +189,9 @@ from what still needs a clean account and a signed release build.
 
 The bundle was built with `scripts/dev --no-launch`, which runs `zig build`,
 `swift build` and `scripts/bundle` to produce
-`zig-out/dev/daVinci Dev.app` (ad hoc signed, `com.davinci.app.dev`). The
-command under test was:
+`zig-out/dev/daVinci Dev.app` (ad hoc signed, `com.davinci.app.dev`, no
+LaunchAgent because the dev loop starts the daemon directly). The command under
+test was:
 
 ```sh
 zig-out/bin/davinci doctor --bundle "zig-out/dev/daVinci Dev.app"
@@ -205,6 +206,20 @@ It exited `0` with `0 failure(s), 2 warning(s)`:
 | signature | warning: ad-hoc signature; a development rebuild changes the prompt identity |
 | launch-agent | warning: no bundled LaunchAgent; the development app starts the daemon directly |
 | location | ok: location stays unavailable and is not declared |
+
+After P14.1 merged, the same app bundled with
+`scripts/bundle --launch-agent` reported:
+
+```sh
+zig-out/bin/davinci doctor --bundle /tmp/p142-bundle/daVinci Dev.app
+# [ok] launch-agent: com.davinci.app.dev.agent -> Contents/MacOS/davincid
+# doctor: 0 failure(s), 1 warning(s)
+```
+
+The remaining warning is the ad hoc signature. The bundled agent matches the
+P14.1 template: `ProcessType=Interactive`, an
+`AssociatedBundleIdentifiers` entry for the app, and `KeepAlive` with
+`SuccessfulExit=false`.
 
 The same command with `--json` printed the same five checks and `"ok":true`. A
 missing bundle (`--bundle /nonexistent/daVinci.app`) exited `1` with

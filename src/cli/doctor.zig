@@ -452,11 +452,21 @@ fn addLaunchAgentFacts(
         }
         try readStringList(allocator, object, "AssociatedBundleIdentifiers", &associated);
 
+        // The parsed plist is freed when this loop body ends, so the fields
+        // the facts keep must be copies, not slices into it.
+        const label = try allocator.dupe(u8, stringField(object, "Label") orelse "");
+        errdefer allocator.free(label);
+        const bundle_program = try allocator.dupe(u8, stringField(object, "BundleProgram") orelse "");
+        errdefer allocator.free(bundle_program);
+        const process_type = try allocator.dupe(u8, stringField(object, "ProcessType") orelse "");
+        errdefer allocator.free(process_type);
+
         facts.launch_agent = .{
-            .label = stringField(object, "Label") orelse "",
-            .bundle_program = stringField(object, "BundleProgram") orelse "",
-            .process_type = stringField(object, "ProcessType") orelse "",
-            .associated_bundle_ids = associated.items,
+            .label = label,
+            .bundle_program = bundle_program,
+            .process_type = process_type,
+            // Shrink to the exact length so the later free matches the allocation.
+            .associated_bundle_ids = try associated.toOwnedSlice(allocator),
             .has_keep_alive = object.get("KeepAlive") != null,
         };
         facts.launch_agent_error = null;
@@ -468,6 +478,9 @@ fn freeLaunchAgent(allocator: std.mem.Allocator, facts: *Facts) void {
     if (facts.launch_agent) |agent| {
         for (agent.associated_bundle_ids) |item| allocator.free(item);
         allocator.free(agent.associated_bundle_ids);
+        allocator.free(agent.label);
+        allocator.free(agent.bundle_program);
+        allocator.free(agent.process_type);
     }
 }
 
@@ -859,4 +872,39 @@ test "readPlist owns strings after the process output is freed" {
         else => return error.NotADictionary,
     };
     try testing.expectEqualStrings("com.davinci.app", stringField(object, "CFBundleIdentifier").?);
+}
+
+test "launch agent facts free the exact allocation" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const relative = "Contents/Library/LaunchAgents";
+    try tmp.dir.createDirPath(testing.io, relative);
+    const contents =
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        \\<plist version="1.0">
+        \\<dict>
+        \\  <key>Label</key><string>com.davinci.app.agent</string>
+        \\  <key>BundleProgram</key><string>Contents/MacOS/davincid</string>
+        \\  <key>ProcessType</key><string>Interactive</string>
+        \\  <key>AssociatedBundleIdentifiers</key>
+        \\  <array><string>com.davinci.app</string><string>com.davinci.app.dev</string></array>
+        \\  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+        \\</dict>
+        \\</plist>
+    ;
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = relative ++ "/com.davinci.app.agent.plist", .data = contents });
+
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const length = try tmp.dir.realPath(testing.io, &path_buffer);
+    var facts: Facts = .{ .bundle = path_buffer[0..length], .info = undefined, .signature = .{} };
+    try addLaunchAgentFacts(testing.allocator, testing.io, facts.bundle, &facts);
+    defer freeLaunchAgent(testing.allocator, &facts);
+
+    const agent = facts.launch_agent.?;
+    try testing.expectEqualStrings("com.davinci.app.agent", agent.label);
+    try testing.expectEqualStrings("Contents/MacOS/davincid", agent.bundle_program);
+    try testing.expectEqualStrings("Interactive", agent.process_type);
+    try testing.expectEqual(@as(usize, 2), agent.associated_bundle_ids.len);
+    try testing.expect(agent.has_keep_alive);
 }
