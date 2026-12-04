@@ -114,6 +114,15 @@ pub const methods = [_]Fixture{
         .message = "The layout changed.",
     },
     .{
+        .method = .@"pane.focus",
+        .request_id = 22,
+        .request = "{\"request_id\":22,\"method\":\"pane.focus\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\"}}",
+        .success = "{\"request_id\":22,\"result\":{\"revision\":8}}",
+        .failure = "{\"request_id\":22,\"error\":{\"code\":\"not_found\",\"message\":\"Pane not found.\"}}",
+        .code = .not_found,
+        .message = "Pane not found.",
+    },
+    .{
         .method = .@"pane.undo",
         .request_id = 11,
         .request = "{\"request_id\":11,\"method\":\"pane.undo\",\"params\":{\"closed_id\":\"00000000000000000000000000000003\"}}",

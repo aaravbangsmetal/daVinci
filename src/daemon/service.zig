@@ -9,6 +9,8 @@ const model = @import("model");
 const pty = @import("pty");
 const event_loop = @import("event-loop.zig");
 const panes = @import("panes.zig");
+const attach = @import("attach.zig");
+const slow_clients = @import("slow-clients.zig");
 const socket = @import("socket.zig");
 const peer = @import("peer.zig");
 const handshake = @import("handshake.zig");
@@ -16,6 +18,7 @@ const requests = @import("requests.zig");
 const subscriptions = @import("subscriptions.zig");
 const lifecycle = @import("lifecycle.zig");
 const signals = @import("signals.zig");
+const terminal = @import("terminal");
 
 const EventLoop = event_loop.EventLoop;
 const ControlHandle = event_loop.ControlHandle;
@@ -29,6 +32,32 @@ pub const Options = struct {
     advertised_limits: handshake.Limits = .{},
     handshake_deadline_ms: u64 = limits.handshake_deadline_ms,
     partial_frame_deadline_ms: u64 = limits.partial_frame_deadline_ms,
+    /// Environment inherited by the daemon at startup, used only to build a
+    /// pane's login shell. Tests that never run a program leave it empty.
+    inherited_env: []const [*:0]const u8 = &.{},
+    /// Passed to the shell as `DAVINCI_SOCKET`.
+    socket_path: []const u8 = "",
+    /// Injected by tests so a control request does not start the user's shell.
+    spawn: ?Spawn = null,
+    default_size: pty.Size = .{ .cols = 80, .rows = 24 },
+};
+
+/// A control request may need a terminal. Production spawns a login shell and
+/// hands back the child; a test may open a bare PTY with no child process.
+pub const Spawn = struct {
+    context: ?*anyopaque,
+    run: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, request: SpawnRequest) anyerror!Spawned,
+};
+
+pub const SpawnRequest = struct {
+    pane: model.Id,
+    cwd: ?[:0]const u8,
+    size: pty.Size,
+};
+
+pub const Spawned = union(enum) {
+    child: pty.Child,
+    device: pty.Pty,
 };
 
 pub const StopReason = union(enum) {
@@ -36,11 +65,24 @@ pub const StopReason = union(enum) {
     request,
 };
 
+const Attachment = struct {
+    pane: *panes.Pane,
+    attachment: attach.Attachment,
+    pane_subscription: u64,
+    peer: *Peer,
+    live: *slow_clients.Table,
+    allocator: std.mem.Allocator,
+    end_sent: bool = false,
+    dead: bool = false,
+};
+
 pub const Peer = struct {
     connection: peer.Connection,
     handle: ControlHandle,
     requests: requests.Table = .{},
     subscriptions: subscriptions.Table = .{},
+    live: slow_clients.Table = .{},
+    attachments: [subscriptions.max_streams]?*Attachment = @splat(null),
 };
 
 pub const Service = struct {
@@ -48,7 +90,7 @@ pub const Service = struct {
     loop: EventLoop,
     listener: socket.Listener,
     listener_handle: ControlHandle,
-    peers: [limits.clients_max]?Peer = @splat(null),
+    peers: [limits.clients_max]?*Peer = @splat(null),
     pane_slots: [limits.panes_max]?*panes.Pane = @splat(null),
     scratch: [limits.pty_read_budget]u8 = undefined,
     daemon_id: [16]u8,
@@ -56,10 +98,11 @@ pub const Service = struct {
     advertised_limits: handshake.Limits,
     handshake_deadline_ms: u64,
     partial_frame_deadline_ms: u64,
-    /// The model revision advertised by `server.status` and checked by
-    /// `server.stop`. P5.3 updates this when it applies model actions; a
-    /// daemon without a model starts at zero.
-    model_revision: u64 = 0,
+    inherited_env: []const [*:0]const u8,
+    socket_path: []const u8,
+    spawn: ?Spawn,
+    default_size: pty.Size,
+    state: model.State,
     stop_reason: ?StopReason = null,
     wake: ?*signals.Relay = null,
     wake_handle: ?ControlHandle = null,
@@ -80,6 +123,12 @@ pub const Service = struct {
         const listener_handle = try loop.watchControl(listener.fd);
         errdefer loop.unwatchControl(listener_handle) catch {};
 
+        var seed: [std.Random.DefaultCsprng.secret_seed_length]u8 = undefined;
+        c.arc4random_buf(&seed, seed.len);
+        var csprng = std.Random.DefaultCsprng.init(seed);
+        var state = model.State.init(allocator, csprng.random());
+        errdefer state.deinit();
+
         return .{
             .allocator = allocator,
             .loop = loop,
@@ -90,25 +139,35 @@ pub const Service = struct {
             .advertised_limits = options.advertised_limits,
             .handshake_deadline_ms = options.handshake_deadline_ms,
             .partial_frame_deadline_ms = options.partial_frame_deadline_ms,
+            .inherited_env = options.inherited_env,
+            .socket_path = options.socket_path,
+            .spawn = options.spawn,
+            .default_size = options.default_size,
+            .state = state,
         };
     }
 
     pub fn deinit(self: *Service) void {
+        // Peers hold subscriptions to pane runtimes; detach them before the
+        // runtimes are freed.
+        for (&self.peers) |*slot| {
+            const entry = slot.* orelse continue;
+            self.loop.unwatchControl(entry.handle) catch {};
+            self.endPeerAttachments(entry);
+            entry.live.deinit(self.allocator);
+            entry.subscriptions.deinit(self.allocator);
+            entry.requests.clear();
+            entry.connection.deinit(self.allocator);
+            self.allocator.destroy(entry);
+            slot.* = null;
+        }
         for (&self.pane_slots) |*slot| {
             if (slot.*) |pane| {
                 pane.deinit();
                 slot.* = null;
             }
         }
-        for (&self.peers) |*slot| {
-            if (slot.*) |*entry| {
-                self.loop.unwatchControl(entry.handle) catch {};
-                entry.subscriptions.deinit(self.allocator);
-                entry.requests.clear();
-                entry.connection.deinit(self.allocator);
-                slot.* = null;
-            }
-        }
+        self.state.deinit();
         if (self.wake_handle) |handle| self.loop.unwatchControl(handle) catch {};
         self.loop.unwatchControl(self.listener_handle) catch {};
         self.loop.deinit();
@@ -125,7 +184,7 @@ pub const Service = struct {
     }
 
     pub fn revision(self: *const Service) u64 {
-        return self.model_revision;
+        return self.state.revision;
     }
 
     pub fn stopReason(self: *const Service) ?StopReason {
@@ -190,6 +249,13 @@ pub const Service = struct {
         return null;
     }
 
+    fn findPaneById(self: *Service, id: model.Id) ?*panes.Pane {
+        for (&self.pane_slots) |*slot| {
+            if (slot.*) |pane| if (pane.id == id) return pane;
+        }
+        return null;
+    }
+
     /// Adopts a spawned child as an authoritative pane. The service takes
     /// ownership of the child and its runtime on success. A failure before
     /// adoption leaves the caller owning `child`, which is aborted here.
@@ -206,6 +272,33 @@ pub const Service = struct {
         errdefer runtime.deinit();
         const handle = self.loop.addChild(owned) catch |err| {
             owned.abort();
+            return err;
+        };
+        runtime.attachHandle(handle);
+        // Best effort: a later close may signal the session, but an
+        // unprovable identity simply means the pane is left alone.
+        if (pty.termination.Session.capture(event_loop.EventLoop.paneGeneration(handle), owned.pid)) |session| {
+            self.loop.identifyPane(handle, session) catch {};
+        } else |_| {}
+        self.pane_slots[slot] = runtime;
+        return runtime;
+    }
+
+    /// Adopts an already opened PTY with no child process. Control tests use
+    /// this so a create request never starts the user's login shell.
+    pub fn adoptDevicePane(self: *Service, id: model.Id, device: pty.Pty) !*panes.Pane {
+        var owned = device;
+        const slot = self.freePaneSlot() orelse {
+            owned.close();
+            return error.PaneLimit;
+        };
+        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.size) catch |err| {
+            owned.close();
+            return err;
+        };
+        errdefer runtime.deinit();
+        const handle = self.loop.addPane(owned) catch |err| {
+            owned.close();
             return err;
         };
         runtime.attachHandle(handle);
@@ -235,6 +328,7 @@ pub const Service = struct {
             }
             const now = peer.monotonicMs();
             self.closeExpired(now);
+            self.expireCloses(now);
             var timeout: ?*const c.timespec = null;
             var timeout_value: c.timespec = undefined;
             if (self.nextDeadline()) |deadline| {
@@ -251,54 +345,93 @@ pub const Service = struct {
 
     fn flushAllPeers(self: *Service) void {
         for (&self.peers) |*slot| {
-            if (slot.*) |*entry| {
-                _ = entry.connection.flush() catch {
-                    self.closePeer(entry.handle);
-                    continue;
-                };
-                self.loop.setControlWrite(entry.handle, entry.connection.hasPendingWrite()) catch {
-                    self.closePeer(entry.handle);
-                };
-            }
+            const entry = slot.* orelse continue;
+            _ = entry.connection.flush() catch {
+                self.closePeer(entry.handle);
+                continue;
+            };
+            self.loop.setControlWrite(entry.handle, entry.connection.hasPendingWrite()) catch {
+                self.closePeer(entry.handle);
+            };
         }
     }
 
     fn nextDeadline(self: *const Service) ?u64 {
-        var earliest: ?u64 = null;
+        var earliest = self.state.nextCloseDeadline();
         for (self.peers) |slot| {
-            if (slot) |entry| {
-                const deadline = entry.connection.nextDeadline() orelse continue;
-                earliest = if (earliest) |current| @min(current, deadline) else deadline;
-            }
+            const entry = slot orelse continue;
+            const deadline = entry.connection.nextDeadline() orelse continue;
+            earliest = if (earliest) |current| @min(current, deadline) else deadline;
         }
         return earliest;
     }
 
+    fn expireCloses(self: *Service, now: u64) void {
+        var batch: model.closing.TerminationBatch = .{};
+        self.state.expire(now, &batch);
+        for (batch.items()) |id| self.releaseTerminal(id);
+    }
+
     fn closeExpired(self: *Service, now: u64) void {
         for (&self.peers) |*slot| {
-            if (slot.*) |entry| {
-                if (!entry.connection.expired(now)) continue;
-                self.closePeer(entry.handle);
-            }
+            const entry = slot.* orelse continue;
+            if (!entry.connection.expired(now)) continue;
+            self.closePeer(entry.handle);
         }
     }
 
     fn closePeer(self: *Service, handle: ControlHandle) void {
         for (&self.peers) |*slot| {
-            const entry = &(slot.* orelse continue);
+            const entry = slot.* orelse continue;
             if (entry.handle != handle) continue;
             self.loop.unwatchControl(handle) catch {};
+            self.endPeerAttachments(entry);
+            entry.live.deinit(self.allocator);
             entry.subscriptions.deinit(self.allocator);
             entry.requests.clear();
             entry.connection.deinit(self.allocator);
+            self.allocator.destroy(entry);
             slot.* = null;
             return;
         }
     }
 
-    fn findPeer(self: *Service, handle: ControlHandle) ?*Peer {
+    fn endPeerAttachments(self: *Service, entry: *Peer) void {
+        for (&entry.attachments) |*slot| {
+            const attachment = slot.* orelse continue;
+            if (!attachment.dead) {
+                attachment.pane.unsubscribe(attachment.pane_subscription);
+                entry.subscriptions.end(self.allocator, attachment.attachment.stream_id);
+                entry.live.remove(self.allocator, attachment.attachment.stream_id);
+            }
+            attachment.attachment.deinit();
+            self.allocator.destroy(attachment);
+            slot.* = null;
+        }
+    }
+
+    fn endPaneAttachments(self: *Service, pane: *panes.Pane) void {
         for (&self.peers) |*slot| {
-            if (slot.*) |*entry| if (entry.handle == handle) return entry;
+            const entry = slot.* orelse continue;
+            for (&entry.attachments) |*attachment_slot| {
+                const attachment = attachment_slot.* orelse continue;
+                if (attachment.pane != pane) continue;
+                if (!attachment.dead) {
+                    attachment.pane.unsubscribe(attachment.pane_subscription);
+                    entry.subscriptions.end(self.allocator, attachment.attachment.stream_id);
+                    entry.live.remove(self.allocator, attachment.attachment.stream_id);
+                }
+                attachment.attachment.deinit();
+                self.allocator.destroy(attachment);
+                attachment_slot.* = null;
+            }
+        }
+    }
+
+    fn findPeer(self: *Service, handle: ControlHandle) ?*Peer {
+        for (self.peers) |slot| {
+            const entry = slot orelse continue;
+            if (entry.handle == handle) return entry;
         }
         return null;
     }
@@ -314,7 +447,12 @@ pub const Service = struct {
             _ = c.close(fd);
             return err;
         };
-        self.peers[slot] = .{
+        const entry = self.allocator.create(Peer) catch |err| {
+            self.loop.unwatchControl(handle) catch {};
+            _ = c.close(fd);
+            return err;
+        };
+        entry.* = .{
             .connection = peer.Connection.init(fd, .{
                 .daemon_id = self.daemon_id,
                 .engine_build_id = self.engine_build_id,
@@ -324,6 +462,7 @@ pub const Service = struct {
             }, peer.monotonicMs()),
             .handle = handle,
         };
+        self.peers[slot] = entry;
     }
 
     fn acceptReady(self: *Service) !void {
@@ -360,10 +499,80 @@ pub const Service = struct {
                 return;
             };
         }
+        self.pumpAttachments(entry);
         const want_write = entry.connection.hasPendingWrite();
         self.loop.setControlWrite(handle, want_write) catch {
             self.closePeer(handle);
         };
+    }
+
+    fn pumpAllAttachments(self: *Service) void {
+        for (&self.peers) |*slot| {
+            const entry = slot.* orelse continue;
+            self.pumpAttachments(entry);
+            const want_write = entry.connection.hasPendingWrite();
+            self.loop.setControlWrite(entry.handle, want_write) catch {
+                self.closePeer(entry.handle);
+            };
+        }
+    }
+
+    /// Queue the rest of an attachment's snapshot, then any buffered live
+    /// output, without growing past the connection's bounded queue. A full
+    /// queue simply resumes when the socket becomes writable.
+    fn pumpAttachments(self: *Service, entry: *Peer) void {
+        for (&entry.attachments, 0..) |*slot, index| {
+            const attachment = slot.* orelse continue;
+            if (attachment.dead) {
+                self.retireAttachment(entry, index);
+                continue;
+            }
+            while (true) {
+                if (!attachment.end_sent) {
+                    if (attachment.attachment.peekChunk()) |snapshot_chunk| {
+                        entry.connection.queue(self.allocator, .{
+                            .message_type = .snapshot_chunk,
+                            .stream_id = attachment.attachment.stream_id,
+                            .payload = snapshot_chunk,
+                        }) catch |err| switch (err) {
+                            error.QueueFull => return,
+                            else => {
+                                attachment.dead = true;
+                                return;
+                            },
+                        };
+                        attachment.attachment.advanceChunk();
+                        continue;
+                    }
+                    entry.connection.queue(self.allocator, .{
+                        .message_type = .snapshot_end,
+                        .stream_id = attachment.attachment.stream_id,
+                    }) catch |err| switch (err) {
+                        error.QueueFull => return,
+                        else => {
+                            attachment.dead = true;
+                            return;
+                        },
+                    };
+                    attachment.end_sent = true;
+                    continue;
+                }
+                const chunk = entry.live.peek(attachment.attachment.stream_id) orelse break;
+                entry.connection.queue(self.allocator, .{
+                    .message_type = .output,
+                    .stream_id = attachment.attachment.stream_id,
+                    .sequence = chunk.sequence,
+                    .payload = chunk.bytes,
+                }) catch |err| switch (err) {
+                    error.QueueFull => return,
+                    else => {
+                        attachment.dead = true;
+                        return;
+                    },
+                };
+                entry.live.pop(self.allocator, attachment.attachment.stream_id);
+            }
+        }
     }
 
     fn onPeerFrame(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
@@ -395,6 +604,19 @@ pub const Service = struct {
             .call => |call| switch (call.method) {
                 .@"server.status" => try self.replyStatus(entry, request.request_id),
                 .@"server.stop" => try self.stopDaemon(entry, request.request_id, call.params),
+                .@"window.list" => try self.listWindows(entry, request.request_id, call.params),
+                .@"window.create" => try self.createWindow(entry, request.request_id, call.params),
+                .@"window.close" => try self.closeWindow(entry, request.request_id, call.params),
+                .@"tab.create" => try self.createTab(entry, request.request_id, call.params),
+                .@"tab.close" => try self.closeTab(entry, request.request_id, call.params),
+                .@"tab.move" => try self.moveTab(entry, request.request_id, call.params),
+                .@"pane.create" => try self.createPane(entry, request.request_id, call.params),
+                .@"pane.split" => try self.splitPane(entry, request.request_id, call.params),
+                .@"pane.close" => try self.closePane(entry, request.request_id, call.params),
+                .@"pane.focus" => try self.focusPane(entry, request.request_id, call.params),
+                .@"pane.undo" => try self.undoClose(entry, request.request_id, call.params),
+                .@"pane.attach" => try self.attachPane(entry, request.request_id, call.params),
+                .@"pane.detach" => try self.detachPane(entry, request.request_id, call.params),
                 else => try self.replyError(entry, request.request_id, "unsupported", "The daemon does not implement this method yet."),
             },
         }
@@ -404,7 +626,7 @@ pub const Service = struct {
         var id: [32]u8 = undefined;
         lifecycle.writeId(&self.daemon_id, &id);
         const Result = struct { daemon_id: []const u8, revision: u64 };
-        try self.replyResult(entry, request_id, Result{ .daemon_id = &id, .revision = self.model_revision });
+        try self.replyResult(entry, request_id, Result{ .daemon_id = &id, .revision = self.state.revision });
     }
 
     fn stopDaemon(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
@@ -422,13 +644,506 @@ pub const Service = struct {
             return self.replyError(entry, request_id, "invalid_params", "The revision is invalid.");
         const expected = std.fmt.parseInt(u64, revision_value.number_string, 10) catch
             return self.replyError(entry, request_id, "invalid_params", "The revision is invalid.");
-        if (expected != self.model_revision)
+        if (expected != self.state.revision)
             return self.replyError(entry, request_id, "revision_conflict", "The layout changed.");
         if (self.stop_reason != null)
             return self.replyError(entry, request_id, "invalid_params", "The daemon is already stopping.");
 
-        try self.replyResult(entry, request_id, .{});
+        const Empty = struct {};
+        try self.replyResult(entry, request_id, Empty{});
         self.stop_reason = .request;
+    }
+
+    fn listWindows(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const offset = jsonU32(params, "offset") orelse 0;
+        const start: usize = if (offset < self.state.windows.items.len) offset else self.state.windows.items.len;
+
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+
+        var out: std.ArrayList(u8) = .empty;
+        try out.appendSlice(allocator, "{\"revision\":");
+        try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{d}", .{self.state.revision}));
+        try out.appendSlice(allocator, ",\"windows\":[");
+
+        var index = start;
+        var count: u32 = 0;
+        const budget = limits.control_json_max - 4096;
+        while (index < self.state.windows.items.len and count < limits.windows_max) : (index += 1) {
+            const encoded = try serializeWindow(allocator, self.state.windows.items[index]);
+            const extra = encoded.len + @intFromBool(count != 0) + 1;
+            if (out.items.len + extra > budget and count != 0) break;
+            if (count != 0) try out.append(allocator, ',');
+            try out.appendSlice(allocator, encoded);
+            count += 1;
+        }
+
+        const more = index < self.state.windows.items.len;
+        if (more) {
+            const suffix = try std.fmt.allocPrint(allocator, "],\"next_offset\":{d}}}", .{offset + count});
+            try out.appendSlice(allocator, suffix);
+        } else {
+            try out.appendSlice(allocator, "]}");
+        }
+        try self.replyRawResult(entry, request_id, out.items);
+    }
+
+    fn createWindow(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const spec = jsonNewPane(params.get("pane")) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The new pane is invalid.");
+        const title = jsonString(params, "title") orelse "";
+        const tab_title = jsonString(params, "tab_title") orelse "";
+        const ids = self.state.id_generator.forRevision(3, self.state.revision);
+
+        var spawned = self.spawnForPane(spec, ids[2]) catch
+            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+        defer abortSpawned(spawned);
+
+        _ = (try self.applyAction(entry, request_id, .{ .create_window = .{
+            .title = title,
+            .tab_title = tab_title,
+            .pane = spec,
+        } })) orelse return;
+        try self.adoptSpawned(entry, request_id, ids[2], &spawned);
+
+        var window_id = ids[0].toHex();
+        var tab_id = ids[1].toHex();
+        var pane_id = ids[2].toHex();
+        const Result = struct { window_id: []const u8, tab_id: []const u8, pane_id: []const u8, revision: u64 };
+        try self.replyResult(entry, request_id, Result{
+            .window_id = &window_id,
+            .tab_id = &tab_id,
+            .pane_id = &pane_id,
+            .revision = self.state.revision,
+        });
+    }
+
+    fn closeWindow(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "window_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The window ID is invalid.");
+        if (!try self.checkRevision(entry, request_id, params)) return;
+        _ = (try self.applyAction(entry, request_id, .{ .close_window = .{ .window = id, .now_ms = peer.monotonicMs() } })) orelse return;
+        self.processReleased();
+        try self.replyRevision(entry, request_id);
+    }
+
+    fn createTab(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const window_id = jsonId(params, "window_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The window ID is invalid.");
+        const spec = jsonNewPane(params.get("pane")) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The new pane is invalid.");
+        const title = jsonString(params, "title") orelse "";
+        const index = jsonU32(params, "index");
+        const ids = self.state.id_generator.forRevision(2, self.state.revision);
+
+        var spawned = self.spawnForPane(spec, ids[1]) catch
+            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+        defer abortSpawned(spawned);
+
+        _ = (try self.applyAction(entry, request_id, .{ .new_tab = .{
+            .window = window_id,
+            .index = if (index) |value| @intCast(value) else null,
+            .title = title,
+            .pane = spec,
+        } })) orelse return;
+        try self.adoptSpawned(entry, request_id, ids[1], &spawned);
+
+        var tab_id = ids[0].toHex();
+        var pane_id = ids[1].toHex();
+        const Result = struct { tab_id: []const u8, pane_id: []const u8, revision: u64 };
+        try self.replyResult(entry, request_id, Result{
+            .tab_id = &tab_id,
+            .pane_id = &pane_id,
+            .revision = self.state.revision,
+        });
+    }
+
+    fn closeTab(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "tab_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The tab ID is invalid.");
+        if (!try self.checkRevision(entry, request_id, params)) return;
+        _ = (try self.applyAction(entry, request_id, .{ .close_tab = .{ .tab = id, .now_ms = peer.monotonicMs() } })) orelse return;
+        self.processReleased();
+        try self.replyRevision(entry, request_id);
+    }
+
+    fn moveTab(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "tab_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The tab ID is invalid.");
+        const window_id = jsonId(params, "window_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The window ID is invalid.");
+        const index = jsonU32(params, "index") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The tab index is invalid.");
+        if (!try self.checkRevision(entry, request_id, params)) return;
+        _ = (try self.applyAction(entry, request_id, .{ .move_tab = .{
+            .tab = id,
+            .window = window_id,
+            .index = @intCast(index),
+        } })) orelse return;
+        self.processReleased();
+        try self.replyRevision(entry, request_id);
+    }
+
+    fn createPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const window_id = jsonId(params, "window_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The window ID is invalid.");
+        const spec = jsonNewPane(params.get("pane")) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The new pane is invalid.");
+        const ids = self.state.id_generator.forRevision(2, self.state.revision);
+
+        var spawned = self.spawnForPane(spec, ids[1]) catch
+            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+        defer abortSpawned(spawned);
+
+        _ = (try self.applyAction(entry, request_id, .{ .new_tab = .{
+            .window = window_id,
+            .title = "",
+            .pane = spec,
+        } })) orelse return;
+        try self.adoptSpawned(entry, request_id, ids[1], &spawned);
+
+        var tab_id = ids[0].toHex();
+        var pane_id = ids[1].toHex();
+        const Result = struct { tab_id: []const u8, pane_id: []const u8, revision: u64 };
+        try self.replyResult(entry, request_id, Result{
+            .tab_id = &tab_id,
+            .pane_id = &pane_id,
+            .revision = self.state.revision,
+        });
+    }
+
+    fn splitPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const direction = jsonDirection(params.get("direction")) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The split direction is invalid.");
+        const spec = jsonNewPane(params.get("new_pane")) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The new pane is invalid.");
+        const ids = self.state.id_generator.forRevision(2, self.state.revision);
+
+        var spawned = self.spawnForPane(spec, ids[1]) catch
+            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+        defer abortSpawned(spawned);
+
+        _ = (try self.applyAction(entry, request_id, .{ .split_pane = .{
+            .pane = id,
+            .direction = direction,
+            .new_pane = spec,
+        } })) orelse return;
+        try self.adoptSpawned(entry, request_id, ids[1], &spawned);
+
+        var pane_id = ids[1].toHex();
+        const Result = struct { pane_id: []const u8, revision: u64 };
+        try self.replyResult(entry, request_id, Result{ .pane_id = &pane_id, .revision = self.state.revision });
+    }
+
+    fn closePane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        if (!try self.checkRevision(entry, request_id, params)) return;
+        _ = (try self.applyAction(entry, request_id, .{ .close_pane = .{ .pane = id, .now_ms = peer.monotonicMs() } })) orelse return;
+        self.processReleased();
+        try self.replyRevision(entry, request_id);
+    }
+
+    fn focusPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        _ = (try self.applyAction(entry, request_id, .{ .focus_pane = .{ .pane = id } })) orelse return;
+        try self.replyRevision(entry, request_id);
+    }
+
+    fn undoClose(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const closed_id: ?model.Id = if (params.get("closed_id")) |value| jsonIdValue(value) else null;
+        if (params.get("closed_id") != null and closed_id == null)
+            return self.replyError(entry, request_id, "invalid_params", "The closed ID is invalid.");
+
+        const events = (try self.applyAction(entry, request_id, .{ .undo_close = .{
+            .now_ms = peer.monotonicMs(),
+            .closed_id = closed_id,
+        } })) orelse return;
+        self.processReleased();
+        for (events) |event| switch (event) {
+            .close_restored => |restored| {
+                var restored_id = restored.id.toHex();
+                const Result = struct { restored_id: []const u8, kind: []const u8, revision: u64 };
+                try self.replyResult(entry, request_id, Result{
+                    .restored_id = &restored_id,
+                    .kind = @tagName(restored.kind),
+                    .revision = self.state.revision,
+                });
+                return;
+            },
+            else => {},
+        };
+        try self.replyError(entry, request_id, "internal", "The daemon returned an incomplete result.");
+    }
+
+    fn attachPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        if (!entry.connection.engine_matches)
+            return self.replyError(entry, request_id, "unsupported", "Terminal attachment needs an equal engine build.");
+
+        const pane_id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const view_size = jsonViewSize(params) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The view size is invalid.");
+        const node = self.state.findPane(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes can attach.");
+        const pane = self.findPaneById(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        const subscription_value = params.get("subscription");
+        const read_options = if (subscription_value) |value|
+            protocol.control.readSubscriptionOptions(value.object) orelse
+                return self.replyError(entry, request_id, "invalid_params", "The subscription is invalid.")
+        else
+            protocol.control.SubscriptionOptions{};
+        const options: attach.Options = .{
+            .opted_in = subscription_value != null,
+            .window = read_options.initial_window_bytes,
+            .screen_only = read_options.screen_only,
+            .compression = read_options.compression,
+        };
+
+        const max_snapshot: usize = @intCast(self.advertised_limits.snapshot_bytes);
+        var attachment = attach.begin(
+            self.allocator,
+            .{
+                .context = pane,
+                .applyViewSize = paneApplyViewSize,
+                .sequence = paneSequence,
+                .epoch = paneEpoch,
+                .encodeSnapshot = paneEncodeSnapshot,
+                .encodeReadySnapshot = paneEncodeReadySnapshot,
+            },
+            view_size,
+            options,
+            &entry.subscriptions,
+            max_snapshot,
+        ) catch |err| return self.replyAttachError(entry, request_id, err);
+
+        var slot_index: ?usize = null;
+        for (&entry.attachments, 0..) |*slot, index| {
+            if (slot.* == null) {
+                slot_index = index;
+                break;
+            }
+        }
+        const index = slot_index orelse {
+            entry.subscriptions.end(self.allocator, attachment.stream_id);
+            attachment.deinit();
+            return self.replyError(entry, request_id, "limit_exceeded", "The connection is at its stream limit.");
+        };
+
+        const stored = self.allocator.create(Attachment) catch {
+            entry.subscriptions.end(self.allocator, attachment.stream_id);
+            attachment.deinit();
+            return self.replyError(entry, request_id, "internal", "The attachment could not be allocated.");
+        };
+        stored.* = .{
+            .pane = pane,
+            .attachment = attachment,
+            .pane_subscription = 0,
+            .peer = entry,
+            .live = &entry.live,
+            .allocator = self.allocator,
+        };
+        entry.attachments[index] = stored;
+        stored.pane_subscription = pane.subscribe(stored, onPaneOutput) catch {
+            entry.subscriptions.end(self.allocator, attachment.stream_id);
+            stored.attachment.deinit();
+            self.allocator.destroy(stored);
+            entry.attachments[index] = null;
+            return self.replyError(entry, request_id, "limit_exceeded", "The pane is at its viewer limit.");
+        };
+        entry.live.add(attachment.stream_id) catch {
+            pane.unsubscribe(stored.pane_subscription);
+            entry.subscriptions.end(self.allocator, attachment.stream_id);
+            stored.attachment.deinit();
+            self.allocator.destroy(stored);
+            entry.attachments[index] = null;
+            return self.replyError(entry, request_id, "limit_exceeded", "The connection is at its stream limit.");
+        };
+
+        var begin_buffer: [20]u8 = undefined;
+        const begin_payload = stored.attachment.encodeBegin(&begin_buffer) catch {
+            self.retireAttachment(entry, index);
+            return self.replyError(entry, request_id, "internal", "The snapshot could not be encoded.");
+        };
+
+        // The response must precede the first snapshot frame: the client
+        // only learns the stream ID from the response.
+        const Result = struct { stream_id: u64, epoch: u32, output_window_bytes: ?u32 };
+        try self.replyResult(entry, request_id, Result{
+            .stream_id = stored.attachment.stream_id,
+            .epoch = stored.attachment.epoch,
+            .output_window_bytes = if (options.opted_in) options.window else null,
+        });
+        entry.connection.queue(self.allocator, .{
+            .message_type = .snapshot_begin,
+            .flags = stored.attachment.beginFlags(),
+            .stream_id = stored.attachment.stream_id,
+            .sequence = stored.attachment.sequence,
+            .payload = begin_payload,
+        }) catch {
+            self.retireAttachment(entry, index);
+            return;
+        };
+        self.pumpAttachments(entry);
+    }
+
+    fn detachPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const stream_id = jsonU64(params, "stream_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The stream ID is invalid.");
+        for (&entry.attachments, 0..) |*slot, index| {
+            const attachment = slot.* orelse continue;
+            if (attachment.dead or attachment.attachment.stream_id != stream_id) continue;
+            self.retireAttachment(entry, index);
+            const Empty = struct {};
+            return self.replyResult(entry, request_id, Empty{});
+        }
+        return self.replyError(entry, request_id, "not_found", "Subscription not found.");
+    }
+
+    fn retireAttachment(self: *Service, entry: *Peer, index: usize) void {
+        const attachment = entry.attachments[index] orelse return;
+        if (!attachment.dead) {
+            attachment.pane.unsubscribe(attachment.pane_subscription);
+            entry.subscriptions.end(self.allocator, attachment.attachment.stream_id);
+            entry.live.remove(self.allocator, attachment.attachment.stream_id);
+        }
+        attachment.dead = true;
+        attachment.attachment.deinit();
+        self.allocator.destroy(attachment);
+        entry.attachments[index] = null;
+    }
+
+    fn replyRevision(self: *Service, entry: *Peer, request_id: u64) !void {
+        const Result = struct { revision: u64 };
+        try self.replyResult(entry, request_id, Result{ .revision = self.state.revision });
+    }
+
+    fn checkRevision(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !bool {
+        const expected = jsonU64(params, "expected_revision") orelse {
+            try self.replyError(entry, request_id, "invalid_params", "The expected revision is invalid.");
+            return false;
+        };
+        if (expected != self.state.revision) {
+            try self.replyError(entry, request_id, "revision_conflict", "The layout changed.");
+            return false;
+        }
+        return true;
+    }
+
+    fn applyAction(self: *Service, entry: *Peer, request_id: u64, action: model.Action) !?[]const model.Event {
+        return self.state.apply(action) catch |err| {
+            try self.replyModelError(entry, request_id, err);
+            return null;
+        };
+    }
+
+    fn replyModelError(self: *Service, entry: *Peer, request_id: u64, err: model.Error) !void {
+        const mapped = modelError(err);
+        try self.replyError(entry, request_id, mapped.code, mapped.message);
+    }
+
+    fn spawnForPane(self: *Service, spec: model.NewPane, id: model.Id) !?Spawned {
+        if (spec.content != .terminal) return null;
+        var cwd_z: ?[:0]const u8 = null;
+        if (spec.cwd.len != 0) cwd_z = try self.allocator.dupeSentinel(u8, spec.cwd, 0);
+        defer if (cwd_z) |value| self.allocator.free(value);
+
+        if (self.spawn) |spawner| {
+            return try spawner.run(spawner.context, self.allocator, .{
+                .pane = id,
+                .cwd = cwd_z,
+                .size = self.default_size,
+            });
+        }
+
+        const env = try self.allocator.alloc([:0]const u8, self.inherited_env.len);
+        defer self.allocator.free(env);
+        for (self.inherited_env, env) |entry, *slot| slot.* = std.mem.span(entry);
+
+        var pane_text = id.toHex();
+        return .{ .child = try pty.spawnLoginShell(self.allocator, .{
+            .inherited_env = env,
+            .pane = &pane_text,
+            .socket = self.socket_path,
+            .cwd = cwd_z,
+            .size = self.default_size,
+        }, null) };
+    }
+
+    fn adoptSpawned(self: *Service, entry: *Peer, request_id: u64, id: model.Id, spawned: *?Spawned) !void {
+        const value = spawned.* orelse return;
+        switch (value) {
+            .child => |child| {
+                _ = self.spawnPane(id, child) catch {
+                    return self.replyError(entry, request_id, "internal", "The pane could not be adopted.");
+                };
+            },
+            .device => |device| {
+                _ = self.adoptDevicePane(id, device) catch {
+                    return self.replyError(entry, request_id, "internal", "The pane could not be adopted.");
+                };
+            },
+        }
+        spawned.* = null;
+    }
+
+    fn processReleased(self: *Service) void {
+        for (self.state.releasedTerminals()) |id| self.releaseTerminal(id);
+    }
+
+    fn releaseTerminal(self: *Service, id: model.Id) void {
+        const pane = self.findPaneById(id) orelse return;
+        self.endPaneAttachments(pane);
+        const handle = pane.handle orelse {
+            _ = self.removePaneRuntimeById(id);
+            pane.deinit();
+            return;
+        };
+        if (self.loop.requestTermination(handle, .hangup)) |_| {
+            _ = self.loop.requestTermination(handle, .kill) catch {};
+            return;
+        } else |_| {}
+        if (self.removePaneRuntimeById(id)) |_| {
+            self.loop.removePane(handle) catch {};
+            pane.deinit();
+        }
+    }
+
+    fn removePaneRuntimeById(self: *Service, id: model.Id) ?*panes.Pane {
+        for (&self.pane_slots) |*slot| {
+            if (slot.*) |pane| {
+                if (pane.id == id) {
+                    slot.* = null;
+                    return pane;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn replyAttachError(self: *Service, entry: *Peer, request_id: u64, err: attach.Error) !void {
+        const code: []const u8 = switch (err) {
+            error.InvalidViewSize, error.InvalidWindow, error.ScreenOnlyUnsupported, error.CompressionRequiresWindow => "invalid_params",
+            error.OutOfMemory => "internal",
+            else => "internal",
+        };
+        try self.replyError(entry, request_id, code, "Terminal attachment failed.");
+    }
+
+    fn replyRawResult(self: *Service, entry: *Peer, request_id: u64, result_json: []const u8) !void {
+        const prefix = try std.fmt.allocPrint(self.allocator, "{{\"request_id\":{d},\"result\":", .{request_id});
+        defer self.allocator.free(prefix);
+        const payload = try std.mem.concat(self.allocator, u8, &.{ prefix, result_json, "}" });
+        defer self.allocator.free(payload);
+        try entry.connection.queue(self.allocator, .{ .message_type = .response, .payload = payload });
     }
 
     fn replyResult(self: *Service, entry: *Peer, request_id: u64, result: anytype) !void {
@@ -449,6 +1164,220 @@ pub const Service = struct {
         try entry.connection.queue(self.allocator, .{ .message_type = .response, .payload = payload });
     }
 };
+
+const PaneSummary = struct {
+    pane_id: []const u8,
+    kind: []const u8,
+};
+
+const TabSummary = struct {
+    tab_id: []const u8,
+    panes: []const PaneSummary,
+};
+
+const WindowSummary = struct {
+    window_id: []const u8,
+    title: []const u8,
+    tabs: []const TabSummary,
+};
+
+fn hexId(allocator: std.mem.Allocator, id: model.Id) ![]const u8 {
+    const text = id.toHex();
+    return allocator.dupe(u8, &text);
+}
+
+fn serializeWindow(allocator: std.mem.Allocator, window: *const model.Window) ![]const u8 {
+    var tabs: std.ArrayList(TabSummary) = .empty;
+    for (window.tabs.items) |tab| {
+        var pane_list: std.ArrayList(PaneSummary) = .empty;
+        try collectPanes(allocator, tab.root, &pane_list);
+        try tabs.append(allocator, .{
+            .tab_id = try hexId(allocator, tab.id),
+            .panes = pane_list.items,
+        });
+    }
+    return std.json.Stringify.valueAlloc(allocator, WindowSummary{
+        .window_id = try hexId(allocator, window.id),
+        .title = window.title,
+        .tabs = tabs.items,
+    }, .{});
+}
+
+fn collectPanes(allocator: std.mem.Allocator, node: *const model.Node, out: *std.ArrayList(PaneSummary)) !void {
+    switch (node.body) {
+        .split => |split| {
+            try collectPanes(allocator, split.first, out);
+            try collectPanes(allocator, split.second, out);
+        },
+        .pane => |pane| try out.append(allocator, .{
+            .pane_id = try hexId(allocator, node.id),
+            .kind = @tagName(pane.content),
+        }),
+    }
+}
+
+fn jsonString(object: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+    const value = object.get(key) orelse return null;
+    if (value != .string) return null;
+    return value.string;
+}
+
+fn jsonU64(object: std.json.ObjectMap, key: []const u8) ?u64 {
+    const value = object.get(key) orelse return null;
+    if (value != .number_string) return null;
+    return std.fmt.parseInt(u64, value.number_string, 10) catch null;
+}
+
+fn jsonU32(object: std.json.ObjectMap, key: []const u8) ?u32 {
+    const value = object.get(key) orelse return null;
+    if (value != .number_string) return null;
+    return std.fmt.parseInt(u32, value.number_string, 10) catch null;
+}
+
+fn jsonId(object: std.json.ObjectMap, key: []const u8) ?model.Id {
+    const value = object.get(key) orelse return null;
+    return jsonIdValue(value);
+}
+
+fn jsonIdValue(value: std.json.Value) ?model.Id {
+    if (value != .string) return null;
+    return model.Id.parseHex(value.string) catch null;
+}
+
+fn jsonDirection(value: ?std.json.Value) ?model.Direction {
+    const actual = value orelse return null;
+    if (actual != .string) return null;
+    return std.meta.stringToEnum(model.Direction, actual.string);
+}
+
+fn jsonNewPane(value: ?std.json.Value) ?model.NewPane {
+    const actual = value orelse return .{};
+    if (actual != .object) return null;
+    const object = actual.object;
+    const cwd = jsonString(object, "cwd") orelse "";
+    const kind = jsonString(object, "kind") orelse "terminal";
+    if (std.mem.eql(u8, kind, "browser")) {
+        const url = jsonString(object, "url") orelse return null;
+        return .{ .content = .{ .browser = url }, .cwd = cwd };
+    }
+    return .{ .content = .terminal, .cwd = cwd };
+}
+
+fn jsonViewSize(params: std.json.ObjectMap) ?attach.ViewSize {
+    const value = params.get("view_size") orelse return null;
+    if (value != .object) return null;
+    const object = value.object;
+    const cols = jsonU32(object, "cols") orelse return null;
+    const rows = jsonU32(object, "rows") orelse return null;
+    const cell_w = jsonU32(object, "cell_w") orelse return null;
+    const cell_h = jsonU32(object, "cell_h") orelse return null;
+    if (cols > std.math.maxInt(u16) or rows > std.math.maxInt(u16) or
+        cell_w > std.math.maxInt(u16) or cell_h > std.math.maxInt(u16)) return null;
+    return .{
+        .cols = @intCast(cols),
+        .rows = @intCast(rows),
+        .cell_w = @intCast(cell_w),
+        .cell_h = @intCast(cell_h),
+    };
+}
+
+fn abortSpawned(spawned: ?Spawned) void {
+    var value = spawned orelse return;
+    switch (value) {
+        .child => |*child| child.abort(),
+        .device => |*device| device.close(),
+    }
+}
+
+fn modelError(err: model.Error) struct { code: []const u8, message: []const u8 } {
+    return switch (err) {
+        error.UnknownWindow => .{ .code = "not_found", .message = "Window not found." },
+        error.UnknownTab => .{ .code = "not_found", .message = "Tab not found." },
+        error.UnknownPane => .{ .code = "not_found", .message = "Pane not found." },
+        error.UnknownSplit => .{ .code = "not_found", .message = "Split not found." },
+        error.DifferentTabs => .{ .code = "invalid_params", .message = "The panes are in different tabs." },
+        error.NothingToUndo => .{ .code = "not_found", .message = "Closing record not found." },
+        error.TooManyWindows => .{ .code = "limit_exceeded", .message = "Window limit reached." },
+        error.TooManyTabs => .{ .code = "limit_exceeded", .message = "Tab limit reached." },
+        error.TooManyPanes => .{ .code = "limit_exceeded", .message = "Pane limit reached." },
+        error.SplitTooDeep => .{ .code = "limit_exceeded", .message = "Split depth limit reached." },
+        error.TitleTooLong => .{ .code = "invalid_params", .message = "The title is too long." },
+        error.PathTooLong => .{ .code = "invalid_params", .message = "The path is too long." },
+        error.UrlTooLong => .{ .code = "invalid_params", .message = "The URL is too long." },
+        error.InvalidText => .{ .code = "invalid_params", .message = "The text is invalid." },
+        error.InvalidRatio, error.InvalidIndex, error.NotBrowser => .{ .code = "invalid_params", .message = "The parameters are invalid." },
+        error.RevisionExhausted, error.Stopped, error.OutOfMemory => .{ .code = "internal", .message = "The daemon could not apply the action." },
+    };
+}
+
+fn paneApplyViewSize(context: *anyopaque, size: terminal.Size) attach.PaneError!void {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    try pane.authority.resize(size);
+    pane.size = size;
+    if (pane.handle) |handle| {
+        pane.loop.resize(handle, .{
+            .cols = size.grid.columns,
+            .rows = size.grid.rows,
+        }, null) catch |err| switch (err) {
+            error.InvalidSize => return error.InvalidSize,
+            error.Winsize => return error.Winsize,
+            else => return error.Winsize,
+        };
+    }
+}
+
+fn paneSequence(context: *anyopaque) u64 {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    return pane.sequence();
+}
+
+fn paneEpoch(_: *anyopaque) u32 {
+    return 0;
+}
+
+fn paneEncodeSnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!terminal.Snapshot.Encoded {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    return pane.authority.encodeSnapshot(allocator, max_bytes);
+}
+
+fn paneEncodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, max_bytes: usize) attach.PaneError!terminal.Snapshot.Encoded {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    return pane.authority.encodeReadySnapshot(allocator, max_bytes);
+}
+
+fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
+    const attachment: *Attachment = @ptrCast(@alignCast(context));
+    if (attachment.dead) return false;
+    const bytes = switch (event) {
+        .output => |value| value,
+    };
+    const result = attachment.live.append(
+        attachment.allocator,
+        attachment.attachment.stream_id,
+        sequence,
+        bytes,
+        peer.monotonicMs(),
+    ) catch {
+        attachment.dead = true;
+        return false;
+    };
+    switch (result) {
+        .queued, .dropped => return true,
+        .overflow => |overflow| {
+            attachment.dead = true;
+            var buffer: [4]u8 = undefined;
+            const payload = protocol.binary.encode(&buffer, .{ .resync = overflow.reason }) catch &.{};
+            attachment.peer.connection.queue(attachment.allocator, .{
+                .message_type = .resync,
+                .stream_id = attachment.attachment.stream_id,
+                .payload = payload,
+            }) catch {};
+            attachment.peer.subscriptions.end(attachment.allocator, attachment.attachment.stream_id);
+            attachment.peer.live.remove(attachment.allocator, attachment.attachment.stream_id);
+            return false;
+        },
+    }
+}
 
 const Sink = struct {
     service: *Service,
@@ -472,12 +1401,16 @@ const Sink = struct {
     pub fn onOutput(self: *Sink, _: *EventLoop, handle: PaneHandle, bytes: []const u8) !void {
         const pane = self.service.findPaneRuntime(handle) orelse return error.UnknownPane;
         try pane.processOutput(bytes);
+        self.service.pumpAllAttachments();
     }
 
     pub fn onStop(_: *Sink, _: *EventLoop, _: PaneHandle, _: Stop, _: bool) !void {}
 
     pub fn onChildExit(self: *Sink, loop: *EventLoop, handle: PaneHandle, _: pty.ExitStatus) !void {
-        if (self.service.removePaneRuntime(handle)) |pane| pane.deinit();
+        if (self.service.removePaneRuntime(handle)) |pane| {
+            self.service.endPaneAttachments(pane);
+            pane.deinit();
+        }
         try loop.removePane(handle);
     }
 };
@@ -670,7 +1603,7 @@ test "server.stop requires the right daemon and revision before accepting a clea
         try testing.expectEqual(@as(usize, 1), frames.items.len);
         const parsed = try protocol.control.parseObject(testing.allocator, frames.items[0].payload);
         defer parsed.deinit();
-        try testing.expect(parsed.value.object.get("result") != null);
+        try testing.expect(parsed.value.object.get("result").? == .object);
     }
     try testing.expect(service.stopReason() != null);
     try testing.expectEqual(StopReason.request, service.stopReason().?);
@@ -685,6 +1618,290 @@ fn expectResponseCode(service: *Service, client: c.fd_t, code: []const u8) !void
     const parsed = try protocol.control.parseObject(testing.allocator, frames.items[0].payload);
     defer parsed.deinit();
     try testing.expectEqualStrings(code, parsed.value.object.get("error").?.object.get("code").?.string);
+}
+
+const TestSpawn = struct {
+    fn run(_: ?*anyopaque, _: std.mem.Allocator, request: SpawnRequest) anyerror!Spawned {
+        return .{ .device = try pty.Pty.open(request.size, null) };
+    }
+};
+
+fn testService(listener: socket.Listener) !Service {
+    return Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = null, .run = TestSpawn.run },
+    });
+}
+
+fn openTestClient(service: *Service, home_path: []const u8) !c.fd_t {
+    var socket_buffer: [c.PATH_MAX]u8 = undefined;
+    const socket_path = try std.fmt.bufPrintSentinel(&socket_buffer, "{s}/Library/Application Support/daVinci/run/davincid.sock", .{home_path}, 0);
+    const client = try connectPath(socket_path);
+    errdefer _ = c.close(client);
+    try service.step(&wait);
+
+    const hello = try std.json.Stringify.valueAlloc(testing.allocator, .{
+        .min_version = 0,
+        .max_version = 0,
+        .client_kind = "cli",
+        .engine_build_id = handshake.default_engine_build_id,
+    }, .{});
+    defer testing.allocator.free(hello);
+    var buffer: [2048]u8 = undefined;
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .hello, .payload = hello }));
+    {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        try readFrames(service, client, testing.allocator, &frames);
+        try testing.expectEqual(@as(usize, 1), frames.items.len);
+        try testing.expectEqual(protocol.MessageType.welcome, frames.items[0].header.message_type);
+    }
+    return client;
+}
+
+fn callControl(service: *Service, client: c.fd_t, buffer: []u8, payload: []const u8) !std.json.Parsed(std.json.Value) {
+    try writeAll(client, try protocol.encode(buffer, .{ .message_type = .request, .payload = payload }));
+    var frames: std.ArrayList(protocol.Frame) = .empty;
+    defer freeFrames(testing.allocator, &frames);
+    try service.step(&wait);
+    try readFrames(service, client, testing.allocator, &frames);
+    for (frames.items) |frame| {
+        if (frame.header.message_type != .response) continue;
+        return protocol.control.parseObject(testing.allocator, frame.payload);
+    }
+    return error.NoResponse;
+}
+
+fn copyId(object: std.json.ObjectMap, key: []const u8, out: *[32]u8) !void {
+    const text = jsonString(object, key) orelse return error.Incomplete;
+    if (text.len != 32) return error.Incomplete;
+    @memcpy(out, text[0..32]);
+}
+
+fn expectResultCode(parsed: std.json.Parsed(std.json.Value), code: []const u8) !void {
+    const error_object = parsed.value.object.get("error") orelse return error.MissingError;
+    try testing.expectEqualStrings(code, error_object.object.get("code").?.string);
+}
+
+test "control surface creates, lists, focuses, splits and closes over a live socket" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-control.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var window_id: [32]u8 = undefined;
+    var tab_id: [32]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    var second_pane: [32]u8 = undefined;
+    var second_window: [32]u8 = undefined;
+
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{\"title\":\"one\"}}");
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try copyId(result, "window_id", &window_id);
+        try copyId(result, "tab_id", &tab_id);
+        try copyId(result, "pane_id", &pane_id);
+        try testing.expectEqual(@as(u64, 1), jsonU64(result, "revision").?);
+    }
+    try testing.expectEqual(@as(usize, 1), service.paneCount());
+
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":2,\"method\":\"window.list\",\"params\":{}}");
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(u64, 1), jsonU64(result, "revision").?);
+        const windows = result.get("windows").?.array.items;
+        try testing.expectEqual(@as(usize, 1), windows.len);
+        const listed_window = windows[0].object;
+        const listed_id = jsonString(listed_window, "window_id").?;
+        try testing.expectEqualStrings(&window_id, listed_id);
+        const tabs = listed_window.get("tabs").?.array.items;
+        try testing.expectEqual(@as(usize, 1), tabs.len);
+        const listed_panes = tabs[0].object.get("panes").?.array.items;
+        try testing.expectEqual(@as(usize, 1), listed_panes.len);
+        try testing.expectEqualStrings(&pane_id, jsonString(listed_panes[0].object, "pane_id").?);
+        try testing.expectEqualStrings("terminal", jsonString(listed_panes[0].object, "kind").?);
+    }
+
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":2,\"method\":\"window.list\",\"params\":{\"offset\":5}}");
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(usize, 0), result.get("windows").?.array.items.len);
+        try testing.expect(result.get("next_offset") == null);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.split\",\"params\":{{\"pane_id\":\"{s}\",\"direction\":\"right\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try copyId(result, "pane_id", &second_pane);
+        try testing.expectEqual(@as(u64, 2), jsonU64(result, "revision").?);
+    }
+    try testing.expectEqual(@as(usize, 2), service.paneCount());
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":4,\"method\":\"pane.focus\",\"params\":{{\"pane_id\":\"{s}\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(u64, 3), jsonU64(result, "revision").?);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":5,\"method\":\"pane.close\",\"params\":{{\"pane_id\":\"{s}\",\"expected_revision\":3}}}}", .{second_pane});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(u64, 4), jsonU64(result, "revision").?);
+    }
+
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":6,\"method\":\"pane.undo\",\"params\":{}}");
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqualStrings(&second_pane, jsonString(result, "restored_id").?);
+        try testing.expectEqualStrings("pane", jsonString(result, "kind").?);
+        try testing.expectEqual(@as(u64, 5), jsonU64(result, "revision").?);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":7,\"method\":\"tab.create\",\"params\":{{\"window_id\":\"{s}\",\"title\":\"second\"}}}}", .{window_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(u64, 6), jsonU64(result, "revision").?);
+    }
+
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":8,\"method\":\"window.create\",\"params\":{\"title\":\"two\"}}");
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try copyId(result, "window_id", &second_window);
+        try testing.expectEqual(@as(u64, 7), jsonU64(result, "revision").?);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":9,\"method\":\"tab.move\",\"params\":{{\"tab_id\":\"{s}\",\"window_id\":\"{s}\",\"index\":0,\"expected_revision\":7}}}}", .{ tab_id, second_window });
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqual(@as(u64, 8), jsonU64(result, "revision").?);
+    }
+
+    {
+        // The schema rejects a missing split direction before dispatch.
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":10,\"method\":\"pane.split\",\"params\":{{\"pane_id\":\"{s}\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+        try testing.expectEqual(@as(u64, 8), service.revision());
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":11,\"method\":\"window.close\",\"params\":{{\"window_id\":\"11111111111111111111111111111111\",\"expected_revision\":8}}}}", .{});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "not_found");
+        try testing.expectEqual(@as(u64, 8), service.revision());
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":12,\"method\":\"pane.close\",\"params\":{{\"pane_id\":\"{s}\",\"expected_revision\":0}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "revision_conflict");
+        try testing.expectEqual(@as(u64, 8), service.revision());
+    }
+}
+
+test "pane.attach returns a snapshot and detach ends the subscription" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-attach.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+
+    const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{pane_id});
+    defer testing.allocator.free(request);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = request }));
+
+    var stream_id: u64 = 0;
+    var saw_begin = false;
+    var saw_end = false;
+    const deadline = peer.monotonicMs() + 2_000;
+    while ((!saw_begin or !saw_end) and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                const result = parsed.value.object.get("result").?.object;
+                stream_id = jsonU64(result, "stream_id").?;
+                try testing.expect(stream_id != 0);
+            },
+            .snapshot_begin => {
+                saw_begin = true;
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+            },
+            .snapshot_end => {
+                saw_end = true;
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+            },
+            else => {},
+        };
+    }
+    try testing.expect(saw_begin);
+    try testing.expect(saw_end);
+
+    const detach = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.detach\",\"params\":{{\"stream_id\":{d}}}}}", .{stream_id});
+    defer testing.allocator.free(detach);
+    const parsed = try callControl(&service, client, &buffer, detach);
+    defer parsed.deinit();
+    try testing.expect(parsed.value.object.get("result") != null);
 }
 
 test "service routes PTY output through the pane authority and replies" {

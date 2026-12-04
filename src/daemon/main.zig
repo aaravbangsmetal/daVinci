@@ -35,7 +35,18 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     var marker = lifecycle.CrashMarker.begin(listener.runtime_fd);
     defer marker.clean();
 
-    var service = daemon.service.Service.init(std.heap.c_allocator, listener, .{}) catch |err| {
+    var home_buffer: [c.PATH_MAX]u8 = undefined;
+    var socket_path_buffer: [c.PATH_MAX]u8 = undefined;
+    const home = daemon.socket.accountHome(&home_buffer) catch "";
+    const socket_path: []const u8 = if (home.len != 0)
+        daemon.socket.pathForHome(home, &socket_path_buffer) catch ""
+    else
+        "";
+
+    var service = daemon.service.Service.init(std.heap.c_allocator, listener, .{
+        .inherited_env = init.environ.block.view().slice,
+        .socket_path = socket_path,
+    }) catch |err| {
         std.debug.print("davincid: could not start the peer service ({s})\n", .{@errorName(err)});
         return 1;
     };
