@@ -322,3 +322,14 @@ system notice (P11.5):
   so a newer notice replaces the older one instead of building an inbox.
 - `FinishedNotice.paneID(from:)` reads both the user info and the identifier,
   so activation still focuses the right pane when a system strips either.
+
+## Updates
+
+`Sources/DaVinciKit/Updates` checks a signed feed only when the user picks
+**Check for Updates…**, verifies an Ed25519 signature over the feed payload,
+checks the artifact's size and SHA-256, validates the extracted bundle's
+identity and code signature, and atomically replaces only the app bundle. It
+has no daemon or session interface, so a build in a running pane is untouched.
+Packaging supplies `DVUpdateFeedURL` and `DVUpdatePublicKey`; a development
+build without them leaves the command disabled. See
+[app updates](../docs/updates.md).

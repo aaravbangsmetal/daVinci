@@ -28,6 +28,12 @@ public enum MainMenuBuilder {
             keyEquivalent: ","
         )
         settings.target = settingsTarget
+        let updates = menu.addItem(
+            withTitle: "Check for Updates…",
+            action: #selector(UpdateMenuController.checkForUpdates(_:)),
+            keyEquivalent: ""
+        )
+        updates.target = UpdateMenuController.shared
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Hide \(appName)",

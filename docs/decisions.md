@@ -164,3 +164,9 @@ not the saved-layout format, and does not add a protocol message. This costs
 one file write and fsync per handoff. Revisit when the public terminal API can
 restore an authoritative pane from a snapshot and the P14.5 update gate wires
 the handoff into `davincid`.
+
+## D29 — Signed, user-initiated app updates without an updater dependency
+
+**Accepted for v1.** Use a small in-repo updater instead of adding Sparkle or another update framework. The feed is a bounded JSON envelope whose Ed25519 signature covers the exact payload bytes; the payload names the bundle, version, build, HTTPS artifact URL, SHA-256 and size. The app verifies the feed key before reading any field, downloads only after the user chooses an available release, checks the archive size and digest, extracts with the system `ditto`, validates the extracted bundle's identity and code signature with the Security framework, and atomically replaces only the app bundle. Packaging supplies the feed URL and public key, so a development build without them has updates disabled and does no network work.
+
+An app update has no daemon, PTY or session interface and never signals or restarts a daemon, so a build in a pane keeps running while the app bundle is replaced; the new app image is used at the next launch. Daemon replacement follows D27/P14.5. This costs a small amount of security-sensitive parsing and installation code to maintain. Revisit if maintaining the verifier becomes riskier than adopting a framework with an auditable, pinned release.
