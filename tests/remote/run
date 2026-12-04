@@ -1,0 +1,44 @@
+#!/bin/sh
+# Build and run the P17.4 slow-link simulation.
+#
+# Usage: tests/remote/run
+#
+# The harness models an 80 ms round trip and a 5 Mbit/s shared link with one
+# flooding pane. It exercises the daemon's real window and acknowledgment
+# accounting through `src/daemon/subscriptions.zig`. It does not run SSH, a
+# PTY or a renderer; see README.md for what that leaves to P17.8.
+#
+# Run from the repository root on macOS 14 or later with the Zig version in
+# .zig-version. The harness is built in a temporary directory so the repository
+# build files stay untouched.
+
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0
+fi
+
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/remote/run requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/remote/run requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-slow-link.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+zig build-exe -O ReleaseFast \
+    --dep protocol --dep subscriptions -Mroot="$PWD/tests/remote/slow-link.zig" \
+    --dep protocol -Msubscriptions="$PWD/src/daemon/subscriptions.zig" \
+    -Mprotocol="$PWD/src/protocol/root.zig" \
+    -lc -femit-bin="$work/slow-link" >&2
+
+exec "$work/slow-link"

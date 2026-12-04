@@ -10,7 +10,7 @@ Little-endian, fixed 24-byte header:
 |---:|---|---|
 | 0 | `u32` | payload length |
 | 4 | `u8` | type |
-| 5 | `u8` | flags, zero except for `SNAPSHOT_BEGIN` bit 0 (prefix-only) |
+| 5 | `u8` | flags, zero except for `SNAPSHOT_BEGIN` bit 0 (prefix-only) and bit 1 (gzip-compressed chunks) |
 | 6 | `u16` | reserved, zero |
 | 8 | `u64` | stream ID, zero for control |
 | 16 | `u64` | sequence, or zero |
@@ -60,6 +60,8 @@ Control work has priority over snapshot chunks; chunks from panes rotate fairly.
 A client opts in per attach by sending the optional `subscription` object. Its `initial_window_bytes` is a decimal `u32` in 65,536–4,194,304 inclusive and defaults to 4,194,304. Local attaches use the same option and large default. Invalid option types and out-of-range windows return `invalid_params`. If the daemon cannot grant a valid requested window under its limits, it returns `limit_exceeded`. A successful opt-in echoes the requested or default window as `output_window_bytes`. An older daemon can ignore the new option and omit the echo. An absent echo means legacy attach: no acknowledgments, no window enforcement, and no prefix-only flag. An older client omits `subscription` and selects legacy attach. Engine mismatch still forbids attach.
 
 `screen_only` defaults to false. When true on an accepted opt-in, the daemon sends only the snapshot prefix through READY, sets bit 0 of the `SNAPSHOT_BEGIN` header flags, and declares the prefix byte length in that frame. `SNAPSHOT_END` still terminates the transfer. A client can request a prefix-only snapshot after falling behind. To fetch history on demand, the client requests a fresh attach with `screen_only: false` and rebuilds from that full snapshot's boundary. History is never appended across unrelated snapshot boundaries.
+
+`compression` defaults to false. When true on an accepted opt-in, the daemon may gzip each snapshot transfer independently and set bit 1 of that transfer's `SNAPSHOT_BEGIN`. The declared `length` is always the decompressed snapshot length, not the number of chunk bytes on the wire. A transfer that would not shrink is sent uncompressed with bit 1 clear, so the flag, never the capability, decides whether to decompress. The client bounds compressed chunk bytes by the snapshot ceiling plus a small container allowance, then decompresses into the declared length before restoring; corrupt data or expansion past that bound fails the snapshot. The daemon compresses at most once and never compresses live output. Older daemons ignore the option and send an uncompressed transfer.
 
 Every successful attach consumes a new connection-local stream ID, even if the pane and epoch are unchanged. The daemon assigns opted-in streams consecutive odd IDs starting at 1 and legacy streams consecutive even IDs starting at 2. Advance each class only when publishing a successful attach, without skipping IDs. A daemon can classify an inactive ID using parity and the highest ID assigned in that class, with no retained records for ended streams. Never wrap or reuse an ID. If its class is exhausted, reject the next attach with `limit_exceeded`.
 

@@ -61,6 +61,7 @@ pub const Client = struct {
     handle: u64 = 0,
     pending_attach: ?connection_mod.AttachOptions = null,
     pending_detach: bool = false,
+    pending_history: bool = false,
     pending_input: std.ArrayList(u8) = .empty,
     frame_sequence: u64 = 0,
     frame_mutex: Mutex = .{},
@@ -204,6 +205,20 @@ pub const Client = struct {
         self.notify();
     }
 
+    /// Fetch the full-history snapshot after a READY-only catch-up.
+    pub fn requestHistory(self: *Client, stream_id: u64) !void {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        if (self.thread == null) {
+            try connection.requestHistory();
+        } else {
+            self.mutex.lock();
+            self.pending_history = true;
+            self.mutex.unlock();
+        }
+        self.notify();
+    }
+
     pub fn setViewSize(self: *Client, stream_id: u64, size: abi.ViewSize) !void {
         if (!self.attached or stream_id != self.handle) return error.NotFound;
         const connection = self.connection orelse return error.NotConnected;
@@ -239,8 +254,10 @@ pub const Client = struct {
         self.mutex.lock();
         const attach_request = self.pending_attach;
         const detach_request = self.pending_detach;
+        const history_request = self.pending_history;
         self.pending_attach = null;
         self.pending_detach = false;
+        self.pending_history = false;
         self.mutex.unlock();
 
         const connection = self.connection orelse return;
@@ -248,6 +265,8 @@ pub const Client = struct {
             connection.setAttach(null, connection_mod.monotonicMs()) catch {};
         } else if (attach_request) |options| {
             connection.setAttach(options, connection_mod.monotonicMs()) catch {};
+        } else if (history_request) {
+            connection.requestHistory() catch {};
         }
     }
 

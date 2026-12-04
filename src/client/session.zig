@@ -89,6 +89,17 @@ pub const Session = struct {
     snapshot_length: u64 = 0,
     snapshot_sequence: u64 = 0,
     snapshot_size: binary.Size = .{ .cols = 2, .rows = 1, .cell_w = 0, .cell_h = 0 },
+    /// The current snapshot transfer carries only the renderable READY
+    /// prefix and the mirror has no history behind it.
+    snapshot_prefix_only: bool = false,
+    snapshot_compressed: bool = false,
+    screen_only: bool = false,
+
+    /// Highest contiguous sequence and live output byte count the mirror has
+    /// applied. Reset at each snapshot boundary; `takeAck` returns them once.
+    applied_sequence: u64 = 0,
+    applied_output_bytes: u64 = 0,
+    ack_pending: bool = false,
 
     pending: std.ArrayList(Buffered) = .empty,
     pending_bytes: usize = 0,
@@ -147,10 +158,41 @@ pub const Session = struct {
         self.epoch = epoch;
         self.expected_sequence = 0;
         self.exit_status = null;
+        self.applied_sequence = 0;
+        self.applied_output_bytes = 0;
+        self.ack_pending = false;
         self.state = .awaiting_snapshot;
     }
 
-    pub fn onSnapshotBegin(self: *Session, stream_id: u64, sequence: u64, payload: []const u8) Update {
+    /// Return the cumulative acknowledgment once the mirror has advanced.
+    /// The caller sends it only after a windowed attach was accepted.
+    pub fn takeAck(self: *Session) ?binary.OutputAck {
+        if (!self.ack_pending) return null;
+        self.ack_pending = false;
+        return .{
+            .highest_sequence_applied = self.applied_sequence,
+            .total_output_bytes_consumed = self.applied_output_bytes,
+        };
+    }
+
+    /// True when the mirror draws the current screen but has no history.
+    pub fn isScreenOnly(self: *const Session) bool {
+        return self.screen_only;
+    }
+
+    /// Ask the owner to attach again without discarding the current mirror.
+    /// The next snapshot establishes a new boundary; history can follow.
+    pub fn requestReattach(self: *Session) void {
+        if (self.state == .live or self.state == .exited) self.state = .needs_attach;
+    }
+
+    pub fn onSnapshotBegin(
+        self: *Session,
+        stream_id: u64,
+        sequence: u64,
+        flags: u8,
+        payload: []const u8,
+    ) Update {
         if (self.stream_id != stream_id) return self.fail(.stream_mismatch);
         if (self.state != .awaiting_snapshot and self.state != .snapshotting) return self.fail(.sequence);
 
@@ -165,6 +207,8 @@ pub const Session = struct {
         self.snapshot_length = begin.length;
         self.snapshot_sequence = sequence;
         self.snapshot_size = begin.size;
+        self.snapshot_prefix_only = flags & protocol.snapshot_prefix_only != 0;
+        self.snapshot_compressed = flags & protocol.snapshot_compressed != 0;
         self.expected_sequence = std.math.add(u64, sequence, 1) catch return self.fail(.sequence);
         self.state = .snapshotting;
         return .{};
@@ -175,9 +219,14 @@ pub const Session = struct {
         if (self.state != .snapshotting) return self.fail(.sequence);
         if (payload.len > self.limits.max_chunk_bytes) return self.fail(.snapshot_overflow);
         const filled: u64 = @intCast(self.snapshot.items.len);
-        if (filled > self.snapshot_length) return self.fail(.snapshot_overflow);
-        const remaining = self.snapshot_length - filled;
-        if (payload.len > remaining) return self.fail(.snapshot_overflow);
+        if (self.snapshot_compressed) {
+            const bound = protocol.compression.compressedBound(self.snapshot_length);
+            if (filled > bound or payload.len > bound - filled) return self.fail(.snapshot_overflow);
+        } else {
+            if (filled > self.snapshot_length) return self.fail(.snapshot_overflow);
+            const remaining = self.snapshot_length - filled;
+            if (payload.len > remaining) return self.fail(.snapshot_overflow);
+        }
         try self.snapshot.appendSlice(self.allocator, payload);
         return .{};
     }
@@ -185,9 +234,21 @@ pub const Session = struct {
     pub fn onSnapshotEnd(self: *Session, stream_id: u64) error{OutOfMemory}!Update {
         if (self.stream_id != stream_id) return self.fail(.stream_mismatch);
         if (self.state != .snapshotting) return self.fail(.sequence);
-        if (self.snapshot.items.len != self.snapshot_length) return self.fail(.snapshot_failed);
+        if (!self.snapshot_compressed and self.snapshot.items.len != self.snapshot_length)
+            return self.fail(.snapshot_failed);
 
-        const candidate = terminal.Mirror.restore(self.allocator, self.snapshot.items, .{
+        const plain = if (self.snapshot_compressed)
+            protocol.compression.decompress(self.allocator, self.snapshot.items, @intCast(self.snapshot_length)) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return self.fail(.snapshot_failed),
+            }
+        else
+            null;
+        defer if (plain) |bytes| self.allocator.free(bytes);
+        const bytes = if (plain) |value| value else self.snapshot.items;
+        if (bytes.len != self.snapshot_length) return self.fail(.snapshot_failed);
+
+        const candidate = terminal.Mirror.restore(self.allocator, bytes, .{
             .grid = .{ .columns = self.snapshot_size.cols, .rows = self.snapshot_size.rows },
             .limits = self.limits.mirror,
             .max_encoded_bytes = self.limits.max_snapshot_bytes,
@@ -199,19 +260,30 @@ pub const Session = struct {
         var committed = false;
         defer if (!committed) candidate.deinit();
 
-        while (true) {
-            const step = candidate.restoreNext() catch |err| switch (err) {
+        if (self.snapshot_prefix_only) {
+            candidate.cancelRestore() catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => return self.fail(.snapshot_failed),
             };
-            if (step == .finished) break;
+        } else {
+            while (true) {
+                const step = candidate.restoreNext() catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return self.fail(.snapshot_failed),
+                };
+                if (step == .finished) break;
+            }
         }
+
+        self.applied_sequence = self.snapshot_sequence;
+        self.applied_output_bytes = 0;
+        self.ack_pending = true;
 
         var applied_exit = false;
         for (self.pending.items) |buffered| {
             if (buffered.sequence != self.expected_sequence) return self.fail(.sequence);
             switch (buffered.event) {
-                .output => |bytes| candidate.write(bytes) catch |err| switch (err) {
+                .output => |output| candidate.write(output) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => return self.fail(.apply_failed),
                 },
@@ -228,6 +300,7 @@ pub const Session = struct {
                     applied_exit = true;
                 },
             }
+            self.recordApplied(buffered.event);
             if (self.advance()) |reason| return self.fail(reason);
         }
 
@@ -235,6 +308,7 @@ pub const Session = struct {
         self.mirror = candidate;
         committed = true;
         self.generation +|= 1;
+        self.screen_only = self.snapshot_prefix_only;
         self.clearPending();
         self.clearSnapshot();
         self.state = if (applied_exit) .exited else .live;
@@ -281,6 +355,7 @@ pub const Session = struct {
                 if (self.advance()) |reason| return self.fail(reason);
                 self.applyLive(event);
                 if (self.state == .needs_attach) return .{ .gap = .apply_failed };
+                self.recordApplied(event);
                 return .{ .changed = true };
             },
         }
@@ -325,6 +400,15 @@ pub const Session = struct {
     fn advance(self: *Session) ?GapReason {
         self.expected_sequence = std.math.add(u64, self.expected_sequence, 1) catch return .sequence;
         return null;
+    }
+
+    fn recordApplied(self: *Session, event: Pending) void {
+        switch (event) {
+            .output => |bytes| self.applied_output_bytes +|= bytes.len,
+            else => {},
+        }
+        if (self.expected_sequence != 0) self.applied_sequence = self.expected_sequence - 1;
+        self.ack_pending = true;
     }
 
     fn fail(self: *Session, reason: GapReason) Update {
@@ -412,7 +496,7 @@ test "a snapshot builds a mirror and live output continues at N+1" {
 
     session.beginAttach(3, 7);
     var begin = beginPayload(snapshot.len);
-    try testing.expectEqual(@as(?GapReason, null), session.onSnapshotBegin(3, 10, &begin).gap);
+    try testing.expectEqual(@as(?GapReason, null), session.onSnapshotBegin(3, 10, 0, &begin).gap);
     try testing.expectEqual(@as(?GapReason, null), (try session.onSnapshotChunk(3, snapshot)).gap);
     const end = try session.onSnapshotEnd(3);
     try testing.expect(end.changed);
@@ -438,7 +522,7 @@ test "live events buffer until the snapshot is complete" {
 
     session.beginAttach(1, 7);
     var begin = beginPayload(snapshot.len);
-    _ = session.onSnapshotBegin(1, 4, &begin);
+    _ = session.onSnapshotBegin(1, 4, 0, &begin);
     _ = try session.onOutput(1, 5, "live\r\n");
     _ = try session.onSnapshotChunk(1, snapshot);
     try testing.expect((try session.onSnapshotEnd(1)).changed);
@@ -460,7 +544,7 @@ test "a sequence gap keeps the old mirror and asks for a new attach" {
 
     session.beginAttach(1, 7);
     var begin = beginPayload(snapshot.len);
-    _ = session.onSnapshotBegin(1, 0, &begin);
+    _ = session.onSnapshotBegin(1, 0, 0, &begin);
     _ = try session.onSnapshotChunk(1, snapshot);
     _ = try session.onSnapshotEnd(1);
     const generation = session.generation;
@@ -480,14 +564,14 @@ test "a short snapshot never replaces the working mirror" {
 
     session.beginAttach(1, 7);
     var begin = beginPayload(snapshot.len);
-    _ = session.onSnapshotBegin(1, 0, &begin);
+    _ = session.onSnapshotBegin(1, 0, 0, &begin);
     _ = try session.onSnapshotChunk(1, snapshot);
     _ = try session.onSnapshotEnd(1);
     const generation = session.generation;
 
     session.beginAttach(3, 7);
     begin = beginPayload(snapshot.len + 5);
-    _ = session.onSnapshotBegin(3, 2, &begin);
+    _ = session.onSnapshotBegin(3, 2, 0, &begin);
     _ = try session.onSnapshotChunk(3, snapshot);
     const update = try session.onSnapshotEnd(3);
     try testing.expectEqual(GapReason.snapshot_failed, update.gap.?);
@@ -507,7 +591,7 @@ test "the buffered live limit is enforced before copying" {
 
     session.beginAttach(1, 7);
     var begin = beginPayload(snapshot.len);
-    _ = session.onSnapshotBegin(1, 0, &begin);
+    _ = session.onSnapshotBegin(1, 0, 0, &begin);
     const update = try session.onOutput(1, 1, "too large");
     try testing.expectEqual(GapReason.buffered_overflow, update.gap.?);
     try testing.expect(session.needsAttach());

@@ -11,19 +11,26 @@ pub const WaitKind = enum { exit, text, prompt };
 pub const SubscriptionOptions = struct {
     initial_window_bytes: u32 = limits.remote_output_window_max,
     screen_only: bool = false,
+    /// Snapshot chunks may arrive gzip-compressed. The flag on each
+    /// `SNAPSHOT_BEGIN` says whether a particular transfer is compressed.
+    compression: bool = false,
 };
 
 /// Reads valid subscription options, or null when a field has the wrong type
 /// or a window is outside the contract's range.
 pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
-    if (!fields(object, &.{ optional("initial_window_bytes", .window_bytes), optional("screen_only", .boolean) }))
-        return null;
+    if (!fields(object, &.{
+        optional("initial_window_bytes", .window_bytes),
+        optional("screen_only", .boolean),
+        optional("compression", .boolean),
+    })) return null;
     return .{
         .initial_window_bytes = if (object.get("initial_window_bytes")) |value|
             readInt(u32, value).?
         else
             limits.remote_output_window_max,
         .screen_only = if (object.get("screen_only")) |value| value.bool else false,
+        .compression = if (object.get("compression")) |value| value.bool else false,
     };
 }
 

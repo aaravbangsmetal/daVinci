@@ -116,6 +116,110 @@ fn appendSnapshot(
     try appendFrame(list, allocator, .snapshot_end, stream_id, 0, &.{});
 }
 
+fn appendAttachResponseWindowed(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    request_id: u64,
+    stream_id: u64,
+    attach_epoch: u32,
+    window: u32,
+) !void {
+    const Result = struct { stream_id: u64, epoch: u32, output_window_bytes: u32 };
+    const payload = try std.json.Stringify.valueAlloc(allocator, .{
+        .request_id = request_id,
+        .result = Result{ .stream_id = stream_id, .epoch = attach_epoch, .output_window_bytes = window },
+    }, .{});
+    defer allocator.free(payload);
+    try appendFrame(list, allocator, .response, 0, 0, payload);
+}
+
+fn appendSnapshotFlags(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    begin_sequence: u64,
+    attach_epoch: u32,
+    declared_length: u64,
+    flags: u8,
+    bytes: []const u8,
+) !void {
+    var begin: [20]u8 = undefined;
+    const begin_payload = try binary.encode(&begin, .{ .snapshot_begin = .{
+        .epoch = attach_epoch,
+        .size = view.wire(),
+        .length = declared_length,
+    } });
+    try appendFrameFlags(list, allocator, .snapshot_begin, stream_id, begin_sequence, flags, begin_payload);
+
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const length = @min(terminal.Snapshot.chunk_bytes, bytes.len - offset);
+        try appendFrame(list, allocator, .snapshot_chunk, stream_id, 0, bytes[offset..][0..length]);
+        offset += length;
+    }
+    try appendFrame(list, allocator, .snapshot_end, stream_id, 0, &.{});
+}
+
+fn appendFrameFlags(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    message_type: protocol.MessageType,
+    stream_id: u64,
+    sequence: u64,
+    flags: u8,
+    payload: []const u8,
+) !void {
+    const length = try protocol.encodedLen(payload.len);
+    const bytes = try allocator.alloc(u8, length);
+    defer allocator.free(bytes);
+    _ = try protocol.encode(bytes, .{
+        .message_type = message_type,
+        .flags = flags,
+        .stream_id = stream_id,
+        .sequence = sequence,
+        .payload = payload,
+    });
+    try list.appendSlice(allocator, bytes);
+}
+
+fn writtenFrames(
+    allocator: std.mem.Allocator,
+    bytes: []const u8,
+    out: *std.ArrayList(protocol.Frame),
+) !void {
+    var decoder: protocol.Decoder = .init(limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = bytes;
+    while (try decoder.next(allocator, &rest)) |frame| try out.append(allocator, frame);
+}
+
+fn freeFrames(allocator: std.mem.Allocator, frames: *std.ArrayList(protocol.Frame)) void {
+    for (frames.items) |frame| frame.deinit(allocator);
+    frames.deinit(allocator);
+}
+
+fn lastAck(allocator: std.mem.Allocator, bytes: []const u8) !?binary.OutputAck {
+    var frames: std.ArrayList(protocol.Frame) = .empty;
+    defer freeFrames(allocator, &frames);
+    try writtenFrames(allocator, bytes, &frames);
+    var result: ?binary.OutputAck = null;
+    for (frames.items) |frame| {
+        if (frame.header.message_type != .output_ack) continue;
+        result = (try binary.decode(.output_ack, frame.payload)).output_ack;
+    }
+    return result;
+}
+
+fn containsInput(allocator: std.mem.Allocator, bytes: []const u8) !bool {
+    var frames: std.ArrayList(protocol.Frame) = .empty;
+    defer freeFrames(allocator, &frames);
+    try writtenFrames(allocator, bytes, &frames);
+    for (frames.items) |frame| {
+        if (frame.header.message_type == .input) return true;
+    }
+    return false;
+}
+
 fn appendOutput(
     list: *std.ArrayList(u8),
     allocator: std.mem.Allocator,
@@ -355,6 +459,152 @@ test "RESYNC ends the subscription and asks for a fresh attach" {
     try testing.expect(std.mem.indexOf(u8, peer.written(), "\"method\":\"pane.attach\"") != null);
 }
 
+test "a windowed attach acknowledges contiguous output and counts only output bytes" {
+    const snapshot = try makeSnapshot(testing.allocator, "hello\r\n");
+    defer testing.allocator.free(snapshot);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponseWindowed(&script, testing.allocator, 0, stream, epoch, 65536);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, snapshot);
+    try appendOutput(&script, testing.allocator, stream, 1, "abc");
+    try appendOutput(&script, testing.allocator, stream, 2, "de");
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 3, &report);
+    try testing.expect(report.mirror_ready >= 1);
+
+    const ack = (try lastAck(testing.allocator, peer.written())).?;
+    try testing.expectEqual(@as(u64, 2), ack.highest_sequence_applied);
+    try testing.expectEqual(@as(u64, 5), ack.total_output_bytes_consumed);
+
+    // The attach opts in with the requested window and compression.
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"subscription\":{") != null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"initial_window_bytes\":4194304") != null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"compression\":true") != null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"screen_only\":false") != null);
+}
+
+test "a gap catches up with the READY prefix and fetches history only on demand" {
+    const snapshot = try makeSnapshot(testing.allocator, "history\r\nlive\r\n");
+    defer testing.allocator.free(snapshot);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponseWindowed(&script, testing.allocator, 0, stream, epoch, 65536);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, snapshot);
+    try appendOutput(&script, testing.allocator, stream, 1, "live\r\n");
+    try appendOutput(&script, testing.allocator, stream, 3, "skipped\r\n");
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    try testing.expectEqual(@as(usize, 1), report.gaps);
+
+    peer.clearWritten();
+    try pump(&conn, 2000, 2, &report);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"screen_only\":true") != null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"initial_window_bytes\":65536") != null);
+
+    var catch_up: std.ArrayList(u8) = .empty;
+    defer catch_up.deinit(testing.allocator);
+    try appendAttachResponseWindowed(&catch_up, testing.allocator, 1, 5, 8, 65536);
+    try appendSnapshotFlags(&catch_up, testing.allocator, 5, 10, 8, snapshot.len, protocol.snapshot_prefix_only, snapshot);
+    try peer.push(catch_up.items);
+
+    try pump(&conn, 3000, 2, &report);
+    try testing.expect(report.mirror_ready >= 2);
+    try testing.expect(conn.isScreenOnly());
+
+    try conn.requestHistory();
+    peer.clearWritten();
+    try pump(&conn, 4000, 2, &report);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"screen_only\":false") != null);
+
+    var full: std.ArrayList(u8) = .empty;
+    defer full.deinit(testing.allocator);
+    try appendAttachResponseWindowed(&full, testing.allocator, 2, 7, 9, 65536);
+    try appendSnapshot(&full, testing.allocator, 7, 20, 9, snapshot);
+    try peer.push(full.items);
+
+    try pump(&conn, 5000, 2, &report);
+    try testing.expect(report.mirror_ready >= 3);
+    try testing.expect(!conn.isScreenOnly());
+}
+
+test "a compressed snapshot restores after decompression" {
+    var plain: [4096]u8 = undefined;
+    const pattern = "compressed history screen bytes; compressed history screen bytes\r\n";
+    for (&plain, 0..) |*byte, index| byte.* = pattern[index % pattern.len];
+    const snapshot = try makeSnapshot(testing.allocator, &plain);
+    defer testing.allocator.free(snapshot);
+
+    const compressed = try protocol.compression.compress(
+        testing.allocator,
+        snapshot,
+        protocol.compression.compressedBound(snapshot.len),
+    );
+    defer testing.allocator.free(compressed);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponseWindowed(&script, testing.allocator, 0, stream, epoch, 65536);
+    try appendSnapshotFlags(
+        &script,
+        testing.allocator,
+        stream,
+        0,
+        epoch,
+        snapshot.len,
+        protocol.snapshot_compressed,
+        compressed,
+    );
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 2, &report);
+    try testing.expect(report.mirror_ready >= 1);
+    try testing.expect(!conn.isScreenOnly());
+
+    const text = try mirrorText(&conn, testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "compressed history") != null);
+}
+
 test "an incomplete input frame is reported and never replayed" {
     const snapshot = try makeSnapshot(testing.allocator, "ready\r\n");
     defer testing.allocator.free(snapshot);
@@ -399,6 +649,51 @@ test "an incomplete input frame is reported and never replayed" {
     while (try decoder.next(testing.allocator, &rest)) |frame| {
         defer frame.deinit(testing.allocator);
         try testing.expect(frame.header.message_type != .input);
+    }
+}
+
+test "a link drop at any input byte never repeats the input" {
+    const snapshot = try makeSnapshot(testing.allocator, "ready\r\n");
+    defer testing.allocator.free(snapshot);
+    const script = try buildSessionScript(testing.allocator, snapshot, "");
+    defer testing.allocator.free(script);
+    const next_script = try buildSessionScript(testing.allocator, snapshot, "");
+    defer testing.allocator.free(next_script);
+
+    const input = "secret";
+    const frame_length = try protocol.encodedLen(input.len);
+
+    var offset: usize = 0;
+    while (offset < frame_length) : (offset += 1) {
+        const first = try test_support.Memory.init(testing.allocator);
+        defer first.deinit();
+        try first.push(script);
+        first.setEof(false);
+
+        const second = try test_support.Memory.init(testing.allocator);
+        defer second.deinit();
+        try second.push(next_script);
+        second.setEof(false);
+
+        var next: NextConnector = .{ .next = second };
+        var conn = try connection.Connection.initAt(testing.allocator, .{
+            .machine = machine,
+            .attach = .{ .pane_id = pane, .view_size = view },
+        }, first.transport(), next.connector(), 1000);
+        defer conn.deinit();
+
+        var report: Report = .{};
+        try pump(&conn, 1000, 2, &report);
+        try testing.expect(report.mirror_ready >= 1);
+
+        first.clearWritten();
+        first.write_fail_after = offset;
+        try conn.sendInput(input);
+        try pump(&conn, 2000, 2, &report);
+        try testing.expectEqual(@as(usize, 1), report.input_incomplete);
+
+        try pump(&conn, 4000, 3, &report);
+        try testing.expect(!try containsInput(testing.allocator, second.written()));
     }
 }
 
@@ -522,7 +817,7 @@ fn exerciseSessionAllocations(allocator: std.mem.Allocator) !void {
         .size = view.wire(),
         .length = snapshot.len,
     } });
-    _ = session_state.onSnapshotBegin(stream, 0, begin_payload);
+    _ = session_state.onSnapshotBegin(stream, 0, 0, begin_payload);
     _ = try session_state.onSnapshotChunk(stream, snapshot);
     _ = try session_state.onSnapshotEnd(stream);
 }

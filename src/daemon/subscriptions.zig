@@ -5,6 +5,7 @@
 const std = @import("std");
 const protocol = @import("protocol");
 const limits = protocol.limits;
+const link_window = @import("link-window.zig");
 const Allocator = std.mem.Allocator;
 
 pub const min_window: u32 = 64 * 1024;
@@ -37,6 +38,7 @@ pub const AckResult = enum { advanced, duplicate, ignored };
 const Record = struct {
     sequence: u64,
     cumulative_bytes: u64,
+    sent_at_ms: u64 = 0,
 };
 
 pub const Stream = struct {
@@ -49,6 +51,7 @@ pub const Stream = struct {
     acked_bytes: u64 = 0,
     records: std.ArrayList(Record) = .empty,
     ended: bool = false,
+    adaptive: link_window.Adaptive,
 
     pub fn init(id: u64, opted_in: bool, window: u32, snapshot_sequence: u64) Error!Stream {
         if (opted_in and (window < min_window or window > max_window)) return error.InvalidWindow;
@@ -58,6 +61,7 @@ pub const Stream = struct {
             .window = if (opted_in) window else 0,
             .sent_sequence = snapshot_sequence,
             .acked_sequence = snapshot_sequence,
+            .adaptive = .init(if (opted_in) window else 0),
         };
     }
 
@@ -73,13 +77,32 @@ pub const Stream = struct {
     /// Records one sequenced event. Only live OUTPUT payload bytes consume
     /// credit; other events pass `output_bytes = 0`.
     pub fn recordSend(self: *Stream, gpa: Allocator, sequence: u64, output_bytes: u64) (Error || Allocator.Error)!void {
+        return self.recordSendAt(gpa, sequence, output_bytes, 0);
+    }
+
+    /// Time-stamped form used by the daemon loop. The timestamp lets a later
+    /// acknowledgment sample the round trip and adapt the window.
+    pub fn recordSendAt(
+        self: *Stream,
+        gpa: Allocator,
+        sequence: u64,
+        output_bytes: u64,
+        now_ms: u64,
+    ) (Error || Allocator.Error)!void {
         if (sequence <= self.sent_sequence) return error.UnsentSequence;
         if (self.records.items.len == max_records) return error.BookkeepingLimit;
         if (self.opted_in) {
-            if (output_bytes > @as(u64, self.window) - self.outstandingBytes()) return error.WindowExceeded;
+            const effective: u64 = self.adaptive.effective();
+            const outstanding = self.outstandingBytes();
+            const available = if (effective > outstanding) effective - outstanding else 0;
+            if (output_bytes > available) return error.WindowExceeded;
         }
         const next_bytes = std.math.add(u64, self.sent_bytes, output_bytes) catch return error.CounterOverflow;
-        try self.records.append(gpa, .{ .sequence = sequence, .cumulative_bytes = next_bytes });
+        try self.records.append(gpa, .{
+            .sequence = sequence,
+            .cumulative_bytes = next_bytes,
+            .sent_at_ms = now_ms,
+        });
         self.sent_bytes = next_bytes;
         self.sent_sequence = sequence;
     }
@@ -88,6 +111,12 @@ pub const Stream = struct {
     /// acknowledgment are no-ops; a regression or an inconsistent byte total
     /// is a protocol violation.
     pub fn ack(self: *Stream, highest_sequence: u64, total_bytes: u64) Error!AckResult {
+        return self.ackAt(0, highest_sequence, total_bytes);
+    }
+
+    /// Time-stamped acknowledgment. `now_ms == 0` leaves the adaptive window
+    /// unchanged, which keeps unit tests that do not model a link deterministic.
+    pub fn ackAt(self: *Stream, now_ms: u64, highest_sequence: u64, total_bytes: u64) Error!AckResult {
         if (!self.opted_in) return error.LegacyStream;
         if (self.ended) return .ignored;
         if (highest_sequence == self.acked_sequence) {
@@ -105,7 +134,12 @@ pub const Stream = struct {
             }
         }
         const index = found orelse return error.UnsentSequence;
-        if (self.records.items[index].cumulative_bytes != total_bytes) return error.InconsistentBytes;
+        const record = self.records.items[index];
+        if (record.cumulative_bytes != total_bytes) return error.InconsistentBytes;
+
+        if (now_ms != 0) {
+            self.adaptive.observeAck(now_ms, record.sent_at_ms, total_bytes - self.acked_bytes);
+        }
 
         self.acked_sequence = highest_sequence;
         self.acked_bytes = total_bytes;
@@ -162,7 +196,14 @@ pub const Table = struct {
     /// Applies the typed wire payload so the daemon never re-implements the
     /// field order or widths of `OUTPUT_ACK`.
     pub fn ackPayload(self: *Table, id: u64, value: protocol.binary.OutputAck) Error!AckResult {
-        return self.ack(id, value.highest_sequence_applied, value.total_output_bytes_consumed);
+        return self.ackPayloadAt(id, value, 0);
+    }
+
+    pub fn ackPayloadAt(self: *Table, id: u64, value: protocol.binary.OutputAck, now_ms: u64) Error!AckResult {
+        if (id == 0 or id & 1 == 0) return error.LegacyStream;
+        if (self.get(id)) |stream| return stream.ackAt(now_ms, value.highest_sequence_applied, value.total_output_bytes_consumed);
+        if (id < self.next_opted_in) return .ignored;
+        return error.InvalidStream;
     }
 
     /// Ends a subscription. Its odd ID stays classified as ended so late
@@ -255,6 +296,22 @@ test "ended streams ignore late acks and never-assigned ids are invalid" {
     try testing.expectError(error.InvalidStream, table.ack(id + 2, 0, 0));
     try testing.expectError(error.LegacyStream, table.ack(2, 0, 0));
     try testing.expectError(error.LegacyStream, table.ack(0, 0, 0));
+}
+
+test "a windowed stream sends within its adapted limit, not the grant" {
+    var table: Table = .{};
+    defer table.deinit(testing.allocator);
+    const id = try table.allocate(true, max_window, 0);
+    const stream = table.get(id).?;
+
+    try stream.recordSendAt(testing.allocator, 1, 64 * 1024, 1000);
+    try testing.expectEqual(AckResult.advanced, try stream.ackAt(1080, 1, 64 * 1024));
+
+    // The 80 ms sample at 5 Mbit/s keeps the effective window near the
+    // bandwidth-delay product, far below the 4 MiB grant.
+    try testing.expect(stream.adaptive.effective() < max_window);
+    try testing.expect(stream.adaptive.effective() >= min_window);
+    try testing.expectError(error.WindowExceeded, stream.recordSendAt(testing.allocator, 2, max_window, 1080));
 }
 
 test "windows outside the documented range are rejected" {

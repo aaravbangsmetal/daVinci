@@ -21,6 +21,7 @@ pub const Error = error{
     ScreenOnlyUnsupported,
     SnapshotTooSmall,
     SequenceExhausted,
+    CompressionRequiresWindow,
 } || PaneError || subscriptions.Error || std.mem.Allocator.Error;
 
 /// A view's pixel and grid size as it arrives on the wire.
@@ -55,12 +56,15 @@ pub const Options = struct {
     opted_in: bool = false,
     window: u32 = subscriptions.default_window,
     screen_only: bool = false,
+    /// The client may accept gzip-compressed snapshot chunks. A transfer that
+    /// does not shrink is still sent uncompressed.
+    compression: bool = false,
 
     fn validate(self: Options) Error!void {
         if (!self.opted_in) {
-            // A screen-only snapshot is a catch-up attach, so it always
-            // belongs to an opted-in, windowed subscription.
+            // Screen-only and compression are opt-in subscription features.
             if (self.screen_only) return error.ScreenOnlyUnsupported;
+            if (self.compression) return error.CompressionRequiresWindow;
             return;
         }
         if (self.window < subscriptions.min_window or self.window > subscriptions.max_window)
@@ -126,6 +130,10 @@ pub const Attachment = struct {
     snapshot: terminal.Snapshot.Encoded,
     /// The transfer carries only the renderable prefix through READY.
     prefix_only: bool = false,
+    /// Snapshot chunks are gzip-compressed; `snapshot_length` stays plain.
+    compressed: bool = false,
+    /// Decompressed snapshot length declared in `SNAPSHOT_BEGIN`.
+    snapshot_length: usize,
     next_chunk: usize = 0,
 
     pub fn deinit(self: *Attachment) void {
@@ -167,7 +175,7 @@ pub const Attachment = struct {
             .snapshot_begin = .{
                 .epoch = self.epoch,
                 .size = self.size.wire(),
-                .length = self.snapshot.len,
+                .length = self.snapshot_length,
             },
         });
     }
@@ -175,7 +183,10 @@ pub const Attachment = struct {
     /// Header flags for the SNAPSHOT_BEGIN frame carrying this transfer.
     /// docs/protocol.md defines bit 0 as the prefix-only marker.
     pub fn beginFlags(self: *const Attachment) u8 {
-        return if (self.prefix_only) 0x01 else 0;
+        var flags: u8 = 0;
+        if (self.prefix_only) flags |= protocol.snapshot_prefix_only;
+        if (self.compressed) flags |= protocol.snapshot_compressed;
+        return flags;
     }
 };
 
@@ -214,6 +225,12 @@ pub fn begin(
     errdefer snapshot.deinit();
     if (snapshot.len == 0) return error.SnapshotTooSmall;
 
+    const plain_length = snapshot.len;
+    const compressed = if (options.compression)
+        try compressSnapshot(allocator, &snapshot, max_snapshot_bytes)
+    else
+        false;
+
     const window = if (options.opted_in) options.window else 0;
     const stream_id = try table.allocate(options.opted_in, window, sequence);
     return .{
@@ -224,7 +241,45 @@ pub fn begin(
         .size = view_size,
         .snapshot = snapshot,
         .prefix_only = prefix_only,
+        .compressed = compressed,
+        .snapshot_length = plain_length,
     };
+}
+
+/// Replace a snapshot with its gzip form when it is actually smaller. A codec
+/// failure or an incompressible snapshot leaves the original bytes and the
+/// compression flag clear, so an old client still receives a valid transfer.
+fn compressSnapshot(
+    allocator: std.mem.Allocator,
+    snapshot: *terminal.Snapshot.Encoded,
+    max_snapshot_bytes: usize,
+) std.mem.Allocator.Error!bool {
+    const plain = try snapshot.flatten(allocator);
+    defer allocator.free(plain);
+    const bound = @min(max_snapshot_bytes, protocol.compression.compressedBound(snapshot.len));
+    const compressed = protocol.compression.compress(allocator, plain, bound) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return false,
+    };
+    defer allocator.free(compressed);
+    if (compressed.len >= snapshot.len) return false;
+
+    var replacement: terminal.Snapshot.Encoded = .{ .allocator = allocator };
+    errdefer replacement.deinit();
+    var offset: usize = 0;
+    while (offset < compressed.len) {
+        const length = @min(terminal.Snapshot.chunk_bytes, compressed.len - offset);
+        const chunk = try allocator.alloc(u8, length);
+        errdefer allocator.free(chunk);
+        @memcpy(chunk, compressed[offset..][0..length]);
+        try replacement.chunks.append(allocator, chunk);
+        replacement.len += length;
+        offset += length;
+    }
+
+    snapshot.deinit();
+    snapshot.* = replacement;
+    return true;
 }
 
 test {
