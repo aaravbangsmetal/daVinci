@@ -15,7 +15,7 @@
 | Visual | Unicode width, ligatures, emoji, box drawing, theme, cursor, selection, light/dark |
 | Endurance | 24 hours, 100 panes, output flood, repeated attach, sleep/wake |
 
-Fuzz protocol decode, persistence decode and event/snapshot sequences. Use generated terminal data; never commit a real terminal recording containing private data. Expected mirror state is canonicalized by decode and re-encode.
+Fuzz protocol decode, persistence decode and event/snapshot sequences. Use generated terminal data; never commit a real terminal recording containing private data. Expected mirror state is canonicalized by decode and re-encode. The published synthetic corpus is in [tests/fuzz/corpus](../tests/fuzz/corpus/README.md); `zig build test` replays it.
 
 ## Pre-release budgets
 

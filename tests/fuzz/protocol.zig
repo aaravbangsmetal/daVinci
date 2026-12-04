@@ -174,6 +174,49 @@ test "seeded protocol fuzz with arbitrary bytes, splits and allocation failures"
     for (0..10_000) |iteration| try runCase(std.testing.allocator, prng.random(), iteration);
 }
 
+const corpus = [_]struct { name: []const u8, text: []const u8 }{
+    .{ .name = "handshake", .text = @embedFile("corpus/protocol/handshake.hex") },
+    .{ .name = "control", .text = @embedFile("corpus/protocol/control.hex") },
+    .{ .name = "live-output", .text = @embedFile("corpus/protocol/live-output.hex") },
+    .{ .name = "snapshot", .text = @embedFile("corpus/protocol/snapshot.hex") },
+    .{ .name = "truncated-header", .text = @embedFile("corpus/protocol/truncated-header.hex") },
+    .{ .name = "oversized-payload", .text = @embedFile("corpus/protocol/oversized-payload.hex") },
+    .{ .name = "bad-type", .text = @embedFile("corpus/protocol/bad-type.hex") },
+    .{ .name = "nonzero-flags", .text = @embedFile("corpus/protocol/nonzero-flags.hex") },
+    .{ .name = "nonzero-reserved", .text = @embedFile("corpus/protocol/nonzero-reserved.hex") },
+    .{ .name = "partial-payload", .text = @embedFile("corpus/protocol/partial-payload.hex") },
+};
+
+fn decodeHex(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    const digits = std.mem.trim(u8, text, " \t\r\n");
+    if (digits.len % 2 != 0) return error.InvalidHex;
+    const bytes = try allocator.alloc(u8, digits.len / 2);
+    errdefer allocator.free(bytes);
+    for (bytes, 0..) |*byte, index| {
+        const high = std.fmt.charToDigit(digits[index * 2], 16) catch return error.InvalidHex;
+        const low = std.fmt.charToDigit(digits[index * 2 + 1], 16) catch return error.InvalidHex;
+        byte.* = (@as(u8, high) << 4) | @as(u8, low);
+    }
+    return bytes;
+}
+
+test "published protocol corpus stays within the decoder invariants" {
+    var prng = std.Random.DefaultPrng.init(0x5345435552495459);
+    for (corpus) |file| {
+        const bytes = try decodeHex(std.testing.allocator, file.text);
+        defer std.testing.allocator.free(bytes);
+        const contiguous = decode(std.testing.allocator, prng.random(), bytes, max_payload, false, std.math.maxInt(usize)) catch |err| {
+            std.debug.print("protocol corpus {s}: {s}\n", .{ file.name, @errorName(err) });
+            return err;
+        };
+        const split = decode(std.testing.allocator, prng.random(), bytes, max_payload, true, std.math.maxInt(usize)) catch |err| {
+            std.debug.print("protocol corpus {s} split: {s}\n", .{ file.name, @errorName(err) });
+            return err;
+        };
+        try std.testing.expectEqual(contiguous, split);
+    }
+}
+
 pub fn main(init: std.process.Init) !void {
     var allocator: std.heap.DebugAllocator(.{}) = .init;
     defer if (allocator.deinit() == .leak) @panic("protocol fuzz leaked");
