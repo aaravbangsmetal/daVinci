@@ -46,6 +46,7 @@ Browser panes restore their URL; live page state ends with the app. These are de
 | [macOS](docs/macos.md) | App, rendering, lifecycle, permissions |
 | [Release](docs/release.md) | Universal bundle, signing, notarization and install |
 | [Testing](docs/testing.md) | Required tests and performance budgets |
+| [Compatibility](docs/compatibility.md) | Exercised programs, platforms and every known gap |
 | [Evidence](docs/evidence.md) | What we measured, and what is unproven |
 | [Decisions](docs/decisions.md) | Why the design is this way |
 | [Phases](docs/phases.md) | What to build, in what order, and what is done |

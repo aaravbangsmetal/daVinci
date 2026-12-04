@@ -666,3 +666,53 @@ Limits: the harness does not run SSH, a second Mac, PTYs or a renderer, and the
 link transition is a generation change on an in-memory transport. It measures
 the client process only, not AppKit, WindowServer or energy. P17.8 owns the
 real two-Mac proof.
+## P15.5 compatibility probes
+
+Measured 4 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1
+(25F80), on battery power, with Zig 0.17.1 and the pinned libghostty-vt 1.0.2.
+
+The probe ran each program in a real PTY at 100×30 with `TERM=xterm-256color`,
+`COLORTERM=truecolor`, `TERM_PROGRAM=daVinci` and `LC_ALL=en_US.UTF-8`, drove
+it with scripted keystrokes, and captured the raw output bytes. A throwaway C
+probe then fed those bytes through libghostty-vt's public C API and formatted
+the active screen as plain text; the checks below compare that text and, for
+editors, the file the program wrote. The probe is not committed because this
+task owns only documentation; the method is the same one in
+[`tests/bench/terminal.c`](../tests/bench/terminal.c).
+
+| Program | Probe | Result |
+|---|---|---|
+| vim 9.1 | `vim -u NONE -N -n -i NONE --cmd 'set mouse=a' FILE`; insert `hello from vim`, screenshot, `:wq` | screen contains the text; saved file matched; exit 0; alternate screen and mouse reporting enabled in the stream |
+| nano | insert `hello from nano`, `Ctrl-O`, Enter, `Ctrl-X` | screen contains the text; saved file matched; exit 0 |
+| less | open a 60-line file, screenshot, `/` search, `q` | first screen and the searched later line both rendered; exit 0 |
+| more | open a 20-line file, screenshot, `q` | first screen rendered; exit 0 |
+| man | `man less` through the default pager, screenshot, `q` | formatted `LESS(1)` page rendered; exit 0 |
+| POSIX prompt | `sh -c 'printf "PROMPT_MARKER> "; read x; printf "GOT:%s\n" "$x"'` | prompt rendered before input and `GOT:hello` after; exit 0 |
+| top | `top -l 1 -n 5 -o cpu` | `Processes:` header and process columns rendered |
+| GNU screen | `screen -q`, screenshot | alternate screen entered; the process was killed after capture, so clean exit was not measured |
+| conformance smoke | synthetic cursor addressing, erase in line, tabs, wide CJK, combining acute and alternate-screen restore | cursor, wide, combining, erase and alternate-screen restore all matched; exit 0 |
+
+The engine-level runs do not cover a daVinci pane. The daemon in this build
+dispatches only `server.status` and `server.stop`; `davinci new` and
+`davinci ls` returned `davinci: unsupported: The daemon does not implement this
+method yet.` and exit 1. Pane creation, attach, input and resize therefore
+remain untested end to end.
+
+Tool and platform checks on the same host:
+
+| Check | Result |
+|---|---|
+| `zig build test` | exit 0 |
+| `zig build -Dtarget=x86_64-macos` | exit 0; `file` reported a 64-bit `x86_64` executable |
+| `zig build test -Dtarget=x86_64-macos` | 138/139 under Rosetta 2; `child-exit-test` timed out waiting for an immediate PTY exit in two runs. Native `zig build test` passed, so this is recorded as an Intel-path gap, not a native failure. |
+| `ssh -V` | `OpenSSH_10.2p1, LibreSSL 3.3.6` |
+| SSH to localhost | exit 255; no `sshd` is listening on port 22 |
+| Container runtime | none of `docker`, `podman` or `container` is installed |
+| Agent binaries | `claude`, `codex`, `gemini` and `cursor-agent` exist; none was run because an authenticated agent session is out of scope |
+| `infocmp xterm-256color` | exit 0 |
+
+Limits: all program results are engine-boundary results with no AppKit view, no
+real keyboard or mouse events, no app renderer and no pane resize. One arm64
+host was measured; Intel hardware and macOS 14–16 were not. No published
+conformance suite (vttest, esctest or similar) was installed or run. The
+[compatibility matrix](compatibility.md) marks each of these as a gap.
