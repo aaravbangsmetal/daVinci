@@ -134,3 +134,17 @@ starts, so saved modes and cursor state can never reach a new program. This
 costs styled history after a restart but not exact visual state or process
 resumption. Revisit the encoding if measured history size or replay time makes
 text files impractical.
+
+## D27 — Daemon replacement waits for zero sessions
+
+**Accepted.** App updates ship a matching daemon, but replacing the running one
+must not end a session by itself. The app compares the bundled daemon with the
+running image and keeps the old daemon while any session remains. When the last
+session ends, the bundled daemon may start because no work is left to lose. The
+same rule applies when the running daemon is newer than the app, so neither an
+upgrade nor a downgrade ends a session silently. Ending sessions early is a
+separate, named, destructive choice. Launch-agent repair uses the same gate,
+because `unregister()` stops the running job. The daemon protocol still carries
+no release version; the app derives it from the shipping release and the
+on-disk image identity. Revisit if P14.6 live handoff makes an in-place upgrade
+safe.

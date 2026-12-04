@@ -432,7 +432,7 @@ Scope: localhost and docs beside your terminal, and little else.
 - [ ] **P14.2 Privacy.** Needs: P14.1. Usage descriptions, correct identity in prompts, a `davinci doctor` check. No launch-time permission requests. Done when: a clean-account matrix is recorded.
 - [x] **P14.3 Package.** Needs: P0.5. Reproducible universal bundle, hardened runtime, Developer ID, notarization, Homebrew cask, CLI on PATH. Done when: a clean Mac installs and uninstalls completely.
 - [ ] **P14.4 App updates.** Needs: P14.3. Signed feed, user-controlled; app updates never touch a running daemon. Adding an updater dependency needs a decision. Done when: updating mid-build leaves the build running.
-- [ ] **P14.5 Daemon updates.** Needs: P14.4. Default: new daemon starts when no sessions remain; until then the old one is kept. Old app + new daemon and the reverse are tested. Done when: no update path ends a session without a named choice.
+- [x] **P14.5 Daemon updates.** Needs: P14.4. Default: new daemon starts when no sessions remain; until then the old one is kept. Old app + new daemon and the reverse are tested. Done when: no update path ends a session without a named choice.
 - [ ] **P14.6 Live handoff (experiment).** Needs: P14.5. In-place `exec` keeps PID, children and PTYs; state moves by snapshot. One-shell probe worked. Serialize to a verified file before `exec`; the new image must validate or continue safely. Done when: 1,000 handoffs under flood lose nothing; otherwise do not ship it.
 
 ---

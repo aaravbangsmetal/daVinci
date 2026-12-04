@@ -56,8 +56,29 @@ public final class LaunchAgentController: @unchecked Sendable {
         )
     }
 
+    /// Reports whether registration points somewhere this bundle would replace.
+    /// Reading the record and the program identity has no side effects, so the
+    /// caller can defer the repair while sessions are live.
+    public func replacementNeeded() -> Bool {
+        do {
+            let fingerprint = try bundle.fingerprint()
+            guard let record = try records.load() else { return false }
+            let pathChanged = record.bundlePath != bundle.bundleURL.path
+            let programChanged = record.fingerprint != fingerprint
+            let oldBundleMissing = !FileManager.default.fileExists(
+                atPath: record.bundlePath
+            )
+            return pathChanged || programChanged || oldBundleMissing
+        } catch {
+            return false
+        }
+    }
+
+    /// `allowReplacement` is false while the old daemon still owns sessions.
+    /// Unregistering a running job ends it, so the stale record is left in
+    /// place and a later call with permission performs the repair.
     @discardableResult
-    public func ensureRegistered() -> LaunchAgentState {
+    public func ensureRegistered(allowReplacement: Bool = true) -> LaunchAgentState {
         lastWarning = nil
         do {
             _ = try bundle.loadDefinition()
@@ -66,7 +87,11 @@ public final class LaunchAgentController: @unchecked Sendable {
 
             switch service.status() {
             case .enabled, .requiresApproval:
-                try reconcile(record: record, fingerprint: fingerprint)
+                try reconcile(
+                    record: record,
+                    fingerprint: fingerprint,
+                    allowReplacement: allowReplacement
+                )
             case .notRegistered, .notFound:
                 try register(fingerprint: fingerprint)
             case .unknown:
@@ -105,7 +130,8 @@ public final class LaunchAgentController: @unchecked Sendable {
 
     private func reconcile(
         record: LaunchAgentRecord?,
-        fingerprint: LaunchAgentFingerprint
+        fingerprint: LaunchAgentFingerprint,
+        allowReplacement: Bool
     ) throws {
         guard let record else {
             // launchd already has an enabled item, but this build has no
@@ -122,6 +148,12 @@ public final class LaunchAgentController: @unchecked Sendable {
             atPath: record.bundlePath
         )
         guard pathChanged || programChanged || oldBundleMissing else {
+            state = service.status() == .requiresApproval ? .requiresApproval : .registered
+            return
+        }
+        guard allowReplacement else {
+            // Keep the running job and its sessions. The stale record makes the
+            // next permitted call repair the registration instead of adopting it.
             state = service.status() == .requiresApproval ? .requiresApproval : .registered
             return
         }
