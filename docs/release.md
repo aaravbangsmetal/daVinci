@@ -11,14 +11,16 @@ human blockers; [Preparation evidence](#preparation-evidence) records what was
 verified locally.
 
 The scripts themselves are described in [Packaging reference](#packaging-reference).
+The beta gate and its own checklist are in [Beta](beta.md); this page is the
+stable v1 runbook and both must agree on the frozen interfaces.
 
 ## Before a tag
 
 | Gate | Owner | Evidence to attach |
 |---|---|---|
-| P16.3 beta exit: two weeks without a session-loss bug, opt-in builds, no telemetry, reviewed diagnostic bundle | Beta owner | closed P16.3 issue and the beta log |
-| Protocol v1 and saved-layout format frozen; any later change is additive or has a migration | Maintainer and protocol owner | merged contract PR; `docs/protocol.md` says v1; `docs/persistence.md` says schema 1 |
-| Config format frozen: documented `config.toml` keys, one-way migration policy | Maintainer and app owner | merged config-contract PR; `docs/getting-started.md` and `macos/README.md` agree |
+| P16.3 beta exit: two weeks without a session-loss bug, opt-in builds, no telemetry, reviewed diagnostic bundle | Beta owner | closed P16.3 issue and the [beta](beta.md) log |
+| Protocol v1 and saved-layout format frozen; any later change is additive or has a migration | Maintainer and protocol owner | merged v1 contract PR; `docs/protocol.md` says v1; `docs/persistence.md` says schema 1 |
+| Config format frozen: `ConfigLoader.schemaVersion` 1, the five keys pinned by the drift test, one-way migration policy | Maintainer and app owner | merged config-contract PR; [beta](beta.md#frozen-interface-generations) table; `docs/getting-started.md` and `macos/README.md` agree |
 | Name gate: written trademark clearance opinion for `daVinci`, or the rename is complete | Maintainer | D30 entry in `docs/decisions.md` and the clearance letter |
 | No open high-severity security issue; update path reviewed with the release | Security reviewer | `SECURITY.md` review note in the release ticket |
 | Release Mac has the Developer ID identity, notarytool profile, Homebrew tap and offline feed signing key | Release manager | credential names recorded in the ticket; no secrets in git |
@@ -28,7 +30,9 @@ The scripts themselves are described in [Packaging reference](#packaging-referen
 
 Known blockers on `main` at preparation time (2026-12-04):
 
-- Protocol handshake still advertises version 0, not the v1 that P16.4 requires.
+- The beta pins the control handshake at version 0 and config schema 1; P16.4
+  still has to declare and freeze protocol v1 after the remaining cross-version
+  evidence lands. See [Beta](beta.md#frozen-interface-generations).
 - `scripts/bundle` writes neither `DVUpdateFeedURL` nor `DVUpdatePublicKey`, so
   a packaged release has updates disabled. Packaging or a separate contract
   change must supply both before the feed step can work.
@@ -418,7 +422,9 @@ removes its own link.
 
 Recorded on 2026-12-04 from clean `main` at `9f0892d`, before the documentation
 change, on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1, Zig 0.17.1 and
-Apple Swift 6.1.2. The tree was clean.
+Apple Swift 6.1.2. The tree was clean. P16.3 later merged as `d1cd582` without
+changing the packaging scripts; the runbook was rebased onto it and the final
+check was rerun on the rebased tree.
 
 `scripts/check`:
 
