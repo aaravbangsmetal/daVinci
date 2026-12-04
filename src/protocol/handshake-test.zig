@@ -17,6 +17,15 @@ const welcome_json = "{\"version\":0,\"daemon_id\":\"0123456789abcdeffedcba98765
 
 const daemon_id: [16]u8 = .{ 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10 };
 
+// The beta ships the current wire generation and the release task owns the v1
+// declaration. Pin both the selected version and the offered range so a change
+// cannot land unnoticed in docs/beta.md.
+test "beta pins the control protocol version" {
+    try testing.expectEqual(@as(u32, 0), handshake.version);
+    try testing.expectEqual(@as(u32, 0), handshake.version_min);
+    try testing.expectEqual(@as(u32, 0), handshake.version_max);
+}
+
 fn payloadFrame(message_type: frame.MessageType, payload: []const u8) decoder.Frame {
     return .{
         .header = .{ .message_type = message_type, .payload_len = @intCast(payload.len) },

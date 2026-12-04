@@ -7,6 +7,12 @@ public enum ConfigLoader {
     public static let maxBytes = 64 * 1024
     public static let maxFontFamilyBytes = 128
 
+    /// The `config.toml` format generation. The file has no version field, so
+    /// this constant is the contract: changing a setting's meaning or removing
+    /// an active key increments it and updates `docs/beta.md`. The beta pins
+    /// version 1; the first public release freezes it.
+    public static let schemaVersion = 1
+
     /// Written when the file is absent. Every line a user can change is
     /// commented with the reason it exists, and the file as written produces
     /// exactly `AppConfig.default`.
