@@ -74,6 +74,18 @@ pub const Stream = struct {
         return self.sent_bytes - self.acked_bytes;
     }
 
+    /// Whether one live event fits in the credit and bookkeeping the owner
+    /// may still use. The owner checks this before queueing so a full window
+    /// pauses output instead of sending past it.
+    pub fn canSend(self: *const Stream, output_bytes: u64) bool {
+        if (!self.opted_in) return true;
+        if (self.records.items.len >= max_records) return false;
+        const effective: u64 = self.adaptive.effective();
+        const outstanding = self.outstandingBytes();
+        const available = if (effective > outstanding) effective - outstanding else 0;
+        return output_bytes <= available;
+    }
+
     /// Records one sequenced event. Only live OUTPUT payload bytes consume
     /// credit; other events pass `output_bytes = 0`.
     pub fn recordSend(self: *Stream, gpa: Allocator, sequence: u64, output_bytes: u64) (Error || Allocator.Error)!void {
@@ -263,6 +275,27 @@ test "credit advances only within the granted window" {
     try testing.expectError(error.InconsistentBytes, stream.ack(21, 0));
     try testing.expectError(error.Regression, stream.ack(20, 0));
     try testing.expectError(error.UnsentSequence, stream.ack(22, 0));
+}
+
+test "canSend refuses output past the window or the record bound" {
+    var stream = try Stream.init(1, true, min_window, 0);
+    defer stream.deinit(testing.allocator);
+
+    try testing.expect(stream.canSend(0));
+    try testing.expect(stream.canSend(min_window));
+    try testing.expect(!stream.canSend(min_window + 1));
+
+    try stream.recordSend(testing.allocator, 1, min_window);
+    try testing.expect(!stream.canSend(1));
+    try testing.expectEqual(AckResult.advanced, try stream.ack(1, min_window));
+    try testing.expect(stream.canSend(1));
+
+    var sequence: u64 = 2;
+    while (sequence <= max_records + 1) : (sequence += 1) {
+        try stream.recordSend(testing.allocator, sequence, 0);
+    }
+    try testing.expect(!stream.canSend(0));
+    try testing.expect(!stream.canSend(1));
 }
 
 test "ack byte totals must match the sent prefix" {

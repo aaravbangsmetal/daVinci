@@ -386,23 +386,50 @@ pub const Client = struct {
 
     fn flushInput(self: *Client) void {
         self.mutex.lock();
-        if (self.pending_input.items.len == 0) {
-            self.mutex.unlock();
+        defer self.mutex.unlock();
+
+        const connection = self.connection orelse {
+            // No transport means these events can never be delivered. Keep the
+            // documented rule: input from a disconnected client is dropped,
+            // never replayed on the next connection.
+            for (self.pending_input.items) |item| self.allocator.free(item.bytes);
+            self.pending_input.clearRetainingCapacity();
+            self.pending_input_bytes = 0;
             return;
-        }
-        const pending = self.pending_input;
-        self.pending_input = .empty;
-        self.pending_input_bytes = 0;
-        self.mutex.unlock();
-        defer {
-            for (pending.items) |item| self.allocator.free(item.bytes);
-            var list = pending;
-            list.deinit(self.allocator);
+        };
+
+        var sent: usize = 0;
+        while (sent < self.pending_input.items.len) {
+            const item = self.pending_input.items[sent];
+            connection.sendInputPayload(item.message_type, item.bytes) catch |err| switch (err) {
+                // The socket queue is full. Leave this and every later event
+                // in place and retry after the next flush; dropping here would
+                // lose characters typed faster than the link drains.
+                error.QueueFull => break,
+                else => {
+                    // The connection refused this event. Drop only this one so
+                    // a later, still-deliverable event keeps its place.
+                    self.allocator.free(item.bytes);
+                    _ = self.pending_input.orderedRemove(sent);
+                    self.pending_input_bytes -= item.bytes.len;
+                    continue;
+                },
+            };
+            sent += 1;
         }
 
-        const connection = self.connection orelse return;
-        for (pending.items) |item| {
-            connection.sendInputPayload(item.message_type, item.bytes) catch {};
+        if (sent != 0) {
+            for (self.pending_input.items[0..sent]) |item| {
+                self.pending_input_bytes -= item.bytes.len;
+                self.allocator.free(item.bytes);
+            }
+            const remaining = self.pending_input.items.len - sent;
+            std.mem.copyForwards(
+                PendingInput,
+                self.pending_input.items[0..remaining],
+                self.pending_input.items[sent..],
+            );
+            self.pending_input.shrinkRetainingCapacity(remaining);
         }
     }
 
@@ -598,6 +625,61 @@ pub fn makeAbiFrame(source: terminal.RenderFrame, sequence: u64) abi.Frame {
         .image_bytes = 0,
         .image_data = null,
     };
+}
+
+test "queued input survives a full outgoing queue" {
+    const testing = std.testing;
+    const ts = @import("test-support.zig");
+
+    const allocator = testing.allocator;
+    const memory = try ts.Memory.init(allocator);
+    defer memory.deinit();
+
+    const view: attach_mod.ViewSize = .{ .cols = 16, .rows = 2, .cell_w = 8, .cell_h = 16 };
+    const stream_id: u64 = 3;
+    const epoch: u32 = 7;
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(allocator);
+    try ts.appendWelcome(&script, allocator);
+    try ts.appendAttachResponse(&script, allocator, 0, stream_id, epoch);
+    const snapshot = try ts.makeSnapshot(allocator, view, "hello");
+    defer allocator.free(snapshot);
+    try ts.appendSnapshot(&script, allocator, view, stream_id, 0, epoch, snapshot);
+    try memory.push(script.items);
+    memory.setEof(false);
+
+    const client = try Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{ .machine = 9, .transport = memory.transport() });
+
+    const requested_view = abi.ViewSize{
+        .size = @sizeOf(abi.ViewSize),
+        .cols = view.cols,
+        .rows = view.rows,
+        .cell_width = view.cell_w,
+        .cell_height = view.cell_h,
+    };
+    var pane_id: [16]u8 = @splat(0);
+    pane_id[15] = 1;
+    const handle = try client.attach(std.mem.readInt(u128, &pane_id, .big), requested_view);
+    for (0..200) |_| {
+        try client.app.step(0);
+        if (client.connection.?.mirror() != null) break;
+    }
+    try testing.expect(client.connection.?.mirror() != null);
+
+    try client.queueInput(.input, "abc");
+    client.connection.?.options.max_outgoing_bytes = 0;
+    client.flushInput();
+    try testing.expectEqual(@as(usize, 1), client.pending_input.items.len);
+    try testing.expectEqual(@as(usize, 3), client.pending_input_bytes);
+
+    client.connection.?.options.max_outgoing_bytes = 4096;
+    client.flushInput();
+    try testing.expectEqual(@as(usize, 0), client.pending_input.items.len);
+    try testing.expectEqual(@as(usize, 0), client.pending_input_bytes);
+    try testing.expectEqual(@as(usize, 1), client.connection.?.outgoing.items.len);
+    _ = handle;
 }
 
 test {

@@ -659,6 +659,14 @@ pub const Service = struct {
                     continue;
                 }
                 const chunk = entry.live.peek(attachment.attachment.stream_id) orelse break;
+                const live_stream = entry.subscriptions.get(attachment.attachment.stream_id) orelse {
+                    attachment.dead = true;
+                    return;
+                };
+                // Credit is consumed only when the owner actually queues the
+                // live bytes. A full window leaves the chunk in place until
+                // an acknowledgment arrives.
+                if (!live_stream.canSend(chunk.bytes.len)) return;
                 entry.connection.queue(self.allocator, .{
                     .message_type = .output,
                     .stream_id = attachment.attachment.stream_id,
@@ -671,7 +679,15 @@ pub const Service = struct {
                         return;
                     },
                 };
+                const sequence = chunk.sequence;
+                const length = chunk.bytes.len;
                 entry.live.pop(self.allocator, attachment.attachment.stream_id);
+                if (live_stream.opted_in) {
+                    live_stream.recordSendAt(self.allocator, sequence, length, peer.monotonicMs()) catch {
+                        attachment.dead = true;
+                        return;
+                    };
+                }
             }
         }
     }
@@ -2329,6 +2345,125 @@ test "pane.attach returns a snapshot and detach ends the subscription" {
     const parsed = try callControl(&service, client, &buffer, detach);
     defer parsed.deinit();
     try testing.expect(parsed.value.object.get("result") != null);
+}
+
+test "windowed attach records live output so its acknowledgment keeps the client" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-windowed-ack.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+
+    const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}},\"subscription\":{{\"initial_window_bytes\":65536,\"screen_only\":false,\"compression\":false}}}}}}", .{pane_id});
+    defer testing.allocator.free(request);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = request }));
+
+    var stream_id: u64 = 0;
+    var saw_end = false;
+    const attach_deadline = peer.monotonicMs() + 2_000;
+    while (!saw_end and peer.monotonicMs() < attach_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                stream_id = jsonU64(parsed.value.object.get("result").?.object, "stream_id").?;
+            },
+            .snapshot_end => saw_end = true,
+            else => {},
+        };
+    }
+    try testing.expect(saw_end);
+    try testing.expect(stream_id != 0);
+
+    var pane: ?*panes.Pane = null;
+    for (&service.pane_slots) |*slot| {
+        if (slot.*) |value| {
+            pane = value;
+            break;
+        }
+    }
+    const runtime = pane orelse return error.MissingPane;
+    try runtime.processOutput("hello\n");
+    service.pumpAllAttachments();
+
+    var last_sequence: u64 = 0;
+    var total_bytes: u64 = 0;
+    const output_deadline = peer.monotonicMs() + 2_000;
+    while (last_sequence == 0 and peer.monotonicMs() < output_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            if (frame.header.message_type != .output) continue;
+            last_sequence = frame.header.sequence;
+            total_bytes += frame.payload.len;
+        }
+    }
+    try testing.expect(last_sequence != 0);
+    try testing.expect(total_bytes != 0);
+
+    var ack_buffer: [16]u8 = undefined;
+    const ack = try protocol.binary.encode(&ack_buffer, .{ .output_ack = .{
+        .highest_sequence_applied = last_sequence,
+        .total_output_bytes_consumed = total_bytes,
+    } });
+    try writeAll(client, try protocol.encode(&buffer, .{
+        .message_type = .output_ack,
+        .stream_id = stream_id,
+        .payload = ack,
+    }));
+    try service.step(&wait);
+    try testing.expectEqual(@as(usize, 1), service.peerCount());
+
+    // The connection still accepts live output after the acknowledgment. A
+    // missing send record would have closed it above.
+    try runtime.processOutput("world\n");
+    service.pumpAllAttachments();
+
+    var second_sequence: u64 = 0;
+    const second_deadline = peer.monotonicMs() + 2_000;
+    while (second_sequence <= last_sequence and peer.monotonicMs() < second_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            if (frame.header.message_type != .output) continue;
+            second_sequence = frame.header.sequence;
+        }
+    }
+    try testing.expect(second_sequence > last_sequence);
+    try testing.expectEqual(@as(usize, 1), service.peerCount());
 }
 
 test "service routes PTY output through the pane authority and replies" {

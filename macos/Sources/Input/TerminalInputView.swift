@@ -103,6 +103,9 @@ open class TerminalInputView: NSView {
     // MARK: - Pointer events
 
     open override func mouseDown(with event: NSEvent) {
+        // A click belongs to the terminal even when the host forgot to take
+        // focus on show, so the next keystroke reaches this view.
+        window?.makeFirstResponder(self)
         handle(.press, button: .left, event: event)
     }
 
