@@ -1,0 +1,260 @@
+import AppKit
+import DaVinciKit
+import Foundation
+
+@MainActor
+enum MachineChecks {
+    static func run(_ check: (String, Bool) -> Void) {
+        hostChecks(check)
+        stateChecks(check)
+        sessionChecks(check)
+        workspaceChecks(check)
+        finderChecks(check)
+        windowChecks(check)
+    }
+
+    private static func hostChecks(_ check: (String, Bool) -> Void) {
+        check("machines: user and host parse", MachineHost(rawValue: "you@other-mac.local")?.address == "other-mac.local")
+        check("machines: user is kept", MachineHost(rawValue: "you@other-mac.local")?.user == "you")
+        check("machines: plain host parses", MachineHost(rawValue: "build-mac")?.user == nil)
+        check("machines: port parses", MachineHost(rawValue: "you@mac:2222")?.port == 2222)
+        check("machines: bracketed host parses", MachineHost(rawValue: "you@[fe80::1]:22")?.address == "fe80::1")
+        check("machines: empty host is rejected", MachineHost(rawValue: "") == nil)
+        check("machines: leading dash is rejected", MachineHost(rawValue: "-oProxyCommand=bad") == nil)
+        check("machines: whitespace is rejected", MachineHost(rawValue: "user@host name") == nil)
+        check("machines: control characters are rejected", MachineHost(rawValue: "user@ho\tst") == nil)
+        check("machines: path separator is rejected", MachineHost(rawValue: "user@host/path") == nil)
+        check("machines: empty user is rejected", MachineHost(rawValue: "@host") == nil)
+        check("machines: empty address is rejected", MachineHost(rawValue: "user@") == nil)
+        check("machines: display omits the account", MachineHost(rawValue: "you@mac")?.displayName == "mac")
+
+        check("machines: a bare word is not a candidate", MachineHost.candidate(from: "finder") == nil)
+        check("machines: dotted text is a candidate", MachineHost.candidate(from: "mac.local") != nil)
+        check("machines: user@ text is a candidate", MachineHost.candidate(from: "you@mac") != nil)
+        check("machines: spaces prevent a candidate", MachineHost.candidate(from: "user@host name") == nil)
+    }
+
+    private static func stateChecks(_ check: (String, Bool) -> Void) {
+        check("machines: only connected accepts input", MachineConnectionState.connected.acceptsInput)
+        check("machines: connecting rejects input", !MachineConnectionState.connecting(attempt: 1).acceptsInput)
+        check(
+            "machines: reconnecting rejects input",
+            !MachineConnectionState.reconnecting(attempt: 1, delayMilliseconds: 250).acceptsInput
+        )
+        check(
+            "machines: reconnect label names the delay",
+            MachineConnectionState.reconnecting(attempt: 1, delayMilliseconds: 250).label.contains("250")
+        )
+        check(
+            "machines: quit has its own label",
+            MachineConnectionState.disconnected(reason: .appQuit).label == "App quit"
+        )
+    }
+
+    private static func sessionChecks(_ check: (String, Bool) -> Void) {
+        let machine = MachineID()
+        let pane = UUID()
+        let size = MachineViewSize(cols: 120, rows: 40)
+        let remote = MachineScreen(
+            paneID: pane,
+            viewSize: size,
+            sequence: 42,
+            cells: [1, 2, 3, 4]
+        )
+
+        var session = MachineSession(machine: machine, paneID: pane, viewSize: size, state: .connected)
+        var attachEffects = session.apply(.attachSucceeded(remote))
+        check("machines: an attach adopts the exact snapshot", attachEffects.isEmpty && session.screen == remote)
+        check("machines: attach leaves the session connected", session.state == .connected)
+        check("machines: connected input is sent", session.sendInput([65]))
+
+        attachEffects = session.apply(.appQuit)
+        check(
+            "machines: app quit detaches but keeps the screen",
+            attachEffects == [.detach, .keepScreen]
+                && session.screen == remote
+                && session.state == .disconnected(reason: .appQuit)
+        )
+        check("machines: quit rejects input without queueing it", !session.sendInput([66]) && session.droppedInputBytes == 1)
+
+        var effects = session.apply(.appLaunch)
+        check(
+            "machines: app launch reattaches the same pane and size",
+            effects == [.attach(MachineAttachRequest(machine: machine, paneID: pane, viewSize: size, lastSequence: 42))]
+        )
+        _ = session.apply(.attachSucceeded(remote))
+        check("machines: app relaunch returns the exact remote screen", session.screen == remote && session.state == .connected)
+
+        session.apply(.networkLost)
+        check(
+            "machines: network loss keeps the last screen",
+            session.screen == remote && session.state.isReconnecting && session.showsLastScreen
+        )
+        check("machines: loss rejects input", !session.sendInput([67]))
+        effects = session.apply(.networkRestored)
+        guard case let .attach(request) = effects.first else {
+            check("machines: network return asks for the same pane", false)
+            return
+        }
+        check(
+            "machines: network return asks for the same pane and screen",
+            request.paneID == pane && request.viewSize == size && request.lastSequence == 42
+        )
+        _ = session.apply(.attachSucceeded(remote))
+        check("machines: network return restores the exact screen", session.screen == remote)
+
+        session.apply(.sleep)
+        check("machines: sleep keeps the screen and suspends", session.screen == remote && session.state == .suspended)
+        effects = session.apply(.wake)
+        check(
+            "machines: wake reattaches the same pane",
+            effects == [.attach(MachineAttachRequest(machine: machine, paneID: pane, viewSize: size, lastSequence: 42))]
+        )
+        _ = session.apply(.attachSucceeded(remote))
+        check("machines: wake restores the exact screen", session.screen == remote && session.state == .connected)
+
+        let wrong = MachineScreen(paneID: UUID(), viewSize: size, sequence: 99, cells: [9])
+        let rejected = session.apply(.attachSucceeded(wrong))
+        check(
+            "machines: a snapshot for another pane is rejected",
+            rejected == [.keepScreen] && session.screen == remote && session.state.isReconnecting
+        )
+        let older = MachineScreen(paneID: pane, viewSize: size, sequence: 1, cells: [8])
+        let stale = session.apply(.attachSucceeded(older))
+        check(
+            "machines: an older snapshot cannot go backwards",
+            stale == [.keepScreen] && session.screen == remote
+        )
+    }
+
+    private static func workspaceChecks(_ check: (String, Bool) -> Void) {
+        var workspace = MachineWorkspace()
+        let first = MachineHost(rawValue: "you@build-mac.local")!
+        let second = MachineHost(rawValue: "you@web-mac.local")!
+        let build = workspace.connect(to: first)
+        check("machines: a host becomes one machine", workspace.machines.count == 2)
+        check("machines: connecting the same host reuses it", workspace.connect(to: first) == build)
+        let web = workspace.connect(to: second)
+        check("machines: a second host is a second machine", web != build)
+
+        let local = WindowID()
+        let buildWindow = WindowID()
+        let webWindow = WindowID()
+        try? workspace.bind(window: local, to: workspace.localMachineID)
+        try? workspace.bind(window: buildWindow, to: build)
+        try? workspace.bind(window: webWindow, to: web)
+        check("machines: a window resolves to its machine", workspace.machine(for: buildWindow).id == build)
+        check("machines: an unbound window is local", workspace.machine(for: WindowID()).isLocal)
+        workspace.setState(.connected, for: build)
+        check(
+            "machines: a remote window title names the machine",
+            workspace.title(tabTitle: "Terminal", for: buildWindow) == "Terminal — build-mac.local"
+        )
+        check(
+            "machines: a local window title stays unchanged",
+            workspace.title(tabTitle: "Terminal", for: local) == "Terminal"
+        )
+
+        workspace.setState(.reconnecting(attempt: 2, delayMilliseconds: 500), for: build)
+        check(
+            "machines: a reconnect state enters the title",
+            workspace.title(tabTitle: "Terminal", for: buildWindow).contains("build-mac.local")
+                && workspace.title(tabTitle: "Terminal", for: buildWindow).contains("Reconnecting")
+        )
+
+        let entries = [
+            HiddenWindowEntry(id: local, title: "Local", isFullScreen: false),
+            HiddenWindowEntry(id: buildWindow, title: "Build", isFullScreen: false),
+            HiddenWindowEntry(id: webWindow, title: "Web", isFullScreen: true),
+        ]
+        let groups = workspace.hiddenGroups(from: entries)
+        check("machines: hidden windows form one group per machine", groups.count == 3)
+        check("machines: this Mac is the first group", groups.first?.isLocal == true)
+        check("machines: each group carries its machine name", groups.map(\.displayName) == ["This Mac", "build-mac.local", "web-mac.local"])
+        check("machines: each group keeps its windows", groups.map { $0.windows.map(\.title) } == [["Local"], ["Build"], ["Web"]])
+
+        check("machines: finder rows list every machine", workspace.finderItems().count == 3)
+        check(
+            "machines: finder rows target the machine",
+            workspace.finderItems().contains { $0.action == .focusMachine(build) }
+        )
+
+        workspace.removeMachine(build)
+        check("machines: removing a machine unbinds its windows", workspace.machine(for: buildWindow).isLocal)
+    }
+
+    private static func finderChecks(_ check: (String, Bool) -> Void) {
+        let host = MachineHost(rawValue: "you@build-mac.local")!
+        var model = FinderModel(items: [])
+        check(
+            "machines: the finder opens with a connect row",
+            FinderWorkspaceSnapshot().items.first?.action == .promptConnectMachine
+        )
+        model.setConnectionCandidate(.connectMachine(host: host))
+        check(
+            "machines: a typed host becomes the first row",
+            model.selectedResult?.item.action == .connectMachine(host)
+        )
+        model.setQuery("build")
+        check("machines: a typed host stays reachable while matching", model.results.contains { $0.item.action == .connectMachine(host) })
+
+        let snapshot = FinderWorkspaceSnapshot(machines: [], query: "you@web-mac.local")
+        check(
+            "machines: the snapshot offers the typed host",
+            snapshot.items.contains { $0.action == .connectMachine(.init(rawValue: "you@web-mac.local")!) }
+        )
+        check(
+            "machines: a bare search is not treated as a host",
+            !FinderWorkspaceSnapshot(query: "build").items.contains {
+                if case .connectMachine = $0.action { return true }
+                return false
+            }
+        )
+    }
+
+    private static func windowChecks(_ check: (String, Bool) -> Void) {
+        let window = AppWindow.make(version: "1.2.3", title: "Terminal — build-mac.local")
+        check("machines: a machine title replaces the version title", window.title == "Terminal — build-mac.local")
+
+        let menu = NSMenu(title: "Window")
+        let controller = WindowMenuController(menu: menu)
+        let first = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let second = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        first.title = "Build"
+        second.title = "Build"
+        let firstID = ObjectIdentifier(first)
+        let secondID = ObjectIdentifier(second)
+        controller.machineName = { window in
+            if ObjectIdentifier(window) == firstID { return "build-mac.local" }
+            if ObjectIdentifier(window) == secondID { return "web-mac.local" }
+            return nil
+        }
+        controller.register(first)
+        controller.register(second)
+        first.makeKeyAndOrderFront(nil)
+        second.makeKeyAndOrderFront(nil)
+        first.orderOut(nil)
+        second.orderOut(nil)
+        controller.refresh()
+
+        let hidden = menu.items.first { $0.title == "Hidden Windows" }
+        let groups = hidden?.submenu?.items ?? []
+        check("machines: the Window menu groups hidden windows by machine", groups.map(\.title) == ["build-mac.local", "web-mac.local"])
+        check(
+            "machines: each machine group lists its window",
+            groups.allSatisfy { $0.submenu?.items.map(\.title) == ["Build"] }
+        )
+        controller.reveal(first)
+        check("machines: revealing a grouped window removes it", controller.hiddenWindows.map(\.title) == ["Build"])
+    }
+}

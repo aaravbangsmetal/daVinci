@@ -21,6 +21,11 @@ public final class FinderPanelController: NSWindowController {
         didSet { reloadItems() }
     }
 
+    /// Turns the typed text into a connect row when it looks like an SSH
+    /// destination. The host supplies this so the finder stays independent of
+    /// the machine registry.
+    public var connectionCandidate: ((String) -> FinderItem?)?
+
     public private(set) var model = FinderModel(items: FinderCommandCatalog.items)
 
     private let searchField = NSSearchField()
@@ -86,6 +91,7 @@ public final class FinderPanelController: NSWindowController {
 
     /// Ask the source for a snapshot, clear the field and select the first row.
     public func reloadItems() {
+        model.setConnectionCandidate(nil)
         model.setItems(source?.finderItems() ?? FinderCommandCatalog.items(shortcuts: shortcuts))
         model.setQuery("")
         searchField.stringValue = ""
@@ -94,6 +100,7 @@ public final class FinderPanelController: NSWindowController {
 
     public func updateQuery(_ query: String) {
         model.setQuery(query)
+        model.setConnectionCandidate(connectionCandidate?(query))
         reload()
     }
 

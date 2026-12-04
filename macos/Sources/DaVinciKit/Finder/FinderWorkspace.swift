@@ -31,12 +31,20 @@ public struct FinderWorkspaceSnapshot: Sendable {
         workspace: TabWorkspace = TabWorkspace(),
         hiddenWindows: [FinderItem] = [],
         recentDirectories: RecentDirectories = RecentDirectories(),
+        machines: [FinderItem] = [],
+        query: String = "",
         commands: [FinderItem] = FinderCommandCatalog.items
     ) {
+        var machineRows: [FinderItem] = [.connectMachinePrompt()]
+        machineRows.append(contentsOf: machines)
+        if let host = MachineHost.candidate(from: query) {
+            machineRows.append(.connectMachine(host: host))
+        }
         self.items = panes
             + workspace.finderTabItems()
             + hiddenWindows
             + recentDirectories.finderItems()
+            + machineRows
             + commands
     }
 }

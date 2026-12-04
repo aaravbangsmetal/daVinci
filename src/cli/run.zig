@@ -6,6 +6,7 @@ const commands = @import("commands.zig");
 const connection = @import("connection.zig");
 const doctor = @import("doctor.zig");
 const help = @import("help.zig");
+const remote = @import("remote.zig");
 
 pub const Options = struct {
     connector: connection.Connector,
@@ -15,6 +16,10 @@ pub const Options = struct {
     /// The pane this command runs inside, from the P1.5 `DAVINCI_PANE`
     /// environment. `open` places its browser pane beside it when set.
     open_pane: ?[]const u8 = null,
+    /// `--on` runs the same command through this SSH client. Tests point it
+    /// at a script.
+    ssh_path: [:0]const u8 = "/usr/bin/ssh",
+    remote_program: []const u8 = "davinci",
 };
 
 pub fn run(
@@ -33,6 +38,15 @@ pub fn run(
     if (std.meta.activeTag(parsed.command) == .help) {
         help.write(out) catch {};
         return commands.exit_ok;
+    }
+
+    // `--on` forwards the whole command to the remote CLI over SSH. Every
+    // command, including doctor, works the same way there.
+    if (parsed.on) |host| {
+        return remote.run(allocator, argv, host, .{
+            .ssh_path = options.ssh_path,
+            .remote_program = options.remote_program,
+        }, err);
     }
 
     // Doctor inspects the installed bundle and never starts or connects to the

@@ -31,6 +31,13 @@ public final class WindowMenuController: NSObject, NSMenuDelegate {
     private var windows: [WeakWindow] = []
     private var hiddenSection: [NSMenuItem] = []
 
+    /// When set, hidden windows are grouped into one submenu per machine
+    /// instead of one flat list. This keeps same-named windows on different
+    /// Macs distinct.
+    public var machineName: ((NSWindow) -> String?)? {
+        didSet { refresh() }
+    }
+
     public init(menu: NSMenu) {
         self.menu = menu
         super.init()
@@ -66,16 +73,27 @@ public final class WindowMenuController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         let submenu = NSMenu(title: "Hidden Windows")
-        for window in hidden {
-            let title = window.title.isEmpty ? "Untitled" : window.title
-            let item = NSMenuItem(
-                title: title,
-                action: #selector(revealFromMenu(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = window
-            submenu.addItem(item)
+        if let machineName {
+            var order: [String] = []
+            var groups: [String: [NSWindow]] = [:]
+            for window in hidden {
+                let label = machineName(window) ?? "This Mac"
+                if groups[label] == nil { order.append(label) }
+                groups[label, default: []].append(window)
+            }
+            for label in order {
+                let groupItem = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+                let groupMenu = NSMenu(title: label)
+                for window in groups[label] ?? [] {
+                    groupMenu.addItem(hiddenItem(for: window))
+                }
+                groupItem.submenu = groupMenu
+                submenu.addItem(groupItem)
+            }
+        } else {
+            for window in hidden {
+                submenu.addItem(hiddenItem(for: window))
+            }
         }
         container.submenu = submenu
 
@@ -83,6 +101,18 @@ public final class WindowMenuController: NSObject, NSMenuDelegate {
         menu.addItem(separator)
         menu.addItem(container)
         hiddenSection = [separator, container]
+    }
+
+    private func hiddenItem(for window: NSWindow) -> NSMenuItem {
+        let title = window.title.isEmpty ? "Untitled" : window.title
+        let item = NSMenuItem(
+            title: title,
+            action: #selector(revealFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.representedObject = window
+        return item
     }
 
     /// Bring a hidden window back and drop it from the list.

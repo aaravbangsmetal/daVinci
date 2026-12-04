@@ -93,6 +93,7 @@ struct DaVinciTestMain {
         OpenHereChecks.run(check)
         FirstRunChecks.run(check)
         WindowsChecks.run(check)
+        MachineChecks.run(check)
         ShortcutChecks.run(check)
         RemoteChecks.run(check)
         UpdatesChecks.run(check)

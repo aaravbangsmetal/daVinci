@@ -15,8 +15,7 @@ documented here.
 ```text
 daVinci controls sessions that keep running in the background.
 
-Usage: davinci [--json] <command> [options]
-
+Usage: davinci [--json] [--on <host>] <command> [options]
 Commands:
   new                 Create a window, tab and terminal pane
   ls                  List windows, tabs and panes
@@ -62,6 +61,10 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 - **Literal text.** `send` and `read` never interpret escape sequences. In zsh
   or bash use `$'make test\n'` to include a newline. The daemon, not the CLI,
   applies bracketed paste and terminal modes.
+- **Remote.** `--on <host>` runs the same command on another Mac through
+  `/usr/bin/ssh`. The destination is one argument, a leading `-` is rejected,
+  and the remote account needs `davinci` on its `PATH`. SSH stderr is never
+  parsed as output or protocol.
 - **Sessions are not shell commands.** `send` types into the program already
   running in the pane. It does not start a command unless the pane's shell reads
   the line you sent.

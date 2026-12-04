@@ -11,6 +11,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowMenuController: WindowMenuController?
     private var shortcuts: ShortcutDispatcher?
     private var settingsWindow: SettingsWindowController?
+    private var machines: MachineWorkspaceController?
     private var launchAgent: LaunchAgentController?
     private let launchAgentQueue = DispatchQueue(label: "davinci.launch-agent")
 
@@ -46,6 +47,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.register(window)
             windowMenuController = controller
         }
+
+        let machines = MachineWorkspaceController(version: version, windowMenu: windowMenuController)
+        machines.adopt(window)
+        windowMenuController?.machineName = { [weak machines] window in
+            machines?.machineLabel(for: window)
+        }
+        FinderPanelController.shared.source = machines
+        FinderPanelController.shared.connectionCandidate = { query in
+            MachineHost.candidate(from: query).map { FinderItem.connectMachine(host: $0) }
+        }
+        self.machines = machines
 
         window.makeKeyAndOrderFront(nil)
         self.window = window

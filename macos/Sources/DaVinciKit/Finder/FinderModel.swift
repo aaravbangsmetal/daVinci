@@ -10,6 +10,7 @@ public struct FinderModel: Sendable {
     public private(set) var query: String
     public private(set) var results: [FinderResult]
     public private(set) var selection: Int
+    public private(set) var connectionCandidate: FinderItem?
     public let limit: Int
 
     public init(items: [FinderItem] = [], limit: Int = 50) {
@@ -18,6 +19,7 @@ public struct FinderModel: Sendable {
         self.query = ""
         self.results = index.search("", limit: limit)
         self.selection = 0
+        self.connectionCandidate = nil
     }
 
     /// Replace the snapshot, keeping the current query. Selection returns to
@@ -30,6 +32,14 @@ public struct FinderModel: Sendable {
     public mutating func setQuery(_ newQuery: String) {
         guard newQuery != query else { return }
         query = newQuery
+        refresh()
+    }
+
+    /// A host typed into the field becomes the first row, so `user@host` can
+    /// connect without a separate prompt.
+    public mutating func setConnectionCandidate(_ item: FinderItem?) {
+        guard item != connectionCandidate else { return }
+        connectionCandidate = item
         refresh()
     }
 
@@ -56,7 +66,16 @@ public struct FinderModel: Sendable {
     }
 
     private mutating func refresh() {
-        results = index.search(query, limit: limit)
+        var found = index.search(query, limit: limit)
+        if let candidate = connectionCandidate,
+           !found.contains(where: { $0.item.id == candidate.id }) {
+            found.insert(
+                FinderResult(item: candidate, score: .max, titleRanges: [], matchedTitle: true),
+                at: 0
+            )
+            if found.count > limit { found.removeLast(found.count - limit) }
+        }
+        results = found
         selection = 0
     }
 }
