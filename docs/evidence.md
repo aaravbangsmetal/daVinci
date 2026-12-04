@@ -559,3 +559,35 @@ measures the daemon pane pipeline. The sleep is a process suspension rather
 than a power-management transition, and the display change is a grid and
 cell-size resize rather than a monitor move. The 72-hour run still needs a
 dedicated Mac and has not been recorded here.
+
+## P15.1 budget gates
+
+P15.1 does not add a measurement. It turns the P0.6, P8.4, P12.7 and P15.6
+records above into `tests/budgets/baselines.json`, which `scripts/check` applies
+on every change. A report with the wrong schema, too few samples or a metric
+over its limit fails.
+
+| Gate | Limit | Source |
+|---|---:|---|
+| Idle pacing wait, p99 | 1,000 µs | P8.4 idle fast path; a display-link wait is about one tick |
+| Frame work, p50 | 8,000 µs | [testing](testing.md) at 60 Hz, both profiles |
+| Frame work, p99 | 8,000 µs | [testing](testing.md) at 60 Hz; ci allows 5× |
+| Parse p99 | 41,616,501 ns | 3× the worst of three P0.6 runs |
+| Snapshot encode p99 | 152,067,750 ns | 3× the worst of three P0.6 runs |
+| Snapshot decode p99 | 488,093,874 ns | 3× the worst of three P0.6 runs |
+| Socket round trip p99 | 1,668,624 ns | 3× the worst of three P0.6 runs |
+| Idle energy, projected day | 1% | P15.6 threshold |
+| Idle CPU | 0.5% of one core | [testing](testing.md) target |
+| Ten pages + ten terminals | 640 MiB | P12.7 recorded budget |
+
+The CI profile keeps median frame work at the target and multiplies only the
+p99 by 5 for scheduling spikes on a shared hosted runner. The idle fast-path
+ceiling, sample counts and schemas are not scaled. The release profile uses the
+target for both. The terminal allowance is deliberately loose because
+the P0.6 runs were taken at load averages of 44–57 and the tails varied by
+several times; this gate catches an order-of-magnitude regression, not normal
+host noise. Re-measure under controlled load before tightening it.
+
+Battery power and browser memory remain release-checklist runs: a hosted runner
+has neither a battery nor a reproducible ten-pane session. Their reports use
+the same checker at `--profile release`.
