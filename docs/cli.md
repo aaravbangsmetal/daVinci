@@ -27,6 +27,7 @@ Commands:
   send <pane> <text>  Send text, or a key with --key
   read <pane>         Read screen text (--history, --limit)
   wait <pane>         Wait for --exit, --text or --prompt
+  run --on <hosts> -- Run a command on named machines
   status              Show the daemon and layout revision
   stop                Stop the daemon and all sessions
   doctor              Check the app's privacy identity and descriptions
@@ -34,11 +35,11 @@ Commands:
 
 IDs accept a short hexadecimal prefix. Options:
   --json              Machine-readable output
-  --title <text>      new, open: window title
-  --tab-title <text>  new: tab title
+  --title/--tab-title new, open: titles
   --cwd <path>        new: pane directory
   --key <key>         send: Enter, C-c, M-x
-  --timeout <ms>      wait: deadline (default 30000)
+  --timeout <ms>      wait: 30000, run: 600000
+  --on <hosts>        run: comma-separated targets (--here, --jobs)
   --bundle <path>     doctor: app bundle to inspect
 Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ```
@@ -245,6 +246,52 @@ davinci wait 1a2b3c4d --exit
 exits `4` and JSON has `matched: false`. A matched exit result also contains
 the exit status object.
 
+### `davinci run --on <hosts> -- <command>`
+
+Run one command on several named machines and report each machine's output
+and exit code. Targets are always explicit; there is no default-all.
+
+```sh
+davinci run --on build-a,build-b,you@mac.local -- make test
+davinci run --on only-mac -- sh -c 'git status --short'
+davinci run --here -- echo this Mac only
+```
+
+`--on` takes a comma-separated list of SSH destinations accepted by
+`--on <host>`. The arguments after `--` are quoted for the remote shell, so
+each one stays one argument; write `sh -c '...'` when you need shell syntax.
+The command runs in a fresh pane on that machine, through that machine's
+daemon, with `exit $?` appended so the pane exit code is the command's exit
+code. Each pane is closed after its output is read. A target that times out
+exits `4` and leaves its pane in place for inspection.
+
+At most four targets run at once. `--jobs <n>` changes the limit from 1 to 64.
+`--timeout <ms>` bounds the wait for each command (default 600000). Ctrl-C or
+SIGTERM stops launching new targets and terminates the running SSH processes;
+commands already inside a remote daemon may keep running there. Nothing is
+retried automatically.
+
+Human output lists the targets, then one block per target:
+
+```text
+targets: build-a,build-b
+==> build-a <==
+ok
+build-a: exit 0
+==> build-b <==
+FAIL
+build-b: exit 1
+```
+
+The command exits `0` only when every target exits `0`; any failure or
+cancellation exits `1` and prints a summary on standard error. `--json`
+prints one object with a `targets` array; each entry has `target`, `output`,
+`exit_code`, `cancelled` and `truncated`. A cancelled target has a null
+`exit_code`.
+
+`--here` runs on this Mac through the local daemon instead of SSH, for scripts
+and for the remote side of `--on`. It cannot be combined with `--on`.
+
 ### `davinci status`
 
 Show the running daemon's ID and the current layout revision.
@@ -324,6 +371,7 @@ standard error and use the same exit codes; they are not wrapped in JSON.
 | `send` | Empty object |
 | `read` | `text`, `truncated` |
 | `wait` | `matched`, and `exit` when the condition was an exit |
+| `run` | `targets` (with `target`, `output`, `exit_code`, `cancelled`, `truncated`); `--here` prints `output`, `exit_code`, `truncated`, `timed_out` |
 | `status` | `daemon_id`, `revision` |
 | `stop` | Empty object |
 | `doctor` | `ok`, `bundle`, `checks` |

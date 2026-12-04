@@ -17,6 +17,7 @@ pub const text =
     \\  send <pane> <text>  Send text, or a key with --key
     \\  read <pane>         Read screen text (--history, --limit)
     \\  wait <pane>         Wait for --exit, --text or --prompt
+    \\  run --on <hosts> -- Run a command on named machines
     \\  status              Show the daemon and layout revision
     \\  stop                Stop the daemon and all sessions
     \\  doctor              Check the app's privacy identity and descriptions
@@ -24,11 +25,11 @@ pub const text =
     \\
     \\IDs accept a short hexadecimal prefix. Options:
     \\  --json              Machine-readable output
-    \\  --title <text>      new, open: window title
-    \\  --tab-title <text>  new: tab title
+    \\  --title/--tab-title new, open: titles
     \\  --cwd <path>        new: pane directory
     \\  --key <key>         send: Enter, C-c, M-x
-    \\  --timeout <ms>      wait: deadline (default 30000)
+    \\  --timeout <ms>      wait: 30000, run: 600000
+    \\  --on <hosts>        run: comma-separated targets (--here, --jobs)
     \\  --bundle <path>     doctor: app bundle to inspect
     \\Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ;

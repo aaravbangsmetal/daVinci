@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const c = std.c;
+const shell = @import("shell.zig");
 
 pub const Options = struct {
     /// The SSH executable. Tests replace it with a local script.
@@ -30,7 +31,7 @@ pub fn buildCommand(
 ) std.mem.Allocator.Error![:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
-    try appendQuoted(&out, allocator, program);
+    try shell.appendQuoted(&out, allocator, program);
 
     var in_prefix = true;
     var index: usize = if (argv.len == 0) 0 else 1;
@@ -44,25 +45,9 @@ pub fn buildCommand(
         }
         if (in_prefix and !std.mem.startsWith(u8, token, "-")) in_prefix = false;
         try out.append(allocator, ' ');
-        try appendQuoted(&out, allocator, token);
+        try shell.appendQuoted(&out, allocator, token);
     }
     return out.toOwnedSliceSentinel(allocator, 0);
-}
-
-fn appendQuoted(
-    out: *std.ArrayList(u8),
-    allocator: std.mem.Allocator,
-    bytes: []const u8,
-) std.mem.Allocator.Error!void {
-    try out.append(allocator, '\'');
-    for (bytes) |byte| {
-        if (byte == '\'') {
-            try out.appendSlice(allocator, "'\\''");
-        } else {
-            try out.append(allocator, byte);
-        }
-    }
-    try out.append(allocator, '\'');
 }
 
 pub fn run(

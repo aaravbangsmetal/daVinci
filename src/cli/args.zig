@@ -47,6 +47,21 @@ pub const DoctorOptions = struct {
     bundle: ?[]const u8 = null,
 };
 
+pub const run_default_jobs: u8 = 4;
+pub const run_max_targets: u8 = 64;
+pub const run_default_timeout_ms: u32 = 10 * 60 * 1000;
+pub const run_max_command_bytes: usize = 32 * 1024;
+
+pub const RunOptions = struct {
+    /// Comma-separated hosts after `--on`, or the one host from a leading
+    /// `--on`. Null with `here` set means this Mac.
+    hosts: ?[]const u8 = null,
+    command: []const []const u8,
+    here: bool = false,
+    jobs: u8 = run_default_jobs,
+    timeout_ms: u32 = run_default_timeout_ms,
+};
+
 pub const Command = union(enum) {
     help,
     new: NewOptions,
@@ -61,6 +76,7 @@ pub const Command = union(enum) {
     wait: WaitOptions,
     status,
     stop,
+    run: RunOptions,
     doctor: DoctorOptions,
 };
 
@@ -83,6 +99,8 @@ pub const ParseError = error{
     InvalidUrl,
     InvalidValue,
     MissingWaitCondition,
+    MissingTargets,
+    MissingCommand,
     InvalidHost,
 };
 
@@ -98,6 +116,8 @@ pub fn message(err: ParseError) []const u8 {
         error.InvalidUrl => "invalid URL",
         error.InvalidValue => "value is invalid for this option",
         error.MissingWaitCondition => "wait needs --exit, --text or --prompt",
+        error.MissingTargets => "run needs --on <hosts> or --here",
+        error.MissingCommand => "run needs -- followed by a command",
         error.InvalidHost => "host must be user@host without options, spaces or control characters",
     };
 }
@@ -167,6 +187,59 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
     if (std.mem.eql(u8, command, "stop")) {
         try onlyJson(&cursor, &json);
         return .{ .command = .stop, .json = json, .on = on };
+    }
+
+    if (std.mem.eql(u8, command, "run")) {
+        var hosts: ?[]const u8 = null;
+        var here = false;
+        var jobs: u8 = run_default_jobs;
+        var timeout: u32 = run_default_timeout_ms;
+        var command_tokens: ?[]const []const u8 = null;
+        while (cursor.next()) |token| {
+            if (std.mem.eql(u8, token, "--")) {
+                command_tokens = cursor.rest();
+                break;
+            } else if (std.mem.eql(u8, token, "--json")) {
+                json = true;
+            } else if (std.mem.eql(u8, token, "--here")) {
+                if (here) return error.InvalidValue;
+                here = true;
+            } else if (std.mem.eql(u8, token, "--on")) {
+                if (hosts != null) return error.InvalidValue;
+                hosts = try cursor.value();
+                try validHostList(hosts.?);
+            } else if (std.mem.eql(u8, token, "--jobs")) {
+                jobs = try parseU8(try cursor.value());
+                if (jobs == 0 or jobs > run_max_targets) return error.InvalidValue;
+            } else if (std.mem.eql(u8, token, "--timeout")) {
+                timeout = try parseU32(try cursor.value());
+            } else if (std.mem.startsWith(u8, token, "-")) {
+                return error.UnknownOption;
+            } else return error.UnknownOption;
+        }
+        const tokens = command_tokens orelse return error.MissingCommand;
+        if (tokens.len == 0) return error.MissingCommand;
+        try validCommand(tokens);
+
+        if (here and hosts != null) return error.InvalidValue;
+        if (hosts != null and on != null) return error.InvalidValue;
+        if (!here and hosts == null) {
+            if (on) |global| {
+                try validHostList(global);
+                hosts = global;
+            } else return error.MissingTargets;
+        }
+        return .{
+            .command = .{ .run = .{
+                .hosts = hosts,
+                .command = tokens,
+                .here = here,
+                .jobs = jobs,
+                .timeout_ms = timeout,
+            } },
+            .json = json,
+            .on = null,
+        };
     }
 
     if (std.mem.eql(u8, command, "doctor")) {
@@ -408,6 +481,13 @@ const Cursor = struct {
     fn value(self: *Cursor) ParseError![]const u8 {
         return self.next() orelse error.MissingValue;
     }
+
+    /// Take every remaining token, leaving the cursor at the end.
+    fn rest(self: *Cursor) []const []const u8 {
+        const remaining = self.args[self.index..];
+        self.index = self.args.len;
+        return remaining;
+    }
 };
 
 fn onlyJson(cursor: *Cursor, json: *bool) ParseError!void {
@@ -433,6 +513,37 @@ fn validHost(text: []const u8) ParseError!void {
     if (at) |index| {
         if (index == 0 or index + 1 == text.len) return error.InvalidHost;
     }
+}
+
+fn validHostList(text: []const u8) ParseError!void {
+    var count: usize = 0;
+    var start: usize = 0;
+    while (true) {
+        const comma = std.mem.indexOfScalarPos(u8, text, start, ',');
+        const end = comma orelse text.len;
+        const host = text[start..end];
+        if (host.len == 0) return error.InvalidHost;
+        try validHost(host);
+        count += 1;
+        if (count > run_max_targets) return error.InvalidValue;
+        if (comma) |index| {
+            start = index + 1;
+        } else break;
+    }
+}
+
+fn validCommand(tokens: []const []const u8) ParseError!void {
+    var total: usize = 0;
+    for (tokens) |token| {
+        if (std.mem.indexOfScalar(u8, token, 0) != null) return error.InvalidValue;
+        total += token.len;
+        if (total > run_max_command_bytes) return error.InvalidValue;
+    }
+}
+
+fn parseU8(text: []const u8) ParseError!u8 {
+    if (text.len == 0) return error.InvalidValue;
+    return std.fmt.parseInt(u8, text, 10) catch error.InvalidValue;
 }
 
 fn validText(text: []const u8, max: usize) ParseError!void {
@@ -599,4 +710,34 @@ test "wait needs exactly one condition and parses a timeout" {
     try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--exit", "--prompt" }));
     try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--text", "" }));
     try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "wait", "abcd", "--timeout", "x", "--exit" }));
+}
+
+test "run needs explicit targets and a command after --" {
+    const parsed = try parseArgs(&.{ "davinci", "run", "--on", "a,you@b,c", "--", "make", "test" });
+    try testing.expectEqualStrings("a,you@b,c", parsed.command.run.hosts.?);
+    try testing.expect(!parsed.command.run.here);
+    try testing.expectEqual(@as(usize, 2), parsed.command.run.command.len);
+    try testing.expectEqualStrings("make", parsed.command.run.command[0]);
+    try testing.expectEqual(@as(u8, run_default_jobs), parsed.command.run.jobs);
+    try testing.expectEqual(@as(u32, run_default_timeout_ms), parsed.command.run.timeout_ms);
+
+    const here = try parseArgs(&.{ "davinci", "run", "--here", "--jobs", "2", "--timeout", "500", "--", "echo", "hi" });
+    try testing.expect(here.command.run.here);
+    try testing.expect(here.command.run.hosts == null);
+    try testing.expectEqual(@as(u8, 2), here.command.run.jobs);
+    try testing.expectEqual(@as(u32, 500), here.command.run.timeout_ms);
+
+    const leading = try parseArgs(&.{ "davinci", "--on", "a,b", "run", "--", "true" });
+    try testing.expectEqualStrings("a,b", leading.command.run.hosts.?);
+    try testing.expect(leading.on == null);
+
+    try testing.expectError(error.MissingTargets, parseArgs(&.{ "davinci", "run", "--", "true" }));
+    try testing.expectError(error.MissingCommand, parseArgs(&.{ "davinci", "run", "--on", "a" }));
+    try testing.expectError(error.MissingCommand, parseArgs(&.{ "davinci", "run", "--on", "a", "--" }));
+    try testing.expectError(error.InvalidHost, parseArgs(&.{ "davinci", "run", "--on", "a,,b", "--", "true" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "run", "--on", "a", "--here", "--", "true" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "--on", "a", "run", "--on", "b", "--", "true" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "run", "--on", "a", "--jobs", "0", "--", "true" }));
+    try testing.expectError(error.InvalidValue, parseArgs(&.{ "davinci", "run", "--on", "a", "--jobs", "65", "--", "true" }));
+    try testing.expectError(error.UnknownOption, parseArgs(&.{ "davinci", "run", "--on", "a", "echo", "hi" }));
 }
