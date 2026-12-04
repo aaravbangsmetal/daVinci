@@ -107,4 +107,26 @@ is not a v1 target because general shells need user-selected system access.
 
 ## Updates
 
-Start with a versioned control protocol and explicit “update after sessions end.” In-place `exec` is a later option: serialize state, keep only selected PTY descriptors, clear close-on-exec immediately before `exec`, rebuild `kqueue`, adopt known children and verify state. A minimal PTY/child handoff worked in our spike; a complete daemon upgrade is unproven.
+The daemon updates after sessions end by default. The app compares the daemon
+shipped in its bundle with the one launchd is running:
+
+- A matching build does nothing. With no running daemon, the bundled one starts.
+- A different build with no sessions is replaced immediately; there is no work
+  to end.
+- A different build with live sessions is kept. The bundled daemon is only
+  pending, and it starts after the last session ends. This applies in both
+  directions, so an older app never downgrades a newer daemon while it is busy.
+- Only the named destructive choice, “Update now and end sessions,” stops a
+  live daemon. Waiting and keeping the running daemon never end a session.
+- The launch-agent repair uses the same gate. `unregister()` stops the running
+  job, so an in-place daemon replacement, a moved app or a deleted old bundle
+  must be deferred while sessions are live.
+
+The daemon protocol still carries no release version. The app names each image
+from the release that shipped it and uses the on-disk identity to detect a
+replacement. The control protocol remains version-negotiated for attach.
+
+In-place `exec` is a later option: serialize state, keep only selected PTY
+descriptors, clear close-on-exec immediately before `exec`, rebuild `kqueue`,
+adopt known children and verify state. A minimal PTY/child handoff worked in our
+spike; a complete daemon upgrade is unproven.
