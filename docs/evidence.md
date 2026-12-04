@@ -510,3 +510,52 @@ The probe measures an inherited PTY master and a live child across `exec`; it
 does not restore an authoritative terminal from the snapshot payload. The
 public terminal API can restore a mirror today, so wiring authoritative
 restore remains a follow-up before enabling handoff in `davincid`.
+## P15.3 endurance
+
+Measured 4 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, macOS 26.5.1,
+arm64), on battery, with the harness built by `tests/endurance/run` at
+`-O ReleaseFast`. The harness drives the real daemon event loop and per-pane
+terminal pipeline: 100 real PTYs, eight panes flooding `/usr/bin/yes`, a real
+snapshot-to-mirror attach every 20 seconds, three grid/display sizes every 30
+seconds and one process suspension at 60 seconds. It samples physical footprint
+with `proc_pid_rusage` and open descriptors with `fcntl(F_GETFD)`.
+
+```sh
+tests/endurance/run --duration 180 --sample 10 --resize 30 --attach 20 \
+    --sleep-at 60 --sleep 3 --verbose
+```
+
+| Point | Footprint | Descriptors |
+|---|---:|---:|
+| Before the event loop | not recorded | 3 |
+| After 10 s | 88,965,624 B | 104 |
+| After 30 s | 86,327,824 B | 104 |
+| After 60 s (resize transient) | 134,234,736 B | 104 |
+| After 90 s | 80,151,152 B | 104 |
+| After 120 s | 80,282,272 B | 104 |
+| After 180 s | 100,106,960 B | 104 |
+| After the panes closed | 6,226,304 B | 4 |
+| After the loop closed | not recorded | 3 |
+
+The run took 18 samples. Steady-state minimum and maximum were 80,151,152 B
+and 134,234,736 B, and the first-to-last trend was 13,779,136 B, below the
+32 MiB limit. The 60 s peak is the display-resize transient; it falls back to
+the 80–100 MB band and does not grow afterward. The 104 descriptors are the
+three standard streams, 100 PTY masters and the kqueue. The final count is
+exactly the pre-loop count of 3. There were eight attachments, six resizes,
+one suspension, 0 pane errors and 0 early child exits; the run moved
+10,456,663,668 bytes through the panes.
+
+The recorded run is 180 seconds, not the 72-hour release condition. The same
+harness is the gate at release length:
+
+```sh
+tests/endurance/run --hours 72 --sample 60 --resize 600 --attach 900 \
+    --sleep-at 21600 --sleep 30
+```
+
+Limits: the app, AppKit, WebKit, WindowServer and the GPU are absent; this
+measures the daemon pane pipeline. The sleep is a process suspension rather
+than a power-management transition, and the display change is a grid and
+cell-size resize rather than a monitor move. The 72-hour run still needs a
+dedicated Mac and has not been recorded here.
