@@ -22,7 +22,7 @@ here). A flooding pane produces far more bytes than the link can carry, so the
 harness drops old flood output while preserving interactive events, matching
 the daemon's catch-up behavior.
 
-## What this proves and what it leaves to P17.8
+## What this proves
 
 Proved here:
 
@@ -34,5 +34,20 @@ Proved here:
 
 Not proved here: SSH, askpass/host-key UI, real process scheduling, a PTY on a
 second Mac, snapshot restore cost, renderer cost, or sleep/wake. P17.8 owns the
-real two-Mac proof and the 1,000 random disconnects. P17.1 owns the SSH
-transport. Run this harness plus `scripts/check` before handing P17.4 off.
+real two-Mac proof. P17.1 owns the SSH transport.
+
+## Random disconnect proof
+
+P17.8's automated half lives in the client suite, not in this directory:
+
+```sh
+zig build test
+```
+
+The test `1,000 seeded random disconnects recover the screen and never replay
+input` in `src/client/connection-test.zig` cuts the transport during the
+handshake, attach response, snapshot, live output and a queued input frame. It
+then reconnects and requires READY with the expected screen. Input queued on a
+dead connection is reported incomplete and must not appear on the next one.
+The run is seeded, so a failure reproduces. The manual two-Mac guest-account
+run is in [`docs/remote.md`](../../docs/remote.md#proof).

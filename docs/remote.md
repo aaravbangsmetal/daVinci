@@ -36,6 +36,40 @@ Remote output can exceed the connection for long periods; local attach rarely do
 - Reconnect with backoff and on network change or wake. The window keeps the last screen, dimmed, marked **Reconnecting**. Keys typed while disconnected are not sent and never replayed.
 - Prediction of typed characters is not in scope. Measure typing at 20, 80 and 200 ms round trip first.
 
+## Proof
+
+P17.8 has two halves. The automated half runs on one Mac and is part of
+`zig build test`:
+
+- `1,000 seeded random disconnects recover the screen and never replay input`
+  in `src/client/connection-test.zig` cuts the transport during the handshake,
+  attach response, snapshot, live output and a queued input frame. Each run
+  must reconnect, reach READY with the expected screen, and leave no input
+  frame on the next connection. The seed is fixed so a failure is repeatable.
+
+The second half needs two Macs and a separate account because it proves the
+unscriptable part: SSH, GUI login, sleep and a network change.
+
+1. On the second Mac, create or pick a standard account for the guest, enable
+   Remote Login and log in to the GUI once. Without an active GUI login there
+   is no Aqua domain for the daemon to start in (P0.8).
+2. Put the matching `davinci` and `davincid` on the guest account's `PATH`.
+   Installing that copy is P17.2; until it lands, copy the signed pair by hand
+   and verify the version matches the app.
+3. From the first Mac, connect to `guest@second-mac` in the app, approve the
+   host key, open a window and start a build that prints progress for minutes.
+4. Close the first Mac's lid, or turn its Wi-Fi off, and wait past any
+   client-side timeout. Join a different network, then reopen the lid.
+5. The window must show **Reconnecting**, then return to the same screen while
+   the build is still running on the second Mac. Type into the pane after the
+   reconnect; no keystroke from the disconnected period may appear twice.
+6. Record the two Mac models, macOS versions, networks, elapsed time, the
+   remote process state and the final screen in
+   [evidence](evidence.md#p178-remote-disconnect-proof).
+
+A pass needs the automated run and the two-Mac run. Until both are recorded,
+P17.8 stays open.
+
 ## Versions
 
 Attachment needs the same engine on both sides. Remote sessions outlive app updates, so this must not strand them: ship the previous supported mirror engine as a separate library, loaded in isolation, or prove cross-version snapshots. P17.6 decides. Until then, mismatched machines offer control, plain text and a named update choice.
