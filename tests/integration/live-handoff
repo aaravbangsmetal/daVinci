@@ -1,0 +1,75 @@
+#!/bin/sh
+# P14.6: replace the daemon process image in place while a PTY floods, and
+# prove that 1,000 handoffs lose no ordered output.
+#
+# Usage: tests/integration/live-handoff [--handoffs N]
+#
+# The harness alternates two roles with execve. Every handoff keeps one PID,
+# one PTY master and one flooding child. The runner also checks that a
+# corrupted journal makes the new image fall back safely instead of adopting
+# inherited descriptors.
+#
+# Run from the repository root on macOS 14 or later with the Zig version in
+# .zig-version. The harness is built in a temporary directory so the repository
+# build files stay untouched.
+
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0
+fi
+
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/integration/live-handoff requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/integration/live-handoff requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+handoffs=1000
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --handoffs)
+            shift
+            [ "$#" -gt 0 ] || { echo "--handoffs needs a value" >&2; exit 2; }
+            handoffs=$1
+            ;;
+        *)
+            echo "unknown argument: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-live-handoff.XXXXXX")
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+mkdir "$work/normal" "$work/safety"
+
+zig build-exe -O ReleaseFast \
+    --dep pty --dep handoff -Mroot="$PWD/tests/integration/live-handoff.zig" \
+    -Mpty="$PWD/src/pty/root.zig" \
+    -Mhandoff="$PWD/src/daemon/handoff.zig" \
+    -lc -femit-bin="$work/live-handoff" >&2
+
+echo "live-handoff: running $handoffs handoffs under flood"
+"$work/live-handoff" run "$work/normal" "$handoffs" 0 0
+
+echo "live-handoff: checking safe fallback from a corrupted journal"
+set +e
+"$work/live-handoff" run "$work/safety" 1000 0 500
+status=$?
+set -e
+if [ "$status" -ne 75 ]; then
+    echo "live-handoff: corrupted journal exit was $status, wanted 75" >&2
+    exit 1
+fi
+echo "live-handoff: safe fallback confirmed"
