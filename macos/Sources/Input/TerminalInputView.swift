@@ -58,7 +58,7 @@ open class TerminalInputView: NSView {
         return true
     }
 
-    public override func layout() {
+    open override func layout() {
         super.layout()
         contentView?.frame = bounds
     }
@@ -94,7 +94,7 @@ open class TerminalInputView: NSView {
 
     // MARK: - Pointer events
 
-    public override func mouseDown(with event: NSEvent) {
+    open override func mouseDown(with event: NSEvent) {
         handle(.press, button: .left, event: event)
     }
 

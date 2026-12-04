@@ -452,12 +452,24 @@ pub const Connection = struct {
     }
 
     pub fn sendInput(self: *Connection, bytes: []const u8) !void {
+        return self.sendInputPayload(.input, bytes);
+    }
+
+    /// Queues one already-encoded client input event with the next client
+    /// counter. KEY, PASTE and INPUT share the counter so their order is the
+    /// order the daemon applies them.
+    pub fn sendInputPayload(self: *Connection, message_type: protocol.MessageType, bytes: []const u8) !void {
         if (self.state != .ready) return error.NotConnected;
-        if (bytes.len == 0) return;
+        switch (message_type) {
+            .input, .key, .mouse, .paste, .focus => {},
+            else => return error.InvalidInput,
+        }
+        if (bytes.len == 0 and message_type == .input) return;
+        if (bytes.len > protocol.limits.frame_payload_max) return error.PayloadTooLarge;
         const sequence = self.next_input_sequence;
         self.next_input_sequence +%= 1;
         if (self.next_input_sequence == 0) self.next_input_sequence = 1;
-        try self.queueFrame(.input, 0, sequence, bytes, .input);
+        try self.queueFrame(message_type, self.session.stream_id, sequence, bytes, .input);
     }
 
     pub fn setAttach(self: *Connection, value: ?AttachOptions, now_ms: u64) !void {

@@ -1,0 +1,34 @@
+#ifndef DAVINCI_CLIENT_APP_H
+#define DAVINCI_CLIENT_APP_H
+
+/*
+ * App-local additions to the shared client ABI. The repository contract in
+ * include/davinci_client.h stays the single source of truth for the streaming
+ * API. These calls expose the control response and connection state that the
+ * Swift host needs to create the first pane and choose a real failure overlay.
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+#include "davinci_client.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Copies the raw RESPONSE payload stored by the last davinci_client_request.
+ * Pass a NULL buffer to query the byte length in *out_len. */
+davinci_status davinci_client_response(davinci_client *client,
+                                       uint8_t *buffer,
+                                       size_t capacity,
+                                       size_t *out_len);
+
+/* 0 connecting, 1 ready with a matching engine, 2 ready with a different
+ * engine, 3 failed or closed. */
+uint8_t davinci_client_connection_state(davinci_client *client);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DAVINCI_CLIENT_APP_H */

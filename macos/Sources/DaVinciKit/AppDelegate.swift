@@ -13,6 +13,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var machines: MachineWorkspaceController?
     private var launchAgent: LaunchAgentController?
+    private var terminalSession: TerminalWindowSession?
     private let launchAgentQueue = DispatchQueue(label: "davinci.launch-agent")
 
     public var quitsAfterLaunch = false
@@ -59,10 +60,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.machines = machines
 
+        let container = NSView(frame: window.contentLayoutRect)
+        if let session = try? TerminalWindowSession() {
+            session.attach(to: window)
+            terminalSession = session
+            if !quitsAfterLaunch { session.start() }
+        } else {
+            let overlay = TerminalStatusOverlay()
+            overlay.frame = container.bounds
+            overlay.autoresizingMask = [.width, .height]
+            overlay.show(
+                title: "daVinci could not open a terminal",
+                detail: "The client library could not allocate a connection."
+            )
+            container.addSubview(overlay)
+            window.contentView = container
+        }
+
         window.makeKeyAndOrderFront(nil)
         self.window = window
         startTheme(for: window)
         NSApp.activate()
+        if !quitsAfterLaunch {
+            window.makeFirstResponder(terminalSession?.paneView)
+            terminalSession?.paneView.refresh()
+        }
 
         if quitsAfterLaunch {
             print("daVinci: window opened with client version \(version)")

@@ -7,6 +7,7 @@ const terminal = @import("terminal");
 const protocol = @import("protocol");
 const abi = @import("abi.zig");
 const app_mod = @import("app.zig");
+const control_mod = @import("control.zig");
 const attach_mod = @import("attach.zig");
 const connection_mod = @import("connection.zig");
 const transport_mod = @import("transport.zig");
@@ -44,6 +45,11 @@ const PathContext = struct {
     path: []const u8,
 };
 
+const PendingInput = struct {
+    message_type: protocol.MessageType,
+    bytes: []u8,
+};
+
 pub const Client = struct {
     allocator: std.mem.Allocator,
     mutex: Mutex = .{},
@@ -62,7 +68,11 @@ pub const Client = struct {
     pending_attach: ?connection_mod.AttachOptions = null,
     pending_detach: bool = false,
     pending_history: bool = false,
-    pending_input: std.ArrayList(u8) = .empty,
+    pending_input: std.ArrayList(PendingInput) = .empty,
+    pending_input_bytes: usize = 0,
+    control_response: std.ArrayList(u8) = .empty,
+    control_mutex: Mutex = .{},
+    connection_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
     frame_sequence: u64 = 0,
     frame_mutex: Mutex = .{},
     render: *terminal.RenderState,
@@ -90,7 +100,9 @@ pub const Client = struct {
 
     pub fn deinit(self: *Client) void {
         self.stop();
+        for (self.pending_input.items) |item| self.allocator.free(item.bytes);
         self.pending_input.deinit(self.allocator);
+        self.control_response.deinit(self.allocator);
         self.render.deinit();
         self.app.deinit();
         if (self.path_context) |context| {
@@ -163,10 +175,22 @@ pub const Client = struct {
                 self.failed.store(true, .release);
                 break;
             };
+            self.publishState();
             self.flushInput();
             const after = if (self.connection) |connection| connection.generation() else before;
             if (after != before) self.notify();
         }
+        self.connection_state.store(3, .release);
+    }
+
+    fn publishState(self: *Client) void {
+        var state: u8 = 0;
+        if (self.failed.load(.acquire)) {
+            state = 3;
+        } else if (self.connection) |connection| {
+            if (connection.state == .ready) state = if (connection.engine_matches) 1 else 2;
+        }
+        self.connection_state.store(state, .release);
     }
 
     pub fn attach(self: *Client, pane_id: u128, size: abi.ViewSize) !u64 {
@@ -239,15 +263,105 @@ pub const Client = struct {
     pub fn sendText(self: *Client, stream_id: u64, bytes: []const u8) !void {
         if (!self.attached or stream_id != self.handle) return error.NotFound;
         const connection = self.connection orelse return error.NotConnected;
+        if (bytes.len == 0) return;
         if (self.thread == null) {
-            try connection.sendInput(bytes);
+            try connection.sendInputPayload(.input, bytes);
             return;
         }
+        try self.queueInput(.input, bytes);
+    }
+
+    pub fn sendKey(self: *Client, stream_id: u64, event: abi.Key) !void {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        if (event.size < @sizeOf(abi.Key)) return error.InvalidArgument;
+        if (event.text == null and event.text_len != 0) return error.InvalidArgument;
+        const text: []const u8 = if (event.text_len == 0) &.{} else event.text[0..event.text_len];
+        if (text.len > protocol.binary.Key.text_max) return error.LimitExceeded;
+        const key = protocol.binary.Key{
+            .action = event.action,
+            .flags = event.flags,
+            .mods = event.mods,
+            .consumed_mods = event.consumed_mods,
+            .key = event.key,
+            .unshifted = event.unshifted,
+            .text = text,
+        };
+        const length = try protocol.binary.encodedLen(.{ .key = key });
+        const payload = try self.allocator.alloc(u8, length);
+        defer self.allocator.free(payload);
+        _ = try protocol.binary.encode(payload, .{ .key = key });
+        if (self.thread == null) {
+            try connection.sendInputPayload(.key, payload);
+            return;
+        }
+        try self.queueInput(.key, payload);
+    }
+
+    pub fn sendPaste(
+        self: *Client,
+        stream_id: u64,
+        paste_id: u32,
+        last: bool,
+        bytes: []const u8,
+    ) !void {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        if (bytes.len > protocol.binary.Paste.bytes_max) return error.LimitExceeded;
+        const paste = protocol.binary.Paste{ .paste_id = paste_id, .last = last, .bytes = bytes };
+        const length = try protocol.binary.encodedLen(.{ .paste = paste });
+        const payload = try self.allocator.alloc(u8, length);
+        defer self.allocator.free(payload);
+        _ = try protocol.binary.encode(payload, .{ .paste = paste });
+        if (self.thread == null) {
+            try connection.sendInputPayload(.paste, payload);
+            return;
+        }
+        try self.queueInput(.paste, payload);
+    }
+
+    fn queueInput(self: *Client, message_type: protocol.MessageType, bytes: []const u8) !void {
+        const copy = try self.allocator.dupe(u8, bytes);
+        errdefer self.allocator.free(copy);
         self.mutex.lock();
         defer self.mutex.unlock();
-        if (bytes.len > protocol.limits.pending_input_per_pane_max -| self.pending_input.items.len)
+        if (copy.len > protocol.limits.pending_input_per_pane_max -| self.pending_input_bytes)
             return error.LimitExceeded;
-        try self.pending_input.appendSlice(self.allocator, bytes);
+        try self.pending_input.append(self.allocator, .{ .message_type = message_type, .bytes = copy });
+        self.pending_input_bytes += copy.len;
+    }
+
+    /// Opens a short-lived synchronous control connection and stores the raw
+    /// RESPONSE payload for the app wrapper. It never shares the streaming
+    /// connection's request IDs or state.
+    pub fn controlRequest(
+        self: *Client,
+        request_id: u64,
+        method: []const u8,
+        params: []const u8,
+    ) !void {
+        self.control_mutex.lock();
+        defer self.control_mutex.unlock();
+        const path = if (self.path_context) |context| context.path else return error.NotConnected;
+        var response: std.ArrayList(u8) = .empty;
+        defer response.deinit(self.allocator);
+        try control_mod.request(self.allocator, path, request_id, method, params, &response);
+
+        self.mutex.lock();
+        self.control_response.clearRetainingCapacity();
+        const appended = self.control_response.appendSlice(self.allocator, response.items);
+        self.mutex.unlock();
+        try appended;
+        self.notify();
+    }
+
+    pub fn responseBytes(self: *Client, buffer: ?[*]u8, capacity: usize, out_len: *usize) !void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        out_len.* = self.control_response.items.len;
+        if (buffer == null) return;
+        if (capacity < self.control_response.items.len) return error.LimitExceeded;
+        @memcpy(buffer.?[0..self.control_response.items.len], self.control_response.items);
     }
 
     fn applyPending(self: *Client) void {
@@ -276,16 +390,20 @@ pub const Client = struct {
             self.mutex.unlock();
             return;
         }
-        const bytes = self.allocator.dupe(u8, self.pending_input.items) catch {
-            self.mutex.unlock();
-            return;
-        };
-        self.pending_input.clearRetainingCapacity();
+        const pending = self.pending_input;
+        self.pending_input = .empty;
+        self.pending_input_bytes = 0;
         self.mutex.unlock();
-        defer self.allocator.free(bytes);
+        defer {
+            for (pending.items) |item| self.allocator.free(item.bytes);
+            var list = pending;
+            list.deinit(self.allocator);
+        }
 
         const connection = self.connection orelse return;
-        connection.sendInput(bytes) catch {};
+        for (pending.items) |item| {
+            connection.sendInputPayload(item.message_type, item.bytes) catch {};
+        }
     }
 
     pub fn acquireFrame(self: *Client, stream_id: u64, allocator: std.mem.Allocator) !*Frame {
