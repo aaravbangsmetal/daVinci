@@ -73,7 +73,7 @@ control methods land, every program is still a gap end to end.
 |---|---|---|---|
 | OpenSSH client | **Exercised** | `ssh -V` reported `OpenSSH_10.2p1, LibreSSL 3.3.6`. | Version only; no connection was made. |
 | SSH session inside a pane | **Gap** | Nothing. | No pane control path; password and host-key prompts, resize and reconnect unverified. |
-| daemon on another Mac over SSH | **Gap** | Nothing. | The host has no `sshd`; P17 remote transport is not implemented. Host-key change, latency, loss and reconnection are unverified. |
+| daemon on another Mac over SSH | **Gap** | The P17.1 SSH transport, P17.2 remote install and P17.3 machine plumbing are on `main` and covered by their unit tests, but no two-Mac run was recorded and this host runs no `sshd`. | End to end is unverified: pane attach is not wired to the control API in this build and no real second Mac was used. Host-key change, latency, loss and reconnection need the [two-Mac run](remote.md#proof). |
 
 ## Container shells
 
