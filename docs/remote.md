@@ -1,6 +1,6 @@
 # Remote machines
 
-Use the daVinci app on your Mac to run terminals on another Mac: your own, or a friend's who gave you an account. Design only; nothing is built.
+Use the daVinci app on your Mac to run terminals on another Mac: your own, or a friend's who gave you an account. The transport, window and machine wiring are still design work. The app-side remote browser and file-drop module is built and tested; P17.3 connects it to remote windows.
 
 ```text
 your Mac                                   other Mac
@@ -48,9 +48,18 @@ An SSH session is not the logged-in GUI session. Keychain, privacy prompts, clip
 
 A loopback link in a remote window means the remote machine. Open it through an `ssh -L` forward bound to `127.0.0.1`, created on use and closed with the pane. Prefer the same port; otherwise pick another and show it. WebKit's SOCKS proxy setting did not route `localhost` or `127.0.0.1` in our probe, so it cannot replace a forward. Each machine gets its own website data store so cookies on `localhost` do not mix.
 
+The app-side implementation lives in `macos/Sources/DaVinciKit/Remote`:
+
+- `RemoteLoopback` maps a remote loopback URL to `127.0.0.1` or `::1` and builds the local URL without losing the path, query or fragment.
+- `RemotePortForwarder` owns one `ssh -L` process per pane and remote origin, prefers the server's port, allocates a free high port on conflict and reports the remap. `ExitOnForwardFailure=yes` stops a failed forward from running silently. Closing a pane stops exactly its forwards; a refused pane stops the forward it reserved, so no forward outlives its pane.
+- `RemoteBrowserCoordinator` reuses a pane on the same machine and remote origin, otherwise reserves a pane identifier, starts the forward and asks the workspace to place the pane. `RemoteBrowserHost` is the P17.3 seam.
+- `RemoteBrowserProfileStore` gives each SSH destination a stable profile UUID for `WKWebsiteDataStore`, stored as `remote-browser.json` beside `config.toml`. It contains machine names and opaque identifiers only.
+
 ## Files
 
 Dropping a file on a remote terminal offers to upload it and then inserts the remote path. Never insert a local path that does not exist there. Downloads use SFTP into a folder the user chooses; names from the remote are sanitized and nothing opens automatically.
+
+`RemoteFileDropPlanner` requires an absolute remote directory with no `.` or `..` component, sanitizes local names to one remote component and makes duplicate names unique within a drop. `RemoteFileUpload` builds one `/usr/bin/scp` argument vector per file, with the remote path shell-quoted for the remote shell. `RemoteFileUploadSession` runs the commands in order with progress, cancellation and a failure status; the terminal receives `pasteText` only after every file succeeds. The planner is a proposal the app shows before uploading. Full SFTP folders and downloads remain P17.9.
 
 ## Many machines
 
