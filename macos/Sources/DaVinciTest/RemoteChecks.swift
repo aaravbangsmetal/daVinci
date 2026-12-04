@@ -1,8 +1,10 @@
 import DaVinciKit
 import Foundation
 
-/// App-runner checks for P17.5. They use fake ports, hosts and processes so no
-/// SSH connection, socket or WebView is needed.
+/// App-runner checks for P17.5 and P17.7. They use fake ports, hosts and
+/// processes so no SSH connection, socket or WebView is needed. The hostile
+/// cases prove a remote value cannot become an SSH option, a local scheme, a
+/// path escape, or an extra shell word.
 @MainActor
 public enum RemoteChecks {
     public static func run(_ check: (String, Bool) -> Void) {
@@ -27,6 +29,14 @@ public enum RemoteChecks {
             "remote host: the length bound is enforced",
             RemoteSSHHost(String(repeating: "a", count: RemoteSSHHost.maximumLength + 1)) == nil
         )
+        check(
+            "remote host: the exact length bound is accepted",
+            RemoteSSHHost(String(repeating: "a", count: RemoteSSHHost.maximumLength)) != nil
+        )
+        check("remote host: a carriage return is rejected", RemoteSSHHost("host\rcommand") == nil)
+        check("remote host: a NUL is rejected", RemoteSSHHost("host\u{0}") == nil)
+        check("remote host: a line separator is rejected", RemoteSSHHost("host\u{2028}command") == nil)
+        check("remote host: embedded option text is rejected", RemoteSSHHost("host -oProxyCommand=bad") == nil)
     }
 
     private static func loopbackChecks(_ check: (String, Bool) -> Void) {
@@ -74,6 +84,36 @@ public enum RemoteChecks {
                 localPort: 4443
             )?.absoluteString == "https://127.0.0.1:4443"
         )
+
+        check(
+            "remote loopback: an uppercase scheme and host still map",
+            address("HTTP://LOCALHOST:3000")?.host == "127.0.0.1"
+        )
+        check(
+            "remote loopback: a trailing host dot is loopback",
+            address("http://localhost.:3000")?.host == "127.0.0.1"
+        )
+        check(
+            "remote loopback: userinfo cannot redirect the forward",
+            address("http://evil@localhost:3000")?.host == "127.0.0.1"
+        )
+        check(
+            "remote loopback: an encoded host suffix is not loopback",
+            address("http://localhost%2Eexample.com:3000") == nil
+        )
+        check(
+            "remote loopback: a javascript URL is not forwarded",
+            address("javascript://localhost/%0Aalert(1)") == nil
+        )
+        check(
+            "remote loopback: a data URL is not forwarded",
+            address("data:text/html,<script>alert(1)</script>") == nil
+        )
+        check("remote loopback: another IPv6 address is not loopback", address("http://[::2]:3000") == nil)
+        check(
+            "remote loopback: the maximum port is accepted",
+            address("http://localhost:65535")?.port == 65535
+        )
     }
 
     private static func commandChecks(_ check: (String, Bool) -> Void) {
@@ -100,6 +140,23 @@ public enum RemoteChecks {
         check(
             "remote forward: an IPv6 remote target is bracketed",
             ipv6.sshForwardTarget == "[::1]:3000"
+        )
+
+        // A host with shell punctuation is safe because it is one argv word.
+        let punctuation = RemoteSSHHost("guest;open@mac.local")!
+        let inert = RemotePortForwarder.command(
+            machine: punctuation,
+            address: address,
+            localPort: 41000
+        )
+        check(
+            "remote forward: shell punctuation in a host stays one argument",
+            inert.arguments.last == "guest;open@mac.local"
+                && inert.arguments.filter { $0.contains(";open") }.count == 1
+        )
+        check(
+            "remote forward: SSH options end before the hostile-looking host",
+            inert.arguments.suffix(2) == ["--", "guest;open@mac.local"]
         )
     }
 
@@ -369,6 +426,30 @@ public enum RemoteChecks {
             corrupt.profile(for: machine).identifier != first.identifier
         )
 
+        let unsupported = """
+            {"version":99,"machines":{"guest@mac.local":"\(UUID().uuidString)"}}
+            """
+        try? Data(unsupported.utf8).write(to: file)
+        check(
+            "remote profile: an unknown schema version is ignored",
+            RemoteBrowserProfileStore(fileURL: file).machineCount == 0
+        )
+
+        let valid = UUID()
+        let mixed = """
+            {"version":1,"machines":{"guest@mac.local":"not-a-uuid","other@mac.local":"\(valid.uuidString)"}}
+            """
+        try? Data(mixed.utf8).write(to: file)
+        let recovered = RemoteBrowserProfileStore(fileURL: file)
+        check(
+            "remote profile: an invalid identifier is skipped",
+            recovered.identifier(for: machine) == nil
+        )
+        check(
+            "remote profile: a valid identifier survives a hostile map",
+            recovered.identifier(for: other) == valid
+        )
+
         let memory = RemoteBrowserProfileStore(fileURL: nil)
         check("remote profile: a memory store works", memory.profile(for: machine).machine == machine)
         check("remote profile: a memory store does not persist", memory.machineCount == 1)
@@ -479,6 +560,60 @@ public enum RemoteChecks {
             files: [],
             directory: "/tmp"
         )
+        rejects(
+            "remote drop: a NUL in the directory is rejected",
+            files: [local],
+            directory: "/Users/guest\u{0}dev"
+        )
+
+        do {
+            let hostile = try planner.plan(
+                files: [
+                    URL(fileURLWithPath: "/tmp/evil\nname.txt"),
+                    URL(fileURLWithPath: "/tmp/.."),
+                    URL(fileURLWithPath: "/tmp/-rf"),
+                ],
+                machine: machine,
+                remoteDirectory: "/Users/guest//drop//"
+            )
+            check(
+                "remote drop: control characters are stripped from a name",
+                hostile.remotePaths[0] == "/Users/guest/drop/evil-name.txt"
+            )
+            check(
+                "remote drop: a dot name cannot escape the directory",
+                hostile.remotePaths[1] == "/Users/guest/drop/file"
+            )
+            check(
+                "remote drop: a leading dash is inside the directory",
+                hostile.remotePaths[2] == "/Users/guest/drop/-rf"
+            )
+            check(
+                "remote drop: every remote path stays under the chosen directory",
+                hostile.remotePaths.allSatisfy { $0.hasPrefix("/Users/guest/drop/") }
+            )
+            check(
+                "remote drop: a hostile name adds no shell word",
+                hostile.commands.allSatisfy { command in
+                    command.arguments.count == 5
+                        && command.arguments.last?.hasPrefix("guest@mac.local:") == true
+                        && command.arguments.last?.contains("/Users/guest/drop/") == true
+                }
+            )
+        } catch {
+            check("remote drop: a hostile name did not fail", false)
+        }
+
+        do {
+            let root = try planner.plan(
+                files: [local],
+                machine: machine,
+                remoteDirectory: "/"
+            )
+            check("remote drop: the root directory is accepted", root.remotePaths == ["/local file's.txt"])
+        } catch {
+            check("remote drop: the root directory did not fail", false)
+        }
     }
 
     private static func uploadSessionChecks(_ check: (String, Bool) -> Void) {

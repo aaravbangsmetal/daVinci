@@ -165,3 +165,11 @@ A remote daemon is **untrusted input** to your Mac.
 - Host names and arguments are passed as an argument vector; a host beginning with `-` is rejected.
 - A changed host key stops the connection. No bypass button.
 - Anyone with that account, or an administrator of that Mac, can see or control sessions on it.
+
+P17.7 enforces the daemon-input half with seeded hostile tests: the frame,
+WELCOME, attach-response, gzip, snapshot and live-frame decoders run under
+allocation failure, a remote EVENT is ignored, a mirror has no effect or
+clipboard sink, and the connection can write only HELLO, its own attach
+REQUEST and OUTPUT_ACK. The app-side host, loopback, file-drop and profile
+values are checked for option, scheme and path escapes. The SFTP download and
+hostile-server file paths are covered by P17.9.

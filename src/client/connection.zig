@@ -951,4 +951,5 @@ pub fn monotonicMs() u64 {
 
 test {
     _ = @import("connection-test.zig");
+    _ = @import("hostile-test.zig");
 }

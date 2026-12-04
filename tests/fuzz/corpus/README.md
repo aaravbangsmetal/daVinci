@@ -25,6 +25,15 @@ split, with the same allocation and leak checks as the seeded fuzzer.
 | `nonzero-reserved.hex` | a reserved header field that must be zero |
 | `partial-payload.hex` | a header whose payload never finishes |
 
+## Remote daemon (P17.7)
+
+`remote/*.hex` are generated streams a hostile remote daemon could send to a
+client: extreme WELCOME limits, a malformed attach response, snapshot frames,
+effect escapes, an EVENT that resembles a local request, and invalid live
+frames. The same protocol replay test decodes them; the client-level outcomes
+are enforced by [`src/client/hostile-test.zig`](../../../src/client/hostile-test.zig).
+See the [remote corpus notes](remote/README.md).
+
 ## Terminal mirror
 
 `mirror/*.hex` are synthetic VT scripts. The replay test in
