@@ -1,0 +1,67 @@
+#!/bin/sh
+# Build and run the P15.3 endurance soak.
+#
+# Usage: tests/endurance/run [options]
+#
+# The soak creates real PTYs through the daemon's event loop and per-pane
+# terminal pipeline. It builds in a temporary directory with the pinned engine
+# so the repository build files stay untouched.
+#
+# Default is 60 seconds, 100 panes and 8 flooding panes. Use
+# `--duration 259200` (or `--hours 72`) for the release acceptance run.
+
+set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+    exit 0
+fi
+
+cd "$(dirname "$0")/../.."
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "tests/endurance/run requires macOS" >&2
+    exit 1
+fi
+zig_version=$(zig version)
+if [ "$zig_version" != "$(cat .zig-version)" ]; then
+    echo "tests/endurance/run requires Zig $(cat .zig-version), found $zig_version" >&2
+    exit 1
+fi
+
+# Resolve the pinned engine the same way the project build does.
+pkg_dir=${ZIG_LOCAL_PKG_DIR:-"$PWD/zig-pkg"}
+engine_hash=$(awk '
+    /[.]ghostty_vt[[:space:]]*=/ { engine = 1; next }
+    engine && /^[[:space:]]*},/ { exit }
+    engine && /[.]hash[[:space:]]*=/ { split($0, fields, "\""); print fields[2]; exit }
+' build.zig.zon)
+if [ -z "$engine_hash" ]; then
+    echo "tests/endurance/run could not read the ghostty_vt pin" >&2
+    exit 1
+fi
+ZIG_LOCAL_PKG_DIR="$pkg_dir" zig build --fetch >&2
+engine="$pkg_dir/$engine_hash/macos-arm64_x86_64"
+if [ ! -f "$engine/libghostty-vt.a" ]; then
+    echo "tests/endurance/run is missing the engine archive" >&2
+    exit 1
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-endurance.XXXXXX")
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+zig translate-c -I"$engine/Headers" src/terminal/engine.h >"$work/engine_c.zig"
+
+zig build-exe -O ReleaseFast \
+    --dep daemon --dep pty --dep terminal -Mroot="$PWD/tests/endurance/endurance.zig" \
+    --dep pty --dep model --dep persist --dep terminal --dep protocol -Mdaemon="$PWD/src/daemon/root.zig" \
+    -Mpty="$PWD/src/pty/root.zig" \
+    -Mmodel="$PWD/src/model/root.zig" \
+    --dep model -Mpersist="$PWD/src/persist/root.zig" \
+    --dep engine_c -Mterminal="$PWD/src/terminal/root.zig" \
+    -Mengine_c="$work/engine_c.zig" \
+    -Mprotocol="$PWD/src/protocol/root.zig" \
+    "$engine/libghostty-vt.a" -lc -femit-bin="$work/endurance" >&2
+
+exec "$work/endurance" "$@"
