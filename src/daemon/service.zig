@@ -15,6 +15,7 @@ const socket = @import("socket.zig");
 const peer = @import("peer.zig");
 const handshake = @import("handshake.zig");
 const requests = @import("requests.zig");
+const scripting = @import("scripting.zig");
 const subscriptions = @import("subscriptions.zig");
 const lifecycle = @import("lifecycle.zig");
 const signals = @import("signals.zig");
@@ -65,6 +66,10 @@ pub const StopReason = union(enum) {
     request,
 };
 
+/// A control response must fit `limits.control_json_max`. JSON escaping can
+/// expand one byte sixfold, so this leaves room for the envelope with margin.
+pub const max_read_text_bytes: u32 = 40 * 1024;
+
 const Attachment = struct {
     pane: *panes.Pane,
     attachment: attach.Attachment,
@@ -76,6 +81,14 @@ const Attachment = struct {
     dead: bool = false,
 };
 
+/// One asynchronous `pane.wait` owned by a connection. The request stays in
+/// that peer's table until it matches, expires or the connection leaves.
+const PendingWait = struct {
+    request_id: u64,
+    pane: *panes.Pane,
+    wait: scripting.Wait,
+};
+
 pub const Peer = struct {
     connection: peer.Connection,
     handle: ControlHandle,
@@ -83,6 +96,7 @@ pub const Peer = struct {
     subscriptions: subscriptions.Table = .{},
     live: slow_clients.Table = .{},
     attachments: [subscriptions.max_streams]?*Attachment = @splat(null),
+    waits: [requests.max_outstanding]?PendingWait = @splat(null),
 };
 
 pub const Service = struct {
@@ -154,6 +168,7 @@ pub const Service = struct {
             const entry = slot.* orelse continue;
             self.loop.unwatchControl(entry.handle) catch {};
             self.endPeerAttachments(entry);
+            self.endPeerWaits(entry);
             entry.live.deinit(self.allocator);
             entry.subscriptions.deinit(self.allocator);
             entry.requests.clear();
@@ -314,10 +329,12 @@ pub const Service = struct {
         self.pane_slots[slot] = runtime;
     }
 
-    /// Waits for readiness once and services every reported control.
+    /// Waits for readiness once, services every reported control, then
+    /// re-evaluates pending waits against the output and exit state they saw.
     pub fn step(self: *Service, timeout: ?*const c.timespec) !void {
         var sink: Sink = .{ .service = self };
         try self.loop.runOnce(timeout, &sink);
+        self.evaluateWaits(peer.monotonicMs());
     }
 
     pub fn run(self: *Service) !void {
@@ -360,10 +377,61 @@ pub const Service = struct {
         var earliest = self.state.nextCloseDeadline();
         for (self.peers) |slot| {
             const entry = slot orelse continue;
-            const deadline = entry.connection.nextDeadline() orelse continue;
-            earliest = if (earliest) |current| @min(current, deadline) else deadline;
+            if (entry.connection.nextDeadline()) |deadline|
+                earliest = if (earliest) |current| @min(current, deadline) else deadline;
+            for (entry.waits) |pending| {
+                const pending_wait = pending orelse continue;
+                earliest = if (earliest) |current| @min(current, pending_wait.wait.deadline_ms) else pending_wait.wait.deadline_ms;
+            }
         }
         return earliest;
+    }
+
+    /// Complete every pending wait that now matches or has reached its
+    /// deadline. Evaluation runs once per loop turn, never on a timer thread.
+    fn evaluateWaits(self: *Service, now_ms: u64) void {
+        for (&self.peers) |*peer_slot| {
+            const entry = peer_slot.* orelse continue;
+            for (&entry.waits) |*slot| {
+                const pending = slot.* orelse continue;
+                const outcome = pending.wait.evaluate(
+                    self.allocator,
+                    scriptTarget(pending.pane),
+                    now_ms,
+                ) catch {
+                    var failed = slot.*.?;
+                    const request_id = failed.request_id;
+                    failed.wait.deinit();
+                    slot.* = null;
+                    _ = entry.requests.remove(request_id);
+                    self.replyError(entry, request_id, "internal", "The wait could not be evaluated.") catch {
+                        self.closePeer(entry.handle);
+                    };
+                    if (peer_slot.* == null) break;
+                    continue;
+                };
+                if (std.meta.activeTag(outcome) == .pending) continue;
+                self.finishWait(entry, slot, outcome);
+                if (peer_slot.* == null) break;
+            }
+            if (peer_slot.* == null) continue;
+            if (entry.connection.hasPendingWrite()) {
+                self.loop.setControlWrite(entry.handle, true) catch {
+                    self.closePeer(entry.handle);
+                };
+            }
+        }
+    }
+
+    fn finishWait(self: *Service, entry: *Peer, slot: *?PendingWait, outcome: scripting.WaitStatus) void {
+        var pending = slot.* orelse return;
+        const request_id = pending.request_id;
+        pending.wait.deinit();
+        slot.* = null;
+        _ = entry.requests.remove(request_id);
+        self.replyWaitOutcome(entry, request_id, outcome) catch {
+            self.closePeer(entry.handle);
+        };
     }
 
     fn expireCloses(self: *Service, now: u64) void {
@@ -386,6 +454,7 @@ pub const Service = struct {
             if (entry.handle != handle) continue;
             self.loop.unwatchControl(handle) catch {};
             self.endPeerAttachments(entry);
+            self.endPeerWaits(entry);
             entry.live.deinit(self.allocator);
             entry.subscriptions.deinit(self.allocator);
             entry.requests.clear();
@@ -407,6 +476,32 @@ pub const Service = struct {
             attachment.attachment.deinit();
             self.allocator.destroy(attachment);
             slot.* = null;
+        }
+    }
+
+    fn endPeerWaits(_: *Service, entry: *Peer) void {
+        for (&entry.waits) |*slot| {
+            const pending = slot.* orelse continue;
+            var owned = pending;
+            owned.wait.deinit();
+            slot.* = null;
+        }
+    }
+
+    /// A closing pane must not leave a wait holding freed authority memory.
+    fn cancelPaneWaits(self: *Service, id: model.Id) void {
+        for (&self.peers) |*peer_slot| {
+            const entry = peer_slot.* orelse continue;
+            for (&entry.waits) |*slot| {
+                const pending = slot.* orelse continue;
+                if (pending.pane.id != id) continue;
+                const request_id = pending.request_id;
+                var owned = pending;
+                owned.wait.deinit();
+                slot.* = null;
+                _ = entry.requests.remove(request_id);
+                self.replyError(entry, request_id, "not_found", "Pane not found.") catch {};
+            }
         }
     }
 
@@ -597,7 +692,11 @@ pub const Service = struct {
         const request = try protocol.control.decodeRequest(self.allocator, entry.connection.version, frame);
         defer request.deinit();
         try entry.requests.add(.{ .request_id = request.request_id });
-        defer _ = entry.requests.remove(request.request_id);
+        // A pending wait keeps its request ID until it matches or expires.
+        var keep_request = false;
+        defer {
+            if (!keep_request) _ = entry.requests.remove(request.request_id);
+        }
 
         switch (request.outcome) {
             .rejected => |rejection| try self.replyError(entry, request.request_id, @tagName(rejection), "The request was rejected."),
@@ -615,6 +714,9 @@ pub const Service = struct {
                 .@"pane.close" => try self.closePane(entry, request.request_id, call.params),
                 .@"pane.focus" => try self.focusPane(entry, request.request_id, call.params),
                 .@"pane.undo" => try self.undoClose(entry, request.request_id, call.params),
+                .@"pane.read" => try self.readPane(entry, request.request_id, call.params),
+                .@"pane.send" => try self.sendPane(entry, request.request_id, call.params),
+                .@"pane.wait" => keep_request = try self.waitPane(entry, request.request_id, call.params),
                 .@"pane.attach" => try self.attachPane(entry, request.request_id, call.params),
                 .@"pane.detach" => try self.detachPane(entry, request.request_id, call.params),
                 else => try self.replyError(entry, request.request_id, "unsupported", "The daemon does not implement this method yet."),
@@ -880,6 +982,210 @@ pub const Service = struct {
         try self.replyError(entry, request_id, "internal", "The daemon returned an incomplete result.");
     }
 
+    fn readPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const source_text = jsonString(params, "source") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The read source is invalid.");
+        const source = std.meta.stringToEnum(scripting.Source, source_text) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The read source is invalid.");
+        const requested_limit: ?u32 = if (params.get("limit_bytes")) |value|
+            jsonU32Value(value) orelse return self.replyError(entry, request_id, "invalid_params", "The byte limit is invalid.")
+        else
+            null;
+
+        const node = self.state.findPane(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes can be read.");
+        const pane = self.findPaneById(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        // The encoded response must fit the control payload even when every
+        // byte needs JSON escaping, so cap below the payload ceiling.
+        const limit = @min(requested_limit orelse max_read_text_bytes, max_read_text_bytes);
+        var result = scripting.read(self.allocator, scriptTarget(pane), source, limit) catch |err| switch (err) {
+            error.OutOfMemory => return self.replyError(entry, request_id, "internal", "The read could not be allocated."),
+            error.TextTooLarge => return self.replyError(entry, request_id, "limit_exceeded", "The requested text is too large."),
+            else => return self.replyError(entry, request_id, "internal", "The pane text could not be read."),
+        };
+        defer result.deinit(self.allocator);
+
+        const Result = struct { text: []const u8, truncated: bool };
+        try self.replyResult(entry, request_id, Result{
+            .text = result.text,
+            .truncated = result.truncated,
+        });
+    }
+
+    fn sendPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const node = self.state.findPane(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes accept input.");
+        const pane = self.findPaneById(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        if (params.get("text")) |value| {
+            if (value != .string)
+                return self.replyError(entry, request_id, "invalid_params", "The text is invalid.");
+            if (value.string.len != 0) {
+                pane.sendUser(value.string) catch |err|
+                    return self.replySendError(entry, request_id, err);
+            }
+        } else if (params.get("key")) |value| {
+            if (value != .object)
+                return self.replyError(entry, request_id, "invalid_params", "The key is invalid.");
+            const object = value.object;
+            const action = jsonU8(object, "action") orelse
+                return self.replyError(entry, request_id, "invalid_params", "The key action is invalid.");
+            const mods = jsonU16(object, "mods") orelse
+                return self.replyError(entry, request_id, "invalid_params", "The key modifiers are invalid.");
+            const consumed_mods = jsonU16(object, "consumed_mods") orelse
+                return self.replyError(entry, request_id, "invalid_params", "The consumed modifiers are invalid.");
+            const key_code = jsonU32(object, "key") orelse
+                return self.replyError(entry, request_id, "invalid_params", "The key code is invalid.");
+            const unshifted = jsonU32(object, "unshifted") orelse
+                return self.replyError(entry, request_id, "invalid_params", "The unshifted key is invalid.");
+            const text = jsonString(object, "text") orelse "";
+
+            const event: terminal.Input.KeyEvent = .{
+                .action = action,
+                .key = key_code,
+                .mods = mods,
+                .consumed_mods = consumed_mods,
+                .unshifted = unshifted,
+                .text = text,
+            };
+            const buffer = self.allocator.alloc(u8, terminal.Input.keyCapacity(text.len)) catch
+                return self.replyError(entry, request_id, "internal", "The key could not be encoded.");
+            defer self.allocator.free(buffer);
+            const bytes = pane.authority.encodeKey(event, buffer) catch
+                return self.replyError(entry, request_id, "invalid_params", "The key is invalid.");
+            if (bytes.len != 0) {
+                pane.sendUser(bytes) catch |err|
+                    return self.replySendError(entry, request_id, err);
+            }
+        } else {
+            return self.replyError(entry, request_id, "invalid_params", "Send requires text or a key.");
+        }
+
+        const Empty = struct {};
+        try self.replyResult(entry, request_id, Empty{});
+    }
+
+    fn replySendError(self: *Service, entry: *Peer, request_id: u64, err: panes.FeedError) !void {
+        switch (err) {
+            error.ReplyQueueFull => return self.replyError(entry, request_id, "limit_exceeded", "The pane input queue is full."),
+            error.PaneClosed, error.ReplyInputUnavailable, error.ReplyWriteClosed, error.ReplyRegister => return self.replyError(entry, request_id, "unsupported", "The pane is not accepting input."),
+            else => return self.replyError(entry, request_id, "internal", "The input could not be queued."),
+        }
+    }
+
+    fn waitPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !bool {
+        const id = jsonId(params, "pane_id") orelse {
+            try self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+            return false;
+        };
+        const kind_text = jsonString(params, "kind") orelse {
+            try self.replyError(entry, request_id, "invalid_params", "The wait kind is invalid.");
+            return false;
+        };
+        const kind = std.meta.stringToEnum(scripting.WaitKind, kind_text) orelse {
+            try self.replyError(entry, request_id, "invalid_params", "The wait kind is invalid.");
+            return false;
+        };
+        const timeout_ms = jsonU32(params, "timeout_ms") orelse {
+            try self.replyError(entry, request_id, "invalid_params", "The wait timeout is invalid.");
+            return false;
+        };
+        const text = jsonString(params, "text");
+
+        const node = self.state.findPane(id) orelse {
+            try self.replyError(entry, request_id, "not_found", "Pane not found.");
+            return false;
+        };
+        if (node.node.body.pane.content != .terminal) {
+            try self.replyError(entry, request_id, "unsupported", "Only terminal panes support waits.");
+            return false;
+        }
+        const pane = self.findPaneById(id) orelse {
+            try self.replyError(entry, request_id, "not_found", "Pane not found.");
+            return false;
+        };
+
+        var pending_wait = scripting.Wait.init(
+            self.allocator,
+            scriptTarget(pane),
+            kind,
+            text,
+            timeout_ms,
+            peer.monotonicMs(),
+        ) catch |err| switch (err) {
+            error.OutOfMemory => {
+                try self.replyError(entry, request_id, "internal", "The wait could not be allocated.");
+                return false;
+            },
+            error.EmptyWaitText => {
+                try self.replyError(entry, request_id, "invalid_params", "The wait text is empty.");
+                return false;
+            },
+            else => {
+                try self.replyError(entry, request_id, "internal", "The wait could not be started.");
+                return false;
+            },
+        };
+
+        var owned = true;
+        defer if (owned) pending_wait.deinit();
+
+        const outcome = pending_wait.evaluate(self.allocator, scriptTarget(pane), peer.monotonicMs()) catch {
+            try self.replyError(entry, request_id, "internal", "The wait could not be evaluated.");
+            return false;
+        };
+        if (std.meta.activeTag(outcome) != .pending) {
+            try self.replyWaitOutcome(entry, request_id, outcome);
+            return false;
+        }
+
+        for (&entry.waits) |*slot| {
+            if (slot.* != null) continue;
+            slot.* = .{ .request_id = request_id, .pane = pane, .wait = pending_wait };
+            owned = false;
+            return true;
+        }
+
+        try self.replyError(entry, request_id, "limit_exceeded", "The connection is at its wait limit.");
+        return false;
+    }
+
+    fn replyWaitOutcome(self: *Service, entry: *Peer, request_id: u64, outcome: scripting.WaitStatus) !void {
+        switch (outcome) {
+            .pending => return error.UnexpectedPendingWait,
+            .timed_out => {
+                const Result = struct { matched: bool };
+                try self.replyResult(entry, request_id, Result{ .matched = false });
+            },
+            .matched => |exit| {
+                if (exit) |status| {
+                    const Result = struct {
+                        matched: bool,
+                        exit: struct { kind: []const u8, code: i32 },
+                    };
+                    try self.replyResult(entry, request_id, Result{
+                        .matched = true,
+                        .exit = .{ .kind = @tagName(status.kind), .code = status.code },
+                    });
+                } else {
+                    const Result = struct { matched: bool };
+                    try self.replyResult(entry, request_id, Result{ .matched = true });
+                }
+            },
+        }
+    }
+
     fn attachPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
         if (!entry.connection.engine_matches)
             return self.replyError(entry, request_id, "unsupported", "Terminal attachment needs an equal engine build.");
@@ -1101,6 +1407,7 @@ pub const Service = struct {
 
     fn releaseTerminal(self: *Service, id: model.Id) void {
         const pane = self.findPaneById(id) orelse return;
+        self.cancelPaneWaits(id);
         self.endPaneAttachments(pane);
         const handle = pane.handle orelse {
             _ = self.removePaneRuntimeById(id);
@@ -1230,8 +1537,24 @@ fn jsonU64(object: std.json.ObjectMap, key: []const u8) ?u64 {
 
 fn jsonU32(object: std.json.ObjectMap, key: []const u8) ?u32 {
     const value = object.get(key) orelse return null;
+    return jsonU32Value(value);
+}
+
+fn jsonU32Value(value: std.json.Value) ?u32 {
     if (value != .number_string) return null;
     return std.fmt.parseInt(u32, value.number_string, 10) catch null;
+}
+
+fn jsonU16(object: std.json.ObjectMap, key: []const u8) ?u16 {
+    const value = object.get(key) orelse return null;
+    if (value != .number_string) return null;
+    return std.fmt.parseInt(u16, value.number_string, 10) catch null;
+}
+
+fn jsonU8(object: std.json.ObjectMap, key: []const u8) ?u8 {
+    const value = object.get(key) orelse return null;
+    if (value != .number_string) return null;
+    return std.fmt.parseInt(u8, value.number_string, 10) catch null;
 }
 
 fn jsonId(object: std.json.ObjectMap, key: []const u8) ?model.Id {
@@ -1326,6 +1649,53 @@ fn paneApplyViewSize(context: *anyopaque, size: terminal.Size) attach.PaneError!
     }
 }
 
+fn scriptTarget(pane: *panes.Pane) scripting.Target {
+    return .{
+        .context = pane,
+        .authority = pane.authority,
+        .columns = pane.size.grid.columns,
+        .rows = pane.size.grid.rows,
+        .sendText = paneSendText,
+        .sendKey = paneSendKey,
+        .exitStatus = paneExitStatus,
+        .promptCount = panePromptCount,
+    };
+}
+
+fn paneSendText(context: *anyopaque, bytes: []const u8) anyerror!void {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    return pane.sendUser(bytes);
+}
+
+fn paneSendKey(context: *anyopaque, event: scripting.KeyEvent) anyerror!void {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    const buffer = try pane.gpa.alloc(u8, terminal.Input.keyCapacity(event.text.len));
+    defer pane.gpa.free(buffer);
+    const bytes = try pane.authority.encodeKey(.{
+        .action = event.action,
+        .key = event.key,
+        .mods = event.mods,
+        .consumed_mods = event.consumed_mods,
+        .unshifted = event.unshifted,
+        .text = event.text,
+    }, buffer);
+    if (bytes.len != 0) try pane.sendUser(bytes);
+}
+
+fn paneExitStatus(context: *anyopaque) ?scripting.Exit {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    const status = pane.exit_status orelse return null;
+    return switch (status) {
+        .exited => |code| .{ .kind = .exit, .code = @intCast(code) },
+        .signaled => |signal| .{ .kind = .signal, .code = @intCast(@backingInt(signal)) },
+    };
+}
+
+fn panePromptCount(context: *anyopaque) u64 {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    return pane.promptCount();
+}
+
 fn paneSequence(context: *anyopaque) u64 {
     const pane: *panes.Pane = @ptrCast(@alignCast(context));
     return pane.sequence();
@@ -1406,10 +1776,13 @@ const Sink = struct {
 
     pub fn onStop(_: *Sink, _: *EventLoop, _: PaneHandle, _: Stop, _: bool) !void {}
 
-    pub fn onChildExit(self: *Sink, loop: *EventLoop, handle: PaneHandle, _: pty.ExitStatus) !void {
-        if (self.service.removePaneRuntime(handle)) |pane| {
+    pub fn onChildExit(self: *Sink, loop: *EventLoop, handle: PaneHandle, status: pty.ExitStatus) !void {
+        // The PTY is done but the authoritative grid and exit status stay
+        // available to a script until the pane itself is closed.
+        if (self.service.findPaneRuntime(handle)) |pane| {
+            pane.recordExit(status);
+            pane.handle = null;
             self.service.endPaneAttachments(pane);
-            pane.deinit();
         }
         try loop.removePane(handle);
     }
@@ -1954,4 +2327,362 @@ test "service routes PTY output through the pane authority and replies" {
         if (count < 0 and c.errno(count) != .AGAIN) return error.ReadFailed;
     }
     try testing.expectEqualStrings("\x1b[1;1R", reply[0..reply_len]);
+}
+
+const DeviceSpawn = struct {
+    slave: c.fd_t = -1,
+    size: pty.Size = .{ .cols = 80, .rows = 24 },
+
+    fn run(context: ?*anyopaque, _: std.mem.Allocator, request: SpawnRequest) anyerror!Spawned {
+        const self: *DeviceSpawn = @ptrCast(@alignCast(context.?));
+        const opened = try pty.Pty.openWithSlave(request.size, null);
+        self.slave = opened.slave;
+        self.size = request.size;
+        return .{ .device = opened.pty };
+    }
+};
+
+fn rawDescriptor(fd: c.fd_t) !void {
+    var settings: c.termios = undefined;
+    if (c.tcgetattr(fd, &settings) != 0) return error.Termios;
+    cfmakeraw(&settings);
+    if (c.tcsetattr(fd, .NOW, &settings) != 0) return error.Termios;
+    const flags = c.fcntl(fd, c.F.GETFL);
+    if (flags == -1) return error.DescriptorFlags;
+    if (c.fcntl(fd, c.F.SETFL, flags | @as(c_int, @bitCast(c.O{ .NONBLOCK = true }))) == -1)
+        return error.DescriptorFlags;
+}
+
+fn writeSlave(fd: c.fd_t, bytes: []const u8) !void {
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const count = c.write(fd, bytes[offset..].ptr, bytes.len - offset);
+        if (count > 0) {
+            offset += @intCast(count);
+            continue;
+        }
+        if (count < 0 and c.errno(count) == .AGAIN) continue;
+        return error.WriteFailed;
+    }
+}
+
+fn waitForScreen(service: *Service, pane: *panes.Pane, needle: []const u8) !void {
+    const deadline = peer.monotonicMs() + 2_000;
+    while (peer.monotonicMs() < deadline) {
+        try service.step(&wait);
+        const result = try scripting.read(testing.allocator, scriptTarget(pane), .screen, null);
+        const found = std.mem.indexOf(u8, result.text, needle) != null;
+        result.deinit(testing.allocator);
+        if (found) return;
+    }
+    return error.Timeout;
+}
+
+fn createDevicePane(service: *Service, client: c.fd_t, buffer: []u8) ![32]u8 {
+    var pane_id: [32]u8 = undefined;
+    const parsed = try callControl(service, client, buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+    defer parsed.deinit();
+    try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    return pane_id;
+}
+
+test "pane.read separates the screen from history and honors the byte limit" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-read.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: DeviceSpawn = .{ .size = .{ .cols = 20, .rows = 3 } };
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = DeviceSpawn.run },
+        .default_size = spawner.size,
+    });
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+    const pane = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    try rawDescriptor(spawner.slave);
+    try writeSlave(spawner.slave, "one\r\ntwo\r\nthree\r\nfour\r\nfive");
+    try waitForScreen(&service, pane, "five");
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.read\",\"params\":{{\"pane_id\":\"{s}\",\"source\":\"screen\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expectEqualStrings("three\nfour\nfive", result.get("text").?.string);
+        try testing.expect(!result.get("truncated").?.bool);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.read\",\"params\":{{\"pane_id\":\"{s}\",\"source\":\"history\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expect(std.mem.startsWith(u8, result.get("text").?.string, "one\ntwo"));
+        try testing.expect(!result.get("truncated").?.bool);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":4,\"method\":\"pane.read\",\"params\":{{\"pane_id\":\"{s}\",\"source\":\"screen\",\"limit_bytes\":4}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        const text = result.get("text").?.string;
+        try testing.expect(text.len <= 4);
+        try testing.expect(std.unicode.utf8ValidateSlice(text));
+        try testing.expect(result.get("truncated").?.bool);
+    }
+}
+
+test "pane.send keeps order when the PTY is backpressured" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-send.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: DeviceSpawn = .{};
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = DeviceSpawn.run },
+    });
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+    try rawDescriptor(spawner.slave);
+
+    const big = try testing.allocator.alloc(u8, 4 * 1024);
+    defer testing.allocator.free(big);
+    @memset(big, 'A');
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.send\",\"params\":{{\"pane_id\":\"{s}\",\"text\":\"{s}\"}}}}", .{ pane_id, big });
+        defer testing.allocator.free(request);
+        const frame = try testing.allocator.alloc(u8, request.len + 64);
+        defer testing.allocator.free(frame);
+        const parsed = try callControl(&service, client, frame, request);
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.send\",\"params\":{{\"pane_id\":\"{s}\",\"text\":\"TAIL\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+
+    var received: std.ArrayList(u8) = .empty;
+    defer received.deinit(testing.allocator);
+    const deadline = peer.monotonicMs() + 5_000;
+    while (received.items.len < big.len + 4 and peer.monotonicMs() < deadline) {
+        try service.step(&wait);
+        var chunk: [4096]u8 = undefined;
+        while (true) {
+            const count = c.read(spawner.slave, &chunk, chunk.len);
+            if (count > 0) {
+                try received.appendSlice(testing.allocator, chunk[0..@intCast(count)]);
+                continue;
+            }
+            if (count < 0 and c.errno(count) == .AGAIN) break;
+            if (count == 0) break;
+            if (c.errno(count) == .INTR) continue;
+            return error.ReadFailed;
+        }
+    }
+    try testing.expectEqual(big.len + 4, received.items.len);
+    try testing.expectEqualSlices(u8, big, received.items[0..big.len]);
+    try testing.expectEqualStrings("TAIL", received.items[big.len..]);
+}
+
+test "pane scripting rejects invalid params and unknown panes" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-script-errors.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.read\",\"params\":{{\"pane_id\":\"{s}\",\"source\":\"bogus\"}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+    }
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.send\",\"params\":{{\"pane_id\":\"{s}\",\"text\":\"x\",\"key\":{{\"action\":1,\"flags\":0,\"mods\":0,\"consumed_mods\":0,\"key\":13,\"unshifted\":0}}}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+    }
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":4,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"text\",\"text\":\"\",\"timeout_ms\":0}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+    }
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":5,\"method\":\"pane.read\",\"params\":{{\"pane_id\":\"11111111111111111111111111111111\",\"source\":\"screen\"}}}}", .{});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "not_found");
+    }
+}
+
+test "pane.wait times out, matches text, prompt and exit status" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-wait.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: DeviceSpawn = .{};
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = DeviceSpawn.run },
+    });
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+    const pane = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    try rawDescriptor(spawner.slave);
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"text\",\"text\":\"never\",\"timeout_ms\":0}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expect(!result.get("matched").?.bool);
+        try testing.expect(result.get("exit") == null);
+    }
+
+    try writeSlave(spawner.slave, "ready");
+    try waitForScreen(&service, pane, "ready");
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"text\",\"text\":\"ready\",\"timeout_ms\":0}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expect(result.get("matched").?.bool);
+        try testing.expect(result.get("exit") == null);
+    }
+
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":4,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"prompt\",\"timeout_ms\":2000}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = request }));
+        try service.step(&wait);
+        try writeSlave(spawner.slave, "\x1b]133;A\x1b\\");
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try readFrames(&service, client, testing.allocator, &frames);
+        var saw = false;
+        for (frames.items) |frame| {
+            if (frame.header.message_type != .response) continue;
+            const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+            defer parsed.deinit();
+            const result = parsed.value.object.get("result").?.object;
+            try testing.expect(result.get("matched").?.bool);
+            saw = true;
+        }
+        try testing.expect(saw);
+    }
+
+    pane.recordExit(.{ .exited = 7 });
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":5,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"exit\",\"timeout_ms\":0}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        const parsed = try callControl(&service, client, &buffer, request);
+        defer parsed.deinit();
+        const result = parsed.value.object.get("result").?.object;
+        try testing.expect(result.get("matched").?.bool);
+        const exit = result.get("exit").?.object;
+        try testing.expectEqualStrings("exit", exit.get("kind").?.string);
+        try testing.expectEqual(@as(i32, 7), @as(i32, @intCast(jsonU32(exit, "code").?)));
+    }
+}
+
+test "a pending wait is freed when its peer disconnects" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-wait-drop.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+    {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.wait\",\"params\":{{\"pane_id\":\"{s}\",\"kind\":\"text\",\"text\":\"never\",\"timeout_ms\":60000}}}}", .{pane_id});
+        defer testing.allocator.free(request);
+        try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = request }));
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => {},
+            else => return err,
+        };
+        try testing.expectEqual(@as(usize, 0), frames.items.len);
+    }
+
+    var stored = false;
+    for (service.peers) |slot| {
+        const entry = slot orelse continue;
+        for (entry.waits) |pending| {
+            if (pending != null) stored = true;
+        }
+    }
+    try testing.expect(stored);
+
+    _ = c.close(client);
+    const deadline = peer.monotonicMs() + 2_000;
+    while (service.peerCount() != 0 and peer.monotonicMs() < deadline) try service.step(&wait);
+    try testing.expectEqual(@as(usize, 0), service.peerCount());
 }

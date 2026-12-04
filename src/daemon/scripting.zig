@@ -392,3 +392,15 @@ test "read releases memory at every allocation failure" {
     try fixture.authority.write("text");
     try testing.checkAllAllocationFailures(testing.allocator, Run.call, .{&fixture});
 }
+
+test "wait allocation failures release the pattern" {
+    const Run = struct {
+        fn call(allocator: std.mem.Allocator, fixture: *Fixture) !void {
+            var wait = try Wait.init(allocator, fixture.target(), .text, "ready", 100, 0);
+            wait.deinit();
+        }
+    };
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try testing.checkAllAllocationFailures(testing.allocator, Run.call, .{&fixture});
+}
