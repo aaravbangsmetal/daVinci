@@ -175,6 +175,8 @@ test "seeded protocol fuzz with arbitrary bytes, splits and allocation failures"
     for (0..10_000) |iteration| try runCase(std.testing.allocator, prng.random(), iteration);
 }
 
+const corpus_payload_limit = 512;
+
 const corpus = [_]struct { name: []const u8, text: []const u8 }{
     .{ .name = "handshake", .text = @embedFile("corpus/protocol/handshake.hex") },
     .{ .name = "control", .text = @embedFile("corpus/protocol/control.hex") },
@@ -186,6 +188,17 @@ const corpus = [_]struct { name: []const u8, text: []const u8 }{
     .{ .name = "nonzero-flags", .text = @embedFile("corpus/protocol/nonzero-flags.hex") },
     .{ .name = "nonzero-reserved", .text = @embedFile("corpus/protocol/nonzero-reserved.hex") },
     .{ .name = "partial-payload", .text = @embedFile("corpus/protocol/partial-payload.hex") },
+    // P17.7: streams a hostile remote daemon may send to a client.
+    .{ .name = "remote-welcome", .text = @embedFile("corpus/remote/welcome.hex") },
+    .{ .name = "remote-attach-response", .text = @embedFile("corpus/remote/attach-response.hex") },
+    .{ .name = "remote-snapshot-begin", .text = @embedFile("corpus/remote/snapshot-begin.hex") },
+    .{ .name = "remote-snapshot-chunk", .text = @embedFile("corpus/remote/snapshot-chunk.hex") },
+    .{ .name = "remote-output-effects", .text = @embedFile("corpus/remote/output-effects.hex") },
+    .{ .name = "remote-event", .text = @embedFile("corpus/remote/event.hex") },
+    .{ .name = "remote-resize", .text = @embedFile("corpus/remote/resize.hex") },
+    .{ .name = "remote-exit", .text = @embedFile("corpus/remote/exit.hex") },
+    .{ .name = "remote-resync", .text = @embedFile("corpus/remote/resync.hex") },
+    .{ .name = "remote-oversized", .text = @embedFile("corpus/remote/oversized.hex") },
 };
 
 fn decodeHex(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
@@ -206,11 +219,11 @@ test "published protocol corpus stays within the decoder invariants" {
     for (corpus) |file| {
         const bytes = try decodeHex(std.testing.allocator, file.text);
         defer std.testing.allocator.free(bytes);
-        const contiguous = decode(std.testing.allocator, prng.random(), bytes, max_payload, false, std.math.maxInt(usize)) catch |err| {
+        const contiguous = decode(std.testing.allocator, prng.random(), bytes, corpus_payload_limit, false, std.math.maxInt(usize)) catch |err| {
             std.debug.print("protocol corpus {s}: {s}\n", .{ file.name, @errorName(err) });
             return err;
         };
-        const split = decode(std.testing.allocator, prng.random(), bytes, max_payload, true, std.math.maxInt(usize)) catch |err| {
+        const split = decode(std.testing.allocator, prng.random(), bytes, corpus_payload_limit, true, std.math.maxInt(usize)) catch |err| {
             std.debug.print("protocol corpus {s} split: {s}\n", .{ file.name, @errorName(err) });
             return err;
         };

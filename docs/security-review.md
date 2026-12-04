@@ -1,13 +1,13 @@
 # Security review
 
-P15.4 reviews the tree against [SECURITY](../SECURITY.md). This pass covers
-the local app, daemon, protocol, persistence and browser-boundary code at
-`21133c5`, and the remote design in [remote](remote.md). No remote
-implementation is on `main` yet, so the remote row records the documented
-contract and the acceptance checks that P17.7 (hostile-daemon fuzzing and
-threat-model review) and P17.9 (remote files) must satisfy when they land.
-Those tasks own the implementation review; this pass owns the contract and the
-checks that make the absence visible.
+P15.4 reviews the tree against [SECURITY](../SECURITY.md). Its first pass
+covered the local app, daemon, protocol, persistence and browser-boundary code
+at `21133c5`, when no remote implementation was on `main`. P17.7 now extends
+the review to the remote-daemon input surface that has landed: the client
+frame, payload, handshake, control, compression, snapshot and live-effect
+paths, plus the app-side remote host, loopback, file-drop and profile inputs.
+The SFTP download and hostile-server file paths belong to P17.9, which landed
+separately with its own checks; this pass does not re-review them.
 
 No high-severity issue was found in the code that ships today. Four lower
 findings are recorded below; the two containing `latent` apply to browser code
@@ -25,6 +25,9 @@ that is built but not yet reachable from the shipping app.
 4. Record what is present, what is latent, and what is not in this tree yet.
    A requirement is not marked verified because a doc says so; the code path
    must exist on `main`, and a later task must name the check it still owes.
+5. For P17.7, drive every client decoder and effect with seeded hostile bytes,
+   including allocation failures, and map each trust boundary to the test that
+   fails when its guard disappears.
 
 Severity means impact if the code path is reachable: **High** loses the
 user's data, crosses a trust boundary or grants native capability to a page
@@ -38,7 +41,7 @@ wired into the shipping app yet.
 |---|---|---|
 | Programs and their output | Untrusted | PTY bytes are parsed by the authoritative terminal; mirrors have no reply sink |
 | Web pages | Untrusted | WebKit runs out of process; the P12.3 isolation pieces exist, but the P12.1 page is not wired to the app (SR-1) |
-| Remote daemons | Untrusted | Not implemented on `main` (SR-2) |
+| Remote daemons | Untrusted | Bounded frame/JSON/gzip decoders, snapshot budgets, client-write allowlist and inert mirrors (P17.7; see [remote threat model](#p177-remote-threat-model)) |
 | Local socket frames and snapshots | Untrusted until validated | Bounded frame decoder, handshake deadlines, per-peer queues, snapshot validation |
 | Same-UID processes | Can act as the user | Accepted by `SECURITY.md`; not a sandbox |
 | Other local users | Must be denied | Runtime path checks and `getpeereid` at accept |
@@ -57,7 +60,7 @@ runtime socket, and its test helper is in the bridge.
 | Runtime and state directories are `0700`, sockets and files `0600` | Runtime, history and log directories are owned and private; lock, socket, state, history, log, status and handoff files are checked or created `0600` | `daemon/socket.zig`, `persist/store.zig`, `persist/history.zig`, `daemon/log.zig`, `daemon/lifecycle.zig`, `daemon/handoff.zig`; mode assertions in their tests | Pass |
 | Verify every peer's user ID with `getpeereid` | Accept closes any peer whose effective UID differs | `socket.Listener.accept`; test "listener creates a private runtime, accepts an owned peer and unlinks on close" | Pass |
 | Reject symlinked or foreign-owned runtime paths | Home components, product directories, lock, socket and stale-socket replacement are checked for owner, mode, type and link count; `NOFOLLOW` is used throughout | `socket.openHome`, `ensureOwnedDir`, `acquireLock`, `removeStaleSocket`; tests "an unsafe runtime mode is rejected" and "the lock admits one listener and a stale socket is replaced" | Pass |
-| No network listener; remote uses the system SSH client only | Daemon and CLI create only `AF_UNIX` sockets | Source audit of `socket`, `bind`, `listen`, `NWListener`, `TCP` and `UDP`; `docs/remote.md` | Pass locally; remote implementation absent (SR-2) |
+| No network listener; remote uses the system SSH client only | Daemon and CLI create only `AF_UNIX` sockets; the app launches `/usr/bin/ssh` with an argument vector | Source audit of `socket`, `bind`, `listen`, `NWListener`, `TCP` and `UDP`; `docs/remote.md`; `RemoteChecks` host and forward checks; `tests/many-machines` | Pass |
 | Validate every length before allocation; bound nesting, sessions, queues, snapshots and images | Header length is checked before allocation; control JSON has size and depth limits; model, client, snapshot and handoff decoders validate counts and lengths; queues and images are bounded | `protocol/decoder.zig`, `protocol/frame.zig`, `protocol/limits.zig`, `protocol/control-json.zig`, `client/session.zig`, `daemon/handoff.zig`, `terminal/root.zig`; seeded protocol and mirror fuzzers | Pass; corpus published in [tests/fuzz/corpus](../tests/fuzz/corpus/README.md) |
 | Clipboard reads are denied by default | The terminal registers no clipboard-read callback, so legacy and Kitty reads are denied | `terminal/effect-callbacks.zig` (`GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ` is null); test "only authority emits callbacks and mirror state agrees at every stream split" | Pass |
 | Multiline or control-character paste is confirmed or bracketed | Risk assessment previews raw newlines and controls; bracketed paste leaves interpretation to the program; the daemon owns the final wrapping decision | `Interaction/PasteSafety.swift`, `Interaction/Paste.swift`; paste checks in `InteractionChecks` | Pass |
@@ -73,7 +76,7 @@ runtime socket, and its test helper is in the bridge.
 | ID | Severity | Status | Summary |
 |---|---|---|---|
 | SR-1 | Medium, latent | Open | The P12.1 `WebKitBrowserPage` does not use the P12.3 isolation configuration, delegates or permission store |
-| SR-2 | Medium | Deferred | The remote implementation is absent; P17.7 and P17.9 own its security review and the published acceptance checks |
+| SR-2 | Medium | Partly resolved | P17.7 closes the hostile-daemon input half; P17.9 covers SFTP download and hostile-server file writes in its own task |
 | SR-3 | Low | Open | Persistence decode has adversarial tests but no seeded random fuzz target in the published harness set |
 | SR-4 | Low, latent | Open | The P12.1 page's server-trust challenge uses default handling and does not consult the loopback trust decision |
 
@@ -102,16 +105,18 @@ run against the real page, not only against a hand-built `WKWebView`.
 `SECURITY.md` treats remote daemons, their snapshots and received file names
 as untrusted. `docs/remote.md` states the required outcomes: a remote cannot
 open local URLs or files, run local commands, read the clipboard, reach
-another machine's daemon, or stop a host key change. None of P17.1–P17.5,
-P17.7 or P17.9 is on `main`; the `src/client/ssh*`, remote-file and remote UI
-paths do not exist, so there is no remote code to attack in this tree.
+another machine's daemon, or stop a host key change.
 
-This review fixes the contract and publishes the acceptance checks below.
-When P17.7 and P17.9 land they must fuzz every client decoder and effect with
-hostile-daemon input and prove that an interrupted SFTP transfer leaves no
-partial file under the final name and a hostile server cannot write outside
-the chosen folder. Reopen this review if either task finds a high-severity
-gap.
+P17.7 closes the daemon-input half. The client accepts only bounded frames and
+control JSON, caps compressed and restored snapshots at local limits, treats
+live output as mirror bytes with no effect sink, and allows the connection to
+write only HELLO, its own pane-attach REQUEST and OUTPUT_ACK. The seeded
+harness in `src/client/hostile-test.zig` drives those paths, including
+allocation failures, and the app-side hostile values are checked in
+`RemoteChecks`. The file half belongs to P17.9, whose own task records the
+checks that downloads and names chosen by a hostile server never leave a
+partial file under the final name or write outside the chosen folder. Reopen
+this review if either task finds a high-severity gap.
 
 ### SR-3: no seeded persistence-decode fuzz target
 
@@ -132,15 +137,46 @@ fails closed and never silently accepts a bad certificate, but the intended
 explicit loopback flow is inert until the page is wired to the app. This
 shares SR-1's fix.
 
+## P17.7 remote threat model
+
+A remote daemon is untrusted input. Its only documented local results are a
+bounded mirror, a resynchronization request, a normalized exit status and the
+events in `connection.Event`: connect, attach, mirror-ready, gap, exit,
+disconnect and close. It cannot open a URL or file, run a process, read or
+write the clipboard, notify outside the pane's active window, or reach another
+machine's daemon.
+
+| Input | Allowed local result | Enforced by |
+|---|---|---|
+| Frame header: type, length, flags, reserved | One frame no larger than the fixed limit, or a protocol close | `tests/fuzz/protocol.zig` seeded fuzz and `corpus/remote/*.hex`; `connection.consume` closes on any decoder error |
+| WELCOME control JSON | A connection event and limits that can only lower local ceilings | `exerciseWelcome`; `Session.applyAdvertisedLimits` |
+| Attach RESPONSE JSON | Opaque stream/epoch plus a clamped output window | `exerciseResponse`; `attach.readResponse`; `connection.handleResponse` |
+| Gzip snapshot payload | Plain bytes no larger than the declared snapshot ceiling | `a compressed snapshot cannot expand past the bound the client grants`; `exerciseCompression` |
+| Snapshot begin/chunk/end | A fresh mirror inside snapshot, working and chunk limits, or a gap and reattach | `hostile snapshots never install a mirror outside the restore bounds`; `a corrupt snapshot releases every allocation on every failure path` |
+| Live OUTPUT, RESIZE, RESET, EXIT, RESYNC | Ordered mirror mutation, a gap and reattach, or a normalized exit | `hostile daemon frame streams stay inside the client decoder bounds`; session tests |
+| EVENT and INPUT_ACK | Ignored; no client event is synthesized | `a remote EVENT frame cannot trigger a local client event` |
+| Terminal effects: bell, title, cwd, clipboard, notification, hyperlink, image | Mirror state only; no reply, effect or clipboard sink exists on a mirror | `the same effect stream is inert when it reaches a remote mirror`; compile-time check that `terminal.Mirror` has no queued-effect API |
+| Client-to-daemon writes | Only HELLO, a pane-attach REQUEST and OUTPUT_ACK | `expectOnlyClientControlWrites` on every hostile connection case |
+| App remote host | One SSH argument, option-like and control-character names refused | `RemoteChecks` host and forward checks |
+| Remote loopback URL | Only HTTP(S) loopback; local scheme, lookalike host and non-loopback host refused | `RemoteChecks` loopback, forward and coordinator checks |
+| File-drop directory and name | Absolute directory, no `.`/`..`, control-free one-component name, remote path only | `RemoteChecks` file-drop and upload checks |
+| Remote browser profile map | Opaque UUIDs keyed by machine; corrupt, unknown-version and invalid entries ignored | `RemoteChecks` profile checks |
+| SSH host key | A changed key stops the connection; the app has no bypass | System `ssh` host checking, recorded in [remote](remote.md); the two-Mac proof is P17.8 |
+
+The hostile loops run 2,048 connection streams, 1,024 snapshot restores (some
+under a failing allocator), 4,096 decoder/compression cases and the published
+remote corpus. Seeds are fixed constants in the test file, so a failure
+reproduces without recording a session.
+
 ## Fuzz corpus
 
 [tests/fuzz/corpus](../tests/fuzz/corpus/README.md) publishes ten protocol
-frame streams and nine synthetic terminal scripts as hexadecimal text. Every
-byte is generated from the documented frame layout or a synthetic escape
-sequence; no recording, clipboard contents, environment value or private path
-is included. Two tests replay the corpus on every `zig build test`:
-`published protocol corpus stays within the decoder invariants` and
-`published terminal corpus survives a snapshot restore`.
+frame streams, ten remote-daemon streams and nine synthetic terminal scripts
+as hexadecimal text. Every byte is generated from the documented frame layout
+or a synthetic escape sequence; no recording, clipboard contents, environment
+value or private path is included. Two tests replay the corpus on every
+`zig build test`: `published protocol corpus stays within the decoder
+invariants` and `published terminal corpus survives a snapshot restore`.
 
 ## Verification
 
@@ -156,13 +192,27 @@ App checks are not part of `scripts/check`; the Swift test executable was not
 run for this documentation-and-corpus change. The PR records the same commands
 against the pushed head.
 
-## Remote acceptance checklist for a later pass
+### P17.7 remote pass
 
-- Every client decoder rejects a hostile daemon's malformed frame, length,
+Run on the pushed P17.7 head:
+
+| Command | Result |
+|---|---|
+| `zig build test` | all modules passed; client 67 tests including the hostile loops and the remote corpus |
+| `swift run --package-path macos davinci-app-test` | app checks passed; no `FAIL:` line, including the new hostile host, loopback, file-drop and profile cases |
+| `scripts/check` | recorded in the P17.7 PR against the pushed head |
+| `git diff --check` | no whitespace errors |
+
+## Remote acceptance checklist
+
+P17.7 enforces the daemon-input items. P17.9 covers the SFTP items in its own
+task; this pass does not claim them.
+
+- [x] Every client decoder rejects a hostile daemon's malformed frame, length,
   sequence, snapshot and effect without allocating past its bound.
-- No remote input can open a local URL or file, run a local process, read the
-  clipboard, notify without the pane's active window, or reach another
+- [x] No remote input can open a local URL or file, run a local process, read
+  the clipboard, notify without the pane's active window, or reach another
   machine.
-- SFTP names are sanitized to the chosen folder; interrupted transfers never
+- [ ] SFTP names are sanitized to the chosen folder; interrupted transfers never
   leave a partial file under the final name; nothing opens automatically.
-- A changed host key stops the connection with no bypass.
+- [x] A changed host key stops the connection with no bypass.
