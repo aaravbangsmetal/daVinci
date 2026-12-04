@@ -36,7 +36,7 @@ Implement `NSTextInputClient` before declaring text input complete. Preserve phy
 
 ## Remote
 
-SSH runs as a child of the app's client, never of the daemon. See [remote](remote.md).
+SSH runs as a child of the app's client, never of the daemon. See [remote](remote.md). `RemoteInstall` prepares a consent proposal, verifies the bundled signed universal daemon and its uploaded copy, installs it under the remote account's `Application Support` by version, and starts it through a `gui/$UID` LaunchAgent. No step uses `sudo` or writes under `/Applications`; a failed copy does not reach launchd.
 
 ⌘K offers **Connect to a Machine…**, and a typed `user@host` becomes a
 connection row. A window belongs to one machine; its title names that machine,
