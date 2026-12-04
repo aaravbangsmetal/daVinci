@@ -1,0 +1,658 @@
+import DaVinciKit
+import Foundation
+
+/// App-runner checks for P17.5. They use fake ports, hosts and processes so no
+/// SSH connection, socket or WebView is needed.
+@MainActor
+public enum RemoteChecks {
+    public static func run(_ check: (String, Bool) -> Void) {
+        hostChecks(check)
+        loopbackChecks(check)
+        commandChecks(check)
+        forwarderChecks(check)
+        coordinatorChecks(check)
+        profileChecks(check)
+        fileDropChecks(check)
+        uploadSessionChecks(check)
+    }
+
+    private static func hostChecks(_ check: (String, Bool) -> Void) {
+        check("remote host: user@host is accepted", RemoteSSHHost("guest@mac.local") != nil)
+        check("remote host: an option-like name is rejected", RemoteSSHHost("-oProxyCommand=bad") == nil)
+        check("remote host: an empty name is rejected", RemoteSSHHost("") == nil)
+        check("remote host: whitespace is rejected", RemoteSSHHost("user name") == nil)
+        check("remote host: a newline is rejected", RemoteSSHHost("host\ncommand") == nil)
+        check("remote host: a control character is rejected", RemoteSSHHost("host\u{7}") == nil)
+        check(
+            "remote host: the length bound is enforced",
+            RemoteSSHHost(String(repeating: "a", count: RemoteSSHHost.maximumLength + 1)) == nil
+        )
+    }
+
+    private static func loopbackChecks(_ check: (String, Bool) -> Void) {
+        func address(_ text: String) -> RemoteLoopbackAddress? {
+            guard let url = URL(string: text) else { return nil }
+            return RemoteLoopback.address(for: url)
+        }
+
+        check(
+            "remote loopback: localhost maps to remote IPv4",
+            address("http://localhost:3000") == RemoteLoopbackAddress(
+                scheme: "http",
+                host: "127.0.0.1",
+                port: 3000
+            )
+        )
+        check("remote loopback: https default port is 443", address("https://localhost")?.port == 443)
+        check("remote loopback: 127.1 is loopback", address("http://127.1:8080")?.port == 8080)
+        check(
+            "remote loopback: IPv6 maps to remote ::1",
+            address("http://[::1]:3000") == RemoteLoopbackAddress(
+                scheme: "http",
+                host: "::1",
+                port: 3000
+            )
+        )
+        check("remote loopback: mapped IPv4 is loopback", address("http://[::ffff:127.0.0.1]:3000") != nil)
+        check("remote loopback: a lookalike host is not loopback", address("http://localhost.example.com:3000") == nil)
+        check("remote loopback: another IPv4 is not loopback", address("http://128.0.0.1:3000") == nil)
+        check("remote loopback: a bare short 127 form is not loopback", address("http://127") == nil)
+        check("remote loopback: only HTTP(S) is forwarded", address("ftp://localhost:21") == nil)
+        check("remote loopback: a file URL is not forwarded", address("file:///tmp/index.html") == nil)
+        check("remote loopback: port zero is rejected", address("http://localhost:0") == nil)
+
+        let url = URL(string: "http://localhost:3000/app?q=1#top")!
+        let local = RemoteLoopback.forwardedURL(for: url, localPort: 41000)
+        check(
+            "remote loopback: forwarding keeps the path, query and fragment",
+            local?.absoluteString == "http://127.0.0.1:41000/app?q=1#top"
+        )
+        check(
+            "remote loopback: an address alone builds a local URL",
+            RemoteLoopback.localURL(
+                for: RemoteLoopbackAddress(scheme: "https", host: "127.0.0.1", port: 3000),
+                localPort: 4443
+            )?.absoluteString == "https://127.0.0.1:4443"
+        )
+    }
+
+    private static func commandChecks(_ check: (String, Bool) -> Void) {
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let address = RemoteLoopbackAddress(scheme: "http", host: "127.0.0.1", port: 3000)
+        let command = RemotePortForwarder.command(
+            machine: machine,
+            address: address,
+            localPort: 41000
+        )
+        check("remote forward: uses the system SSH", command.executable == "/usr/bin/ssh")
+        check("remote forward: runs without a command", command.arguments.contains("-N"))
+        check(
+            "remote forward: exits when the forward fails",
+            command.arguments.joined(separator: " ").contains("ExitOnForwardFailure=yes")
+        )
+        check(
+            "remote forward: binds loopback and names both ports",
+            command.arguments.joined(separator: " ").contains("-L 127.0.0.1:41000:127.0.0.1:3000")
+        )
+        check("remote forward: ends options before the host", command.arguments.suffix(2) == ["--", "guest@mac.local"])
+
+        let ipv6 = RemoteLoopbackAddress(scheme: "http", host: "::1", port: 3000)
+        check(
+            "remote forward: an IPv6 remote target is bracketed",
+            ipv6.sshForwardTarget == "[::1]:3000"
+        )
+    }
+
+    private static func forwarderChecks(_ check: (String, Bool) -> Void) {
+        let pane = UUID()
+        let otherPane = UUID()
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let url = URL(string: "http://localhost:3000/app")!
+
+        let launcher = FakeRemoteLauncher()
+        let forwarder = RemotePortForwarder(
+            launcher: launcher,
+            ports: FakePorts(unavailable: [], ephemeral: 41000)
+        )
+        do {
+            let forward = try forwarder.forward(pane: pane, machine: machine, url: url)
+            check(
+                "remote forward: prefers the remote port",
+                forward.localPort == 3000 && !forward.portWasRemapped
+            )
+            check(
+                "remote forward: keeps the requested path",
+                forward.localURL.absoluteString == "http://127.0.0.1:3000/app"
+            )
+            check("remote forward: starts one process", launcher.commands.count == 1)
+            check("remote forward: the process is running", launcher.processes.first?.isRunning == true)
+            check("remote forward: one forward is active", forwarder.activeForwardCount == 1)
+
+            let reused = try forwarder.forward(pane: pane, machine: machine, url: url)
+            check("remote forward: the same pane and origin reuse", reused.reusedForward)
+            check("remote forward: reuse starts nothing", launcher.commands.count == 1)
+        } catch {
+            check("remote forward: the first forward did not fail", false)
+        }
+
+        let conflictLauncher = FakeRemoteLauncher()
+        let conflictForwarder = RemotePortForwarder(
+            launcher: conflictLauncher,
+            ports: FakePorts(unavailable: [3000], ephemeral: 41000)
+        )
+        do {
+            let remapped = try conflictForwarder.forward(
+                pane: pane,
+                machine: machine,
+                url: url
+            )
+            check("remote forward: a port conflict is remapped", remapped.localPort == 41000)
+            check("remote forward: a remap is reported", remapped.portWasRemapped)
+            check(
+                "remote forward: the local URL uses the chosen port",
+                remapped.localURL.absoluteString == "http://127.0.0.1:41000/app"
+            )
+
+            let secondPane = try conflictForwarder.forward(
+                pane: otherPane,
+                machine: machine,
+                url: url
+            )
+            check("remote forward: another pane gets its own forward", secondPane.pane == otherPane)
+            check("remote forward: two processes are running", conflictLauncher.commands.count == 2)
+            check("remote forward: two forwards are active", conflictForwarder.activeForwardCount == 2)
+
+            conflictForwarder.close(pane: pane)
+            check("remote forward: closing a pane stops its process", conflictLauncher.processes[0].terminated)
+            check("remote forward: closing a pane keeps the other", !conflictLauncher.processes[1].terminated)
+            check("remote forward: one forward remains", conflictForwarder.activeForwardCount == 1)
+
+            conflictForwarder.close(pane: otherPane)
+            check("remote forward: closing the last pane leaves none", conflictForwarder.activeForwardCount == 0)
+            check("remote forward: the second process stopped", conflictLauncher.processes[1].terminated)
+        } catch {
+            check("remote forward: the remapped forward did not fail", false)
+        }
+
+        let failing = FakeRemoteLauncher()
+        failing.failNext = true
+        let failingForwarder = RemotePortForwarder(
+            launcher: failing,
+            ports: FakePorts(unavailable: [], ephemeral: 41000)
+        )
+        do {
+            _ = try failingForwarder.forward(pane: pane, machine: machine, url: url)
+            check("remote forward: a launch failure is reported", false)
+        } catch let error as RemoteForwardError {
+            check("remote forward: a launch failure is reported", error == .launchFailed)
+            check("remote forward: a launch failure leaves no forward", failingForwarder.activeForwardCount == 0)
+        } catch {
+            check("remote forward: a launch failure is the expected error", false)
+        }
+
+        let noPort = RemotePortForwarder(
+            launcher: FakeRemoteLauncher(),
+            ports: FakePorts(unavailable: [3000], ephemeral: nil)
+        )
+        do {
+            _ = try noPort.forward(pane: pane, machine: machine, url: url)
+            check("remote forward: a missing port is reported", false)
+        } catch let error as RemoteForwardError {
+            check("remote forward: a missing port is reported", error == .noLocalPort)
+        } catch {
+            check("remote forward: a missing port is the expected error", false)
+        }
+
+        do {
+            _ = try noPort.forward(
+                pane: pane,
+                machine: machine,
+                url: URL(string: "https://example.com/")!
+            )
+            check("remote forward: a non-loopback URL is refused", false)
+        } catch let error as RemoteForwardError {
+            check("remote forward: a non-loopback URL is refused", error == .notLoopback)
+        } catch {
+            check("remote forward: a non-loopback URL is the expected failure", false)
+        }
+    }
+
+    private static func coordinatorChecks(_ check: (String, Bool) -> Void) {
+        let terminal = UUID()
+        let pane = UUID()
+        let secondPane = UUID()
+        let thirdPane = UUID()
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let otherMachine = RemoteSSHHost("other@mac.local")!
+        let host = FakeRemoteBrowserHost(ids: [pane, secondPane, thirdPane])
+        let launcher = FakeRemoteLauncher()
+        let coordinator = RemoteBrowserCoordinator(
+            host: host,
+            forwarder: RemotePortForwarder(
+                launcher: launcher,
+                ports: FakePorts(unavailable: [], ephemeral: 41000)
+            ),
+            profiles: RemoteBrowserProfileStore(fileURL: nil)
+        )
+
+        do {
+            let opened = try coordinator.open(
+                URL(string: "http://localhost:3000/app")!,
+                from: machine,
+                beside: terminal
+            )
+            check("remote browser: a loopback link opens a pane", opened.pane == pane)
+            check(
+                "remote browser: the pane loads the forwarded URL",
+                opened.localURL.absoluteString == "http://127.0.0.1:3000/app"
+            )
+            check(
+                "remote browser: the host receives the machine and store",
+                host.opened.first?.machine == machine
+                    && host.opened.first?.store == coordinator.dataStore(for: machine)
+            )
+            check("remote browser: the forward belongs to the new pane", host.opened.first?.id == pane)
+            check("remote browser: one forward is active", coordinator.activeForwardCount == 1)
+
+            let reused = try coordinator.open(
+                URL(string: "http://localhost:3000/docs")!,
+                from: machine,
+                beside: terminal
+            )
+            check("remote browser: the same remote origin reuses a pane", reused.reusedPane)
+            check("remote browser: reuse focuses the pane", host.focused == [pane])
+            check("remote browser: reuse starts no process", launcher.commands.count == 1)
+
+            let another = try coordinator.open(
+                URL(string: "http://localhost:4000/")!,
+                from: machine,
+                beside: terminal
+            )
+            check("remote browser: another origin opens another pane", another.pane == secondPane)
+            check("remote browser: another origin starts a process", launcher.commands.count == 2)
+
+            coordinator.paneClosed(pane)
+            check("remote browser: closing a pane stops its forward", launcher.processes[0].terminated)
+            check("remote browser: another pane keeps its forward", !launcher.processes[1].terminated)
+            check("remote browser: one forward survives", coordinator.activeForwardCount == 1)
+
+            _ = try coordinator.open(
+                URL(string: "http://localhost:5000/")!,
+                from: otherMachine,
+                beside: terminal
+            )
+            check("remote browser: another machine gets another pane", host.opened.count == 3)
+            check(
+                "remote browser: machines get different data stores",
+                coordinator.dataStore(for: machine) != coordinator.dataStore(for: otherMachine)
+            )
+
+            coordinator.machineClosed(machine)
+            check("remote browser: closing a machine stops its forwards", launcher.processes[1].terminated)
+            check("remote browser: another machine is untouched", !launcher.processes[2].terminated)
+            coordinator.closeAll()
+            check("remote browser: close all stops everything", launcher.processes[2].terminated)
+            check("remote browser: close all leaves no forward", coordinator.activeForwardCount == 0)
+        } catch {
+            check("remote browser: the routing checks did not fail", false)
+        }
+
+        let refusingHost = FakeRemoteBrowserHost(ids: [UUID()])
+        refusingHost.refuse = true
+        let refusingLauncher = FakeRemoteLauncher()
+        let refusing = RemoteBrowserCoordinator(
+            host: refusingHost,
+            forwarder: RemotePortForwarder(
+                launcher: refusingLauncher,
+                ports: FakePorts(unavailable: [], ephemeral: 41000)
+            ),
+            profiles: RemoteBrowserProfileStore(fileURL: nil)
+        )
+        do {
+            _ = try refusing.open(
+                URL(string: "http://127.0.0.1:3000/")!,
+                from: machine,
+                beside: terminal
+            )
+            check("remote browser: a refused pane is reported", false)
+        } catch let error as RemoteBrowserError {
+            check("remote browser: a refused pane is reported", error == .paneRefused)
+            check("remote browser: a refused pane leaves no process", refusingLauncher.processes.allSatisfy { $0.terminated })
+            check("remote browser: a refused pane leaves no forward", refusing.activeForwardCount == 0)
+        } catch {
+            check("remote browser: a refused pane is the expected error", false)
+        }
+    }
+
+    private static func profileChecks(_ check: (String, Bool) -> Void) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-remote-\(UUID().uuidString)", isDirectory: true)
+        let file = directory.appendingPathComponent(RemoteBrowserProfileStore.fileName)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let other = RemoteSSHHost("other@mac.local")!
+
+        let firstStore = RemoteBrowserProfileStore(fileURL: file)
+        let first = firstStore.profile(for: machine)
+        let repeated = firstStore.profile(for: machine)
+        let second = firstStore.profile(for: other)
+        check("remote profile: one machine keeps one identifier", first.identifier == repeated.identifier)
+        check("remote profile: two machines differ", first.identifier != second.identifier)
+        check(
+            "remote profile: the data store is that profile",
+            first.dataStoreKind == .profile(first.identifier)
+                && second.dataStoreKind == .profile(second.identifier)
+        )
+
+        let reloaded = RemoteBrowserProfileStore(fileURL: file)
+        check(
+            "remote profile: the identifier survives a reload",
+            reloaded.identifier(for: machine) == first.identifier
+        )
+        check("remote profile: reload sees both machines", reloaded.machineCount == 2)
+
+        reloaded.removeProfile(for: machine)
+        check("remote profile: removal forgets the machine", reloaded.identifier(for: machine) == nil)
+        let recreated = reloaded.profile(for: machine)
+        check("remote profile: a new profile uses a new identifier", recreated.identifier != first.identifier)
+
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        try? Data("not json".utf8).write(to: file)
+        let corrupt = RemoteBrowserProfileStore(fileURL: file)
+        check("remote profile: a corrupt map starts empty", corrupt.machineCount == 0)
+        check(
+            "remote profile: a corrupt map still creates a profile",
+            corrupt.profile(for: machine).identifier != first.identifier
+        )
+
+        let memory = RemoteBrowserProfileStore(fileURL: nil)
+        check("remote profile: a memory store works", memory.profile(for: machine).machine == machine)
+        check("remote profile: a memory store does not persist", memory.machineCount == 1)
+    }
+
+    private static func fileDropChecks(_ check: (String, Bool) -> Void) {
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let planner = RemoteFileDropPlanner()
+        let local = URL(fileURLWithPath: "/tmp/local file's.txt")
+        let otherLocal = URL(fileURLWithPath: "/tmp/local file's.txt")
+        let second = URL(fileURLWithPath: "/tmp/other.txt")
+
+        do {
+            let upload = try planner.plan(
+                files: [local, second],
+                machine: machine,
+                remoteDirectory: "/Users/guest/dev/"
+            )
+            check(
+                "remote drop: the remote directory is normalized",
+                upload.remoteDirectory == "/Users/guest/dev"
+            )
+            check(
+                "remote drop: remote paths use the remote directory",
+                upload.remotePaths == ["/Users/guest/dev/local file's.txt", "/Users/guest/dev/other.txt"]
+            )
+            check(
+                "remote drop: paste text quotes remote paths",
+                upload.pasteText == "'/Users/guest/dev/local file'\\''s.txt' /Users/guest/dev/other.txt"
+            )
+            check("remote drop: one command per file", upload.commands.count == 2)
+            check("remote drop: uses the system scp", upload.commands[0].executable == "/usr/bin/scp")
+            check(
+                "remote drop: the remote target is quoted",
+                upload.commands[0].arguments.last == "guest@mac.local:'/Users/guest/dev/local file'\\''s.txt'"
+            )
+            check(
+                "remote drop: the local path is one argv word",
+                upload.commands[0].arguments.contains("/tmp/local file's.txt")
+            )
+            check(
+                "remote drop: no command contains the local path as the remote target",
+                upload.commands[0].arguments.last?.hasPrefix("guest@mac.local:") == true
+            )
+        } catch {
+            check("remote drop: a valid drop did not fail", false)
+        }
+
+        do {
+            let upload = try planner.plan(
+                files: [local, otherLocal],
+                machine: machine,
+                remoteDirectory: "/"
+            )
+            check(
+                "remote drop: duplicate names in one drop are unique",
+                upload.remotePaths.count == 2 && upload.remotePaths[0] != upload.remotePaths[1]
+            )
+            check("remote drop: the first duplicate keeps its name", upload.remotePaths[0] == "/local file's.txt")
+            check(
+                "remote drop: the second duplicate gets a suffix",
+                upload.remotePaths[1] == "/local file's-2.txt"
+            )
+        } catch {
+            check("remote drop: the duplicate drop did not fail", false)
+        }
+
+        func rejects(
+            _ name: String,
+            files: [URL],
+            directory: String
+        ) {
+            do {
+                _ = try planner.plan(files: files, machine: machine, remoteDirectory: directory)
+                check(name, false)
+            } catch {
+                check(name, true)
+            }
+        }
+
+        rejects(
+            "remote drop: a relative directory is rejected",
+            files: [local],
+            directory: "dev"
+        )
+        rejects(
+            "remote drop: a parent component is rejected",
+            files: [local],
+            directory: "/Users/guest/../root"
+        )
+        rejects(
+            "remote drop: a current component is rejected",
+            files: [local],
+            directory: "/Users/./guest"
+        )
+        rejects(
+            "remote drop: a control character is rejected",
+            files: [local],
+            directory: "/Users/guest\ndev"
+        )
+        rejects(
+            "remote drop: a non-file URL is not an upload",
+            files: [URL(string: "https://example.com/a.txt")!],
+            directory: "/tmp"
+        )
+        rejects(
+            "remote drop: an empty drop is rejected",
+            files: [],
+            directory: "/tmp"
+        )
+    }
+
+    private static func uploadSessionChecks(_ check: (String, Bool) -> Void) {
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let planner = RemoteFileDropPlanner()
+        guard let upload = try? planner.plan(
+            files: [
+                URL(fileURLWithPath: "/tmp/one.txt"),
+                URL(fileURLWithPath: "/tmp/two.txt"),
+            ],
+            machine: machine,
+            remoteDirectory: "/Users/guest/dev"
+        ) else {
+            check("remote upload: the test drop was planned", false)
+            return
+        }
+
+        let launcher = FakeRemoteLauncher()
+        let session = RemoteFileUploadSession(upload: upload, launcher: launcher)
+        var result: Result<RemoteFileUpload, RemoteFileUploadFailure>?
+        session.start { result = $0 }
+
+        check("remote upload: the first command starts", launcher.commands.count == 1)
+        check("remote upload: the session is running", session.isRunning)
+        launcher.processes[0].finish(0)
+        check("remote upload: the second command follows", launcher.commands.count == 2)
+        check("remote upload: one file is complete", session.completedCount == 1)
+        launcher.processes[1].finish(0)
+        check(
+            "remote upload: all files finish successfully",
+            result == .success(upload)
+        )
+        check("remote upload: the session is done", !session.isRunning)
+
+        let failing = FakeRemoteLauncher()
+        let failingSession = RemoteFileUploadSession(upload: upload, launcher: failing)
+        var failedResult: Result<RemoteFileUpload, RemoteFileUploadFailure>?
+        failingSession.start { failedResult = $0 }
+        failing.processes[0].finish(1)
+        check(
+            "remote upload: a failed command stops the drop",
+            failedResult == .failure(.commandFailed(index: 0, status: 1))
+        )
+        check("remote upload: no later command runs after failure", failing.commands.count == 1)
+
+        let launchFailure = FakeRemoteLauncher()
+        launchFailure.failNext = true
+        let refusedSession = RemoteFileUploadSession(upload: upload, launcher: launchFailure)
+        var refusedResult: Result<RemoteFileUpload, RemoteFileUploadFailure>?
+        refusedSession.start { refusedResult = $0 }
+        check(
+            "remote upload: a launch failure is reported",
+            refusedResult == .failure(.launchFailed(index: 0))
+        )
+
+        let cancelledLauncher = FakeRemoteLauncher()
+        let cancelledSession = RemoteFileUploadSession(
+            upload: upload,
+            launcher: cancelledLauncher
+        )
+        var cancelledResult: Result<RemoteFileUpload, RemoteFileUploadFailure>?
+        cancelledSession.start { cancelledResult = $0 }
+        cancelledSession.cancel()
+        check("remote upload: cancel stops the running command", cancelledLauncher.processes[0].terminated)
+        check(
+            "remote upload: cancel is reported",
+            cancelledResult == .failure(.cancelled)
+        )
+        check("remote upload: cancel starts no later command", cancelledLauncher.commands.count == 1)
+    }
+}
+
+@MainActor
+private final class FakeRemoteLauncher: RemoteCommandLaunching {
+    var commands: [RemoteCommand] = []
+    var processes: [FakeRemoteProcess] = []
+    var failNext = false
+
+    func launch(_ command: RemoteCommand) throws -> any RemoteCommandProcess {
+        if failNext {
+            failNext = false
+            throw FakeLaunchError.failed
+        }
+        commands.append(command)
+        let process = FakeRemoteProcess()
+        processes.append(process)
+        return process
+    }
+}
+
+@MainActor
+private final class FakeRemoteProcess: RemoteCommandProcess {
+    var isRunning = true
+    var onExit: ((Int32) -> Void)?
+    var terminated = false
+
+    func terminate() {
+        terminated = true
+        isRunning = false
+    }
+
+    func finish(_ status: Int32) {
+        isRunning = false
+        onExit?(status)
+    }
+}
+
+private enum FakeLaunchError: Error {
+    case failed
+}
+
+private struct FakePorts: LocalPortAllocating {
+    let unavailable: Set<UInt16>
+    let ephemeral: UInt16?
+
+    func isAvailable(_ port: UInt16) -> Bool {
+        !unavailable.contains(port)
+    }
+
+    func allocateEphemeral() -> UInt16? {
+        ephemeral
+    }
+}
+
+@MainActor
+private final class FakeRemoteBrowserHost: RemoteBrowserHost {
+    struct Opened: Equatable {
+        let id: UUID
+        let machine: RemoteSSHHost
+        let terminal: UUID
+        let url: URL
+        let store: BrowserDataStoreKind
+    }
+
+    var ids: [UUID]
+    var panes: [RemoteBrowserPane] = []
+    var opened: [Opened] = []
+    var focused: [UUID] = []
+    var refuse = false
+
+    init(ids: [UUID]) {
+        self.ids = ids
+    }
+
+    func makeRemoteBrowserPaneID() -> UUID {
+        ids.removeFirst()
+    }
+
+    func remoteBrowserPanes(machine: RemoteSSHHost) -> [RemoteBrowserPane] {
+        panes
+    }
+
+    func openRemoteBrowserPane(
+        id: UUID,
+        machine: RemoteSSHHost,
+        beside terminal: UUID,
+        url: URL,
+        dataStore: BrowserDataStoreKind
+    ) -> Bool {
+        guard !refuse else { return false }
+        opened.append(
+            Opened(
+                id: id,
+                machine: machine,
+                terminal: terminal,
+                url: url,
+                store: dataStore
+            )
+        )
+        panes.append(RemoteBrowserPane(id: id, url: url))
+        return true
+    }
+
+    func focusRemoteBrowserPane(_ pane: UUID) {
+        focused.append(pane)
+    }
+}

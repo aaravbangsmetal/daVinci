@@ -333,3 +333,24 @@ has no daemon or session interface, so a build in a running pane is untouched.
 Packaging supplies `DVUpdateFeedURL` and `DVUpdatePublicKey`; a development
 build without them leaves the command disabled. See
 [app updates](../docs/updates.md).
+
+## Remote browser and files
+
+`Sources/DaVinciKit/Remote` is the app-side P17.5 module:
+
+- `RemoteLoopback` maps a remote loopback URL to the address SSH should use
+  and builds the local `127.0.0.1` URL without dropping its path.
+- `RemotePortForwarder` runs one `ssh -L` process per pane and remote origin,
+  prefers the server's own port, allocates a free high port on conflict and
+  stops a pane's forwards when the pane closes. A refused pane stops the
+  forward it reserved.
+- `RemoteBrowserCoordinator` adds pane reuse and the `RemoteBrowserHost` seam
+  P17.3 implements. `RemoteBrowserProfileStore` gives each machine a stable
+  `WKWebsiteDataStore` identifier in `remote-browser.json`.
+- `RemoteFileDropPlanner`, `RemoteFileUpload` and `RemoteFileUploadSession`
+  turn a drop into an explicit `scp` proposal, run it one file at a time and
+  paste only the remote paths after every file succeeds.
+
+The app test runner covers these through fake ports, hosts and processes, so
+its checks need no SSH server, network or WebView. See
+[remote machines](../docs/remote.md).
