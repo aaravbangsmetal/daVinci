@@ -28,8 +28,26 @@ let package = Package(
             ]
         ),
         .target(
+            name: "TerminalView",
+            path: "Sources/TerminalView",
+            exclude: ["Tests", "run-tests.sh", "MetalTerminalRenderer.swift", "InstancedDrawPlanner.swift", "README.md", "Fixtures"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "Input",
+            path: "Sources/Input",
+            exclude: ["Tests", "run-tests.sh", "README.md"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "TerminalBridge",
+            dependencies: ["CDavinci", "TerminalView"],
+            path: "Sources/TerminalBridge",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
             name: "DaVinciKit",
-            dependencies: ["CDavinci"],
+            dependencies: ["CDavinci", "TerminalView", "Input", "TerminalBridge"],
             path: "Sources/DaVinciKit",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

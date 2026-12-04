@@ -10,6 +10,7 @@ const pty = @import("pty");
 const event_loop = @import("event-loop.zig");
 const panes = @import("panes.zig");
 const attach = @import("attach.zig");
+const input_mod = @import("input.zig");
 const slow_clients = @import("slow-clients.zig");
 const socket = @import("socket.zig");
 const peer = @import("peer.zig");
@@ -120,6 +121,7 @@ pub const Service = struct {
     stop_reason: ?StopReason = null,
     wake: ?*signals.Relay = null,
     wake_handle: ?ControlHandle = null,
+    input: input_mod.Input,
 
     /// Takes ownership of `listener` on success. On error the caller still
     /// owns it and must close it.
@@ -158,6 +160,7 @@ pub const Service = struct {
             .spawn = options.spawn,
             .default_size = options.default_size,
             .state = state,
+            .input = input_mod.Input.init(allocator, .{}),
         };
     }
 
@@ -169,6 +172,7 @@ pub const Service = struct {
             self.loop.unwatchControl(entry.handle) catch {};
             self.endPeerAttachments(entry);
             self.endPeerWaits(entry);
+            self.input.forget(inputKey(entry));
             entry.live.deinit(self.allocator);
             entry.subscriptions.deinit(self.allocator);
             entry.requests.clear();
@@ -182,6 +186,7 @@ pub const Service = struct {
                 slot.* = null;
             }
         }
+        self.input.deinit();
         self.state.deinit();
         if (self.wake_handle) |handle| self.loop.unwatchControl(handle) catch {};
         self.loop.unwatchControl(self.listener_handle) catch {};
@@ -455,6 +460,7 @@ pub const Service = struct {
             self.loop.unwatchControl(handle) catch {};
             self.endPeerAttachments(entry);
             self.endPeerWaits(entry);
+            self.input.forget(inputKey(entry));
             entry.live.deinit(self.allocator);
             entry.subscriptions.deinit(self.allocator);
             entry.requests.clear();
@@ -674,7 +680,27 @@ pub const Service = struct {
         switch (frame.header.message_type) {
             .request => try self.handleRequest(entry, frame),
             .output_ack => try applyOutputAck(entry, frame, peer.monotonicMs()),
+            .input, .key, .mouse, .paste, .focus => try self.handleInput(entry, frame),
             else => {},
+        }
+    }
+
+    /// Routes one client input frame through the daemon-side encoder and the
+    /// pane's FIFO, then acknowledges the highest applied client number.
+    fn handleInput(self: *Service, entry: *Peer, frame: protocol.Frame) !void {
+        var lookup: InputLookup = .{ .entry = entry };
+        const ack = try self.input.onFrame(inputKey(entry), frame, .{
+            .context = &lookup,
+            .find = findInputTarget,
+        });
+        if (ack) |value| {
+            var buffer: [8]u8 = undefined;
+            const payload = value.encodePayload(&buffer) catch return error.InvalidInput;
+            try entry.connection.queue(self.allocator, .{
+                .message_type = .input_ack,
+                .stream_id = value.stream_id,
+                .payload = payload,
+            });
         }
     }
 
@@ -1787,6 +1813,34 @@ const Sink = struct {
         try loop.removePane(handle);
     }
 };
+
+const InputLookup = struct {
+    entry: *Peer,
+};
+
+fn inputKey(entry: *Peer) u64 {
+    return @intFromPtr(entry);
+}
+
+fn findInputTarget(context: *anyopaque, stream_id: u64) ?input_mod.Target {
+    const lookup: *InputLookup = @ptrCast(@alignCast(context));
+    for (&lookup.entry.attachments) |*slot| {
+        const attachment = slot.* orelse continue;
+        if (attachment.dead) continue;
+        if (attachment.attachment.stream_id != stream_id) continue;
+        return .{
+            .context = attachment.pane,
+            .authority = attachment.pane.authority,
+            .enqueue = enqueuePaneInput,
+        };
+    }
+    return null;
+}
+
+fn enqueuePaneInput(context: *anyopaque, _: input_mod.EnqueueKind, bytes: []const u8) anyerror!void {
+    const pane: *panes.Pane = @ptrCast(@alignCast(context));
+    try pane.sendUser(bytes);
+}
 
 const FrameSink = struct {
     service: *Service,

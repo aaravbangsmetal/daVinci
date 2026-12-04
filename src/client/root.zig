@@ -66,12 +66,29 @@ export fn davinci_client_request(
     json_len: usize,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value;
-    _ = request_id;
     const name = method orelse return .invalid_argument;
     if (std.mem.span(name).len == 0) return .invalid_argument;
     if (json == null and json_len != 0) return .invalid_argument;
-    return .unavailable;
+    const params: []const u8 = if (json_len == 0) &.{} else json.?[0..json_len];
+    value.controlRequest(request_id, std.mem.span(name), params) catch |err| return statusFor(err);
+    return .ok;
+}
+
+export fn davinci_client_response(
+    client: ?*Client,
+    buffer: ?[*]u8,
+    capacity: usize,
+    out_len: ?*usize,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const length = out_len orelse return .invalid_argument;
+    value.responseBytes(buffer, capacity, length) catch |err| return statusFor(err);
+    return .ok;
+}
+
+export fn davinci_client_connection_state(client: ?*Client) u8 {
+    const value = client orelse return 3;
+    return value.connection_state.load(.acquire);
 }
 
 export fn davinci_client_attach(
@@ -115,12 +132,11 @@ export fn davinci_client_send_key(
     key: ?*const abi.Key,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value;
-    _ = stream_id;
     const event = key orelse return .invalid_argument;
     if (event.size < @sizeOf(abi.Key)) return .invalid_argument;
     if (event.text == null and event.text_len != 0) return .invalid_argument;
-    return .unavailable;
+    value.sendKey(stream_id, event.*) catch |err| return statusFor(err);
+    return .ok;
 }
 
 export fn davinci_client_send_mouse(
@@ -146,12 +162,10 @@ export fn davinci_client_send_paste(
     len: usize,
 ) abi.Status {
     const value = client orelse return .invalid_argument;
-    _ = value;
-    _ = stream_id;
-    _ = paste_id;
-    _ = last;
     if (bytes == null and len != 0) return .invalid_argument;
-    return .unavailable;
+    const payload: []const u8 = if (len == 0) &.{} else bytes.?[0..len];
+    value.sendPaste(stream_id, paste_id, last != 0, payload) catch |err| return statusFor(err);
+    return .ok;
 }
 
 export fn davinci_client_send_text(
