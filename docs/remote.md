@@ -72,7 +72,15 @@ P17.8 stays open.
 
 ## Versions
 
-Attachment needs the same engine on both sides. Remote sessions outlive app updates, so this must not strand them: ship the previous supported mirror engine as a separate library, loaded in isolation, or prove cross-version snapshots. P17.6 decides. Until then, mismatched machines offer control, plain text and a named update choice.
+Attachment needs the same engine on both sides. Remote sessions outlive app updates, so a version change must never strand them. P17.6 keeps the **previous mirror engine bundled in isolation** beside the current one rather than promising cross-version snapshot decoding.
+
+- The app ships the current engine and retains the previous supported engine as a separate library image. Each image has its own isolation key; a snapshot is only decoded by the exact build that produced it.
+- After `WELCOME`, the app compares the daemon's opaque `engine_build_id` with both images. An exact match to the current engine opens a normal stream. An exact match to the previous engine loads that image in isolation and opens the same kind of stream, so a machine still on the previous release keeps working after the app updates.
+- If no bundled build matches, the session is **not** ended. Connection-level control and plain-text `pane.read` stay available, and the window offers a named choice: keep plain text, or install this app's matching daemon there. Only installing can restart that machine's daemon and end its sessions.
+- The host seam never guesses. A missing image, a handle for another build, or a handle from another isolation slot all fall back to control and plain text; the app never decodes a snapshot with the wrong engine.
+- A recorded snapshot fixture (`src/terminal/fixtures/snapshot-v1.bin`) pins the decoder. Updating the engine must keep restoring it, or the previous engine has to remain bundled. That test is the gate that turns a future incompatibility into a CI failure instead of a stranded session.
+
+The app-side decision lives in `macos/Sources/DaVinciKit/Remote/RemoteVersionBridge.swift`; P17.3 supplies the host that owns the bundled images.
 
 ## macOS behavior to prove
 

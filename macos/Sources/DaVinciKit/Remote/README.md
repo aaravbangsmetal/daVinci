@@ -48,7 +48,27 @@ The planner is a proposal, not a side effect: the app shows the remote paths
 and asks before starting a session. Full SFTP folders and downloads remain
 P17.9.
 
+## Versions
+
+- `RemoteVersionBridge` resolves a daemon's opaque `engine_build_id` to the
+  current engine, the retained previous engine, or a control/plain-text
+  fallback. The previous engine keeps its own isolation key, so its snapshots
+  are decoded by the exact build that produced them.
+- `RemoteEngineRegistry` holds both builds. An app update moves the old current
+  engine into `previous`, so a machine still on the previous release attaches
+  instead of being stranded.
+- The host loads the requested image; the bridge rejects a missing handle, a
+  handle for another build and a handle from another isolation slot. Those
+  cases fall back to control and plain text rather than mis-decoding.
+- A fallback is not a disconnect. Its named choices are to keep plain text
+  (the default, which changes nothing remotely) or install the matching daemon
+  (which may restart that daemon and end its sessions).
+
 ## Checks
+
+`RemoteVersionBridgeChecks` covers engine-identifier validation, registry
+deduplication, current and previous matches, the app-update case, fallback
+selection, isolation guards and the named choices.
 
 `RemoteChecks` in the app test runner covers host rejection, loopback
 canonicalization, URL rewriting, port conflict and exhaustion, launch failure,
