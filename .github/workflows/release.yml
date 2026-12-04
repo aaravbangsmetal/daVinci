@@ -33,7 +33,9 @@ env:
 
 jobs:
   build:
-    runs-on: macos-14
+    # The repository's supported arm64 image. macos-14 currently returns
+    # "configuration is not supported" before any step starts.
+    runs-on: macos-15
     timeout-minutes: 90
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -209,7 +211,9 @@ jobs:
 
   release:
     needs: build
-    runs-on: macos-14
+    # The repository's supported arm64 image. macos-14 currently returns
+    # "configuration is not supported" before any step starts.
+    runs-on: macos-15
     timeout-minutes: 10
     permissions:
       contents: write

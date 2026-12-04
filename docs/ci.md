@@ -1,9 +1,11 @@
 # CI workflows
 
-The workflows in `.github/workflows/` use GitHub-hosted `macos-14` arm64
-runners. Each job has a timeout, read-only permissions by default, a pinned
-action or a repository script, and only `actions/*` actions. The existing
-`check.yml` runs `scripts/check`; `pr-labeler.yml` is covered by
+The workflows in `.github/workflows/` use GitHub-hosted `macos-15` arm64
+runners. This repository cannot allocate the `macos-14` arm64 configuration;
+GitHub rejects it before any step starts, so `macos-15` is the supported image.
+Each job has a timeout, read-only permissions by default, a pinned action or a
+repository script, and only `actions/*` actions. The existing `check.yml` runs
+`scripts/check`; `pr-labeler.yml` is covered by
 [decision D20](decisions.md#d20--pr-labels-from-file-paths).
 
 | Workflow | Trigger | What it proves | Timeout |
