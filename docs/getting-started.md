@@ -32,6 +32,32 @@ Run every check CI runs:
 scripts/check
 ```
 
+## Install a packaged build
+
+No release is published yet. When one is, install it with Homebrew:
+
+```sh
+brew install --cask davinci
+davinci status
+brew uninstall --cask --zap davinci
+```
+
+`--zap` removes the app and all release state. A plain uninstall keeps
+`~/Library/Application Support/daVinci/`.
+
+Build the same universal bundle locally without an Apple identity:
+
+```sh
+scripts/package --version 0.1.0 --build 1 --unsigned
+```
+
+That writes `zig-out/release/daVinci.app`, a zip, a disk image, checksums and
+the generated cask. Because the local build is unsigned, Gatekeeper will not
+approve it as a downloaded app; launch the app from the build directory or use
+`scripts/dev` while developing. A manual install can be removed completely
+with `scripts/uninstall`. Signing, notarization and the clean-Mac release check
+are described in [release packaging](release.md).
+
 ## First run: the app
 
 ```sh

@@ -22,6 +22,8 @@ secrets or environment values into an issue. Use the private process in
 | `scripts/dev` says `macos/Package.swift is missing` | The checkout is incomplete. Fetch the whole repository, not only `src/`. |
 | `scripts/dev` fails to sign or launch | Install Apple Command Line Tools with `xcode-select --install`. The dev bundle is ad hoc signed and needs no Developer ID. |
 | `scripts/check` fails in `link-check` or `forbidden-symbols` | Run it on macOS with `otool` and `nm` available. The daemon must link only plain `/usr/lib` libraries. |
+| `scripts/package` says it needs `--identity` | A release build must use Developer ID. For a local packaging check use `--unsigned`, or `--identity - --no-notarize` for an ad hoc hardened-runtime signature. |
+| `scripts/package` cannot notarize | Store a notarytool profile first; an ad hoc identity cannot be notarized. See [release packaging](release.md). |
 
 ## Daemon and connection
 
@@ -71,6 +73,20 @@ firewall setting is never the cause.
   therefore end that daemon's sessions.
 - Delete `zig-out/` only when the build is genuinely stale; it is generated and
   safe to rebuild, but it is not your session state.
+
+## Install and uninstall
+
+- Install from the published cask with `brew install --cask davinci`. The cask
+  puts `davinci` on `PATH`; the bundled CLI starts the bundled daemon.
+- `brew uninstall --cask davinci` removes the app and CLI link but keeps user
+  state. Use `--zap` to remove `~/Library/Application Support/daVinci`,
+  preferences, caches, WebKit data and logs too.
+- For a manual `/Applications` install, run `scripts/uninstall` to remove the
+  same paths. It refuses `/` as a home directory and leaves the `daVinci Dev`
+  profile alone.
+- A locally built unsigned app is not a downloaded release. Gatekeeper will
+  reject it as a quarantine download; launch it from the build directory or
+  use `scripts/dev` instead.
 
 ## Where the state and logs are
 
