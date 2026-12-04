@@ -97,6 +97,7 @@ struct DaVinciTestMain {
         ShortcutChecks.run(check)
         RemoteChecks.run(check)
         RemoteVersionBridgeChecks.run(check)
+        RemoteFileChecks.run(check)
         UpdatesChecks.run(check)
         SettingsChecks.run(check)
         LaunchAgentChecks.run(check)
