@@ -4,10 +4,12 @@ const std = @import("std");
 const args = @import("args.zig");
 const commands = @import("commands.zig");
 const connection = @import("connection.zig");
+const doctor = @import("doctor.zig");
 const help = @import("help.zig");
 
 pub const Options = struct {
     connector: connection.Connector,
+    io: std.Io,
     timeout_ms: u64 = connection.default_timeout_ms,
     attach_runner: ?commands.AttachRunner = null,
     /// The pane this command runs inside, from the P1.5 `DAVINCI_PANE`
@@ -31,6 +33,15 @@ pub fn run(
     if (std.meta.activeTag(parsed.command) == .help) {
         help.write(out) catch {};
         return commands.exit_ok;
+    }
+
+    // Doctor inspects the installed bundle and never starts or connects to the
+    // daemon, so it also works before the first session exists.
+    if (std.meta.activeTag(parsed.command) == .doctor) {
+        return doctor.run(allocator, options.io, .{
+            .bundle = parsed.command.doctor.bundle,
+            .json = parsed.json,
+        }, out, err);
     }
 
     // A wait request keeps the connection open until its own deadline, so the

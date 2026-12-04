@@ -47,6 +47,7 @@ pub fn main(init: std.process.Init) u8 {
 
     return cli.run(allocator, argv.items, .{
         .connector = cli.unix.connector(&daemon),
+        .io = init.io,
         .open_pane = open_pane,
     }, &out.interface, &err.interface);
 }

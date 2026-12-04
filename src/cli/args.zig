@@ -43,6 +43,10 @@ pub const WaitOptions = struct {
     timeout_ms: u32 = scripting.default_wait_timeout_ms,
 };
 
+pub const DoctorOptions = struct {
+    bundle: ?[]const u8 = null,
+};
+
 pub const Command = union(enum) {
     help,
     new: NewOptions,
@@ -57,6 +61,7 @@ pub const Command = union(enum) {
     wait: WaitOptions,
     status,
     stop,
+    doctor: DoctorOptions,
 };
 
 pub const Parsed = struct {
@@ -148,6 +153,19 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
     if (std.mem.eql(u8, command, "stop")) {
         try onlyJson(&cursor, &json);
         return .{ .command = .stop, .json = json };
+    }
+
+    if (std.mem.eql(u8, command, "doctor")) {
+        var options: DoctorOptions = .{};
+        while (cursor.next()) |token| {
+            if (std.mem.eql(u8, token, "--json")) {
+                json = true;
+            } else if (std.mem.eql(u8, token, "--bundle")) {
+                options.bundle = try cursor.value();
+            } else return error.UnknownOption;
+        }
+        if (options.bundle) |bundle| try validText(bundle, protocol.limits.path_max);
+        return .{ .command = .{ .doctor = options }, .json = json };
     }
 
     if (std.mem.eql(u8, command, "attach")) {
@@ -458,6 +476,16 @@ test "undo accepts no id or one full id" {
     const one = try parseArgs(&.{ "davinci", "undo", full });
     try testing.expectEqualStrings(full, one.command.undo.closed_id.?);
     try testing.expectError(error.InvalidId, parseArgs(&.{ "davinci", "undo", "abc" }));
+}
+
+test "doctor selects a bundle without connecting" {
+    const default = try parseArgs(&.{ "davinci", "doctor" });
+    try testing.expect(default.command.doctor.bundle == null);
+    const explicit = try parseArgs(&.{ "davinci", "doctor", "--bundle", "/Applications/daVinci.app", "--json" });
+    try testing.expectEqualStrings("/Applications/daVinci.app", explicit.command.doctor.bundle.?);
+    try testing.expect(explicit.json);
+    try testing.expectError(error.UnknownOption, parseArgs(&.{ "davinci", "doctor", "--wat" }));
+    try testing.expectError(error.MissingValue, parseArgs(&.{ "davinci", "doctor", "--bundle" }));
 }
 
 test "usage failures" {

@@ -7,6 +7,7 @@ pub const client = @import("client");
 pub const args = @import("args.zig");
 pub const commands = @import("commands.zig");
 pub const connection = @import("connection.zig");
+pub const doctor = @import("doctor.zig");
 pub const help = @import("help.zig");
 pub const attach = @import("attach.zig");
 pub const key = @import("key.zig");
@@ -24,6 +25,7 @@ test "cli sees protocol and client" {
 test {
     _ = key;
     _ = scripting;
+    _ = doctor;
     _ = @import("test-server.zig");
     _ = @import("run-test.zig");
     _ = @import("screen.zig");

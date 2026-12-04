@@ -54,6 +54,28 @@ not a runtime report about you.
   terminal engine; the app asks macOS for access it needs through normal
   prompts, and does not request Full Disk Access at launch.
 
+## Privacy prompts and app identity
+
+macOS attributes a permission prompt to the signed app bundle, not to the
+helper or shell that happens to touch a folder. daVinci therefore declares the
+descriptions macOS needs before it can ask:
+
+- Camera and microphone, only when a site in a browser pane asks for them.
+- The Desktop, Documents and Downloads folders, removable volumes and network
+  volumes, only when a program or page reads or writes there.
+- Local network, only for an SSH host you named.
+
+Location is deliberately not declared, because browser panes never grant
+location. Nothing in this list is requested when the app launches: a terminal
+touches a folder only when a program asks for it, and WebKit asks the pane
+before it shows a camera or microphone prompt.
+
+The prompt shows the bundle's display name, `daVinci` (or `daVinci Dev` for a
+development build), and its identifier begins with `com.davinci.app`. Run
+`davinci doctor` to check the installed bundle's identity, descriptions,
+signature and launch agent before reporting a prompt that names the wrong
+thing. The command is local and does not start the daemon.
+
 ## Terminal and history data
 
 Terminal output, input, environment values and tokens are untrusted and

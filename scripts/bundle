@@ -195,6 +195,20 @@ plist="$bundle/Contents/Info.plist"
     printf '\t<key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 daVinci contributors. MIT licensed.</string>\n'
   fi
   printf '\t<key>NSHighResolutionCapable</key><true/>\n'
+  # The app names the daemon and the shell as helpers, but macOS attributes a
+  # privacy prompt to the signed app. These descriptions are the text those
+  # prompts show, and none of them is requested at launch: a terminal touches
+  # a folder only when a program asks for it, and a browser pane asks for
+  # capture only after a site request. Location is deliberately absent because
+  # WebKit offers no public per-site geolocation callback (P12.3).
+  printf '\t<key>NSCameraUsageDescription</key><string>daVinci uses the camera only when you allow it for a site in a browser pane.</string>\n'
+  printf '\t<key>NSMicrophoneUsageDescription</key><string>daVinci uses the microphone only when you allow it for a site in a browser pane.</string>\n'
+  printf '\t<key>NSDesktopFolderUsageDescription</key><string>daVinci needs access to your Desktop only when a terminal or browser pane asks for files there.</string>\n'
+  printf '\t<key>NSDocumentsFolderUsageDescription</key><string>daVinci needs access to your Documents folder only when a terminal or browser pane asks for files there.</string>\n'
+  printf '\t<key>NSDownloadsFolderUsageDescription</key><string>daVinci needs access to your Downloads folder only when a terminal or browser pane asks for files there.</string>\n'
+  printf '\t<key>NSRemovableVolumesUsageDescription</key><string>daVinci needs access to removable volumes only when a terminal or browser pane asks for files there.</string>\n'
+  printf '\t<key>NSNetworkVolumesUsageDescription</key><string>daVinci needs access to network volumes only when a terminal or browser pane asks for files there.</string>\n'
+  printf '\t<key>NSLocalNetworkUsageDescription</key><string>daVinci connects to another Mac over SSH only when you name one.</string>\n'
   # Plain HTTP is a browser-pane concern. Native loads keep App Transport
   # Security's TLS defaults; only web content may load HTTP, and the pane
   # labels such pages "Not secure".
