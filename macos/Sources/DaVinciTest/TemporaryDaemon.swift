@@ -11,8 +11,10 @@ import Foundation
 final class TemporaryDaemon: @unchecked Sendable {
     struct TabState {
         let id: String
-        let paneID: String
+        var paneIDs: [String]
         var title: String
+
+        var paneID: String { paneIDs.first ?? "" }
     }
 
     struct WindowState {
@@ -32,6 +34,8 @@ final class TemporaryDaemon: @unchecked Sendable {
     private var nextIdentifier: UInt64 = 0x0101_0101_0101_0101
     private var nextStream: UInt64 = 0
     private var attachedPanes: Set<String> = []
+    private var attachSizesByPane: [String: [(cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)]] = [:]
+    private var focusCalls = 0
 
     init() throws {
         let name = "davinci-app-test-\(getpid())-\(UInt32.random(in: 1...UInt32.max)).sock"
@@ -101,6 +105,41 @@ final class TemporaryDaemon: @unchecked Sendable {
         return attachedPanes.contains(paneID)
     }
 
+    /// Every terminal pane across every tab.
+    var panes: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return windows.flatMap { $0.tabs.flatMap(\.paneIDs) }
+    }
+
+    func attachCount(for paneID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attachSizesByPane[paneID]?.count ?? 0
+    }
+
+    func lastAttach(for paneID: String)
+        -> (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)?
+    {
+        lock.lock()
+        defer { lock.unlock() }
+        return attachSizesByPane[paneID]?.last
+    }
+
+    func attachSizes(for paneID: String)
+        -> [(cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)]
+    {
+        lock.lock()
+        defer { lock.unlock() }
+        return attachSizesByPane[paneID] ?? []
+    }
+
+    var focusCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return focusCalls
+    }
+
     private func run() {
         while running {
             let client = accept(listenFD, nil, nil)
@@ -158,16 +197,25 @@ final class TemporaryDaemon: @unchecked Sendable {
             return closeWindow(params)
         case "tab.create", "pane.create":
             return createTab(params)
-        case "tab.close", "pane.close":
+        case "tab.close":
             return closeTab(params)
+        case "pane.close":
+            return closePane(params)
         case "tab.move":
             return moveTab(params)
+        case "pane.split":
+            return splitPane(params)
+        case "pane.focus":
+            return focusPane(params)
+        case "pane.resize":
+            return ("{}", nil)
         case "pane.attach":
             lock.lock()
             nextStream += 1
             let stream = nextStream
             if let paneID = params["pane_id"] as? String {
                 attachedPanes.insert(paneID)
+                recordAttachSize(paneID, params["view_size"] as? [String: Any])
             }
             lock.unlock()
             return ("{\"stream_id\":\(stream),\"epoch\":\(stream)}", nil)
@@ -190,7 +238,7 @@ final class TemporaryDaemon: @unchecked Sendable {
         windows.append(WindowState(
             id: windowID,
             title: title,
-            tabs: [TabState(id: tabID, paneID: paneID, title: tabTitle)]
+            tabs: [TabState(id: tabID, paneIDs: [paneID], title: tabTitle)]
         ))
         return (
             "{\"window_id\":\"\(windowID)\",\"tab_id\":\"\(tabID)\",\"pane_id\":\"\(paneID)\",\"revision\":\(revision)}",
@@ -223,7 +271,7 @@ final class TemporaryDaemon: @unchecked Sendable {
         let title = params["title"] as? String ?? "Terminal"
         let insertion = insertionIndex(params["index"], count: windows[index].tabs.count)
         windows[index].tabs.insert(
-            TabState(id: tabID, paneID: paneID, title: title),
+            TabState(id: tabID, paneIDs: [paneID], title: title),
             at: insertion
         )
         return (
@@ -290,7 +338,7 @@ final class TemporaryDaemon: @unchecked Sendable {
             let tabs: [[String: Any]] = window.tabs.map { tab in
                 [
                     "tab_id": tab.id,
-                    "panes": [["pane_id": tab.paneID, "kind": "terminal"]],
+                    "panes": tab.paneIDs.map { ["pane_id": $0, "kind": "terminal"] },
                 ]
             }
             return [
@@ -307,6 +355,77 @@ final class TemporaryDaemon: @unchecked Sendable {
             return "{\"revision\":0,\"windows\":[]}"
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    private func splitPane(_ params: [String: Any]) -> (String?, String?) {
+        guard let paneID = params["pane_id"] as? String,
+              let direction = params["direction"] as? String
+        else { return (nil, "invalid_params") }
+        lock.lock()
+        defer { lock.unlock() }
+        for windowIndex in windows.indices {
+            for tabIndex in windows[windowIndex].tabs.indices {
+                guard let position = windows[windowIndex].tabs[tabIndex].paneIDs
+                    .firstIndex(of: paneID)
+                else { continue }
+                revision += 1
+                let newPane = makeIdentifier()
+                let first = direction == "left" || direction == "up"
+                let insertion = first ? position : position + 1
+                windows[windowIndex].tabs[tabIndex].paneIDs.insert(newPane, at: insertion)
+                return (
+                    "{\"pane_id\":\"\(newPane)\",\"revision\":\(revision)}",
+                    nil
+                )
+            }
+        }
+        return (nil, "not_found")
+    }
+
+    private func focusPane(_ params: [String: Any]) -> (String?, String?) {
+        guard let paneID = params["pane_id"] as? String else { return (nil, "invalid_params") }
+        lock.lock()
+        defer { lock.unlock() }
+        guard windows.contains(where: { window in
+            window.tabs.contains { $0.paneIDs.contains(paneID) }
+        }) else { return (nil, "not_found") }
+        focusCalls += 1
+        revision += 1
+        return ("{\"revision\":\(revision)}", nil)
+    }
+
+    private func closePane(_ params: [String: Any]) -> (String?, String?) {
+        guard let paneID = params["pane_id"] as? String else { return (nil, "invalid_params") }
+        lock.lock()
+        defer { lock.unlock() }
+        guard revisionMatches(params) else { return (nil, "revision_conflict") }
+        for windowIndex in windows.indices {
+            for tabIndex in windows[windowIndex].tabs.indices {
+                guard let position = windows[windowIndex].tabs[tabIndex].paneIDs
+                    .firstIndex(of: paneID)
+                else { continue }
+                windows[windowIndex].tabs[tabIndex].paneIDs.remove(at: position)
+                if windows[windowIndex].tabs[tabIndex].paneIDs.isEmpty {
+                    windows[windowIndex].tabs.remove(at: tabIndex)
+                }
+                if windows[windowIndex].tabs.isEmpty {
+                    windows.remove(at: windowIndex)
+                }
+                revision += 1
+                return ("{\"revision\":\(revision)}", nil)
+            }
+        }
+        return (nil, "not_found")
+    }
+
+    private func recordAttachSize(_ paneID: String, _ viewSize: [String: Any]?) {
+        let size = (
+            cols: (viewSize?["cols"] as? NSNumber)?.intValue ?? 0,
+            rows: (viewSize?["rows"] as? NSNumber)?.intValue ?? 0,
+            cellWidth: (viewSize?["cell_w"] as? NSNumber)?.intValue ?? 0,
+            cellHeight: (viewSize?["cell_h"] as? NSNumber)?.intValue ?? 0
+        )
+        attachSizesByPane[paneID, default: []].append(size)
     }
 
     private func revisionMatches(_ params: [String: Any]) -> Bool {
@@ -438,6 +557,16 @@ final class InputRecorder: @unchecked Sendable {
     func orderedEntries() -> [Entry] {
         lock.lock(); defer { lock.unlock() }
         return orderedPayloads
+    }
+
+    /// Pane IDs that received input events, so a test can prove each pane
+    /// typed through its own stream.
+    func inputPanes() -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(orderedPayloads.compactMap { entry in
+            guard entry.type == 32 else { return nil }
+            return entry.paneID
+        })
     }
 
     func inputType(_ type: UInt8) -> Bool {

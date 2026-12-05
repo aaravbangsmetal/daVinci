@@ -1,6 +1,7 @@
 import AppKit
 import CDavinci
 import Foundation
+import Workspace
 
 /// Resolves the local daemon socket and starts the bundled daemon when it is
 /// not running. The launch agent is the installed path, but a direct start is
@@ -91,7 +92,7 @@ public enum TerminalDaemonLocator {
 /// Closing a tab ends this app's subscription only; the daemon decides how
 /// long the program keeps running, and this class never kills a child.
 @MainActor
-public final class TerminalWindowSession {
+public final class TerminalWindowSession: NSObject {
     /// Which daemon this window drives. A remote window still speaks the same
     /// protocol; only the bytes between this Mac and the daemon travel through
     /// SSH and `davincid bridge` instead of a local Unix socket.
@@ -121,12 +122,37 @@ public final class TerminalWindowSession {
 
     public var selectedPaneID: String? {
         guard tabs.indices.contains(selectedTabIndex) else { return nil }
-        return tabs[selectedTabIndex].paneID
+        let tab = tabs[selectedTabIndex]
+        if let workspace = tabWorkspaces[tab.daemonTabID] {
+            return workspace.view.focusedPaneID.description
+        }
+        return tab.paneID
     }
 
     public var selectedPaneView: TerminalPaneView? {
         guard let paneID = selectedPaneID else { return nil }
         return paneViews[paneID]
+    }
+
+    /// The split host for the selected tab. Tests use it to read pane
+    /// rectangles without reaching into private view state.
+    public var selectedWorkspaceView: SplitWorkspaceView? {
+        guard tabs.indices.contains(selectedTabIndex) else { return nil }
+        return tabWorkspaces[tabs[selectedTabIndex].daemonTabID]?.view
+    }
+
+    /// The selected tab's terminal panes in split traversal order.
+    public var selectedTabPaneIDs: [String] {
+        guard tabs.indices.contains(selectedTabIndex) else { return [] }
+        let tab = tabs[selectedTabIndex]
+        if let workspace = tabWorkspaces[tab.daemonTabID] {
+            return workspace.view.splitLayout.paneIDs.map(\.description)
+        }
+        return tab.paneIDs
+    }
+
+    public func paneView(forPaneID paneID: String) -> TerminalPaneView? {
+        paneViews[paneID]
     }
 
     /// Called after any model or selection change. Tests use it to wait for
@@ -142,6 +168,7 @@ public final class TerminalWindowSession {
     private var daemonWindowID: String?
     private var daemonRevision: UInt64 = 0
     private var paneViews: [String: TerminalPaneView] = [:]
+    private var tabWorkspaces: [String: TabSplitWorkspace] = [:]
     private var primaryViewAssigned = false
     private var config: AppConfig?
     private var theme: SystemTheme?
@@ -159,6 +186,7 @@ public final class TerminalWindowSession {
             firstRun: firstRunView
         )
         self.containerView = container
+        super.init()
 
         paneView.frame = contentView.bounds
         paneView.autoresizingMask = [.width, .height]
@@ -180,6 +208,11 @@ public final class TerminalWindowSession {
         tabStripView.onRename = { [weak self] index, name in
             self?.renameTab(at: index, to: name)
         }
+        observeWorkspaceCommands()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     public func attach(to window: NSWindow) {
@@ -404,10 +437,14 @@ public final class TerminalWindowSession {
         daemonRevision = layout.revision
         let previousSelection = selectedPaneID
         tabs = layout.tabs
+        let liveTabIDs = Set(tabs.map(\.daemonTabID))
+        for tabID in Array(tabWorkspaces.keys) where !liveTabIDs.contains(tabID) {
+            removeWorkspace(tabID)
+        }
         if selectLast {
             selectedTabIndex = max(0, tabs.count - 1)
         } else if let previousSelection,
-                  let index = tabs.firstIndex(where: { $0.paneID == previousSelection })
+                  let index = tabs.firstIndex(where: { $0.paneIDs.contains(previousSelection) })
         {
             selectedTabIndex = index
         } else {
@@ -451,8 +488,7 @@ public final class TerminalWindowSession {
             guard let index = tabs.firstIndex(where: { $0.daemonTabID == daemonTabID }) else {
                 return
             }
-            let paneID = tabs[index].paneID
-            detachView(paneID: paneID)
+            removeWorkspace(tabs[index].daemonTabID)
             tabs.remove(at: index)
             if tabs.isEmpty {
                 daemonWindowID = nil
@@ -536,6 +572,319 @@ public final class TerminalWindowSession {
         }
     }
 
+    // MARK: - Panes and splits
+
+    private var currentTab: TerminalTab? {
+        guard tabs.indices.contains(selectedTabIndex) else { return nil }
+        return tabs[selectedTabIndex]
+    }
+
+    /// Split the focused pane through `pane.split`, then add the returned pane
+    /// to the tab's local tree. The daemon owns the real tree; this mirror only
+    /// matches the split it just asked for.
+    public func splitFocusedPane(_ direction: WorkspaceDirection) {
+        guard isReady else {
+            if !started { start() }
+            return
+        }
+        guard let tab = currentTab,
+              let workspace = tabWorkspaces[tab.daemonTabID],
+              let focusedView = paneViews[workspace.view.focusedPaneID.description]
+        else { return }
+
+        let focused = workspace.view.focusedPaneID.description
+        let size = focusedView.measuredViewSize()
+        let control = client
+        let endpoint = self.endpoint
+        let path = connectedSocketPath
+        let tabID = tab.daemonTabID
+        controlQueue.async { [weak self] in
+            do {
+                let result = try control.request(
+                    method: "pane.split",
+                    params: ["pane_id": focused, "direction": direction.rawValue]
+                )
+                guard let newHex = result["pane_id"] as? String,
+                      WorkspaceID(newHex) != nil
+                else { throw DavinciClientError.invalidFrame }
+                guard let paneClient = Self.makePaneConnection(endpoint: endpoint, path: path)
+                else {
+                    throw DavinciClientError.status(DAVINCI_OUT_OF_MEMORY.rawValue)
+                }
+                let stream = try paneClient.attach(paneID: newHex, size: size)
+                let revision = (result["revision"] as? NSNumber)?.uint64Value ?? 0
+                Task { @MainActor in
+                    self?.installSplit(
+                        tabID: tabID,
+                        focused: focused,
+                        newPane: newHex,
+                        direction: direction,
+                        client: paneClient,
+                        streamID: stream,
+                        revision: revision
+                    )
+                }
+            } catch {
+                Task { @MainActor in
+                    self?.reportControlFailure("The pane could not be split", error: error)
+                }
+            }
+        }
+    }
+
+    private func installSplit(
+        tabID: String,
+        focused: String,
+        newPane: String,
+        direction: WorkspaceDirection,
+        client: DavinciClient,
+        streamID: UInt64,
+        revision: UInt64
+    ) {
+        guard let tabIndex = tabs.firstIndex(where: { $0.daemonTabID == tabID }),
+              let workspace = tabWorkspaces[tabID],
+              let focusedID = WorkspaceID(focused),
+              let newID = WorkspaceID(newPane),
+              paneViews[newPane] == nil
+        else {
+            try? client.detach(streamID: streamID)
+            return
+        }
+
+        let view = TerminalPaneView(client: client)
+        view.automaticallyReportsViewSize = false
+        view.onError = { [weak self] error in
+            self?.reportPaneError(error)
+        }
+        view.onFocus = { [weak self] in
+            self?.paneDidBecomeFocused(newPane)
+        }
+        client.setWakeHandler { [weak view] in
+            view?.refresh()
+        }
+        applyAppearance(to: view)
+        view.begin(streamID: streamID)
+        paneViews[newPane] = view
+
+        do {
+            try workspace.view.splitPane(
+                focusedID,
+                direction: direction,
+                newPane: newID
+            )
+        } catch {
+            paneViews[newPane] = nil
+            try? client.detach(streamID: streamID)
+            return
+        }
+        workspace.view.setContentView(view, for: newID)
+        tabs[tabIndex].paneIDs.append(newPane)
+        daemonRevision = revision
+        workspace.view.flushResizes()
+        if window?.isKeyWindow != false {
+            window?.makeFirstResponder(view)
+        }
+        notifyUpdate()
+    }
+
+    /// Close the focused pane through `pane.close`. A tab's last pane becomes
+    /// a tab close so the daemon never has to infer which level to remove.
+    public func closeFocusedPane() {
+        guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else {
+            return
+        }
+        let layout = workspace.view.splitLayout
+        guard layout.paneCount > 0 else { return }
+        if layout.paneCount == 1 {
+            requestClose(tab: tab)
+            return
+        }
+
+        let focused = layout.focus.description
+        let expected = daemonRevision
+        let control = client
+        let tabID = tab.daemonTabID
+        controlQueue.async { [weak self] in
+            do {
+                let result = try Self.closePane(
+                    control,
+                    paneID: focused,
+                    expectedRevision: expected
+                )
+                let revision = (result["revision"] as? NSNumber)?.uint64Value ?? 0
+                Task { @MainActor in
+                    self?.finishPaneClose(
+                        tabID: tabID,
+                        paneID: focused,
+                        revision: revision
+                    )
+                }
+            } catch {
+                Task { @MainActor in
+                    self?.reportControlFailure("The pane could not be closed", error: error)
+                }
+            }
+        }
+    }
+
+    private func finishPaneClose(tabID: String, paneID: String, revision: UInt64) {
+        guard let workspace = tabWorkspaces[tabID],
+              let pane = WorkspaceID(paneID),
+              workspace.view.splitLayout.contains(pane)
+        else { return }
+        try? workspace.view.closePane(pane)
+        detachView(paneID: paneID)
+        if let index = tabs.firstIndex(where: { $0.daemonTabID == tabID }) {
+            tabs[index].paneIDs.removeAll { $0 == paneID }
+        }
+        daemonRevision = revision
+        let focused = workspace.view.focusedPaneID.description
+        if let view = paneViews[focused] {
+            window?.makeFirstResponder(view)
+        }
+        workspace.view.flushResizes()
+        notifyUpdate()
+    }
+
+    public func focusDirection(_ direction: WorkspaceDirection) {
+        guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else {
+            return
+        }
+        guard workspace.view.focus(direction: direction) else { return }
+        let focused = workspace.view.focusedPaneID
+        if let view = paneViews[focused.description] {
+            window?.makeFirstResponder(view)
+        }
+        sendFocusToDaemon(focused.description)
+        notifyUpdate()
+    }
+
+    public func focusPane(_ paneID: String) {
+        guard let tab = currentTab,
+              let workspace = tabWorkspaces[tab.daemonTabID],
+              let pane = WorkspaceID(paneID),
+              workspace.view.splitLayout.contains(pane)
+        else { return }
+        paneDidBecomeFocused(paneID)
+        if let view = paneViews[paneID] {
+            window?.makeFirstResponder(view)
+        }
+    }
+
+    private func paneDidBecomeFocused(_ paneID: String) {
+        guard let tab = currentTab,
+              let workspace = tabWorkspaces[tab.daemonTabID],
+              let pane = WorkspaceID(paneID),
+              workspace.view.splitLayout.contains(pane)
+        else { return }
+        guard workspace.view.focusedPaneID != pane else { return }
+        workspace.view.focusPane(pane)
+        sendFocusToDaemon(paneID)
+        notifyUpdate()
+    }
+
+    private func sendFocusToDaemon(_ paneID: String) {
+        let control = client
+        controlQueue.async { [weak self] in
+            guard let result = try? control.request(
+                method: "pane.focus",
+                params: ["pane_id": paneID]
+            ), let revision = (result["revision"] as? NSNumber)?.uint64Value
+            else { return }
+            Task { @MainActor in
+                self?.daemonRevision = revision
+            }
+        }
+    }
+
+    // MARK: - Sizes
+
+    private func cellMetrics(for pane: WorkspaceID) -> WorkspaceCellMetrics {
+        guard let view = paneViews[pane.description] else { return .standard }
+        let metrics = view.surface.renderer.metrics
+        guard metrics.cellWidth > 0, metrics.cellHeight > 0 else { return .standard }
+        return WorkspaceCellMetrics(
+            cellWidth: Int(metrics.cellWidth.rounded(.up)),
+            cellHeight: Int(metrics.cellHeight.rounded(.up))
+        )
+    }
+
+    private func send(_ size: WorkspacePaneSize) {
+        guard let view = paneViews[size.pane.description], view.streamID != 0 else { return }
+        let scale = max(1, view.window?.backingScaleFactor ?? 2)
+        let viewSize = PaneViewSize(
+            cols: size.cols,
+            rows: size.rows,
+            cellWidth: Int((Double(size.cellWidth) * scale).rounded(.up)),
+            cellHeight: Int((Double(size.cellHeight) * scale).rounded(.up))
+        )
+        do {
+            try view.client.setViewSize(streamID: view.streamID, size: viewSize)
+        } catch let error as DavinciClientError {
+            view.onError?(error)
+        } catch {
+            view.onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
+        }
+    }
+
+    // MARK: - Commands
+
+    private func observeWorkspaceCommands() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(shortcutFired(_:)),
+            name: .davinciShortcutAction,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(menuCommandFired(_:)),
+            name: .davinciMenuCommand,
+            object: nil
+        )
+    }
+
+    @objc private func shortcutFired(_ notification: Notification) {
+        guard window?.isKeyWindow == true,
+              let action = notification.object as? ShortcutAction
+        else { return }
+        switch action {
+        case .splitRight: splitFocusedPane(.right)
+        case .splitDown: splitFocusedPane(.down)
+        case .closePane: closeFocusedPane()
+        case .focusLeft: focusDirection(.left)
+        case .focusRight: focusDirection(.right)
+        case .focusUp: focusDirection(.up)
+        case .focusDown: focusDirection(.down)
+        default: break
+        }
+    }
+
+    @objc private func menuCommandFired(_ notification: Notification) {
+        guard window?.isKeyWindow == true,
+              let raw = notification.object as? String,
+              let command = MenuCommand(rawValue: raw),
+              let workspace = selectedWorkspaceView
+        else { return }
+        switch command {
+        case .zoomPane:
+            workspace.setZoom(!workspace.splitLayout.zoomed)
+            workspace.flushResizes()
+        case .equalizePanes:
+            workspace.equalize()
+            workspace.flushResizes()
+        default:
+            break
+        }
+        notifyUpdate()
+    }
+
+    private func reportControlFailure(_ title: String, error: Error) {
+        let detail = TerminalWindowSession.describe(error)
+        FileHandle.standardError.write(Data("daVinci: \(title): \(detail)\n".utf8))
+        showError(title: title, detail: detail)
+    }
+
     // MARK: - Views
 
     private func showSelectedTab(focus: Bool) {
@@ -544,64 +893,126 @@ public final class TerminalWindowSession {
             return
         }
         let tab = tabs[selectedTabIndex]
-        guard let selected = view(for: tab) else { return }
+        guard let workspace = workspace(for: tab) else { return }
         overlay.hide()
-        for (paneID, view) in paneViews {
-            view.isHidden = paneID != tab.paneID
+        for (tabID, other) in tabWorkspaces {
+            other.view.isHidden = tabID != tab.daemonTabID
         }
-        selected.isHidden = false
-        selected.frame = contentView.bounds
-        selected.needsLayout = true
-        selected.refresh()
+        workspace.view.isHidden = false
+        workspace.view.frame = contentView.bounds
+        workspace.view.needsLayout = true
+        workspace.view.layoutSubtreeIfNeeded()
+        for paneID in workspace.view.splitLayout.paneIDs {
+            paneViews[paneID.description]?.refresh()
+        }
         reloadStrip()
-        if focus, window?.isKeyWindow != false {
-            window?.makeFirstResponder(selected)
+        if focus, window?.isKeyWindow != false,
+           let focused = paneViews[workspace.view.focusedPaneID.description]
+        {
+            window?.makeFirstResponder(focused)
         }
         notifyUpdate()
     }
 
-    private func view(for tab: TerminalTab) -> TerminalPaneView? {
-        if let existing = paneViews[tab.paneID] {
-            if existing.streamID == 0 {
-                guard attach(existing, to: tab) else { return nil }
-            }
+    /// One split workspace per tab. It is created when the tab is first shown
+    /// so background tabs keep their mirrors without paying for a layout pass.
+    private func workspace(for tab: TerminalTab) -> TabSplitWorkspace? {
+        if let existing = tabWorkspaces[tab.daemonTabID] {
             return existing
         }
+        guard let layout = Self.makeLayout(paneIDs: tab.paneIDs) else { return nil }
+        let view = SplitWorkspaceView(frame: contentView.bounds, splitLayout: layout)
+        view.metricsProvider = { [weak self] pane in
+            self?.cellMetrics(for: pane) ?? .standard
+        }
+        view.resizeSink = { [weak self] size in
+            self?.send(size)
+        }
+        view.minimumPaneSize = 24
+        view.autoresizingMask = [.width, .height]
+        view.isHidden = true
+        contentView.addSubview(view)
+        let workspace = TabSplitWorkspace(daemonTabID: tab.daemonTabID, view: view)
+        tabWorkspaces[tab.daemonTabID] = workspace
 
-        let view: TerminalPaneView
-        if !primaryViewAssigned {
-            primaryViewAssigned = true
-            view = paneView
-        } else {
-            guard let paneClient = makePaneClient() else {
-                onConnectionStateChange?(.disconnected(reason: .network))
-                showError(
-                    title: "The tab could not be opened",
-                    detail: "The client library could not allocate a connection."
-                )
+        for paneID in tab.paneIDs {
+            guard ensurePaneView(paneID, in: workspace) != nil else {
+                removeWorkspace(tab.daemonTabID)
                 return nil
             }
-            view = TerminalPaneView(client: paneClient)
+        }
+        return workspace
+    }
+
+    private func removeWorkspace(_ tabID: String) {
+        guard let workspace = tabWorkspaces.removeValue(forKey: tabID) else { return }
+        for paneID in workspace.view.splitLayout.paneIDs {
+            detachView(paneID: paneID.description)
+        }
+        workspace.view.removeFromSuperview()
+    }
+
+    @discardableResult
+    private func ensurePaneView(_ paneID: String, in workspace: TabSplitWorkspace) -> TerminalPaneView? {
+        guard let workspaceID = WorkspaceID(paneID) else { return nil }
+        let view: TerminalPaneView
+        if let existing = paneViews[paneID] {
+            view = existing
+        } else {
+            if !primaryViewAssigned {
+                primaryViewAssigned = true
+                view = paneView
+            } else {
+                guard let paneClient = makePaneClient() else {
+                    onConnectionStateChange?(.disconnected(reason: .network))
+                    showError(
+                        title: "The tab could not be opened",
+                        detail: "The client library could not allocate a connection."
+                    )
+                    return nil
+                }
+                view = TerminalPaneView(client: paneClient)
+            }
             view.frame = contentView.bounds
             view.autoresizingMask = [.width, .height]
-            contentView.addSubview(view)
+            view.automaticallyReportsViewSize = false
+            view.onError = { [weak self] error in
+                self?.reportPaneError(error)
+            }
+            view.onFocus = { [weak self] in
+                self?.paneDidBecomeFocused(paneID)
+            }
+            view.client.setWakeHandler { [weak view] in
+                view?.refresh()
+            }
+            applyAppearance(to: view)
+            paneViews[paneID] = view
+            guard attach(view, paneID: paneID) else {
+                paneViews[paneID] = nil
+                view.removeFromSuperview()
+                return nil
+            }
         }
-
-        view.onError = { [weak self] error in
-            self?.reportPaneError(error)
+        if view.streamID == 0 {
+            guard attach(view, paneID: paneID) else { return nil }
         }
-        applyAppearance(to: view)
-        paneViews[tab.paneID] = view
-        guard attach(view, to: tab) else { return nil }
+        workspace.view.setContentView(view, for: workspaceID)
         return view
     }
 
     private func makePaneClient() -> DavinciClient? {
+        Self.makePaneConnection(endpoint: endpoint, path: connectedSocketPath)
+    }
+
+    nonisolated private static func makePaneConnection(
+        endpoint: Endpoint,
+        path: String?
+    ) -> DavinciClient? {
         do {
             let paneClient = try DavinciClient(onWake: {})
             switch endpoint {
             case .local:
-                guard let path = connectedSocketPath else { return nil }
+                guard let path else { return nil }
                 try paneClient.connect(socketPath: path)
             case let .remote(host):
                 try paneClient.connectRemote(
@@ -609,7 +1020,6 @@ public final class TerminalWindowSession {
                     port: host.port
                 )
             }
-            paneClient.setWakeHandler { [weak self] in self?.refreshAll() }
             return paneClient
         } catch {
             return nil
@@ -625,25 +1035,50 @@ public final class TerminalWindowSession {
     }
 
     @discardableResult
-    private func attach(_ view: TerminalPaneView, to tab: TerminalTab) -> Bool {
+    private func attach(_ view: TerminalPaneView, paneID: String) -> Bool {
         do {
             let size = view.measuredViewSize()
-            let stream = try view.client.attach(paneID: tab.paneID, size: size)
+            let stream = try view.client.attach(paneID: paneID, size: size)
             view.begin(streamID: stream)
             return true
         } catch let error as DavinciClientError {
             showError(
-                title: "The tab could not be attached",
+                title: "The pane could not be attached",
                 detail: TerminalWindowSession.describe(error)
             )
             return false
         } catch {
             showError(
-                title: "The tab could not be attached",
+                title: "The pane could not be attached",
                 detail: "The daemon returned an invalid pane."
             )
             return false
         }
+    }
+
+    nonisolated private static func makeLayout(
+        paneIDs: [String],
+        focus: String? = nil
+    ) -> SplitLayout? {
+        guard let firstHex = paneIDs.first, let first = WorkspaceID(firstHex) else {
+            return nil
+        }
+        var layout = SplitLayout(pane: first)
+        var current = first
+        for hex in paneIDs.dropFirst() {
+            guard let pane = WorkspaceID(hex) else { continue }
+            guard (try? layout.split(
+                current,
+                direction: .right,
+                newPane: pane,
+                splitID: .random()
+            )) != nil else { continue }
+            current = pane
+        }
+        if let focus, let pane = WorkspaceID(focus), layout.contains(pane) {
+            try? layout.focus(pane)
+        }
+        return layout
     }
 
     private func detachView(paneID: String) {
@@ -658,7 +1093,7 @@ public final class TerminalWindowSession {
     }
 
     private func pruneDetachedViews() {
-        let live = Set(tabs.map(\.paneID))
+        let live = Set(tabs.flatMap(\.paneIDs))
         for paneID in Array(paneViews.keys) where !live.contains(paneID) {
             detachView(paneID: paneID)
         }
@@ -681,6 +1116,9 @@ public final class TerminalWindowSession {
     }
 
     private func showEmptyState() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.isHidden = true
+        }
         paneView.isHidden = true
         for view in paneViews.values {
             view.isHidden = true
@@ -1002,6 +1440,38 @@ public final class TerminalWindowSession {
         }
     }
 
+    /// `pane.close` requires the revision read in the same model turn. If
+    /// another client changed the layout, refresh once and try the current
+    /// revision before reporting the failure.
+    nonisolated private static func closePane(
+        _ client: DavinciClient,
+        paneID: String,
+        expectedRevision: UInt64
+    ) throws -> [String: Any] {
+        do {
+            return try client.request(
+                method: "pane.close",
+                params: [
+                    "pane_id": paneID,
+                    "expected_revision": expectedRevision,
+                ]
+            )
+        } catch let error as DavinciClientError {
+            guard case let .daemon(code, _) = error, code == "revision_conflict" else {
+                throw error
+            }
+        }
+        let list = try client.request(method: "window.list")
+        let revision = (list["revision"] as? NSNumber)?.uint64Value ?? expectedRevision
+        return try client.request(
+            method: "pane.close",
+            params: [
+                "pane_id": paneID,
+                "expected_revision": revision,
+            ]
+        )
+    }
+
     nonisolated private static func moveTab(
         client: DavinciClient,
         tabID: String,
@@ -1060,6 +1530,19 @@ public final class TerminalWindowSession {
         case .responseTooLarge:
             return "The daemon response was larger than the control limit."
         }
+    }
+}
+
+/// One tab's split mirror. The workspace owns the geometry and its pane
+/// content views; the session owns the clients and streams behind them.
+@MainActor
+private final class TabSplitWorkspace {
+    let daemonTabID: String
+    let view: SplitWorkspaceView
+
+    init(daemonTabID: String, view: SplitWorkspaceView) {
+        self.daemonTabID = daemonTabID
+        self.view = view
     }
 }
 

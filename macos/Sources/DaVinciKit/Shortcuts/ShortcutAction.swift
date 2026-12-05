@@ -9,6 +9,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     case splitRight = "split-right"
     case splitDown = "split-down"
     case closePane = "close-pane"
+    case focusLeft = "focus-left"
+    case focusRight = "focus-right"
+    case focusUp = "focus-up"
+    case focusDown = "focus-down"
     case nextTab = "next-tab"
     case previousTab = "previous-tab"
     case find = "find"
@@ -24,6 +28,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .splitRight: "Split Right"
         case .splitDown: "Split Down"
         case .closePane: "Close Pane"
+        case .focusLeft: "Focus Left"
+        case .focusRight: "Focus Right"
+        case .focusUp: "Focus Up"
+        case .focusDown: "Focus Down"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .find: "Find in Terminal"
@@ -39,6 +47,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .splitRight: "Split the focused pane to the right"
         case .splitDown: "Split the focused pane below"
         case .closePane: "Close the focused pane"
+        case .focusLeft: "Focus the pane to the left"
+        case .focusRight: "Focus the pane to the right"
+        case .focusUp: "Focus the pane above"
+        case .focusDown: "Focus the pane below"
         case .nextTab: "Select the next tab"
         case .previousTab: "Select the previous tab"
         case .find: "Search screen and history"
@@ -55,7 +67,11 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .newWindow: ShortcutBinding(.command, .n)
         case .splitRight: ShortcutBinding(.command, .d)
         case .splitDown: ShortcutBinding([.command, .shift], .d)
-        case .closePane: ShortcutBinding(.command, .w)
+        case .closePane: ShortcutBinding([.command, .shift], .w)
+        case .focusLeft: ShortcutBinding([.command, .option], .left)
+        case .focusRight: ShortcutBinding([.command, .option], .right)
+        case .focusUp: ShortcutBinding([.command, .option], .up)
+        case .focusDown: ShortcutBinding([.command, .option], .down)
         case .nextTab: ShortcutBinding(.control, .tab)
         case .previousTab: ShortcutBinding([.control, .shift], .tab)
         case .find: ShortcutBinding(.command, .f)

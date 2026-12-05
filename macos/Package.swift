@@ -46,8 +46,14 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(
+            name: "Workspace",
+            path: "Sources/Workspace",
+            exclude: ["Tests", "run-tests.sh", "README.md"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
             name: "DaVinciKit",
-            dependencies: ["CDavinci", "TerminalView", "Input", "TerminalBridge"],
+            dependencies: ["CDavinci", "TerminalView", "Input", "TerminalBridge", "Workspace"],
             path: "Sources/DaVinciKit",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
@@ -64,7 +70,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "DaVinciTest",
-            dependencies: ["CDavinci", "DaVinciKit", "BrowserPane"],
+            dependencies: ["CDavinci", "DaVinciKit", "BrowserPane", "Workspace"],
             path: "Sources/DaVinciTest",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),

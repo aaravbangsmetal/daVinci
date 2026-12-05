@@ -247,6 +247,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NotificationCenter.default.post(
                 name: .davinciShortcutAction, object: ShortcutAction.closePane
             )
+        case .focusLeft:
+            NotificationCenter.default.post(
+                name: .davinciShortcutAction, object: ShortcutAction.focusLeft
+            )
+        case .focusRight:
+            NotificationCenter.default.post(
+                name: .davinciShortcutAction, object: ShortcutAction.focusRight
+            )
+        case .focusUp:
+            NotificationCenter.default.post(
+                name: .davinciShortcutAction, object: ShortcutAction.focusUp
+            )
+        case .focusDown:
+            NotificationCenter.default.post(
+                name: .davinciShortcutAction, object: ShortcutAction.focusDown
+            )
         case .toggleFullScreen:
             window?.toggleFullScreen(nil)
         case .zoomPane, .equalizePanes:

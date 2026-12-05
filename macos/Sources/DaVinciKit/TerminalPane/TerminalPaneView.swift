@@ -18,6 +18,12 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public private(set) var streamID: UInt64 = 0
     public private(set) var dirtyRows: [UInt32] = []
     public var onError: ((DavinciClientError) -> Void)?
+    /// The split host sends one coalesced size for every pane. A pane inside
+    /// that host must not also report its own layout size.
+    public var automaticallyReportsViewSize = true
+    /// Called when a click or programmatic focus makes this pane first
+    /// responder, so the workspace can follow focus in its model.
+    public var onFocus: (() -> Void)?
 
     /// Latest frame projected onto the interaction models. Row identities are
     /// the engine's, so a selection survives output arriving above it.
@@ -91,7 +97,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public override func layout() {
         super.layout()
-        guard streamID != 0 else { return }
+        guard automaticallyReportsViewSize, streamID != 0 else { return }
         let size = measuredViewSize()
         guard size != lastSize else { return }
         lastSize = size
@@ -102,6 +108,12 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
     }
 
     public override func viewDidMoveToWindow() {

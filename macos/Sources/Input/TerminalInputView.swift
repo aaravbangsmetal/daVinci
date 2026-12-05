@@ -56,12 +56,12 @@ open class TerminalInputView: NSView {
 
     public override var acceptsFirstResponder: Bool { true }
 
-    public override func becomeFirstResponder() -> Bool {
+    open override func becomeFirstResponder() -> Bool {
         input.activateInputContext()
         return true
     }
 
-    public override func resignFirstResponder() -> Bool {
+    open override func resignFirstResponder() -> Bool {
         input.deactivateInputContext()
         return true
     }

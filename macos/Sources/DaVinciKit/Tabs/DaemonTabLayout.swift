@@ -36,6 +36,11 @@ public enum DaemonIdentifier {
 public struct TerminalTab: Equatable, Sendable, Identifiable {
     public var tab: Tab
     public let daemonTabID: String
+    /// The terminal panes in first-child-first order, as `window.list` reports
+    /// them. Splits keep their exact topology in the app; a fresh listing only
+    /// gives an approximation of the tree.
+    public var paneIDs: [String]
+    /// The first pane. Existing single-pane callers keep using this.
     public let paneID: String
 
     public var id: TabID { tab.id }
@@ -45,8 +50,17 @@ public struct TerminalTab: Equatable, Sendable, Identifiable {
         paneID: String,
         title: TabTitle = TabTitle()
     ) {
-        guard let tabUUID = DaemonIdentifier.uuid(fromHex: daemonTabID),
-              let paneUUID = DaemonIdentifier.uuid(fromHex: paneID)
+        self.init(daemonTabID: daemonTabID, paneIDs: [paneID], title: title)
+    }
+
+    public init?(
+        daemonTabID: String,
+        paneIDs: [String],
+        title: TabTitle = TabTitle()
+    ) {
+        guard let firstPane = paneIDs.first,
+              let tabUUID = DaemonIdentifier.uuid(fromHex: daemonTabID),
+              let paneUUID = DaemonIdentifier.uuid(fromHex: firstPane)
         else { return nil }
         self.tab = Tab(
             id: TabID(rawValue: tabUUID),
@@ -54,7 +68,8 @@ public struct TerminalTab: Equatable, Sendable, Identifiable {
             title: title
         )
         self.daemonTabID = daemonTabID
-        self.paneID = paneID
+        self.paneIDs = paneIDs
+        self.paneID = firstPane
     }
 
     public var stripItem: TabStripItem { tab.stripItem }
@@ -111,10 +126,11 @@ public struct DaemonTabLayout: Equatable, Sendable {
         for tab in window["tabs"] as? [[String: Any]] ?? [] {
             guard let tabID = tab["tab_id"] as? String else { continue }
             let panes = tab["panes"] as? [[String: Any]] ?? []
-            guard let paneID = panes.first(where: {
-                $0["kind"] as? String == "terminal"
-            })?["pane_id"] as? String else { continue }
-            if let terminalTab = TerminalTab(daemonTabID: tabID, paneID: paneID) {
+            let paneIDs = panes.compactMap { pane -> String? in
+                guard pane["kind"] as? String == "terminal" else { return nil }
+                return pane["pane_id"] as? String
+            }
+            if let terminalTab = TerminalTab(daemonTabID: tabID, paneIDs: paneIDs) {
                 tabs.append(terminalTab)
             }
         }

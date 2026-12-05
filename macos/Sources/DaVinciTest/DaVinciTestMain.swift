@@ -86,6 +86,32 @@ struct DaVinciTestMain {
             finder?.action == #selector(FinderPanelController.showFinder(_:))
         )
 
+        let viewMenu = menu.items.first { $0.submenu?.title == "View" }?.submenu
+        let splitRight = viewMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.splitRight.rawValue
+        }
+        let closePane = viewMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.closePane.rawValue
+        }
+        let focusDown = viewMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.focusDown.rawValue
+        }
+        check(
+            "View menu splits with Command-D",
+            splitRight?.keyEquivalent == "d"
+                && splitRight?.keyEquivalentModifierMask == [.command]
+        )
+        check(
+            "View menu closes a pane with Shift-Command-W",
+            closePane?.keyEquivalent == "w"
+                && closePane?.keyEquivalentModifierMask == [.command, .shift]
+        )
+        check(
+            "View menu focuses down with Option-Command-Down",
+            focusDown?.keyEquivalent == String(UnicodeScalar(NSDownArrowFunctionKey)!)
+                && focusDown?.keyEquivalentModifierMask == [.command, .option]
+        )
+
         let windowMenu = menu.items.first { $0.submenu?.title == "Window" }?.submenu
         check(
             "window menu starts with Minimize",
@@ -118,6 +144,7 @@ struct DaVinciTestMain {
         ChromeChecks.run(check)
         TerminalPaneChecks.run(check)
         TerminalUXChecks.run(check)
+        TerminalSplitChecks.run(check)
         WindowsChecks.run(check)
         MachineChecks.run(check)
         ShortcutChecks.run(check)
