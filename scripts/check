@@ -83,6 +83,9 @@ step link-check link_check
 # Package tests use stub binaries, so they stay fast and need no signing
 # identity, network or installed cask.
 step package-tests tests/package/run
+# The release workflow is validated locally because `act` may not be present;
+# this also keeps VERSION, build.zig.zon and the workflow in step.
+step release-tests tests/release/run
 # Compare the recorded P8.4 pacing and P0.6 terminal baselines with their
 # targets. See tests/budgets/README.md.
 step budgets tests/budgets/run

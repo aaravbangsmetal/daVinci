@@ -6,12 +6,14 @@ const std = @import("std");
 
 const terminal = @import("terminal");
 const protocol = @import("protocol");
+const version_options = @import("version_options");
 
 pub const abi = @import("abi.zig");
 pub const core = @import("client.zig");
 pub const Client = core.Client;
 
-pub const version = "0.0.0";
+pub const version = version_options.version;
+pub const build = version_options.build;
 pub const machine = @import("id.zig");
 pub const transport = @import("transport.zig");
 pub const backoff = @import("backoff.zig");

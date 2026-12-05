@@ -124,10 +124,21 @@ remember that a remote daemon is untrusted from this side.
 
 ## Diagnostics you choose to share
 
-The beta plan (P16.3) is a local diagnostic bundle that you review before
-sharing. There is no automatic upload, and the current build does not create
-one. If you report a problem, include only what you are comfortable sharing;
-see [troubleshooting](troubleshooting.md) and [SECURITY.md](../SECURITY.md).
+`davinci doctor --bundle` writes a local diagnostic tar that you review before
+sharing. It is produced on this Mac, never uploaded, and contains:
+
+- the release version and build, and the macOS version and architecture;
+- a redacted `config.toml` with comments and unknown settings removed;
+- the daemon status file, bounded and reduced to its documented fields; and
+- the recent structured daemon log lines, with only the typed fields the
+  daemon writes.
+
+Terminal contents, input, environment values and tokens cannot enter the
+archive: the config redaction drops comments and unknown keys, and the log
+redaction keeps numbers, booleans and the fixed `level`, `event` and `phase`
+names only. A `.sha256` sidecar records the archive checksum. If you report a
+problem, include only what you are comfortable sharing; see
+[troubleshooting](troubleshooting.md) and [SECURITY.md](../SECURITY.md).
 
 ## Third-party software
 

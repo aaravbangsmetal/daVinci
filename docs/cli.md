@@ -31,16 +31,15 @@ Commands:
   status              Show the daemon and layout revision
   stop                Stop the daemon and all sessions
   doctor              Check the app's privacy identity and descriptions
+  version             Show the release version and build
   help                Show this help
 
 IDs accept a short hexadecimal prefix. Options:
   --json              Machine-readable output
-  --title/--tab-title new, open: titles
-  --cwd <path>        new: pane directory
-  --key <key>         send: Enter, C-c, M-x
-  --timeout <ms>      wait: 30000, run: 600000
+  --title/--tab-title/--cwd new, open: titles and pane directory
+  --key <key>/--timeout <ms> send Enter, C-c; wait 30000
   --on <hosts>        run: comma-separated targets (--here, --jobs)
-  --bundle <path>     doctor: app bundle to inspect
+  --app/--bundle [path] doctor: app to inspect; diagnostic archive
 Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ```
 <!-- END davinci help -->
@@ -317,7 +316,7 @@ davinci stop
 The app's **Stop Everything** command confirms first and calls the same
 operation. Closing a window or quitting the app does not stop sessions.
 
-### `davinci doctor [--bundle <path>]`
+### `davinci doctor [--app <path>] [--bundle [path]]`
 
 Check the installed app's privacy identity without connecting to the daemon.
 This is a local, read-only command: it never starts `davincid`, so it also
@@ -325,8 +324,10 @@ works before the first session exists.
 
 ```sh
 davinci doctor
-davinci doctor --bundle /Applications/daVinci.app
+davinci doctor --app /Applications/daVinci.app
 davinci doctor --json
+davinci doctor --bundle
+davinci doctor --bundle ./daVinci-diagnostics.tar
 ```
 
 The check reads `Contents/Info.plist` and the bundled LaunchAgent, then
@@ -344,12 +345,36 @@ verifies the code signature with `/usr/bin/codesign`. It reports five groups:
 - `location`: warns when a location description is declared, because browser
   panes never grant location.
 
-Without `--bundle`, it uses `$DAVINCI_APP_BUNDLE`, the bundle that contains the
+Without `--app`, it uses `$DAVINCI_APP_BUNDLE`, the bundle that contains the
 running executable, the dev bundle beside it, then `/Applications`. The command
 exits `0` when there is no failure and `1` when a check fails. Warnings do not
 change the exit code. `--json` prints one object with `ok`, `bundle` and
 `checks`, each check having `name`, `status` (`ok`, `warning`, `failure` or
 `skipped`) and `detail`.
+
+`--bundle` switches to a different job: it writes a local diagnostic archive
+instead of printing the check report. The archive holds the release version and
+build, the OS, a redacted `config.toml`, the daemon's bounded status file and
+the recent structured log lines. Comments and unknown settings are removed
+from the config, and log lines keep only the typed fields the daemon writes, so
+terminal contents, input, environment values and tokens do not enter the
+archive. The whole tar is bounded, and a `.sha256` sidecar records its
+checksum. Without a path the file is `davinci-diagnostics-<seconds>.tar` in the
+working directory. Nothing is uploaded; review the archive before sharing it.
+
+### `davinci version`
+
+Print the release version and build number compiled into the binary. Both come
+from the top-level `VERSION` file that `scripts/bundle` and `scripts/package`
+also read.
+
+```sh
+davinci version
+davinci version --json
+```
+
+Human output is `daVinci <version> (build <build>)`. JSON is
+`{"version":"...","build":"..."}`. The command does not connect to the daemon.
 
 ### `davinci help`
 
@@ -374,7 +399,8 @@ standard error and use the same exit codes; they are not wrapped in JSON.
 | `run` | `targets` (with `target`, `output`, `exit_code`, `cancelled`, `truncated`); `--here` prints `output`, `exit_code`, `truncated`, `timed_out` |
 | `status` | `daemon_id`, `revision` |
 | `stop` | Empty object |
-| `doctor` | `ok`, `bundle`, `checks` |
+| `doctor` | `ok`, `bundle`, `checks`; with `--bundle`, `path`, `sha256`, `bytes` |
+| `version` | `version`, `build` |
 
 ## Scripting example
 

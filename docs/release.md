@@ -55,14 +55,19 @@ The shipped identity is the pair passed to packaging:
 - The tag is `v1.0.0`, matching the cask and GitHub release URL
   `.../releases/download/v1.0.0/daVinci-1.0.0.zip`.
 
-In the version-bump commit, keep `build.zig.zon`'s module `.version` in step
-with the release and update the release notes. The app's real version comes
-from packaging, not from that field.
+The release identity has one source: `VERSION` at the repository root. It
+holds `version=` and `build=`; `build.zig`, `scripts/bundle`, `scripts/package`
+and `davinci version` all read it. `build.zig.zon`'s module `.version` and the
+roadmap-generated `CHANGELOG.md` must move in the same commit. Overriding
+`--version` or `--build` on the packaging command is for a one-off build only;
+a published release edits `VERSION`.
 
 ```sh
 git switch -c release/v1.0.0 origin/main
-# bump build.zig.zon, release notes and any version references
+# set version=1.0.0 and a new build= in VERSION, then:
+# keep build.zig.zon in step and run scripts/gen-changelog
 scripts/check
+scripts/gen-changelog --check
 git commit -m "chore(release): prepare v1.0.0"
 ```
 
@@ -247,7 +252,10 @@ recorded drill is not ready.
 
 ## Release notes skeleton: daVinci 1.0.0
 
-Copy this into the GitHub release and fill every bracket. Keep the claims to
+`CHANGELOG.md` is generated from the checked tasks in
+[docs/phases.md](phases.md) by `scripts/gen-changelog`. Use it for the
+**Changes** list, then copy the skeleton below into the GitHub release and fill
+every bracket. Keep the claims to
 what the release actually proves.
 
 ```markdown
@@ -426,6 +434,16 @@ Apple Swift 6.1.2. The tree was clean. P16.3 later merged as `d1cd582` without
 changing the packaging scripts; the runbook was rebased onto it and the final
 check was rerun on the rebased tree.
 
+`act` is not installed on this machine, so the release workflow is not run end
+to end here. `tests/release/run` instead parses `.github/workflows/release.yml`,
+checks its triggers, runner, timeouts, permissions, the compiler pin, the
+documented secret names, and the `VERSION`/`build.zig.zon` agreement, and
+executes the workflow's own "Resolve version and publish mode" shell step for a
+manual draft, a manual publish, a tag push, an invalid version and an empty
+version. It runs inside `scripts/check`. The build, signing, notarization and
+publish steps still need the real identity, notary profile, network and release
+rights recorded below.
+
 `scripts/check`:
 
 - First run: `fmt-check`, `build`, `forbidden-symbols`, `link-check`,
@@ -456,4 +474,6 @@ directories:
 Not run here: Developer ID signing, notarization, the feed upload, a clean-Mac
 install, the release-profile power/memory checks and the rollback drill. They
 need credentials and hardware the preparation task does not have, and remain
-release-ticket work.
+release-ticket work. No tag, GitHub release or notarization was produced by
+this preparation; the release notes skeleton and rollback runbook above are
+written but not executed.

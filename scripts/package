@@ -5,7 +5,9 @@
 #
 # Options:
 #   --version <semver>       Release version, also the CFBundleShortVersionString.
-#   --build <number>         CFBundleVersion (default: $DAVINCI_BUILD_NUMBER or 1).
+#                            Defaults to VERSION, then $DAVINCI_VERSION.
+#   --build <number>         CFBundleVersion. Defaults to VERSION, then
+#                            $DAVINCI_BUILD_NUMBER.
 #   --identity <name>        Developer ID Application identity. Use - for an ad
 #                            hoc local check; it cannot be notarized.
 #   --notary-profile <name>  notarytool keychain profile.
@@ -32,8 +34,6 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 
-version=
-build_number=${DAVINCI_BUILD_NUMBER:-1}
 identity=${DAVINCI_SIGN_IDENTITY:-}
 notary_profile=${DAVINCI_NOTARY_PROFILE:-}
 output=${DAVINCI_PACKAGE_DIR:-"$root/zig-out/release"}
@@ -53,6 +53,16 @@ need() {
   command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"
 }
 
+# VERSION is the single source of truth shared with `davinci version` and
+# scripts/bundle. A flag or environment variable can still override it.
+version_file="$root/VERSION"
+default_version=$(sed -n 's/^version=//p' "$version_file" 2>/dev/null | head -n 1)
+default_build=$(sed -n 's/^build=//p' "$version_file" 2>/dev/null | head -n 1)
+[ -n "$default_version" ] || die "VERSION is missing version="
+[ -n "$default_build" ] || die "VERSION is missing build="
+version=${DAVINCI_VERSION:-$default_version}
+build_number=${DAVINCI_BUILD_NUMBER:-$default_build}
+
 while [ $# -gt 0 ]; do
   case $1 in
     --version) [ $# -ge 2 ] || die "--version needs a value"; version=$2; shift 2 ;;
@@ -67,7 +77,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$version" ] || die "--version is required"
+[ -n "$version" ] || die "version must not be empty"
 case $version in
   *[!0-9A-Za-z.+-]*|.*|*.) die "invalid version: $version" ;;
 esac

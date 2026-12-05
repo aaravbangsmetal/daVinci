@@ -129,12 +129,23 @@ test "help is one screen and does not connect" {
     try testing.expectEqual(@as(usize, 0), script.calls.items.len);
 }
 
+test "version prints the compiled identity without connecting" {
+    var script: Fake.Script = .{ .steps = &.{} };
+    defer script.deinit(testing.allocator);
+    const result = try runWith(testing.allocator, &.{ "davinci", "version", "--json" }, &script, null);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(commands.exit_ok, result.code);
+    try testing.expect(std.mem.indexOf(u8, result.out, "\"version\"") != null);
+    try testing.expect(std.mem.indexOf(u8, result.out, "\"build\"") != null);
+    try testing.expectEqual(@as(usize, 0), script.calls.items.len);
+}
+
 test "doctor does not connect to the daemon" {
     var script: Fake.Script = .{ .steps = &.{} };
     defer script.deinit(testing.allocator);
     const result = try runWith(
         testing.allocator,
-        &.{ "davinci", "doctor", "--bundle", "/nonexistent/davinci.app" },
+        &.{ "davinci", "doctor", "--app", "/nonexistent/davinci.app" },
         &script,
         null,
     );

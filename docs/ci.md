@@ -28,6 +28,11 @@ draft unless `publish` is true. A tag push publishes the release. The app
 version is the tag without its leading `v`; the build number is
 `github.run_number`, which increases on every run.
 
+`VERSION` is the release identity. The build job passes the tag or manual
+version to `scripts/package`, which also defaults to `VERSION`; the build number
+is `github.run_number` so every run is unique. `build.zig` compiles the same
+file into `davinci version`.
+
 The build job:
 
 1. Installs the Zig version pinned in `.zig-version` and verifies its SHA-256.
@@ -74,6 +79,13 @@ Use either `APPLE_ID` + `APPLE_TEAM_ID` + `APPLE_APP_PASSWORD`, or
 the Apple ID trio when both notary pairs are present. An ad hoc or unsigned
 artifact is never notarized. See the [release runbook](release.md#notarize-and-staple)
 for the corresponding local commands.
+
+`tests/release/run` validates the workflow without publishing anything. It
+parses the YAML, checks triggers, permissions, runners, timeouts, the Zig pin,
+the documented secrets and the `VERSION`/`build.zig.zon` agreement, then runs
+the workflow's own version-resolution shell step for manual, tag, invalid and
+empty inputs. It is part of `scripts/check`. When `act` is installed the script
+says so; otherwise it records that the local dry-runs ran instead.
 
 Run a manual draft build with the GitHub CLI:
 
@@ -168,7 +180,7 @@ Run the same commands locally before pushing:
 | Workflow | Local command |
 |---|---|
 | `check.yml` | `scripts/check` |
-| `release.yml` | `scripts/package --version 1.0.0 --build 1 --unsigned` |
+| `release.yml` | `tests/release/run`, then `scripts/package --version 1.0.0 --build 1 --unsigned` |
 | `soak.yml` | `tests/endurance/run`, `zig build fuzz-protocol`, `tests/bench/run` |
 | `budgets.yml` | `tests/budgets/run` |
 | `docs.yml` | `scripts/gen-cli-docs --check` and `./zig-out/bin/davinci --help` |

@@ -56,8 +56,10 @@ pub const Runner = struct {
             .status => return self.status(),
             .stop => return self.stop(),
             .run => |value| return self.runHere(value),
-            // `run` answers doctor before connecting; it has no daemon method.
+            // `run` answers doctor and version before connecting; neither has
+            // a daemon method.
             .doctor => return exit_ok,
+            .version => return exit_ok,
         }
         return exit_ok;
     }

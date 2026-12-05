@@ -44,7 +44,13 @@ pub const WaitOptions = struct {
 };
 
 pub const DoctorOptions = struct {
-    bundle: ?[]const u8 = null,
+    /// App bundle to inspect. `--app` replaced the old overloading of
+    /// `--bundle`, which now names the diagnostic archive.
+    app: ?[]const u8 = null,
+    diagnostic_bundle: bool = false,
+    /// Null means the default `davinci-diagnostics-<seconds>.tar` in the
+    /// working directory.
+    bundle_path: ?[]const u8 = null,
 };
 
 pub const run_default_jobs: u8 = 4;
@@ -78,6 +84,7 @@ pub const Command = union(enum) {
     stop,
     run: RunOptions,
     doctor: DoctorOptions,
+    version,
 };
 
 pub const Parsed = struct {
@@ -247,12 +254,25 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         while (cursor.next()) |token| {
             if (std.mem.eql(u8, token, "--json")) {
                 json = true;
+            } else if (std.mem.eql(u8, token, "--app")) {
+                options.app = try cursor.value();
             } else if (std.mem.eql(u8, token, "--bundle")) {
-                options.bundle = try cursor.value();
+                options.diagnostic_bundle = true;
+                // The path is optional so `davinci doctor --bundle` alone
+                // writes the default file. A following option is not a path.
+                if (cursor.peek()) |next| {
+                    if (next.len != 0 and next[0] != '-') options.bundle_path = cursor.next().?;
+                }
             } else return error.UnknownOption;
         }
-        if (options.bundle) |bundle| try validText(bundle, protocol.limits.path_max);
+        if (options.app) |app| try validText(app, protocol.limits.path_max);
+        if (options.bundle_path) |path| try validText(path, protocol.limits.path_max);
         return .{ .command = .{ .doctor = options }, .json = json, .on = on };
+    }
+
+    if (std.mem.eql(u8, command, "version")) {
+        try onlyJson(&cursor, &json);
+        return .{ .command = .version, .json = json, .on = on };
     }
 
     if (std.mem.eql(u8, command, "attach")) {
@@ -472,6 +492,11 @@ const Cursor = struct {
     args: []const []const u8,
     index: usize,
 
+    fn peek(self: *Cursor) ?[]const u8 {
+        if (self.index >= self.args.len) return null;
+        return self.args[self.index];
+    }
+
     fn next(self: *Cursor) ?[]const u8 {
         if (self.index >= self.args.len) return null;
         defer self.index += 1;
@@ -618,14 +643,33 @@ test "undo accepts no id or one full id" {
     try testing.expectError(error.InvalidId, parseArgs(&.{ "davinci", "undo", "abc" }));
 }
 
-test "doctor selects a bundle without connecting" {
+test "doctor selects an app and an optional diagnostic archive" {
     const default = try parseArgs(&.{ "davinci", "doctor" });
-    try testing.expect(default.command.doctor.bundle == null);
-    const explicit = try parseArgs(&.{ "davinci", "doctor", "--bundle", "/Applications/daVinci.app", "--json" });
-    try testing.expectEqualStrings("/Applications/daVinci.app", explicit.command.doctor.bundle.?);
-    try testing.expect(explicit.json);
+    try testing.expect(default.command.doctor.app == null);
+    try testing.expect(!default.command.doctor.diagnostic_bundle);
+
+    const app = try parseArgs(&.{ "davinci", "doctor", "--app", "/Applications/daVinci.app", "--json" });
+    try testing.expectEqualStrings("/Applications/daVinci.app", app.command.doctor.app.?);
+    try testing.expect(app.json);
+
+    const bundle = try parseArgs(&.{ "davinci", "doctor", "--bundle", "--json" });
+    try testing.expect(bundle.command.doctor.diagnostic_bundle);
+    try testing.expect(bundle.command.doctor.bundle_path == null);
+    try testing.expect(bundle.json);
+
+    const path = try parseArgs(&.{ "davinci", "doctor", "--bundle", "/tmp/bundle.tar" });
+    try testing.expectEqualStrings("/tmp/bundle.tar", path.command.doctor.bundle_path.?);
+    try testing.expect(path.command.doctor.diagnostic_bundle);
+
     try testing.expectError(error.UnknownOption, parseArgs(&.{ "davinci", "doctor", "--wat" }));
-    try testing.expectError(error.MissingValue, parseArgs(&.{ "davinci", "doctor", "--bundle" }));
+    try testing.expectError(error.MissingValue, parseArgs(&.{ "davinci", "doctor", "--app" }));
+}
+
+test "version accepts json and nothing else" {
+    try testing.expect((try parseArgs(&.{ "davinci", "version" })).command == .version);
+    try testing.expect((try parseArgs(&.{ "davinci", "version", "--json" })).json);
+    try testing.expectError(error.UnexpectedArgument, parseArgs(&.{ "davinci", "version", "extra" }));
+    try testing.expectError(error.UnknownOption, parseArgs(&.{ "davinci", "version", "--wat" }));
 }
 
 test "on selects a remote host before the command" {

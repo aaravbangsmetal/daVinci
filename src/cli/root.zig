@@ -8,7 +8,9 @@ pub const args = @import("args.zig");
 pub const commands = @import("commands.zig");
 pub const connection = @import("connection.zig");
 pub const doctor = @import("doctor.zig");
+pub const diagnostics = @import("diagnostics.zig");
 pub const help = @import("help.zig");
+pub const version = @import("version.zig");
 pub const attach = @import("attach.zig");
 pub const key = @import("key.zig");
 pub const scripting = @import("scripting.zig");
@@ -23,13 +25,15 @@ pub const Options = @import("run.zig").Options;
 
 test "cli sees protocol and client" {
     try std.testing.expectEqualStrings("protocol", protocol.module_name);
-    try std.testing.expectEqualStrings("0.0.0", client.version);
+    try std.testing.expectEqualStrings(version.version, client.version);
 }
 
 test {
     _ = key;
     _ = scripting;
     _ = doctor;
+    _ = diagnostics;
+    _ = version;
     _ = remote;
     _ = shell;
     _ = run_many;

@@ -93,10 +93,20 @@ done
 codesign --verify --deep --strict "$tmp/signed/daVinci.app" >/dev/null 2>&1 ||
   fail "ad hoc signature did not verify"
 
-# A release bundle must not silently call itself 0.0.0.
-if "$root/scripts/bundle" --profile release --app "$tmp/app/daVinci" --output "$tmp/bad" --sign none >/dev/null 2>&1; then
-  fail "release bundle accepted the default version"
-fi
+# A release bundle with no --version uses the one VERSION source, never 0.0.0.
+default_bundle=$("$root/scripts/bundle" --profile release \
+  --app "$tmp/app/daVinci" \
+  --daemon "$tmp/daemon/davincid" \
+  --cli "$tmp/cli/davinci" \
+  --output "$tmp/default" --sign none 2>/dev/null)
+expected_version=$(sed -n 's/^version=//p' "$root/VERSION" | head -n 1)
+expected_build=$(sed -n 's/^build=//p' "$root/VERSION" | head -n 1)
+[ -n "$expected_version" ] && [ "$expected_version" != 0.0.0 ] ||
+  fail "VERSION has no usable version"
+[ "$(plutil -extract CFBundleShortVersionString raw -o - "$default_bundle/Contents/Info.plist")" = "$expected_version" ] ||
+  fail "bundle did not use VERSION for CFBundleShortVersionString"
+[ "$(plutil -extract CFBundleVersion raw -o - "$default_bundle/Contents/Info.plist")" = "$expected_build" ] ||
+  fail "bundle did not use VERSION for CFBundleVersion"
 # The dev profile must never claim the release identifier.
 if "$root/scripts/bundle" --app "$tmp/app/daVinci" --bundle-id com.davinci.app --output "$tmp/bad" >/dev/null 2>&1; then
   fail "dev bundle accepted the release identifier"

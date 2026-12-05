@@ -6,6 +6,7 @@ const commands = @import("commands.zig");
 const connection = @import("connection.zig");
 const doctor = @import("doctor.zig");
 const help = @import("help.zig");
+const version = @import("version.zig");
 const remote = @import("remote.zig");
 const run_many = @import("run-many.zig");
 
@@ -43,6 +44,14 @@ pub fn run(
         return commands.exit_ok;
     }
 
+    if (std.meta.activeTag(parsed.command) == .version) {
+        version.write(out, parsed.json) catch {
+            err.print("davinci: out of memory\n", .{}) catch {};
+            return commands.exit_error;
+        };
+        return commands.exit_ok;
+    }
+
     // `run` owns its own targets. It either runs here through the daemon or
     // starts one SSH process per named machine; a leading `--on` was already
     // folded into the parsed command by `args`.
@@ -77,7 +86,9 @@ pub fn run(
     // daemon, so it also works before the first session exists.
     if (std.meta.activeTag(parsed.command) == .doctor) {
         return doctor.run(allocator, options.io, .{
-            .bundle = parsed.command.doctor.bundle,
+            .app = parsed.command.doctor.app,
+            .diagnostic_bundle = parsed.command.doctor.diagnostic_bundle,
+            .bundle_path = parsed.command.doctor.bundle_path,
             .json = parsed.json,
         }, out, err);
     }

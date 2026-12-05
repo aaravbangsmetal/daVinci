@@ -103,6 +103,11 @@ The daemon uses `~/Library/Application Support/daVinci/`:
 Logs contain event names, levels, IDs and numeric fields. They never contain
 terminal contents, input, environment values or tokens. See [privacy](privacy.md).
 
+When you need to share this state, run `davinci doctor --bundle`. It writes a
+bounded tar plus a `.sha256` sidecar with the version, OS, a redacted
+`config.toml`, the daemon status and the recent non-content log lines. Review
+the archive before attaching it; nothing is uploaded automatically.
+
 To remove saved local data safely, stop the daemon first (`davinci stop`), then
 delete the `state.json` and `history/` entries. A running daemon may recreate
 them. Do not delete `run/davincid.lock` to work around a stuck start; find and

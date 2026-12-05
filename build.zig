@@ -12,9 +12,23 @@ comptime {
 
 const min_macos: std.SemanticVersion = .{ .major = 14, .minor = 0, .patch = 0 };
 
+const Version = struct {
+    version: []const u8,
+    build: []const u8,
+};
+
 pub fn build(b: *std.Build) void {
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
+
+    // VERSION is the one source of truth for the release version and build
+    // number. scripts/bundle and scripts/package read the same file, so the
+    // app bundle and `davinci version` cannot disagree.
+    const version = readVersion(b);
+    const version_options = b.addOptions();
+    version_options.addOption([:0]const u8, "version", b.graph.arena.dupeSentinel(u8, version.version, 0) catch @panic("out of memory"));
+    version_options.addOption([:0]const u8, "build", b.graph.arena.dupeSentinel(u8, version.build, 0) catch @panic("out of memory"));
+    const version_module = version_options.createModule();
 
     // Module graph (docs/architecture.md, "Planned source tree").
     //
@@ -71,6 +85,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "terminal", .module = terminal },
             .{ .name = "protocol", .module = protocol },
+            .{ .name = "version_options", .module = version_module },
         },
     });
     // The C ABI header is the contract the Swift app includes.
@@ -88,6 +103,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "protocol", .module = protocol },
             .{ .name = "client", .module = client },
             .{ .name = "terminal", .module = terminal },
+            .{ .name = "version_options", .module = version_module },
         },
     });
 
@@ -222,6 +238,39 @@ pub fn build(b: *std.Build) void {
         .check = true,
     });
     b.step("fmt-check", "Check formatting of Zig sources and build files").dependOn(&fmt_check.step);
+}
+
+fn readVersion(b: *std.Build) Version {
+    const text = std.Io.Dir.cwd().readFileAlloc(
+        b.graph.io,
+        "VERSION",
+        b.graph.arena,
+        .limited(4096),
+    ) catch @panic("VERSION is missing or unreadable; see docs/release.md");
+
+    var version_value: ?[]const u8 = null;
+    var build_value: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse
+            @panic("VERSION lines must be key=value");
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
+        if (value.len == 0) @panic("VERSION has an empty value");
+        if (std.mem.eql(u8, key, "version")) {
+            version_value = value;
+        } else if (std.mem.eql(u8, key, "build")) {
+            build_value = value;
+        } else {
+            @panic("VERSION has an unknown key");
+        }
+    }
+    return .{
+        .version = version_value orelse @panic("VERSION is missing version="),
+        .build = build_value orelse @panic("VERSION is missing build="),
+    };
 }
 
 fn addLeaf(

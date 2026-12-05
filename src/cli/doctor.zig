@@ -5,12 +5,15 @@
 //! person sees. The command is read-only and never connects to the daemon.
 
 const std = @import("std");
+const diagnostics = @import("diagnostics.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_error: u8 = 1;
 
 pub const Options = struct {
-    bundle: ?[]const u8 = null,
+    app: ?[]const u8 = null,
+    diagnostic_bundle: bool = false,
+    bundle_path: ?[]const u8 = null,
     json: bool = false,
 };
 
@@ -279,7 +282,14 @@ pub fn run(
     out: *std.Io.Writer,
     err: *std.Io.Writer,
 ) u8 {
-    var report = collect(allocator, io, options.bundle) catch |failure| {
+    if (options.diagnostic_bundle) {
+        return diagnostics.run(allocator, io, .{
+            .path = options.bundle_path,
+            .json = options.json,
+        }, out, err);
+    }
+
+    var report = collect(allocator, io, options.app) catch |failure| {
         err.print("davinci: doctor: {s}\n", .{@errorName(failure)}) catch {};
         return exit_error;
     };
