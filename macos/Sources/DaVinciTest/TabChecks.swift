@@ -10,8 +10,10 @@ enum TabChecks {
         workspaceChecks(check)
         hundredTabChecks(check)
         layoutChecks(check)
+        daemonLayoutChecks(check)
         keyChecks(check)
         viewChecks(check)
+        mouseChecks(check)
         renderChecks(check)
     }
 
@@ -415,6 +417,90 @@ enum TabChecks {
         )
     }
 
+    private static func daemonLayoutChecks(_ check: (String, Bool) -> Void) {
+        let windowID = String(repeating: "1", count: 32)
+        let tabID = String(repeating: "2", count: 32)
+        let paneID = String(repeating: "3", count: 32)
+
+        let parsed = DaemonTabLayout.parse(windowList: [
+            "revision": NSNumber(value: 7),
+            "windows": [[
+                "window_id": windowID,
+                "title": "daVinci",
+                "tabs": [[
+                    "tab_id": tabID,
+                    "panes": [["pane_id": paneID, "kind": "terminal"]],
+                ]],
+            ]],
+        ])
+        check("tabs-daemon: window.list becomes a layout", parsed?.revision == 7)
+        check("tabs-daemon: layout keeps the daemon tab", parsed?.tabs.first?.daemonTabID == tabID)
+        check("tabs-daemon: layout keeps the pane", parsed?.tabs.first?.paneID == paneID)
+        check(
+            "tabs-daemon: layout maps the id to the tab model",
+            parsed?.tabs.first?.id.rawValue == DaemonIdentifier.uuid(fromHex: tabID)
+        )
+        check("tabs-daemon: a hex id round trips", {
+            guard let uuid = DaemonIdentifier.uuid(fromHex: tabID) else { return false }
+            return DaemonIdentifier.hex(from: uuid) == tabID
+        }())
+        check("tabs-daemon: a short id is rejected", DaemonIdentifier.uuid(fromHex: "abc") == nil)
+        check(
+            "tabs-daemon: a non-hex id is rejected",
+            DaemonIdentifier.uuid(fromHex: String(repeating: "z", count: 32)) == nil
+        )
+        check(
+            "tabs-daemon: an invalid tab id is rejected",
+            TerminalTab(daemonTabID: "nope", paneID: paneID) == nil
+        )
+
+        let browserOnly = DaemonTabLayout.parse(windowList: [
+            "revision": NSNumber(value: 1),
+            "windows": [[
+                "window_id": windowID,
+                "title": "daVinci",
+                "tabs": [[
+                    "tab_id": tabID,
+                    "panes": [["pane_id": paneID, "kind": "browser"]],
+                ]],
+            ]],
+        ])
+        check("tabs-daemon: a browser-only window has no terminal layout", browserOnly == nil)
+        check(
+            "tabs-daemon: an empty window list has no layout",
+            DaemonTabLayout.parse(windowList: ["revision": 0, "windows": []]) == nil
+        )
+
+        let creation = DaemonTabLayout.parseCreation([
+            "window_id": windowID,
+            "tab_id": tabID,
+            "pane_id": paneID,
+            "revision": NSNumber(value: 3),
+        ])
+        check("tabs-daemon: window.create becomes a layout", creation?.tabs.count == 1)
+        check("tabs-daemon: creation keeps its revision", creation?.revision == 3)
+        check(
+            "tabs-daemon: a creation missing a pane is rejected",
+            DaemonTabLayout.parseCreation(["window_id": windowID, "tab_id": tabID]) == nil
+        )
+
+        let preferred = DaemonTabLayout.parse(
+            windowList: [
+                "revision": NSNumber(value: 1),
+                "windows": [[
+                    "window_id": windowID,
+                    "title": "first",
+                    "tabs": [[
+                        "tab_id": tabID,
+                        "panes": [["pane_id": paneID, "kind": "terminal"]],
+                    ]],
+                ]],
+            ],
+            preferredPaneID: String(repeating: "4", count: 32)
+        )
+        check("tabs-daemon: an unknown preferred pane falls back", preferred?.windowID == windowID)
+    }
+
     private static func keyChecks(_ check: (String, Bool) -> Void) {
         func command(
             _ characters: String,
@@ -556,8 +642,125 @@ enum TabChecks {
         }
     }
 
-    private static func renderChecks(_ check: (String, Bool) -> Void) {
-        let names = ["build", "server", "tests", "logs"]
+    private static func mouseChecks(_ check: (String, Bool) -> Void) {
+        let items = (0..<5).map {
+            TabStripItem(id: TabID(), title: "tab \($0)")
+        }
+        let view = TabStripView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
+        let window = AppWindow.make(version: "test")
+        let container = NSView(frame: window.contentLayoutRect)
+        container.addSubview(view)
+        view.frame = NSRect(
+            x: 0,
+            y: max(0, container.bounds.height - 30),
+            width: 420,
+            height: 30
+        )
+        window.contentView = container
+        window.makeKeyAndOrderFront(nil)
+        container.layoutSubtreeIfNeeded()
+        view.layoutSubtreeIfNeeded()
+
+        var selected: [Int] = []
+        var closed: [Int] = []
+        var moved: [(Int, Int)] = []
+        var newTabs = 0
+        view.onSelect = { selected.append($0) }
+        view.onClose = { closed.append($0) }
+        view.onMove = { moved.append(($0, $1)) }
+        view.onNewTab = { newTabs += 1 }
+        view.reload(items: items, selectedIndex: 0)
+
+        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
+            let windowPoint = view.convert(point, to: nil)
+            return NSEvent.mouseEvent(
+                with: type,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 1
+            )
+        }
+
+        func click(_ point: NSPoint) {
+            if let down = event(.leftMouseDown, at: point) {
+                view.mouseDown(with: down)
+            }
+            if let up = event(.leftMouseUp, at: point) {
+                view.mouseUp(with: up)
+            }
+        }
+
+        guard let third = view.frameForTab(at: 2) else {
+            check("tabs-view: third tab has a frame", false)
+            window.orderOut(nil)
+            return
+        }
+        click(NSPoint(x: third.midX, y: third.midY))
+        check("tabs-view: clicking a tab selects it", selected.last == 2)
+        check("tabs-view: clicked tab becomes selected", view.selectedIndex == 2)
+
+        guard let firstClose = view.closeFrameForTab(at: 0) else {
+            check("tabs-view: close control has a frame", false)
+            window.orderOut(nil)
+            return
+        }
+        click(NSPoint(x: firstClose.midX, y: firstClose.midY))
+        check("tabs-view: clicking the close control closes its tab", closed.last == 0)
+
+        let plus = view.newTabControlFrame
+        click(NSPoint(x: plus.midX, y: plus.midY))
+        check("tabs-view: clicking the plus control opens a tab", newTabs == 1)
+
+        view.closeTabUnderPointer(at: NSPoint(x: third.midX, y: third.midY))
+        check("tabs-view: middle-click path closes the tab under the pointer", closed.last == 2)
+
+        guard let first = view.frameForTab(at: 0),
+              let last = view.frameForTab(at: 4)
+        else {
+            check("tabs-view: drag endpoints have frames", false)
+            window.orderOut(nil)
+            return
+        }
+        if let down = event(.leftMouseDown, at: NSPoint(x: first.midX, y: first.midY)) {
+            view.mouseDown(with: down)
+        }
+        if let drag = event(.leftMouseDragged, at: NSPoint(x: last.maxX + 12, y: last.midY)) {
+            view.mouseDragged(with: drag)
+        }
+        if let up = event(.leftMouseUp, at: NSPoint(x: last.maxX + 12, y: last.midY)) {
+            view.mouseUp(with: up)
+        }
+        check("tabs-view: a drag maps to the final index", moved.last?.0 == 0 && moved.last?.1 == 4)
+
+        let many = (0..<100).map {
+            TabStripItem(id: TabID(), title: "tab \($0)")
+        }
+        view.reload(items: many, selectedIndex: 99)
+        check("tabs-view: an overflowing strip scrolls", view.scrollOffset > 0)
+        if let lastFrame = view.frameForTab(at: 99) {
+            let rightEdge = view.bounds.width - TabStripMetrics.newTabControlWidth
+            check(
+                "tabs-view: the selected tab is scrolled into view",
+                lastFrame.minX >= TabStripMetrics.leadingInset - 0.001
+                    && lastFrame.maxX <= rightEdge + 0.001
+            )
+        } else {
+            check("tabs-view: the selected tab has a frame", false)
+        }
+        check(
+            "tabs-view: overflow still lays out every tab",
+            (0..<100).allSatisfy { view.frameForTab(at: $0) != nil }
+        )
+
+        window.orderOut(nil)
+    }
+
+    private static func renderChecks(_ check: (String, Bool) -> Void) {        let names = ["build", "server", "tests", "logs"]
         var items: [TabStripItem] = []
         for index in 0..<12 {
             let title: String = names[index % names.count] + " " + String(index)

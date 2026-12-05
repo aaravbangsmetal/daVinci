@@ -57,6 +57,28 @@ struct DaVinciTestMain {
             settings?.action == #selector(AppDelegate.showSettings(_:))
         )
 
+        let fileMenu = menu.items.first { $0.submenu?.title == "File" }?.submenu
+        let closeTab = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.closeTab.rawValue
+        }
+        check("file menu closes a tab on Command-W", closeTab?.keyEquivalent == "w")
+        let nextTab = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.nextTab.rawValue
+        }
+        check(
+            "file menu selects the next tab on Control-Tab",
+            nextTab?.keyEquivalent == "\t"
+                && nextTab?.keyEquivalentModifierMask == [.control]
+        )
+        let previousTab = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.previousTab.rawValue
+        }
+        check(
+            "file menu selects the previous tab on Control-Shift-Tab",
+            previousTab?.keyEquivalent == "\t"
+                && previousTab?.keyEquivalentModifierMask == [.control, .shift]
+        )
+
         let editMenu = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
         let finder = editMenu?.items.first { $0.keyEquivalent == "k" }
         check(
@@ -82,6 +104,7 @@ struct DaVinciTestMain {
         FailureChecks.run(check)
         RestoreChecks.run(check)
         TabChecks.run(check)
+        TabControlChecks.run(check)
         BrowserIsolationChecks.run(check)
         BrowserLoadingChecks.run(check)
         DragDropChecks.run(check)

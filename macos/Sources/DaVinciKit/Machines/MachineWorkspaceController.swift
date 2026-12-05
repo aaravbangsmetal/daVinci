@@ -47,6 +47,12 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
 
     public var localMachineID: MachineID { workspace.localMachineID }
 
+    /// The session that owns a window opened for a remote machine. Menu tab
+    /// commands use it so they act on the key window, not only the local one.
+    public func session(for window: NSWindow) -> TerminalWindowSession? {
+        sessions[ObjectIdentifier(window)]
+    }
+
     /// Take ownership of a window created by the app shell. The initial
     /// window belongs to this Mac.
     public func adopt(_ window: NSWindow, machine: MachineID? = nil) {

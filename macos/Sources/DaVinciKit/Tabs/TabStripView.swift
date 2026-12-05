@@ -51,7 +51,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     }
 
     private var stripLayout = TabStripLayout(items: [], width: 0)
-    private var scrollOffset: CGFloat = 0
+    /// Exposed so the host and tests can tell how far an overflowing strip
+    /// has scrolled. Only the view changes it.
+    public private(set) var scrollOffset: CGFloat = 0
     private var hoverIndex: Int?
     private var trackingArea: NSTrackingArea?
     private var dragState: DragState?
@@ -157,6 +159,27 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             height: side
         )
     }
+
+    /// The laid-out frame of a tab. The host uses it for hit testing and
+    /// tests use it to prove an overflowing strip still exposes every tab.
+    public func frameForTab(at index: Int) -> NSRect? {
+        stripLayout.frame(at: index)
+    }
+
+    /// The close control's frame, so hit testing and tests share geometry.
+    public func closeFrameForTab(at index: Int) -> NSRect? {
+        stripLayout.closeFrame(at: index)
+    }
+
+    /// Close the tab under a point. Middle clicks and any UI test that cannot
+    /// synthesize a button number use this one path.
+    public func closeTabUnderPointer(at point: CGPoint) {
+        guard let index = stripLayout.index(at: point) else { return }
+        onClose?(index)
+    }
+
+    /// The frame of the trailing plus control, in view coordinates.
+    public var newTabControlFrame: NSRect { plusRect }
 
     // MARK: Drawing
 
@@ -414,6 +437,47 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
                 onMove?(dragState.index, destination)
             }
         }
+        needsDisplay = true
+    }
+
+    /// A middle click closes the tab under the pointer, matching the rest of
+    /// the app's tab behaviour. Other buttons keep their normal path.
+    public override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        closeTabUnderPointer(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// Scroll an overflowing strip. A horizontal trackpad gesture wins when
+    /// both axes move; otherwise the vertical wheel scrolls the tab row.
+    public override func scrollWheel(with event: NSEvent) {
+        guard !items.isEmpty else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let horizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        let delta = horizontal ? event.scrollingDeltaX : event.scrollingDeltaY
+        guard delta != 0 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let unshifted = TabStripLayout(
+            items: items,
+            width: bounds.width,
+            offset: 0,
+            reservedTrailing: reservedTrailing
+        )
+        let visible = max(0, bounds.width - reservedTrailing)
+        let maximum = max(0, unshifted.contentWidth - visible)
+        let next = min(max(0, scrollOffset - delta), maximum)
+        guard next != scrollOffset else {
+            super.scrollWheel(with: event)
+            return
+        }
+        scrollOffset = next
+        refreshLayout()
         needsDisplay = true
     }
 
