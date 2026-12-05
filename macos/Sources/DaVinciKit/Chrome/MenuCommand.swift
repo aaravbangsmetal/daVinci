@@ -24,6 +24,10 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case splitRight
     case splitDown
     case closePane
+    case focusLeft
+    case focusRight
+    case focusUp
+    case focusDown
     case zoomPane
     case equalizePanes
     case toggleFullScreen
@@ -98,8 +102,9 @@ public enum MenuValidation {
             return true
 
         case .newTab, .closeTab, .nextTab, .previousTab, .closeWindow,
-             .splitRight, .splitDown, .closePane, .zoomPane, .equalizePanes,
-             .find:
+             .splitRight, .splitDown, .closePane,
+             .focusLeft, .focusRight, .focusUp, .focusDown,
+             .zoomPane, .equalizePanes, .find:
             return context.hasWindow && context.hasPane
 
         case .reopen:

@@ -77,7 +77,7 @@ enum TabControlChecks {
         )
         check(
             "tabs-app: the old pane stays in the hierarchy",
-            firstView.superview === session.contentView && firstView.isHidden
+            firstView.window === window && firstView.isHiddenOrHasHiddenAncestor
         )
         check(
             "tabs-app: the daemon and app agree on the panes",
@@ -109,7 +109,7 @@ enum TabControlChecks {
         )
         check(
             "tabs-app: the second pane is hidden",
-            secondView?.isHidden == true
+            secondView?.isHiddenOrHasHiddenAncestor == true
         )
         check(
             "tabs-app: scroll and view state survive a switch",

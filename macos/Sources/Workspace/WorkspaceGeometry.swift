@@ -61,9 +61,10 @@ public struct WorkspaceDividerPlacement: Equatable, Sendable {
     }
 }
 
-/// P4.2 geometry in 96-bit fixed point. The Zig model uses 144 fractional bits
-/// for extreme depths; 96 keeps every ratio in the accepted [0.05, 0.95] range
-/// exact to 2^-28 and leaves the product with a 32-bit viewport in 128 bits.
+/// P4.2 geometry normalized to `0...1`. Bounds are exact shares of the whole
+/// viewport; converting to pixels uses one truncating step, so adjacent panes
+/// always meet on the same pixel. Double carries enough precision for the
+/// viewport's 32-bit range and the model's split-depth limit.
 public enum WorkspaceGeometry {
     public static func panes(
         of layout: SplitLayout,
@@ -122,69 +123,51 @@ public enum WorkspaceGeometry {
         return search.best?.pane
     }
 
-    // MARK: - Fixed-point bounds
-
-    private enum Fixed {
-        static let fractionBits = 96
-        static let unit: UInt128 = UInt128(1) << 96
-        static let ratioBits: UInt = 28
-
-        static func weight(_ ratio: Double) -> UInt128 {
-            let clamped = min(max(ratio, WorkspaceLimits.minRatio), WorkspaceLimits.maxRatio)
-            let scaled = (clamped * Double(1 << 28)).rounded()
-            return UInt128(UInt32(max(0, min(scaled, Double(UInt32.max)))))
-        }
-
-        static func pixel(_ coordinate: UInt128, extent: Int) -> Int {
-            guard extent > 0 else { return 0 }
-            if coordinate >= unit { return extent }
-            return Int((coordinate * UInt128(extent)) >> fractionBits)
-        }
-    }
-
     private struct Bounds {
-        var x0: UInt128
-        var x1: UInt128
-        var y0: UInt128
-        var y1: UInt128
+        var x0: Double
+        var x1: Double
+        var y0: Double
+        var y1: Double
 
-        static let full = Bounds(x0: 0, x1: Fixed.unit, y0: 0, y1: Fixed.unit)
+        static let full = Bounds(x0: 0, x1: 1, y0: 0, y1: 1)
 
         func children(_ split: WorkspaceSplit) -> (Bounds, Bounds) {
+            let ratio = min(
+                max(split.ratio, WorkspaceLimits.minRatio),
+                WorkspaceLimits.maxRatio
+            )
             switch split.axis {
             case .horizontal:
-                let x = Self.divide(x0, x1, ratio: split.ratio)
+                let x = x0 + (x1 - x0) * ratio
                 return (
-                    Bounds(x0: x.0, x1: x.1, y0: y0, y1: y1),
-                    Bounds(x0: x.1, x1: x1, y0: y0, y1: y1)
+                    Bounds(x0: x0, x1: x, y0: y0, y1: y1),
+                    Bounds(x0: x, x1: x1, y0: y0, y1: y1)
                 )
             case .vertical:
-                let y = Self.divide(y0, y1, ratio: split.ratio)
+                let y = y0 + (y1 - y0) * ratio
                 return (
-                    Bounds(x0: x0, x1: x1, y0: y.0, y1: y.1),
-                    Bounds(x0: x0, x1: x1, y0: y.1, y1: y1)
+                    Bounds(x0: x0, x1: x1, y0: y0, y1: y),
+                    Bounds(x0: x0, x1: x1, y0: y, y1: y1)
                 )
             }
         }
+    }
 
-        private static func divide(
-            _ start: UInt128,
-            _ end: UInt128,
-            ratio: Double
-        ) -> (UInt128, UInt128) {
-            let divider = start + (((end - start) * Fixed.weight(ratio)) >> Fixed.ratioBits)
-            return (start, divider)
-        }
+    private static func pixel(_ coordinate: Double, extent: Int) -> Int {
+        guard extent > 0 else { return 0 }
+        if coordinate <= 0 { return 0 }
+        if coordinate >= 1 { return extent }
+        return Int((coordinate * Double(extent)).rounded(.down))
     }
 
     private static func rect(_ bounds: Bounds, _ viewport: WorkspaceViewport) -> WorkspaceRect {
-        let x = Fixed.pixel(bounds.x0, extent: viewport.width)
-        let y = Fixed.pixel(bounds.y0, extent: viewport.height)
+        let x = pixel(bounds.x0, extent: viewport.width)
+        let y = pixel(bounds.y0, extent: viewport.height)
         return WorkspaceRect(
             x: x,
             y: y,
-            width: Fixed.pixel(bounds.x1, extent: viewport.width) - x,
-            height: Fixed.pixel(bounds.y1, extent: viewport.height) - y
+            width: pixel(bounds.x1, extent: viewport.width) - x,
+            height: pixel(bounds.y1, extent: viewport.height) - y
         )
     }
 
@@ -216,9 +199,9 @@ public enum WorkspaceGeometry {
 
         switch split.axis {
         case .horizontal:
-            let lineX = Fixed.pixel(children.0.x1, extent: viewport.width)
-            let y = Fixed.pixel(bounds.y0, extent: viewport.height)
-            let height = Fixed.pixel(bounds.y1, extent: viewport.height) - y
+            let lineX = pixel(children.0.x1, extent: viewport.width)
+            let y = pixel(bounds.y0, extent: viewport.height)
+            let height = pixel(bounds.y1, extent: viewport.height) - y
             if lineX > 0, lineX < viewport.width, height > 0 {
                 result.append(
                     WorkspaceDividerPlacement(
@@ -230,9 +213,9 @@ public enum WorkspaceGeometry {
                 )
             }
         case .vertical:
-            let lineY = Fixed.pixel(children.0.y1, extent: viewport.height)
-            let x = Fixed.pixel(bounds.x0, extent: viewport.width)
-            let width = Fixed.pixel(bounds.x1, extent: viewport.width) - x
+            let lineY = pixel(children.0.y1, extent: viewport.height)
+            let x = pixel(bounds.x0, extent: viewport.width)
+            let width = pixel(bounds.x1, extent: viewport.width) - x
             if lineY > 0, lineY < viewport.height, width > 0 {
                 result.append(
                     WorkspaceDividerPlacement(
@@ -266,15 +249,15 @@ public enum WorkspaceGeometry {
 
     private struct Candidate {
         var pane: WorkspaceID
-        var overlap: UInt128
-        var distance: UInt128
+        var overlap: Double
+        var distance: Double
     }
 
     private struct NeighborSearch {
         let direction: WorkspaceDirection
-        var edge: UInt128
-        var sourceAcrossStart: UInt128
-        var sourceAcrossEnd: UInt128
+        var edge: Double
+        var sourceAcrossStart: Double
+        var sourceAcrossEnd: Double
         var best: Candidate?
 
         mutating func visit(_ node: WorkspaceNode, _ bounds: Bounds) {
@@ -302,7 +285,7 @@ public enum WorkspaceGeometry {
                 let overlap = end - start
                 let center = acrossStart + acrossEnd
                 let sourceCenter = sourceAcrossStart + sourceAcrossEnd
-                let distance = max(center, sourceCenter) - min(center, sourceCenter)
+                let distance = abs(center - sourceCenter)
                 if let best {
                     if overlap < best.overlap || (overlap == best.overlap && distance >= best.distance) {
                         return

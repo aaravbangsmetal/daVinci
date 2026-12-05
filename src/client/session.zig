@@ -181,9 +181,14 @@ pub const Session = struct {
     }
 
     /// Ask the owner to attach again without discarding the current mirror.
-    /// The next snapshot establishes a new boundary; history can follow.
+    /// A resize that arrives before the first snapshot finishes must also
+    /// reattach, otherwise the pane's program keeps the old grid size. The
+    /// next snapshot establishes a new boundary; history can follow.
     pub fn requestReattach(self: *Session) void {
-        if (self.state == .live or self.state == .exited) self.state = .needs_attach;
+        switch (self.state) {
+            .live, .exited, .awaiting_snapshot, .snapshotting => self.state = .needs_attach,
+            else => {},
+        }
     }
 
     pub fn onSnapshotBegin(

@@ -126,7 +126,7 @@ public enum MainMenuBuilder {
             title: "Close Window",
             command: .closeWindow,
             keyEquivalent: "w",
-            modifiers: [.command, .shift],
+            modifiers: [.command, .option],
             target: commandTarget
         )
         addCommand(
@@ -199,6 +199,40 @@ public enum MainMenuBuilder {
             title: "Close Pane",
             command: .closePane,
             keyEquivalent: "w",
+            modifiers: [.command, .shift],
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+        addCommand(
+            to: menu,
+            title: "Focus Left",
+            command: .focusLeft,
+            keyEquivalent: String(UnicodeScalar(NSLeftArrowFunctionKey)!),
+            modifiers: [.command, .option],
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Focus Right",
+            command: .focusRight,
+            keyEquivalent: String(UnicodeScalar(NSRightArrowFunctionKey)!),
+            modifiers: [.command, .option],
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Focus Up",
+            command: .focusUp,
+            keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!),
+            modifiers: [.command, .option],
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Focus Down",
+            command: .focusDown,
+            keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!),
+            modifiers: [.command, .option],
             target: commandTarget
         )
         menu.addItem(.separator())

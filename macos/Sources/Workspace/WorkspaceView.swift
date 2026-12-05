@@ -14,6 +14,10 @@ public final class SplitWorkspaceView: NSView {
     public var onLayoutChanged: ((SplitLayout) -> Void)?
     public var onPaneRemoved: ((WorkspaceID) -> Void)?
 
+    /// Neither side of a divider may be dragged below this many points. The
+    /// model's 0.05 ratio alone lets a wide window squeeze a pane to a sliver.
+    public var minimumPaneSize: CGFloat = 24
+
     public var resizeSink: ((WorkspacePaneSize) -> Void)? {
         didSet { coalescer.send = resizeSink }
     }
@@ -217,10 +221,32 @@ public final class SplitWorkspaceView: NSView {
         previewDividerRatio(split, ratio: ratio)
     }
 
+    /// Clamps the model ratio and keeps the minimum pane extent on both sides.
+    /// A view too small for two minimums falls back to the model range so the
+    /// divider still moves.
+    private func clampedRatio(_ split: WorkspaceID, ratio: Double) -> Double {
+        let modelClamped = min(
+            max(ratio.isFinite ? ratio : 0.5, WorkspaceLimits.minRatio),
+            WorkspaceLimits.maxRatio
+        )
+        guard let divider = dividerPlacements().first(where: { $0.split == split }) else {
+            return modelClamped
+        }
+        let extent = divider.axis == .horizontal
+            ? CGFloat(divider.splitBounds.width)
+            : CGFloat(divider.splitBounds.height)
+        guard extent > 0, minimumPaneSize > 0 else { return modelClamped }
+        let minimumRatio = Double(minimumPaneSize / extent)
+        let lower = max(WorkspaceLimits.minRatio, minimumRatio)
+        let upper = min(WorkspaceLimits.maxRatio, 1 - minimumRatio)
+        guard lower <= upper else { return modelClamped }
+        return min(max(modelClamped, lower), upper)
+    }
+
     /// Moves a divider's local mirror immediately. Program-facing sizes and the
     /// ratio request stay coalesced, so a 120 Hz drag does not become a storm.
     public func previewDividerRatio(_ split: WorkspaceID, ratio: Double) {
-        let clamped = min(max(ratio.isFinite ? ratio : 0.5, WorkspaceLimits.minRatio), WorkspaceLimits.maxRatio)
+        let clamped = clampedRatio(split, ratio: ratio)
         do {
             try splitLayout.setRatio(split, ratio: clamped)
         } catch {
@@ -251,24 +277,6 @@ public final class SplitWorkspaceView: NSView {
 
     public func flushResizes() {
         _ = drainResizes(force: true)
-    }
-
-    // MARK: - Menu and responder actions
-
-    @objc public func splitRightAction(_ sender: Any?) { splitFocused(.right) }
-    @objc public func splitLeftAction(_ sender: Any?) { splitFocused(.left) }
-    @objc public func splitDownAction(_ sender: Any?) { splitFocused(.down) }
-    @objc public func splitUpAction(_ sender: Any?) { splitFocused(.up) }
-    @objc public func closeFocusedPaneAction(_ sender: Any?) { try? closeFocusedPane() }
-    @objc public func toggleZoomAction(_ sender: Any?) { setZoom(!splitLayout.zoomed) }
-    @objc public func equalizePanesAction(_ sender: Any?) { equalize() }
-    @objc public func focusLeftAction(_ sender: Any?) { _ = focus(direction: .left) }
-    @objc public func focusRightAction(_ sender: Any?) { _ = focus(direction: .right) }
-    @objc public func focusUpAction(_ sender: Any?) { _ = focus(direction: .up) }
-    @objc public func focusDownAction(_ sender: Any?) { _ = focus(direction: .down) }
-
-    private func splitFocused(_ direction: WorkspaceDirection) {
-        _ = try? splitPane(splitLayout.focus, direction: direction, newPane: .random())
     }
 
     // MARK: - Frames and sizes
