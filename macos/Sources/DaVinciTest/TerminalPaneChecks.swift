@@ -45,6 +45,23 @@ enum TerminalPaneChecks {
         )
         check("pane: laid-out surface is drawable", pane.surface.renderGate.isVisible)
 
+        window.makeFirstResponder(nil)
+        let click = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: pane.bounds.midX, y: pane.bounds.midY),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        )
+        if let click {
+            pane.surface.mouseDown(with: click)
+        }
+        check("pane: a click on the surface focuses the pane", window.firstResponder === pane)
+
         let prompt = "bunny@host % ls"
         let stub = ScratchFrameSource(frame: syntheticFrame(text: prompt))
         pane.surface.frameSource = stub
@@ -380,6 +397,28 @@ enum TerminalPaneChecks {
             check("pane: key frame carries the key code", recorder.payload(33)?.count == 20)
             check("pane: paste frame carries the paste bytes", recorder.payload(35)?.suffix(6) == Data("pasted".utf8))
 
+            // A fast burst must reach the socket in the same order with every
+            // character present. This is the regression for lossy input.
+            let burstStart = recorder.inputCount
+            var burst = ""
+            for index in 0..<64 {
+                let scalar = UnicodeScalar(65 + index % 26)!
+                let piece = String(Character(scalar))
+                burst += piece
+                pane.send(.text(piece))
+            }
+            pane.send(.key(TerminalKeyEvent(action: .press, key: 58, text: "")))
+            let burstDeadline = Date().addingTimeInterval(3)
+            while recorder.inputCount < burstStart + 65, Date() < burstDeadline {
+                usleep(20_000)
+            }
+            let burstText = recorder.orderedPayloads(type: 32)
+                .dropFirst()
+                .compactMap { String(data: $0, encoding: .utf8) }
+                .joined()
+            check("pane: a fast burst keeps every character", burstText == burst)
+            check("pane: a fast burst keeps its order", burstText.hasSuffix(burst))
+
             try client.detach(streamID: stream)
             check("pane: live socket detaches", true)
         } catch {
@@ -550,6 +589,7 @@ private final class InputRecorder: @unchecked Sendable {
     private var types: [UInt8] = []
     private var payloads: [UInt8: Data] = [:]
     private var streamIDs: [UInt64] = []
+    private var orderedPayloads: [(type: UInt8, payload: Data)] = []
 
     var inputCount: Int {
         lock.lock(); defer { lock.unlock() }
@@ -566,6 +606,12 @@ private final class InputRecorder: @unchecked Sendable {
         types.append(type)
         streamIDs.append(stream)
         payloads[type] = payload
+        orderedPayloads.append((type, payload))
+    }
+
+    func orderedPayloads(type: UInt8) -> [Data] {
+        lock.lock(); defer { lock.unlock() }
+        return orderedPayloads.filter { $0.type == type }.map(\.payload)
     }
 
     func inputType(_ type: UInt8) -> Bool {

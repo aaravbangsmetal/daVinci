@@ -76,11 +76,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        super.mouseDown(with: event)
-    }
-
     @objc public func paste(_ sender: Any?) {
         guard streamID != 0,
               let text = NSPasteboard.general.string(forType: .string),

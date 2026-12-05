@@ -259,6 +259,13 @@ public final class TerminalWindowSession {
     }
 
     nonisolated private static func paneID(from list: [String: Any], client: DavinciClient) throws -> String {
+        // The CLI already exports DAVINCI_PANE inside a pane and honours it
+        // when a command names a pane. Reuse that contract so a caller can
+        // open the app bound to a specific pane instead of the first one.
+        if let named = ProcessInfo.processInfo.environment["DAVINCI_PANE"],
+           named.count == 32 {
+            return named
+        }
         let windows = list["windows"] as? [[String: Any]] ?? []
         for window in windows {
             let tabs = window["tabs"] as? [[String: Any]] ?? []
