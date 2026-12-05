@@ -250,10 +250,10 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     private func jumpToBottomIfNeeded() {
         guard streamID != 0, !scroll.isAtBottom else { return }
-        scroll.jumpToBottom()
-        lastSentScroll = 0
         do {
             try client.scroll(streamID: streamID, kind: .bottom)
+            scroll.jumpToBottom()
+            lastSentScroll = 0
         } catch let error as DavinciClientError {
             onError?(error)
         } catch {
