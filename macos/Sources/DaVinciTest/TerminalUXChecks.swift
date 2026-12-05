@@ -393,7 +393,7 @@ enum TerminalUXChecks {
 
     private static func menuChecks(_ check: (String, Bool) -> Void) {
         let menu = MainMenuBuilder.make(appName: "daVinci")
-        let edit = menu.item(at: 1)?.submenu
+        let edit = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
         check(
             "terminal ux: Edit menu copies",
             edit?.items.first { $0.keyEquivalent == "c" }?.action
