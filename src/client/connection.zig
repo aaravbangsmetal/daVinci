@@ -479,12 +479,22 @@ pub const Connection = struct {
             if (options_attach.pane_id == 0) return error.InvalidAttach;
             try options_attach.view_size.validate();
         }
+        const previous = self.options.attach;
         self.options.attach = value;
         if (value) |options_attach| {
             self.session.pane_id = options_attach.pane_id;
             self.session.view_size = options_attach.view_size;
         }
         if (self.state == .ready) {
+            // A live mirror must take a fresh snapshot to apply a new view
+            // size: the daemon only learns the size from pane.attach. An
+            // unchanged attach is a no-op, so layout passes do not churn.
+            const changed = if (value) |options_attach| blk: {
+                const old = previous orelse break :blk true;
+                break :blk old.pane_id != options_attach.pane_id or
+                    !std.meta.eql(old.view_size, options_attach.view_size);
+            } else false;
+            if (changed) self.session.requestReattach();
             self.reattach_at = now_ms;
             self.pending_attach = null;
             self.maybeAttach(now_ms);

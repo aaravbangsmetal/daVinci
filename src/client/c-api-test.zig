@@ -70,6 +70,16 @@ fn requested() abi.ViewSize {
     };
 }
 
+fn resizedRequest() abi.ViewSize {
+    return .{
+        .size = @sizeOf(abi.ViewSize),
+        .cols = 20,
+        .rows = 4,
+        .cell_width = view.cell_w,
+        .cell_height = view.cell_h,
+    };
+}
+
 fn releaseFrame(frame: *core.Frame, allocator: std.mem.Allocator) void {
     frame.deinit();
     allocator.destroy(frame);
@@ -115,6 +125,36 @@ test "the C ABI attaches through P6.1 and copies a frame" {
     try client.setViewSize(handle, requested());
     try client.detach(handle);
     try testing.expectError(error.NotFound, client.acquireFrame(handle, allocator));
+}
+
+test "a changed view size reattaches so the daemon sees it" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    const script = try buildScript(allocator);
+    defer allocator.free(script);
+    try memory.push(script);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 1,
+        .transport = memory.transport(),
+    });
+
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+    memory.clearWritten();
+
+    // The live attach is replaced by a fresh pane.attach carrying the new
+    // size. The test peer never answers it, so only the request is checked.
+    try client.setViewSize(handle, resizedRequest());
+    try client.app.step(0);
+    const written = memory.written();
+    try testing.expect(std.mem.indexOf(u8, written, "\"pane.attach\"") != null);
+    try testing.expect(std.mem.indexOf(u8, written, "\"cols\":20") != null);
+    try testing.expect(std.mem.indexOf(u8, written, "\"rows\":4") != null);
 }
 
 test "hyperlink queries return the OSC 8 target, not the visible text" {
