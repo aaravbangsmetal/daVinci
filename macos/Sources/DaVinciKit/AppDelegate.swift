@@ -160,10 +160,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         return MenuValidation.isEnabled(command, in: context)
     }
 
+    /// The session behind the key window. A remote machine window keeps its
+    /// session inside `MachineWorkspaceController`; the first local window
+    /// stays on the delegate.
+    private var activeTerminalSession: TerminalWindowSession? {
+        if let key = NSApp.keyWindow,
+           let remote = machines?.session(for: key)
+        {
+            return remote
+        }
+        return terminalSession
+    }
+
     private var menuContext: MenuContext {
         MenuContext(
             hasWindow: window != nil,
-            hasPane: terminalSession != nil,
+            hasPane: activeTerminalSession != nil,
             canPaste: NSPasteboard.general.string(forType: .string)?.isEmpty == false,
             hasSelection: false,
             canReopen: false,
@@ -210,9 +222,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 name: .davinciShortcutAction, object: ShortcutAction.newWindow
             )
         case .newTab:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.newTab
-            )
+            if let session = activeTerminalSession {
+                session.newTab()
+            } else {
+                NotificationCenter.default.post(
+                    name: .davinciShortcutAction, object: ShortcutAction.newTab
+                )
+            }
+        case .closeTab:
+            activeTerminalSession?.closeSelectedTab()
+        case .nextTab:
+            activeTerminalSession?.selectNextTab()
+        case .previousTab:
+            activeTerminalSession?.selectPreviousTab()
         case .splitRight:
             NotificationCenter.default.post(
                 name: .davinciShortcutAction, object: ShortcutAction.splitRight

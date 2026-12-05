@@ -9,6 +9,9 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case checkForUpdates
     case newWindow
     case newTab
+    case closeTab
+    case nextTab
+    case previousTab
     case closeWindow
     case reopen
     case undo
@@ -94,8 +97,9 @@ public enum MenuValidation {
         case .newWindow:
             return true
 
-        case .newTab, .closeWindow, .splitRight, .splitDown, .closePane,
-             .zoomPane, .equalizePanes, .find:
+        case .newTab, .closeTab, .nextTab, .previousTab, .closeWindow,
+             .splitRight, .splitDown, .closePane, .zoomPane, .equalizePanes,
+             .find:
             return context.hasWindow && context.hasPane
 
         case .reopen:

@@ -284,11 +284,11 @@ enum MachineChecks {
         check("machines: a remote session keeps its host", session.endpoint == .remote(host))
         check(
             "machines: a remote window installs a terminal pane",
-            window.contentView?.subviews.contains { $0 is TerminalPaneView } == true
+            window.contentView.map { contains(TerminalPaneView.self, in: $0) } == true
         )
         check(
             "machines: a remote window has a failure overlay ready",
-            window.contentView?.subviews.contains { $0 is TerminalStatusOverlay } == true
+            window.contentView.map { contains(TerminalStatusOverlay.self, in: $0) } == true
         )
         window.orderOut(nil)
 
@@ -301,9 +301,17 @@ enum MachineChecks {
         )
         check(
             "machines: connecting installs a terminal pane",
-            remoteWindow.contentView?.subviews.contains { $0 is TerminalPaneView } == true
+            remoteWindow.contentView.map { contains(TerminalPaneView.self, in: $0) } == true
         )
         remoteWindow.orderOut(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    private static func contains<T: NSView>(
+        _ type: T.Type,
+        in view: NSView
+    ) -> Bool {
+        if view is T { return true }
+        return view.subviews.contains { contains(type, in: $0) }
     }
 }

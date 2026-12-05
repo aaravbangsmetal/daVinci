@@ -97,6 +97,29 @@ public enum MainMenuBuilder {
             keyEquivalent: "t",
             target: commandTarget
         )
+        addCommand(
+            to: menu,
+            title: "Close Tab",
+            command: .closeTab,
+            keyEquivalent: "w",
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Next Tab",
+            command: .nextTab,
+            keyEquivalent: "\t",
+            modifiers: [.control],
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Previous Tab",
+            command: .previousTab,
+            keyEquivalent: "\t",
+            modifiers: [.control, .shift],
+            target: commandTarget
+        )
         menu.addItem(.separator())
         addCommand(
             to: menu,
