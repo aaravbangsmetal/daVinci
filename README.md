@@ -4,7 +4,7 @@ A native macOS terminal multiplexer with tabs, splits and built-in browser panes
 
 Your programs run in a background daemon, so they keep running when a window closes or the app quits. A native app shows them, and a CLI can control the same sessions.
 
-> **Status: pre-release.** Build from source with the [getting-started guide](docs/getting-started.md). Release packaging exists but no version is published yet; the CLI is usable today and the app UI is still being built. See the [phases](docs/phases.md).
+> **Status: public alpha, open for contributors.** Build from source with the [getting-started guide](docs/getting-started.md). There is no signed binary or auto-update yet. The daemon and CLI are usable today, the app UI is still being built, and SSH/remote is experimental. See the [phases](docs/phases.md) and [launch notes](docs/launch.md).
 
 ## How it works
 

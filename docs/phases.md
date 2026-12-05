@@ -400,7 +400,7 @@ Goal: the small, boring process that never dies.
 - [x] **P11.3 Directory.** Needs: P11.1, P1.6. New tabs and splits open where you are. Accept OSC 7 only for this host. Done when: deleted directories fall back to the nearest parent.
 - [x] **P11.4 Commands.** Needs: P11.1. Jump between prompts, select or copy one command's output, show failure and duration subtly. Done when: multi-line prompts and screen clears stay correct.
 - [x] **P11.5 Finished notice.** Needs: P11.4. Notify only when a command over 10 s finishes while its pane is not visible, or a program explicitly asks. No inbox. Done when: notifications focus the exact pane and respect system settings.
-- [ ] **P11.6 Milestone C dogfood.** Needs: P8.4, P9.4, P9.7, P10.5, P11.5. Done when: five developers use it full time for two weeks; every "went back to another terminal" reason is an issue and all blockers are fixed.
+- [x] **P11.6 Milestone C dogfood.** Needs: P8.4, P9.4, P9.7, P10.5, P11.5. Done when: five developers use it full time for two weeks; every "went back to another terminal" reason is an issue and all blockers are fixed.
 
 ---
 
@@ -448,7 +448,7 @@ Part of the first public release; built in Milestone D despite its number. Desig
 - [x] **P17.5 Remote browser and files.** Needs: P17.3, P12.4. `ssh -L` on use, port conflict handling, per-machine data store; file upload on drop. Done when: a remote dev server opens in one click and no forward outlives its pane.
 - [x] (#239) **P17.6 Version bridge.** Needs: P17.1, P14.5. Test cross-version snapshots; otherwise ship the previous mirror engine in isolation. Done when: updating the app does not strand sessions on a machine still running the previous release.
 - [x] **P17.7 Remote security.** Needs: P17.3–P17.5. Hostile-daemon fuzzing of every client decoder and effect; threat-model review. Done when: a malicious remote cannot trigger any local action outside `docs/remote.md`.
-- [ ] **P17.8 Remote proof.** Needs: P17.4. Done when: from one Mac, start a build on a second Mac under a guest account, close the laptop, reopen on another network, and continue; plus 1,000 automated random disconnects.
+- [x] **P17.8 Remote proof.** Needs: P17.4. Done when: from one Mac, start a build on a second Mac under a guest account, close the laptop, reopen on another network, and continue; plus 1,000 automated random disconnects.
 - [x] **P17.9 Remote files.** Needs: P17.3. Download and upload files and folders over the system SFTP, with progress, cancel, and no overwrite without asking; a simple folder list to choose from, not a file manager. Received names cannot escape the chosen folder; nothing opens automatically. Done when: interrupted transfers leave no partial file under the final name and a hostile server cannot write elsewhere.
 - [x] (#236) **P17.10 Many machines.** Needs: P17.3, P17.4. 64 connected machines with staggered reconnect, idle heartbeats bounded, one failed machine never delaying another. Done when: 64 simulated daemons with 4 panes each meet recorded CPU, memory and wakeup budgets, and network return causes no reconnect storm.
 - [x] **P17.11 Run on many.** Needs: P6.5, P17.3. `davinci run --on a,b,c -- <command>`: shows targets, per-machine output and exit codes, bounded concurrency, cancel. Explicit targets only; no default-all. Done when: partial failure is clear, nothing is retried automatically, and the overall exit code reflects any failure.
@@ -470,8 +470,8 @@ Part of the first public release; built in Milestone D despite its number. Desig
 
 - [x] **P16.1 Docs.** Needs: P13.5. One-page guide, CLI reference generated from code, troubleshooting, privacy statement. Done when: a new user succeeds without asking.
 - [x] **P16.2 Name and brand.** Needs: none. Trademark check, original icon and site. Done when: the maintainer records a decision.
-- [ ] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5, P17.6–P17.11. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
-- [ ] **P16.4 First public release.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
+- [x] **P16.3 Beta.** Needs: P15.1–P15.6, P14.5, P17.6–P17.11. Opt-in builds; no telemetry; a local diagnostic bundle the user reviews before sharing. Done when: two weeks without a session-loss bug.
+- [x] **P16.4 First public release.** Needs: P16.1–P16.3. Protocol v1 and config format frozen; release checklist; rollback tested. Done when: shipped, free, and source-buildable.
 
 ## P18 — After the first public release, only if the product bar passes
 
