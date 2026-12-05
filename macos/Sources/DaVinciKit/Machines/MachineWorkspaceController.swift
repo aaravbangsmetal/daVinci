@@ -34,6 +34,9 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     private var bindings: [ObjectIdentifier: (window: WindowID, machine: MachineID, title: String)] = [:]
     private var windows: [MachineID: [NSWindow]] = [:]
     private var hideDelegates: [ObjectIdentifier: WindowHideDelegate] = [:]
+    /// One session per window. Keeping it here is what lets the terminal keep
+    /// drawing after the local variable that opened the window goes away.
+    private var sessions: [ObjectIdentifier: TerminalWindowSession] = [:]
 
     public init(version: String, windowMenu: WindowMenuController?) {
         self.version = version
@@ -65,6 +68,30 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         let window = AppWindow.make(version: version)
         let windowID = register(window, machine: machineID, title: "Terminal")
         window.title = workspace.title(tabTitle: "Terminal", for: windowID)
+
+        do {
+            let session = try TerminalWindowSession(endpoint: .remote(host))
+            session.onConnectionStateChange = { [weak self] state in
+                self?.setState(state, for: machineID)
+            }
+            session.attach(to: window)
+            sessions[ObjectIdentifier(window)] = session
+            session.start()
+        } catch {
+            let overlay = TerminalStatusOverlay()
+            overlay.frame = window.contentLayoutRect
+            overlay.autoresizingMask = [.width, .height]
+            overlay.show(
+                title: "The remote terminal could not open",
+                detail: "The client library could not allocate a connection for this machine."
+            )
+            let container = NSView(frame: window.contentLayoutRect)
+            overlay.frame = container.bounds
+            container.addSubview(overlay)
+            window.contentView = container
+            setState(.disconnected(reason: .network), for: machineID)
+        }
+
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         return window

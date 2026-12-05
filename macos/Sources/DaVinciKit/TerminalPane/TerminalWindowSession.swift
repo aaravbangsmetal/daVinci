@@ -87,23 +87,37 @@ public enum TerminalDaemonLocator {
 /// attach, so a failure always has a real overlay instead of a blank window.
 @MainActor
 public final class TerminalWindowSession {
+    /// Which daemon this window drives. A remote window still speaks the same
+    /// protocol; only the bytes between this Mac and the daemon travel through
+    /// SSH and `davincid bridge` instead of a local Unix socket.
+    public enum Endpoint: Equatable, Sendable {
+        case local
+        case remote(MachineHost)
+    }
+
     public let containerView = NSView(frame: .zero)
     public let overlay = TerminalStatusOverlay()
     public let paneView: TerminalPaneView
     public let client: DavinciClient
+    public let endpoint: Endpoint
+    /// Reports the machine state the title should show. A version mismatch is
+    /// a reachable machine, so it stays connected instead of looking offline.
+    public var onConnectionStateChange: ((MachineConnectionState) -> Void)?
 
     private weak var window: NSWindow?
     private let setupQueue = DispatchQueue(label: "davinci.terminal-setup", qos: .userInitiated)
     private var started = false
 
-    public init() throws {
+    public init(endpoint: Endpoint = .local) throws {
         let client = try DavinciClient(onWake: {})
         self.client = client
+        self.endpoint = endpoint
         self.paneView = TerminalPaneView(client: client)
         client.setWakeHandler { [weak paneView = paneView] in
             paneView?.refresh()
         }
         paneView.onError = { [weak self] error in
+            self?.onConnectionStateChange?(.disconnected(reason: .network))
             self?.overlay.show(
                 title: "The terminal connection was interrupted",
                 detail: TerminalWindowSession.describe(error),
@@ -130,13 +144,18 @@ public final class TerminalWindowSession {
     public func start() {
         guard !started else { return }
         started = true
-        overlay.show(title: "Connecting to the daemon", detail: "Starting your shell…")
+        switch endpoint {
+        case .local:
+            overlay.show(title: "Connecting to the daemon", detail: "Starting your shell…")
+        case .remote:
+            overlay.show(title: "Connecting to the machine", detail: "Opening a terminal over SSH…")
+        }
         let client = self.client
         let size = paneView.measuredViewSize()
-        let path = TerminalDaemonLocator.selectedSocketPath()
+        let endpoint = self.endpoint
 
         setupQueue.async { [weak self] in
-            let result = Self.prepare(client: client, socketPath: path, size: size)
+            let result = Self.prepare(client: client, endpoint: endpoint, size: size)
             Task { @MainActor in
                 self?.apply(result)
             }
@@ -149,10 +168,17 @@ public final class TerminalWindowSession {
         case let .ready(streamID):
             paneView.begin(streamID: streamID)
             overlay.hide()
+            onConnectionStateChange?(.connected)
             window?.makeFirstResponder(paneView)
             paneView.refresh()
         case let .failure(failure):
             FileHandle.standardError.write(Data("daVinci: terminal setup failed: \(failure.title) — \(failure.detail)\n".utf8))
+            if case .versionMismatch = failure {
+                // The machine answered; only the engine differs.
+                onConnectionStateChange?(.connected)
+            } else {
+                onConnectionStateChange?(.disconnected(reason: .network))
+            }
             overlay.show(
                 title: failure.title,
                 detail: failure.detail,
@@ -168,6 +194,7 @@ public final class TerminalWindowSession {
 
     private enum SetupFailure: Sendable {
         case daemon(String)
+        case unreachable(String)
         case versionMismatch(String)
         case unsupported(String)
         case invalidLayout(String)
@@ -175,6 +202,7 @@ public final class TerminalWindowSession {
         var title: String {
             switch self {
             case .daemon: return "The daemon is not available"
+            case .unreachable: return "The machine could not be reached"
             case .versionMismatch: return "The daemon uses a different terminal engine"
             case .unsupported: return "The daemon cannot attach a terminal"
             case .invalidLayout: return "The daemon returned no terminal pane"
@@ -183,8 +211,9 @@ public final class TerminalWindowSession {
 
         var detail: String {
             switch self {
-            case .daemon(let detail), .versionMismatch(let detail),
-                 .unsupported(let detail), .invalidLayout(let detail):
+            case .daemon(let detail), .unreachable(let detail),
+                 .versionMismatch(let detail), .unsupported(let detail),
+                 .invalidLayout(let detail):
                 return detail
             }
         }
@@ -199,36 +228,59 @@ public final class TerminalWindowSession {
 
     nonisolated private static func prepare(
         client: DavinciClient,
-        socketPath: String,
+        endpoint: Endpoint,
         size: PaneViewSize
     ) -> SetupResult {
-        do {
-            try TerminalDaemonLocator.ensureDaemon(at: socketPath)
-        } catch {
-            return .failure(.daemon("daVinci could not start the local daemon."))
-        }
-
-        do {
-            try client.connect(socketPath: socketPath)
-        } catch let error as DavinciClientError {
-            if case .status(DAVINCI_NOT_CONNECTED.rawValue) = error {
-                // A retry reuses the client that is already connected.
-            } else {
-                return .failure(.daemon(describe(error)))
+        let isRemote: Bool
+        switch endpoint {
+        case .local:
+            isRemote = false
+            let socketPath = TerminalDaemonLocator.selectedSocketPath()
+            do {
+                try TerminalDaemonLocator.ensureDaemon(at: socketPath)
+            } catch {
+                return .failure(.daemon("daVinci could not start the local daemon."))
             }
-        } catch {
-            return .failure(.daemon("The local method could not connect to the daemon."))
+
+            do {
+                try client.connect(socketPath: socketPath)
+            } catch let error as DavinciClientError {
+                if case .status(DAVINCI_NOT_CONNECTED.rawValue) = error {
+                    // A retry reuses the client that is already connected.
+                } else {
+                    return .failure(.daemon(describe(error)))
+                }
+            } catch {
+                return .failure(.daemon("The local method could not connect to the daemon."))
+            }
+        case let .remote(host):
+            isRemote = true
+            do {
+                try client.connectRemote(destination: host.sshDestination, port: host.port)
+            } catch let error as DavinciClientError {
+                if case .status(DAVINCI_NOT_CONNECTED.rawValue) = error {
+                    // A retry reuses the SSH connection the client already owns.
+                } else {
+                    return .failure(.unreachable(describeRemote(error)))
+                }
+            } catch {
+                return .failure(.unreachable("The SSH transport could not start."))
+            }
         }
 
         let list: [String: Any]
         do {
             list = try client.request(method: "window.list")
         } catch let error as DavinciClientError {
+            if isRemote { return .failure(.unreachable(describeRemote(error))) }
             if case let .daemon(code, _) = error, code == "unsupported" {
                 return .failure(.unsupported(describe(error)))
             }
             return .failure(.daemon(describe(error)))
         } catch {
+            if isRemote {
+                return .failure(.unreachable("The machine did not answer the daemon request."))
+            }
             return .failure(.daemon("The daemon did not answer window.list."))
         }
 
@@ -241,6 +293,11 @@ public final class TerminalWindowSession {
         if state == 2 {
             return .failure(.versionMismatch(
                 "This app and the running daemon were built with different terminal engines. Quit the daemon or restart it with this build before attaching."
+            ))
+        }
+        if isRemote, state == 3 {
+            return .failure(.unreachable(
+                "The machine answered SSH but not the daemon handshake. Check Remote Login and that davincid is installed there."
             ))
         }
 
@@ -287,6 +344,22 @@ public final class TerminalWindowSession {
             throw DavinciClientError.invalidFrame
         }
         return id
+    }
+
+    /// Remote failures name the cause without repeating the host, which is
+    /// already in the window title. The transport keeps host-key and auth
+    /// details; the window only needs to say what to check.
+    nonisolated private static func describeRemote(_ error: DavinciClientError) -> String {
+        switch error {
+        case .status(DAVINCI_INVALID_ARGUMENT.rawValue):
+            return "The machine name is not a valid SSH destination."
+        case .status(DAVINCI_NOT_CONNECTED.rawValue), .status(DAVINCI_IO_ERROR.rawValue):
+            return "The SSH connection could not be started. Check the host, the user name and Remote Login."
+        case .status(DAVINCI_OUT_OF_MEMORY.rawValue):
+            return "daVinci ran out of memory before it could open the SSH connection."
+        default:
+            return "The machine could not be reached over SSH. Check Remote Login and the user name, then try again."
+        }
     }
 
     nonisolated private static func describe(_ error: DavinciClientError) -> String {

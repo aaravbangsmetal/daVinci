@@ -58,6 +58,22 @@ export fn davinci_client_connect(client: ?*Client, socket_path: ?[*:0]const u8) 
     return .ok;
 }
 
+/// App-local remote entry point. The destination is one SSH argument and the
+/// transport never builds a shell command. A zero port means the user's SSH
+/// config decides.
+export fn davinci_client_connect_remote(
+    client: ?*Client,
+    destination: ?[*:0]const u8,
+    port: u16,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const host = destination orelse return .invalid_argument;
+    const text = std.mem.span(host);
+    if (text.len == 0) return .invalid_argument;
+    value.connectRemote(text, if (port == 0) null else port) catch |err| return statusFor(err);
+    return .ok;
+}
+
 export fn davinci_client_request(
     client: ?*Client,
     request_id: u64,
@@ -301,6 +317,7 @@ test {
     _ = ssh;
     _ = machine;
     _ = @import("client.zig");
+    _ = @import("remote-test.zig");
 }
 
 test "version is exported as a C string" {
@@ -309,6 +326,24 @@ test "version is exported as a C string" {
 
 test "abi version matches the header" {
     try std.testing.expectEqual(@as(u32, 1), davinci_client_abi_version());
+}
+
+test "the remote entry point validates its arguments" {
+    try std.testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_connect_remote(null, "guest@example.test", 0),
+    );
+
+    const client = try Client.init(std.testing.allocator, null);
+    defer client.deinit();
+    try std.testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_connect_remote(client, null, 0),
+    );
+    try std.testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_connect_remote(client, "", 0),
+    );
 }
 
 test "client sees terminal and protocol" {

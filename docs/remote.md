@@ -25,6 +25,23 @@ The other Mac runs the same per-user daemon. Programs live there, so they contin
 
 The other Mac needs Remote Login enabled and an account. For a friend's Mac, recommend a **separate standard account** made for the guest: SSH access is full access to whichever account it uses.
 
+## The app's connection
+
+A `TerminalWindowSession` targets either the local socket or one SSH host. For a
+remote window, the app-local `davinci_client_connect_remote` entry takes the
+`user@host` destination and an optional port, and hands both to the same
+`src/client/ssh.zig` transport the CLI uses. The terminal stream and each
+short-lived control request (for example `window.list`) travel through
+`davincid bridge`; the alternative would duplicate host-key, agent and askpass
+handling in Swift, which this keeps in one place.
+
+The window title names the machine and its reconnect state. An unreachable host
+or an engine mismatch keeps the pane surface and shows a failure overlay; the
+hostname is never written to stderr. `MachineChecks` proves the window receives
+a `TerminalPaneView`, and a Zig test replaces the SSH executable with a script
+that feeds the same frame stream, so connect, attach and render run without a
+second Mac. The real two-Mac disconnect run stays P17.8.
+
 ## Installing the daemon there
 
 The app never installs silently and never asks for an administrator password.
