@@ -27,6 +27,15 @@ davinci_status davinci_client_response(davinci_client *client,
  * engine, 3 failed or closed. */
 uint8_t davinci_client_connection_state(davinci_client *client);
 
+/* Connects to a remote daemon through the system SSH client and the
+ * `davincid bridge` command. `destination` is one `user@host` argument, never
+ * a shell command; `port` is 0 to use the user's SSH config. Control requests
+ * and the terminal stream both use this destination. Host-key and auth
+ * handling stay inside the SSH transport. */
+davinci_status davinci_client_connect_remote(davinci_client *client,
+                                             const char *destination,
+                                             uint16_t port);
+
 #ifdef __cplusplus
 }
 #endif

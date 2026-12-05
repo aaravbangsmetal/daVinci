@@ -61,6 +61,18 @@ public final class DavinciClient: @unchecked Sendable {
         }
     }
 
+    /// Connects through the system SSH client and `davincid bridge`. The
+    /// destination is one argument; the transport rejects option-like and
+    /// control-character names before starting a process. A nil port lets the
+    /// user's SSH config decide.
+    public func connectRemote(destination: String, port: UInt16?) throws {
+        try destination.withCString { host in
+            try Self.check(
+                davinci_client_connect_remote(handle, host, port ?? 0)
+            )
+        }
+    }
+
     /// Sends one control request on a short-lived connection and returns its
     /// `result` object. The request method and parameter object are validated
     /// by the daemon, never by this wrapper.

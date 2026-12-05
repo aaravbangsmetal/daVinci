@@ -71,6 +71,15 @@ public struct MachineHost: Hashable, Sendable, Comparable, CustomStringConvertib
     /// repeating the account in every window title.
     public var displayName: String { address }
 
+    /// The destination as one SSH argument. The port is separate so it can
+    /// become `-p`, never a colon the transport could read as part of a host.
+    /// IPv6 literals keep their brackets because SSH needs them there.
+    public var sshDestination: String {
+        let host = address.contains(":") ? "[\(address)]" : address
+        guard let user else { return host }
+        return "\(user)@\(host)"
+    }
+
     public static func < (lhs: MachineHost, rhs: MachineHost) -> Bool {
         lhs.rawValue.localizedStandardCompare(rhs.rawValue) == .orderedAscending
     }

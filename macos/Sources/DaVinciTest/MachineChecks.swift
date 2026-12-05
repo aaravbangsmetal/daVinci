@@ -11,6 +11,7 @@ enum MachineChecks {
         workspaceChecks(check)
         finderChecks(check)
         windowChecks(check)
+        remoteWindowChecks(check)
     }
 
     private static func hostChecks(_ check: (String, Bool) -> Void) {
@@ -27,6 +28,17 @@ enum MachineChecks {
         check("machines: empty user is rejected", MachineHost(rawValue: "@host") == nil)
         check("machines: empty address is rejected", MachineHost(rawValue: "user@") == nil)
         check("machines: display omits the account", MachineHost(rawValue: "you@mac")?.displayName == "mac")
+
+        let named = MachineHost(rawValue: "you@other-mac.local")
+        check("machines: the SSH destination keeps the account", named?.sshDestination == "you@other-mac.local")
+        check("machines: the SSH destination leaves the port separate", named?.port == nil)
+        let bare = MachineHost(rawValue: "build-mac")
+        check("machines: the SSH destination is a bare host without a user", bare?.sshDestination == "build-mac")
+        let ipv6 = MachineHost(rawValue: "you@[fe80::1]:2222")
+        check(
+            "machines: the SSH destination brackets IPv6 and omits the port",
+            ipv6?.sshDestination == "you@[fe80::1]" && ipv6?.port == 2222
+        )
 
         check("machines: a bare word is not a candidate", MachineHost.candidate(from: "finder") == nil)
         check("machines: dotted text is a candidate", MachineHost.candidate(from: "mac.local") != nil)
@@ -256,5 +268,42 @@ enum MachineChecks {
         )
         controller.reveal(first)
         check("machines: revealing a grouped window removes it", controller.hiddenWindows.map(\.title) == ["Build"])
+    }
+
+    /// The machine window is a real pane target, not an empty AppKit window.
+    /// The transport-invalid host makes the setup fail before any SSH process
+    /// exists while still exercising the connect-path wiring.
+    private static func remoteWindowChecks(_ check: (String, Bool) -> Void) {
+        let host = MachineHost(rawValue: "guest@build-mac.local")!
+        guard let session = try? TerminalWindowSession(endpoint: .remote(host)) else {
+            check("machines: a remote session allocates", false)
+            return
+        }
+        let window = AppWindow.make(version: "test")
+        session.attach(to: window)
+        check("machines: a remote session keeps its host", session.endpoint == .remote(host))
+        check(
+            "machines: a remote window installs a terminal pane",
+            window.contentView?.subviews.contains { $0 is TerminalPaneView } == true
+        )
+        check(
+            "machines: a remote window has a failure overlay ready",
+            window.contentView?.subviews.contains { $0 is TerminalStatusOverlay } == true
+        )
+        window.orderOut(nil)
+
+        let controller = MachineWorkspaceController(version: "test", windowMenu: nil)
+        let unroutable = MachineHost(rawValue: "guest;invalid@build-mac.local")!
+        let remoteWindow = controller.connect(to: unroutable)
+        check(
+            "machines: connecting opens a window named for the machine",
+            remoteWindow.title.contains("build-mac.local")
+        )
+        check(
+            "machines: connecting installs a terminal pane",
+            remoteWindow.contentView?.subviews.contains { $0 is TerminalPaneView } == true
+        )
+        remoteWindow.orderOut(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 }

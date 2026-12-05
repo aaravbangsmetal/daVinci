@@ -11,6 +11,7 @@ const control_mod = @import("control.zig");
 const attach_mod = @import("attach.zig");
 const connection_mod = @import("connection.zig");
 const transport_mod = @import("transport.zig");
+const ssh = @import("ssh.zig");
 const Mutex = @import("mutex.zig").Mutex;
 
 pub const Wake = struct {
@@ -45,6 +46,20 @@ const PathContext = struct {
     path: []const u8,
 };
 
+/// Owns the borrowed SSH options for one remote connection. The destination is
+/// duplicated because the C caller's string does not outlive the call; every
+/// other option points at the same static defaults the transport already uses.
+const RemoteContext = struct {
+    allocator: std.mem.Allocator,
+    destination: [:0]u8,
+    connector: ssh.Connector,
+
+    fn deinit(self: *RemoteContext) void {
+        self.allocator.free(self.destination);
+        self.allocator.destroy(self);
+    }
+};
+
 const PendingInput = struct {
     message_type: protocol.MessageType,
     bytes: []u8,
@@ -61,6 +76,7 @@ pub const Client = struct {
 
     connection: ?*connection_mod.Connection = null,
     path_context: ?*PathContext = null,
+    remote_context: ?*RemoteContext = null,
     pane_id: u128 = 0,
     view_size: attach_mod.ViewSize = .{ .cols = 80, .rows = 24 },
     attached: bool = false,
@@ -109,6 +125,7 @@ pub const Client = struct {
             self.allocator.free(context.path);
             self.allocator.destroy(context);
         }
+        if (self.remote_context) |context| context.deinit();
         self.allocator.destroy(self);
     }
 
@@ -149,6 +166,63 @@ pub const Client = struct {
         self.connection = connection;
         self.path_context = context;
         try self.start();
+    }
+
+    /// Connects to a remote daemon through the system SSH client and the
+    /// `davincid bridge` command. `destination` is `user@host`; the port, when
+    /// present, becomes SSH's `-p` so a colon is never parsed as part of the
+    /// host name. Control requests use their own short-lived SSH transport,
+    /// exactly as the local path opens a fresh Unix socket per request.
+    pub fn connectRemote(
+        self: *Client,
+        destination: []const u8,
+        port: ?u16,
+    ) !void {
+        try self.connectRemoteOptions(.{ .destination = destination, .port = port });
+    }
+
+    /// The test seam: the caller may replace the SSH executable or command.
+    /// Every slice in `options` is borrowed for the life of this client.
+    pub fn connectRemoteOptions(self: *Client, options: ssh.Options) !void {
+        if (self.connection != null) return error.AlreadyConnected;
+        if (options.destination.len == 0) return error.InvalidArgument;
+        ssh.validate(options) catch return error.InvalidArgument;
+
+        const destination = try self.allocator.dupeSentinel(u8, options.destination, 0);
+        const context = self.allocator.create(RemoteContext) catch |err| {
+            self.allocator.free(destination);
+            return err;
+        };
+        var effective = options;
+        effective.destination = destination;
+        context.* = .{
+            .allocator = self.allocator,
+            .destination = destination,
+            .connector = ssh.Connector.init(effective),
+        };
+
+        const machine = randomMachine();
+        const connection = self.app.add(.{
+            .machine = machine,
+            .connector = context.connector.connection(),
+        }) catch |err| {
+            context.deinit();
+            return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => error.InvalidArgument,
+            };
+        };
+        self.connection = connection;
+        self.remote_context = context;
+        self.start() catch |err| {
+            // A failed thread spawn must not leave a connection pointing at
+            // the freed connector.
+            self.connection = null;
+            self.remote_context = null;
+            _ = self.app.remove(machine);
+            context.deinit();
+            return err;
+        };
     }
 
     fn start(self: *Client) Error!void {
@@ -342,10 +416,26 @@ pub const Client = struct {
     ) !void {
         self.control_mutex.lock();
         defer self.control_mutex.unlock();
-        const path = if (self.path_context) |context| context.path else return error.NotConnected;
         var response: std.ArrayList(u8) = .empty;
         defer response.deinit(self.allocator);
-        try control_mod.request(self.allocator, path, request_id, method, params, &response);
+        if (self.remote_context) |context| {
+            var transport = ssh.open(self.allocator, context.connector.options) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.NotConnected,
+            };
+            defer transport.close();
+            try control_mod.requestTransport(
+                self.allocator,
+                transport,
+                request_id,
+                method,
+                params,
+                &response,
+            );
+        } else {
+            const path = if (self.path_context) |context| context.path else return error.NotConnected;
+            try control_mod.request(self.allocator, path, request_id, method, params, &response);
+        }
 
         self.mutex.lock();
         self.control_response.clearRetainingCapacity();
@@ -560,6 +650,14 @@ pub const Client = struct {
 fn connectUnix(context: *anyopaque, allocator: std.mem.Allocator) transport_mod.ConnectError!transport_mod.Transport {
     const path: *PathContext = @ptrCast(@alignCast(context));
     return transport_mod.connectUnix(allocator, path.path);
+}
+
+fn randomMachine() u128 {
+    var bytes: [16]u8 = undefined;
+    std.c.arc4random_buf(&bytes, bytes.len);
+    var machine = std.mem.readInt(u128, &bytes, .little);
+    if (machine == 0) machine = 1;
+    return machine;
 }
 
 pub fn viewSize(size: abi.ViewSize) Error!attach_mod.ViewSize {
