@@ -130,6 +130,15 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         return searching
     }
 
+    /// Tell the bar that the pane produced a newer content snapshot. The
+    /// session resumes from its scanned prefix; a fresh query restarts the
+    /// scan and the timer starts again only while rows remain.
+    public func contentDidChange() {
+        refreshContent()
+        updateUI()
+        onHighlightsChanged?(session)
+    }
+
     @discardableResult
     public func nextMatch() -> FindMatch? {
         let match = session.next()

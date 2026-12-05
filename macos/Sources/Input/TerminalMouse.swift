@@ -175,8 +175,25 @@ public protocol TerminalMouseSink: AnyObject {
 @MainActor
 public protocol TerminalMouseSelectionSink: AnyObject {
     func beginSelection(at cell: TerminalMouseCell, clickCount: Int)
+    /// Modifiers are supplied so a Shift-click can extend an existing range
+    /// and Option-drag can start a block. The default keeps older sinks simple.
+    func beginSelection(
+        at cell: TerminalMouseCell,
+        clickCount: Int,
+        modifiers: TerminalModifiers
+    )
     func extendSelection(to cell: TerminalMouseCell)
     func endSelection(at cell: TerminalMouseCell)
+}
+
+extension TerminalMouseSelectionSink {
+    public func beginSelection(
+        at cell: TerminalMouseCell,
+        clickCount: Int,
+        modifiers: TerminalModifiers
+    ) {
+        beginSelection(at: cell, clickCount: clickCount)
+    }
 }
 
 /// Receives local scrollback movement. Momentum deltas arrive as fractional
@@ -233,7 +250,8 @@ public final class TerminalMouseController {
                 selecting = true
                 selectionSink?.beginSelection(
                     at: location.cell,
-                    clickCount: max(1, clickCount)
+                    clickCount: max(1, clickCount),
+                    modifiers: mods
                 )
                 return
             }

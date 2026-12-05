@@ -1,18 +1,35 @@
 import AppKit
 import CDavinci
+import Foundation
 import Input
 import TerminalView
 
 /// The pane surface: it owns the frame source, forwards committed text and
 /// keys to the C client, and reports its measured size back to the daemon.
+/// It also adapts the frame stream to the interaction models: local selection,
+/// clipboard, incremental find and scrollback all resolve against stable row
+/// identities from the mirror.
 @MainActor
-public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, TerminalInputSink {
+public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, TerminalInputSink,
+    TerminalMouseSelectionSink, TerminalMouseScrollSink, PasteSink,
+    FindContentSource, NSMenuItemValidation {
     public let client: DavinciClient
     public let surface: TerminalView
     public private(set) var streamID: UInt64 = 0
     public private(set) var dirtyRows: [UInt32] = []
     public var onError: ((DavinciClientError) -> Void)?
 
+    /// Latest frame projected onto the interaction models. Row identities are
+    /// the engine's, so a selection survives output arriving above it.
+    public private(set) var content = TerminalFrameContent.empty
+    public private(set) var contentVersion: UInt64 = 0
+
+    private var retained = TerminalRetainedContent()
+    private var selection = SelectionModel()
+    private var scroll = ScrollModel(viewportLines: 0, totalLines: 0)
+    private var lastSentScroll = 0
+    private var findController: FindBarController?
+    private var pendingFindRefresh = false
     private var lastSize: PaneViewSize?
 
     public init(client: DavinciClient) {
@@ -22,6 +39,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         sink = self
         surface.frameSource = self
         surface.autoresizingMask = [.width, .height]
+        mouseGeometryProvider = { [weak self] in self?.mouseGeometry() }
+        selectionSink = self
+        scrollSink = self
     }
 
     @available(*, unavailable)
@@ -47,6 +67,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public func begin(streamID: UInt64) {
         self.streamID = streamID
         lastSize = measuredViewSize()
+        resetInteraction()
         surface.invalidateFrame()
     }
 
@@ -91,13 +112,207 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
     }
 
+    // MARK: - Clipboard
+
+    /// Edit > Copy. The selection text is computed from retained rows, so it
+    /// stays exact across soft wraps and wide cells.
+    @objc public func copy(_ sender: Any?) {
+        guard let text = selectionText(), !text.isEmpty else { return }
+        Clipboard.setString(text)
+    }
+
+    /// Edit > Paste. `Paste` chunks on grapheme boundaries; the daemon wraps
+    /// the run in bracketed paste when the program enabled it.
     @objc public func paste(_ sender: Any?) {
-        guard streamID != 0,
-              let text = NSPasteboard.general.string(forType: .string),
-              !text.isEmpty
-        else { return }
+        guard streamID != 0, let text = Clipboard.string(), !text.isEmpty else { return }
+        jumpToBottomIfNeeded()
+        let firstID = UInt32.random(in: 1...UInt32.max)
+        Paste.send(text, to: self, startingAt: firstID)
+    }
+
+    @objc public override func selectAll(_ sender: Any?) {
+        guard streamID != 0 else { return }
+        selection.selectAll(in: retained.lines)
+        updateSelectionHighlights()
+    }
+
+    @objc public func showFind(_ sender: Any?) {
+        guard streamID != 0 else { return }
+        if findController == nil {
+            let controller = FindBarController(host: surface, source: self)
+            controller.onHighlightsChanged = { [weak self] session in
+                self?.applyFind(session)
+            }
+            findController = controller
+        }
+        findController?.toggle()
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(copy(_:)):
+            return !(selectionText()?.isEmpty ?? true)
+        case #selector(paste(_:)):
+            return streamID != 0 && !(Clipboard.string()?.isEmpty ?? true)
+        case #selector(selectAll(_:)):
+            return streamID != 0 && !retained.lines.isEmpty
+        case #selector(showFind(_:)):
+            return streamID != 0
+        default:
+            return true
+        }
+    }
+
+    // MARK: - Selection
+
+    public func beginSelection(at cell: TerminalMouseCell, clickCount: Int) {
+        beginSelection(at: cell, clickCount: clickCount, modifiers: [])
+    }
+
+    public func beginSelection(
+        at cell: TerminalMouseCell,
+        clickCount: Int,
+        modifiers: TerminalModifiers
+    ) {
+        guard let point = content.point(at: cell) else { return }
+        var gestureModifiers: SelectionGestureModifiers = []
+        if modifiers.contains(.shift) { gestureModifiers.insert(.shift) }
+        if modifiers.contains(.option) { gestureModifiers.insert(.block) }
+        selection.begin(
+            at: point,
+            clickCount: clickCount,
+            modifiers: gestureModifiers,
+            in: retained.lines
+        )
+        updateSelectionHighlights()
+    }
+
+    public func extendSelection(to cell: TerminalMouseCell) {
+        guard let point = content.point(at: cell) else { return }
+        selection.drag(to: point, in: retained.lines)
+        updateSelectionHighlights()
+    }
+
+    public func endSelection(at cell: TerminalMouseCell) {
+        if let point = content.point(at: cell) {
+            selection.drag(to: point, in: retained.lines)
+        }
+        selection.endDrag()
+        updateSelectionHighlights()
+    }
+
+    private func selectionText() -> String? {
+        selection.text(in: retained.lines)
+    }
+
+    private func updateSelectionHighlights() {
+        let ranges = selection.ranges(in: retained.lines)
+        let highlights = content.selectionHighlights(forRanges: ranges)
+        if surface.selectionHighlights != highlights {
+            surface.selectionHighlights = highlights
+        }
+    }
+
+    // MARK: - Scrollback
+
+    public func scrollTerminal(byLines lines: Double) {
+        guard streamID != 0, lines.isFinite, !mouse.alternateScreen else { return }
+        scroll.update(
+            viewportLines: max(1, content.viewportRows),
+            totalLines: max(1, content.viewportRows) + 1_000_000
+        )
+        scroll.scroll(byLines: lines)
+        applyScrollTarget()
+    }
+
+    private func applyScrollTarget() {
+        let desired = Int(scroll.target.rounded())
+        guard desired != lastSentScroll else {
+            updateScrollIndicator()
+            return
+        }
+        let delta = desired - lastSentScroll
+        let direction: TerminalScrollKind = delta > 0 ? .up : .down
         do {
-            try client.sendPaste(streamID: streamID, text: text)
+            try client.scroll(
+                streamID: streamID,
+                kind: direction,
+                value: Int32(clamping: abs(delta))
+            )
+            lastSentScroll = desired
+        } catch let error as DavinciClientError {
+            onError?(error)
+        } catch {
+            onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
+        }
+        updateScrollIndicator()
+    }
+
+    private func jumpToBottomIfNeeded() {
+        guard streamID != 0, !scroll.isAtBottom else { return }
+        do {
+            try client.scroll(streamID: streamID, kind: .bottom)
+            scroll.jumpToBottom()
+            lastSentScroll = 0
+        } catch let error as DavinciClientError {
+            onError?(error)
+        } catch {
+            onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
+        }
+        updateScrollIndicator()
+    }
+
+    private func updateScrollIndicator() {
+        let offset = scroll.target
+        if offset <= 0.000_001 {
+            if surface.scrollIndicatorFraction != nil {
+                surface.scrollIndicatorFraction = nil
+            }
+            return
+        }
+        let rows = Double(max(1, content.viewportRows))
+        let fraction = min(1, offset / (offset + rows * 4))
+        if surface.scrollIndicatorFraction != fraction {
+            surface.scrollIndicatorFraction = fraction
+        }
+    }
+
+    // MARK: - Find
+
+    public var findContentVersion: UInt64 { contentVersion }
+
+    public func findContentLines() -> [FindLine] {
+        retained.lines.map(FindLine.init(line:))
+    }
+
+    private func applyFind(_ session: FindSession) {
+        let highlights = content.findHighlights(for: session)
+        if surface.findHighlights != highlights {
+            surface.findHighlights = highlights
+        }
+    }
+
+    private func scheduleFindRefresh() {
+        guard findController?.isVisible == true, !pendingFindRefresh else { return }
+        pendingFindRefresh = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingFindRefresh = false
+            self.findController?.contentDidChange()
+        }
+    }
+
+    // MARK: - PasteSink
+
+    public func sendPaste(_ chunk: PasteChunk) {
+        guard streamID != 0 else { return }
+        do {
+            try client.sendPaste(
+                streamID: streamID,
+                pasteID: chunk.id,
+                text: chunk.text,
+                isLast: chunk.isLast
+            )
         } catch let error as DavinciClientError {
             onError?(error)
         } catch {
@@ -112,15 +327,66 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
               let acquired = client.acquireTerminalFrame(streamID: streamID)
         else { return nil }
         dirtyRows = acquired.1
+        apply(frame: acquired.0)
         return acquired.0
     }
 
     public func releaseFrame() {}
 
+    private func apply(frame: TerminalFrame) {
+        let next = TerminalFrameContent(frame: frame)
+        mouse.alternateScreen = frame.screen == .alternate
+        guard next != content else { return }
+        content = next
+        if retained.merge(next.lines) {
+            contentVersion &+= 1
+        }
+        scroll.update(
+            viewportLines: max(1, next.viewportRows),
+            totalLines: max(1, next.viewportRows) + 1_000_000
+        )
+        updateSelectionHighlights()
+        updateScrollIndicator()
+        scheduleFindRefresh()
+    }
+
+    private func resetInteraction() {
+        content = .empty
+        contentVersion &+= 1
+        retained.removeAll()
+        selection.clear()
+        scroll = ScrollModel(viewportLines: 0, totalLines: 0)
+        lastSentScroll = 0
+        surface.selectionHighlights = []
+        surface.findHighlights = []
+        surface.scrollIndicatorFraction = nil
+        findController?.hide()
+    }
+
+    private func mouseGeometry() -> TerminalMouseGeometry? {
+        let bounds = surface.bounds
+        guard !bounds.isEmpty else { return nil }
+        let metrics = surface.renderer.metrics
+        let columns = content.columns > 0
+            ? content.columns
+            : max(1, Int(bounds.width / metrics.cellWidth))
+        let rows = content.viewportRows > 0
+            ? content.viewportRows
+            : max(1, Int(bounds.height / metrics.cellHeight))
+        return TerminalMouseGeometry(
+            bounds: bounds,
+            columns: columns,
+            rows: rows,
+            cellWidth: metrics.cellWidth,
+            cellHeight: metrics.cellHeight
+        )
+    }
+
     // MARK: - TerminalInputSink
 
     public func send(_ event: TerminalInputEvent) {
         guard streamID != 0 else { return }
+        jumpToBottomIfNeeded()
         do {
             switch event {
             case .text(let text):

@@ -205,6 +205,23 @@ public struct TerminalRow: Equatable, Hashable, Sendable {
             softWrapped: softWrapped
         )
     }
+
+    /// Convenience for tests and fixtures: every character occupies one cell.
+    public init(text: String, softWrapped: Bool = false) {
+        self.init(
+            cells: text.map { TerminalCell(text: String($0), width: 1) },
+            softWrapped: softWrapped
+        )
+    }
+
+    /// Convenience for rows with explicit widths. A zero width is a wide
+    /// glyph's continuation cell.
+    public init(cells: [(text: String, width: UInt8)], softWrapped: Bool = false) {
+        self.init(
+            cells: cells.map { TerminalCell(text: $0.text, width: $0.width) },
+            softWrapped: softWrapped
+        )
+    }
 }
 
 extension TerminalRow: Codable {
@@ -352,6 +369,10 @@ public struct TerminalFrame: Equatable, Sendable {
     public var screen: TerminalScreenMode
     public var history: [TerminalRow]
     public var screenRows: [TerminalRow]
+    /// Stable identities for `screenRows`, in the same order. They survive
+    /// viewport scrolling, so an app selection or find result stays on its
+    /// text while output arrives. Empty when the source does not supply them.
+    public var rowIDs: [UInt64]
     public var scrollbackOffset: Int
     public var cursor: TerminalCursor?
     public var defaultForeground: TerminalColor
@@ -364,6 +385,7 @@ public struct TerminalFrame: Equatable, Sendable {
         screen: TerminalScreenMode = .primary,
         history: [TerminalRow] = [],
         screenRows: [TerminalRow] = [],
+        rowIDs: [UInt64] = [],
         scrollbackOffset: Int = 0,
         cursor: TerminalCursor? = nil,
         defaultForeground: TerminalColor = .defaultForeground,
@@ -375,6 +397,7 @@ public struct TerminalFrame: Equatable, Sendable {
         self.screen = screen
         self.history = history
         self.screenRows = screenRows
+        self.rowIDs = rowIDs
         self.scrollbackOffset = scrollbackOffset
         self.cursor = cursor
         self.defaultForeground = defaultForeground
@@ -464,6 +487,7 @@ extension TerminalFrame: Codable {
     private enum CodingKeys: String, CodingKey {
         case columns, rows, screen, history
         case screenRows = "screen_rows"
+        case rowIDs = "row_ids"
         case scrollbackOffset = "scrollback_offset"
         case cursor
         case defaultForeground = "default_foreground"
@@ -480,6 +504,7 @@ extension TerminalFrame: Codable {
                 ?? .primary,
             history: try container.decodeIfPresent([TerminalRow].self, forKey: .history) ?? [],
             screenRows: try container.decodeIfPresent([TerminalRow].self, forKey: .screenRows) ?? [],
+            rowIDs: try container.decodeIfPresent([UInt64].self, forKey: .rowIDs) ?? [],
             scrollbackOffset: try container.decodeIfPresent(Int.self, forKey: .scrollbackOffset) ?? 0,
             cursor: try container.decodeIfPresent(TerminalCursor.self, forKey: .cursor),
             defaultForeground: try container.decodeIfPresent(TerminalColor.self, forKey: .defaultForeground)
@@ -497,6 +522,7 @@ extension TerminalFrame: Codable {
         try container.encode(screen, forKey: .screen)
         try container.encode(history, forKey: .history)
         try container.encode(screenRows, forKey: .screenRows)
+        if !rowIDs.isEmpty { try container.encode(rowIDs, forKey: .rowIDs) }
         try container.encode(scrollbackOffset, forKey: .scrollbackOffset)
         try container.encodeIfPresent(cursor, forKey: .cursor)
         try container.encode(defaultForeground, forKey: .defaultForeground)

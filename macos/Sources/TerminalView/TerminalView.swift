@@ -34,6 +34,20 @@ public struct TerminalFindHighlight: Equatable, Sendable {
     }
 }
 
+/// One painted run of a text selection, expressed in the frame's combined
+/// source rows. `TerminalView` maps the row through scrollback to the viewport.
+public struct TerminalSelectionHighlight: Equatable, Sendable {
+    public var row: Int
+    public var column: Int
+    public var length: Int
+
+    public init(row: Int, column: Int, length: Int) {
+        self.row = row
+        self.column = column
+        self.length = max(0, length)
+    }
+}
+
 /// AppKit host for the CoreText reference renderer. It draws one frame per
 /// display pass, never queues frames, and asks the source for a fresh snapshot
 /// each time AppKit needs pixels.
@@ -54,6 +68,18 @@ public final class TerminalView: NSView {
     /// Find highlights are drawn above the text so they do not alter the
     /// renderer plan or fixture output. Row indices match `history + screen`.
     public var findHighlights: [TerminalFindHighlight] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    /// Selection runs are painted over the reference frame as one tinted
+    /// layer, keeping the renderer plan unchanged for fixtures.
+    public var selectionHighlights: [TerminalSelectionHighlight] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    /// Fraction above the live bottom, 0 at the bottom and 1 at the top. Nil
+    /// hides the indicator while the view follows live output.
+    public var scrollIndicatorFraction: Double? {
         didSet { needsDisplay = true }
     }
 
@@ -153,7 +179,9 @@ public final class TerminalView: NSView {
             showCursor: cursorBlink.isOn,
             imageCache: imageCache
         )
+        drawSelectionHighlights(for: frame, in: context, bounds: bounds)
         drawFindHighlights(for: frame, in: context, bounds: bounds)
+        drawScrollIndicator(in: context)
         drawHoverPreview(in: context)
         updateCursorAnimation()
     }
@@ -193,6 +221,51 @@ public final class TerminalView: NSView {
         return rects
     }
 
+    /// Rectangles for the current selection, clipped to the viewport. Rows are
+    /// combined source rows so a selection stays on its text while output
+    /// scrolls; a wide glyph is never split because the app resolves the
+    /// column range before it reaches the view.
+    public func selectionHighlightRects(
+        for frame: TerminalFrame,
+        in bounds: CGRect? = nil
+    ) -> [PaintedRect] {
+        let area = bounds ?? self.bounds
+        guard frame.columns > 0, frame.rows > 0, !selectionHighlights.isEmpty else { return [] }
+        let resolved = frame.resolve()
+        var rects: [PaintedRect] = []
+        for highlight in selectionHighlights {
+            let visibleRow = highlight.row - resolved.firstSourceRow
+            guard visibleRow >= 0, visibleRow < frame.rows else { continue }
+            let column = max(0, highlight.column)
+            let available = frame.columns - column
+            guard available > 0, highlight.length > 0 else { continue }
+            let length = min(highlight.length, available)
+            rects.append(
+                PaintedRect(
+                    rect: renderer.metrics.cellRect(
+                        column: column,
+                        row: visibleRow,
+                        width: length,
+                        in: area
+                    ),
+                    color: TerminalView.selectionHighlightColor
+                )
+            )
+        }
+        return rects
+    }
+
+    private func drawSelectionHighlights(
+        for frame: TerminalFrame,
+        in context: CGContext,
+        bounds: CGRect
+    ) {
+        for painted in selectionHighlightRects(for: frame, in: bounds) {
+            context.setFillColor(painted.color.cgColor)
+            context.fill(painted.rect)
+        }
+    }
+
     private func drawFindHighlights(
         for frame: TerminalFrame,
         in context: CGContext,
@@ -216,6 +289,45 @@ public final class TerminalView: NSView {
         blue: 0.16,
         alpha: 0.55
     )
+    private static let selectionHighlightColor = RGBAColor(
+        red: 0.32,
+        green: 0.56,
+        blue: 1.0,
+        alpha: 0.30
+    )
+
+    private func drawScrollIndicator(in context: CGContext) {
+        guard let fraction = scrollIndicatorFraction, fraction.isFinite else { return }
+        let clamped = CGFloat(min(max(fraction, 0), 1))
+        guard clamped > 0.001 else { return }
+        let width = max(4, bounds.width * 0.006)
+        let track = CGRect(
+            x: bounds.maxX - width - 3,
+            y: bounds.minY + 3,
+            width: width,
+            height: max(0, bounds.height - 6)
+        )
+        guard track.height > 8 else { return }
+        let thumbHeight = max(24, track.height * 0.18)
+        let travel = max(0, track.height - thumbHeight)
+        let thumb = CGRect(
+            x: track.minX,
+            y: track.minY + travel * (1 - clamped),
+            width: track.width,
+            height: min(thumbHeight, track.height)
+        )
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setFillColor(RGBAColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 0.22).cgColor)
+        let path = CGPath(
+            roundedRect: thumb,
+            cornerWidth: thumb.width / 2,
+            cornerHeight: thumb.width / 2,
+            transform: nil
+        )
+        context.addPath(path)
+        context.fillPath()
+    }
 
     /// Request one latest frame after damage. Coalesces with any pending
     /// AppKit display pass; the renderer never builds a frame queue.

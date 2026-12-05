@@ -44,12 +44,24 @@ extension TerminalFrame {
             color: value.cursor_color_default != 0 ? nil : Self.color(value.cursor_color, isBackground: false)
         )
 
+        var rowIDs: [UInt64] = []
+        if let ids = value.row_ids, value.row_count > 0 {
+            rowIDs.reserveCapacity(rows)
+            for row in 0..<rows {
+                let pair = ids[row].bits
+                // The engine identifies a row with 128 bits; a selection only
+                // needs a stable value that is unique among visible rows.
+                rowIDs.append(pair.0 ^ (pair.1 &* 0x9E37_79B9_7F4A_7C15))
+            }
+        }
+
         return TerminalFrame(
             columns: columns,
             rows: rows,
             screen: .primary,
             history: [],
             screenRows: screenRows,
+            rowIDs: rowIDs,
             scrollbackOffset: 0,
             cursor: cursor,
             defaultForeground: Self.color(value.default_fg, isBackground: false),

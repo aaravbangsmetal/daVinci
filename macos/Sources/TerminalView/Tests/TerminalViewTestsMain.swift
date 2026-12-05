@@ -359,6 +359,7 @@ struct TerminalViewTestsMain {
               mixedRuns.first?.text == "aＡb" && mixedRuns.first?.cellWidth == 4)
 
         findHighlightChecks(renderer: renderer, reporter: reporter)
+        selectionHighlightChecks(renderer: renderer, reporter: reporter)
 
         drawToBitmap(renderer: renderer, reporter: reporter)
         viewAcquiresAndReleases(renderer: renderer, reporter: reporter)
@@ -413,6 +414,63 @@ struct TerminalViewTestsMain {
         view.findHighlights = []
         reporter.check("find highlight: clearing removes rects",
               view.findHighlightRects(for: frame, in: bounds).isEmpty)
+    }
+
+    @MainActor
+    private static func selectionHighlightChecks(
+        renderer: CoreTextTerminalRenderer,
+        reporter: Reporter
+    ) {
+        let frame = TerminalFrame(
+            columns: 6,
+            rows: 2,
+            history: [
+                TerminalRow(cells: [TerminalCell(text: "h")]),
+                TerminalRow(cells: [TerminalCell(text: "i")]),
+            ],
+            screenRows: [
+                TerminalRow(cells: [
+                    TerminalCell(text: "a"),
+                    TerminalCell(text: "世", width: 2),
+                    TerminalCell(text: "", width: 0),
+                    TerminalCell(text: "b"),
+                ]),
+                TerminalRow.blank(columns: 6),
+            ],
+            scrollbackOffset: 1
+        )
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(frame.columns) * renderer.metrics.cellWidth,
+            height: CGFloat(frame.rows) * renderer.metrics.cellHeight
+        )
+        let view = TerminalView(frame: bounds, renderer: renderer)
+        view.selectionHighlights = [
+            TerminalSelectionHighlight(row: 0, column: 0, length: 1),
+            TerminalSelectionHighlight(row: 1, column: 0, length: 1),
+            TerminalSelectionHighlight(row: 2, column: 1, length: 3),
+            TerminalSelectionHighlight(row: 2, column: 4, length: 20),
+        ]
+        let rects = view.selectionHighlightRects(for: frame, in: bounds)
+        reporter.check("selection highlight: offscreen rows are dropped", rects.count == 3)
+        reporter.check(
+            "selection highlight: source row maps through scrollback",
+            rects[1].rect == renderer.metrics.cellRect(column: 1, row: 1, width: 3, in: bounds)
+        )
+        reporter.check(
+            "selection highlight: wide cells keep their width",
+            rects[1].rect.width == renderer.metrics.cellWidth * 3
+        )
+        reporter.check(
+            "selection highlight: width clips at the last column",
+            rects.last?.rect == renderer.metrics.cellRect(column: 4, row: 1, width: 2, in: bounds)
+        )
+        view.selectionHighlights = []
+        reporter.check(
+            "selection highlight: clearing removes rects",
+            view.selectionHighlightRects(for: frame, in: bounds).isEmpty
+        )
     }
 
     @MainActor
