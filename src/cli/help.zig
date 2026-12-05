@@ -21,16 +21,15 @@ pub const text =
     \\  status              Show the daemon and layout revision
     \\  stop                Stop the daemon and all sessions
     \\  doctor              Check the app's privacy identity and descriptions
+    \\  version             Show the release version and build
     \\  help                Show this help
     \\
     \\IDs accept a short hexadecimal prefix. Options:
     \\  --json              Machine-readable output
-    \\  --title/--tab-title new, open: titles
-    \\  --cwd <path>        new: pane directory
-    \\  --key <key>         send: Enter, C-c, M-x
-    \\  --timeout <ms>      wait: 30000, run: 600000
+    \\  --title/--tab-title/--cwd new, open: titles and pane directory
+    \\  --key <key>/--timeout <ms> send Enter, C-c; wait 30000
     \\  --on <hosts>        run: comma-separated targets (--here, --jobs)
-    \\  --bundle <path>     doctor: app bundle to inspect
+    \\  --app/--bundle [path] doctor: app to inspect; diagnostic archive
     \\Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 ;
 

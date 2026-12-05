@@ -36,6 +36,14 @@ file still restores every default.
 The saved-layout schema (`src/persist/snapshot.zig`) and the client C ABI
 (`include/davinci_client.h`) remain version 1 and keep their existing tests.
 
+The release version and build number have one source: the top-level `VERSION`
+file (`version=`, `build=`). `build.zig` compiles it into `davinci version` and
+the client library, and `scripts/bundle` and `scripts/package` read the same
+file for `CFBundleShortVersionString` and `CFBundleVersion`. A command-line
+flag or environment variable still overrides a one-off local build. The
+`release-workflow` test in `tests/release/run` fails when `VERSION`,
+`build.zig.zon` and `.github/workflows/release.yml` disagree.
+
 Run both drift tests after `zig build`:
 
 ```sh
@@ -79,11 +87,13 @@ The daemon has no network listener and no client code: a scan of `src/daemon`,
 HTTP URL use outside test fixtures. The only app socket code outside WebKit and
 the updater allocates a loopback port for `ssh -L` (`LocalPortAllocation`).
 
-A diagnostic bundle is still planned, not shipped. If it lands during the beta
-it must be produced locally, shown to the user, and shared only by the user's
-explicit action; it must never upload itself. Until then, a report contains
-only what the reporter chooses to paste; see [privacy](privacy.md) and
-[troubleshooting](troubleshooting.md).
+`davinci doctor --bundle` now writes the local diagnostic archive described in
+[privacy](privacy.md#diagnostics-you-choose-to-share). It is bounded, redacts
+comments and unknown config keys, keeps only the daemon logger's typed fields,
+and writes a `.sha256` sidecar. It stays on this Mac until the person chooses
+to share it; it never uploads itself. The `--app` option selects the bundle
+whose privacy identity `davinci doctor` checks, so `--bundle` now names the
+archive rather than an app path.
 
 ## Beta release checklist
 
@@ -188,9 +198,9 @@ cask, zip, checksum and build info until the next release is proven.
 
 - **Two weeks without a session-loss bug is not recorded.** The P16.3 Done-when
   is a dogfood observation, not something this repository state can prove.
-- **The diagnostic bundle is not implemented.** [privacy](privacy.md) describes
-  the intended local, user-reviewed bundle; the current build does not create
-  one.
+- **The diagnostic bundle exists, but no real incident has been triaged with
+  it.** The redaction and bounds tests run in `zig build test`; a report from a
+  second Mac still has to show that the archive is useful in practice.
 - **Signing, notarization, tagging and publishing are not run here.** No
   Developer ID identity, notarytool profile, GitHub release permission or tap
   access exists in this worker. The checklist above is written, not executed.
@@ -201,6 +211,6 @@ cask, zip, checksum and build info until the next release is proven.
   older macOS versions, TUIs, agents and end-to-end remote sessions.
 - **The name is not cleared for a public release.** Decision D30 gates P16.4 on
   a written trademark opinion or a rename; the beta keeps the working name.
-- **P16.3 stays unchecked.** Its Done-when and diagnostic-bundle requirement
-  are not satisfied by this repository state; this page records the gap instead
-  of ticking it.
+- **P16.3 stays unchecked.** The diagnostic bundle now exists, but the
+  Done-when is two weeks without a session-loss bug, which this repository
+  state cannot prove; this page records the gap instead of ticking it.

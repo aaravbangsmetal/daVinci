@@ -51,6 +51,8 @@ tests/{unit,integration,fuzz,bench}/
 
 Dependencies point inward: `daemon → pty/model/persist/terminal/protocol`; `persist → model; client → terminal/protocol`; `cli → protocol`; app → C client ABI. `pty`, `model`, `terminal` and `protocol` do not import one another.
 
+`build.zig` generates one `version_options` module from the top-level `VERSION` file and imports it into `client` and `cli`, so the release identity compiled into `davinci version`, the C client library and the app bundle has a single source.
+
 ## Daemon loop
 
 One thread owns pane and model state in v1. It uses `kqueue` for PTYs, sockets, process exits, signals and timers.

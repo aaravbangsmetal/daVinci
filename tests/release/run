@@ -1,0 +1,137 @@
+#!/bin/sh
+# Release checks: verify the release workflow's contract and dry-run the shell
+# steps that do not need a network, signing identity or GitHub release rights.
+#
+# `act` is not required. When it is installed this script still runs the local
+# steps; when it is absent it reports that and validates each step statically.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+workflow="$root/.github/workflows/release.yml"
+
+if [ "$(uname -s)" != Darwin ]; then
+  echo "tests/release requires macOS" >&2
+  exit 1
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-release-test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+fail() {
+  printf 'release-test: %s\n' "$*" >&2
+  exit 1
+}
+
+[ -f "$workflow" ] || fail "missing $workflow"
+[ -f "$root/VERSION" ] || fail "missing VERSION"
+command -v ruby >/dev/null 2>&1 || fail "ruby is needed to read the workflow YAML"
+
+# 1. The workflow shape that the release runbook depends on.
+ruby -ryaml - "$workflow" <<'RUBY' || fail "release workflow shape is wrong"
+path = ARGV[0]
+workflow = YAML.load_file(path)
+# Ruby's YAML 1.1 parser reads a bare `on:` key as the boolean true.
+trigger = workflow["on"] || workflow[true]
+abort "workflow must accept workflow_dispatch" unless trigger && trigger["workflow_dispatch"]
+tags = trigger && trigger.dig("push", "tags")
+abort "workflow must run for v* tags" unless tags&.include?("v*")
+abort "default permissions must be read-only" unless workflow.dig("permissions", "contents") == "read"
+build = workflow.dig("jobs", "build")
+release = workflow.dig("jobs", "release")
+abort "missing build job" unless build
+abort "missing release job" unless release
+abort "build must run on macos-15" unless build["runs-on"] == "macos-15"
+abort "release must run on macos-15" unless release["runs-on"] == "macos-15"
+abort "build needs a timeout" unless build["timeout-minutes"]
+abort "release needs a timeout" unless release["timeout-minutes"]
+abort "release job must not request read-only contents" unless release.dig("permissions", "contents") == "write"
+abort "release must need build" unless release["needs"] == "build"
+RUBY
+
+# 2. The pinned compiler and the version source cannot drift.
+workflow_zig=$(ruby -ryaml -e 'print YAML.load_file(ARGV[0]).dig("env", "ZIG_VERSION")' "$workflow")
+file_zig=$(cat "$root/.zig-version")
+[ "$workflow_zig" = "$file_zig" ] ||
+  fail "release.yml ZIG_VERSION ($workflow_zig) != .zig-version ($file_zig)"
+
+version=$(sed -n 's/^version=//p' "$root/VERSION" | head -n 1)
+build=$(sed -n 's/^build=//p' "$root/VERSION" | head -n 1)
+[ -n "$version" ] && [ -n "$build" ] || fail "VERSION must define version= and build="
+zon_version=$(sed -n 's/^[[:space:]]*\.version = "\(.*\)",/\1/p' "$root/build.zig.zon" | head -n 1)
+[ "$zon_version" = "$version" ] ||
+  fail "build.zig.zon version ($zon_version) != VERSION ($version)"
+
+# 3. Every secret the workflow reads is documented for the release manager.
+for secret in $(grep -oE 'secrets\.[A-Z_]+' "$workflow" | sed 's/^secrets\.//' | sort -u); do
+  grep -Fq "$secret" "$root/docs/ci.md" ||
+    fail "secret $secret is used by release.yml but not documented in docs/ci.md"
+done
+
+# 4. Dry-run the version resolution step from the workflow itself.
+ruby -ryaml -e '
+  workflow = YAML.load_file(ARGV[0])
+  step = workflow.dig("jobs", "build", "steps").find { |s| s["name"] == "Resolve version and publish mode" }
+  abort "missing resolve step" unless step && step["run"]
+  print step["run"]
+' "$workflow" >"$tmp/resolve.sh"
+[ -s "$tmp/resolve.sh" ] || fail "resolve step has no run script"
+
+run_resolve() {
+  event=$1 version_input=$2 publish_input=$3 ref_name=$4
+  rm -f "$tmp/github-output"
+  EVENT_NAME=$event INPUT_VERSION=$version_input INPUT_PUBLISH=$publish_input \
+    REF_NAME=$ref_name GITHUB_OUTPUT="$tmp/github-output" \
+    sh "$tmp/resolve.sh" >"$tmp/resolve.log" 2>&1
+}
+
+expect_output() {
+  value=$(sed -n "s/^$1=//p" "$tmp/github-output")
+  [ "$value" = "$2" ] || fail "resolve: $1 was '$value', expected '$2'"
+}
+
+run_resolve workflow_dispatch 1.2.3 false main ||
+  fail "resolve rejected a manual draft release: $(cat "$tmp/resolve.log")"
+expect_output version 1.2.3
+expect_output tag v1.2.3
+expect_output publish false
+
+run_resolve workflow_dispatch 1.2.3 true main ||
+  fail "resolve rejected a manual publish: $(cat "$tmp/resolve.log")"
+expect_output publish true
+
+run_resolve push "" false v9.8.7 ||
+  fail "resolve rejected a tag push: $(cat "$tmp/resolve.log")"
+expect_output version 9.8.7
+expect_output tag v9.8.7
+expect_output publish true
+
+if run_resolve workflow_dispatch "1.2.3/evil" false main; then
+  fail "resolve accepted a version with a path separator"
+fi
+if run_resolve workflow_dispatch "" false main; then
+  fail "resolve accepted an empty version"
+fi
+
+# 5. The local package entry points still expose the signing paths the
+# workflow calls, without running a network or build step.
+"$root/scripts/package" --help | grep -Fq -- '--unsigned' ||
+  fail "scripts/package has no --unsigned path"
+"$root/scripts/package" --help | grep -Fq -- '--notary-profile' ||
+  fail "scripts/package has no notarization path"
+"$root/scripts/bundle" --help | grep -Fq -- '--version' ||
+  fail "scripts/bundle has no --version option"
+
+# 6. The changelog is generated from the roadmap, never hand-edited. Another
+# task may flip its own phase checkbox between release cuts, so stale is a
+# release-time note rather than a failure in every pull request.
+if ! "$root/scripts/gen-changelog" --check >/dev/null 2>&1; then
+  echo "release-test: note: CHANGELOG.md is stale; run scripts/gen-changelog before a release"
+fi
+
+if command -v act >/dev/null 2>&1; then
+  echo "release-test: act is installed; local step dry-runs passed"
+else
+  echo "release-test: act is not installed; local step dry-runs passed"
+fi
+echo "release-test: all passed"

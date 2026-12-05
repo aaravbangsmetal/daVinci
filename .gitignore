@@ -8,3 +8,7 @@ DerivedData/
 xcuserdata/
 .claude/settings.local.json
 .env*
+
+# Local diagnostic archives written by `davinci doctor --bundle`.
+davinci-diagnostics-*.tar
+davinci-diagnostics-*.tar.sha256

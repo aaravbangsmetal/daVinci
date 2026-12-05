@@ -16,8 +16,10 @@
 #   --output <dir>     Bundle parent directory (default: profile's zig-out dir).
 #   --name <name>      App name without .app (default: profile's name).
 #   --bundle-id <id>   Bundle identifier (default: profile's identifier).
-#   --version <semver> CFBundleShortVersionString (default: $DAVINCI_VERSION).
-#   --build <number>   CFBundleVersion (default: $DAVINCI_BUILD_NUMBER or 1).
+#   --version <semver> CFBundleShortVersionString (default: VERSION, then
+#                      $DAVINCI_VERSION).
+#   --build <number>   CFBundleVersion (default: VERSION, then
+#                      $DAVINCI_BUILD_NUMBER).
 #   --profile <p>      dev or release (default: dev).
 #   --sign <mode>      none or adhoc (default: dev adhoc, release none).
 #   -h, --help         Show this help.
@@ -41,8 +43,6 @@ output=
 name=
 bundle_id=
 profile=dev
-version=${DAVINCI_VERSION:-0.0.0}
-build_number=${DAVINCI_BUILD_NUMBER:-1}
 signature=
 
 usage() {
@@ -53,6 +53,17 @@ die() {
   printf 'bundle: %s\n' "$*" >&2
   exit 1
 }
+
+# VERSION is the release identity shared with `davinci version` and
+# scripts/package. An explicit flag or environment variable still wins for a
+# one-off local build.
+version_file="$root/VERSION"
+default_version=$(sed -n 's/^version=//p' "$version_file" 2>/dev/null | head -n 1)
+default_build=$(sed -n 's/^build=//p' "$version_file" 2>/dev/null | head -n 1)
+[ -n "$default_version" ] || die "VERSION is missing version="
+[ -n "$default_build" ] || die "VERSION is missing build="
+version=${DAVINCI_VERSION:-$default_version}
+build_number=${DAVINCI_BUILD_NUMBER:-$default_build}
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -94,6 +105,7 @@ case $profile in
   *) die "unknown profile: $profile" ;;
 esac
 
+[ -n "$version" ] || die "version must not be empty"
 case $build_number in
   ""|*[!0-9]*) die "build number must be a positive integer: $build_number" ;;
 esac
