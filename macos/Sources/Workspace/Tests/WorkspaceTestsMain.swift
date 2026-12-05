@@ -50,6 +50,7 @@ struct WorkspaceTestsMain {
         geometryChecks(reporter)
         coalescerChecks(reporter)
         viewChecks(reporter)
+        viewGeometryChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
 
@@ -579,6 +580,102 @@ struct WorkspaceTestsMain {
         })
         reporter.check("closing the second pane reports removal", removed == [b])
         reporter.check("closing the second pane hides the focus ring", !view.isFocusRingVisible)
+    }
+
+    @MainActor
+    private static func viewGeometryChecks(_ reporter: Reporter) {
+        let a = id(1)
+        let b = id(2)
+        let c = id(3)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        _ = try! layout.split(b, direction: .down, newPane: c, splitID: id(102))
+        try! layout.setRatio(id(101), ratio: 0.3)
+        try! layout.setRatio(id(102), ratio: 0.6)
+        try! layout.focus(a)
+
+        let view = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            splitLayout: layout
+        )
+        view.isAutomaticResizeDraining = false
+        let placements = view.panePlacements()
+        reporter.check("view geometry keeps every pane", placements.count == 3)
+        guard let left = placements.first(where: { $0.pane == a }),
+              let upper = placements.first(where: { $0.pane == b }),
+              let lower = placements.first(where: { $0.pane == c })
+        else {
+            reporter.check("view geometry finds each pane", false)
+            return
+        }
+        reporter.check(
+            "view geometry honors an uneven horizontal ratio",
+            left.rect.width == 300 && upper.rect.width == 700 && lower.rect.width == 700
+        )
+        reporter.check(
+            "view geometry honors an uneven vertical ratio",
+            upper.rect.height == 360 && lower.rect.height == 240
+        )
+        reporter.check(
+            "view geometry tiles without overlap",
+            !overlaps(left.rect, upper.rect)
+                && !overlaps(left.rect, lower.rect)
+                && !overlaps(upper.rect, lower.rect)
+        )
+        reporter.check(
+            "view geometry fills the viewport",
+            upper.rect.maxX == 1_000 && lower.rect.maxY == 600
+        )
+
+        for placement in placements {
+            let content = NSView(frame: .zero)
+            view.setContentView(content, for: placement.pane)
+            reporter.check(
+                "content view matches its pane rectangle",
+                content.frame == NSRect(
+                    x: CGFloat(placement.rect.x),
+                    y: CGFloat(placement.rect.y),
+                    width: CGFloat(placement.rect.width),
+                    height: CGFloat(placement.rect.height)
+                )
+            )
+        }
+
+        let twoPane = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            splitLayout: SplitLayout(pane: a)
+        )
+        twoPane.isAutomaticResizeDraining = false
+        _ = try! twoPane.splitPane(a, direction: .right, newPane: b, splitID: id(201))
+        twoPane.minimumPaneSize = 200
+        twoPane.previewDividerRatio(id(201), ratio: 0.01)
+        reporter.check(
+            "divider drag keeps a left-side minimum",
+            twoPane.splitLayout.splitNode(id(201))?.ratio == 0.2
+        )
+        twoPane.previewDividerRatio(id(201), ratio: 0.99)
+        reporter.check(
+            "divider drag keeps a right-side minimum",
+            twoPane.splitLayout.splitNode(id(201))?.ratio == 0.8
+        )
+
+        let cramped = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 300, height: 600),
+            splitLayout: SplitLayout(pane: a)
+        )
+        cramped.isAutomaticResizeDraining = false
+        _ = try! cramped.splitPane(a, direction: .right, newPane: b, splitID: id(202))
+        cramped.minimumPaneSize = 200
+        cramped.previewDividerRatio(id(202), ratio: 0.01)
+        reporter.check(
+            "a view too small for two minimums falls back to the model range",
+            cramped.splitLayout.splitNode(id(202))?.ratio == WorkspaceLimits.minRatio
+        )
+    }
+
+    @MainActor
+    private static func overlaps(_ lhs: WorkspaceRect, _ rhs: WorkspaceRect) -> Bool {
+        lhs.x < rhs.maxX && rhs.x < lhs.maxX && lhs.y < rhs.maxY && rhs.y < lhs.maxY
     }
 
     @MainActor

@@ -11,7 +11,7 @@ drags and menu commands into intents, and sends one coalesced size per pane.
   close with sibling promotion, zoom, equalize by track count, and directional
   focus. Every action validates its IDs and returns an error instead of
   trapping. A split ID is never accepted where a pane ID is required.
-- `WorkspaceGeometry` reproduces P4.2's fixed-point rectangles and neighbor
+- `WorkspaceGeometry` reproduces P4.2's normalized rectangles and neighbor
   search. Rectangles tile exactly at the viewport edge; directional focus
   prefers the largest shared edge, then the nearest center.
 - `PaneResizeCoalescer` holds the newest requested size per pane and releases
@@ -32,8 +32,8 @@ The view never owns a PTY and never waits for the daemon.
 
 ## Tests
 
-The parent SwiftPM manifest has no Workspace target yet, so the module and its
-runner compile directly with the same toolchain:
+The module is also a SwiftPM target. Its standalone runner compiles the same
+sources directly, so the split model can be tested without linking the app:
 
 ```sh
 macos/Sources/Workspace/run-tests.sh
