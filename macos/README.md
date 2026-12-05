@@ -61,6 +61,37 @@ The controls are deliberately thin. Shortcut text accepts `cmd+shift+d` or
 binding in place. The history switch is `history.save`, and a private window
 never writes history regardless of it.
 
+## App chrome
+
+`Sources/DaVinciKit/Chrome` holds the menus, first run, About panel, app icon
+fallback and window restoration.
+
+- `MainMenuBuilder` builds App, File, Edit, View, Window and Help. Custom items
+  carry a `MenuCommand` in `representedObject`, so `MenuValidation` is the one
+  place that decides enabled and checked states. Workspace commands leave as
+  `davinci.shortcut.action` or `davinci.menu.command` notifications; the chrome
+  never reaches into a pane. Edit keeps the responder-chain actions, so Copy and
+  Paste are enabled only when the focused view offers them.
+- `FirstRunGate` remembers the first launch. On that launch `FirstRunView`
+  explains the daemon/session model and its one button starts the shell; later
+  launches attach directly. The gate is injectable, so the app test runner never
+  changes a user's first-run state.
+- `TerminalFailure` names daemon-down, version-mismatch and remote-unreachable
+  states. `TerminalWindowSession` shows the same overlay for each and binds its
+  Retry/Reconnect button to a fresh connection attempt.
+- `AboutPanel` reads `CFBundleShortVersionString` and `CFBundleVersion` from the
+  bundle and falls back to the client version outside a bundle. `AppIcon` uses
+  the original `brand/davinci.icns` when present and otherwise draws a small
+  procedural tile; neither is derived from another terminal.
+- `WindowRestorationController` merges one window's frame into
+  `window-frames.json` beside the other app state, honors
+  `window.restoreFrames`, and restores the display, frame and full-screen state
+  through `WindowFrameRestorer`. The daemon still owns the layout; this file is
+  app view state only.
+- Settings adds a live theme preview from the shipping palettes and a
+  `window.restoreFrames` switch. A saved font, size or appearance reaches the
+  open terminal without a relaunch.
+
 ## Shortcuts
 
 `Sources/DaVinciKit/Shortcuts` names every rebindable workspace action. The

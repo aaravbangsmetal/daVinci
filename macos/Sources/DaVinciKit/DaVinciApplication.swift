@@ -13,9 +13,17 @@ public enum DaVinciApplication {
         let delegate = AppDelegate()
         delegate.quitsAfterLaunch = arguments.contains("--smoke-test")
 
-        let menu = MainMenuBuilder.make(appName: appName, settingsTarget: delegate)
+        AppIcon.install()
+
+        let menu = MainMenuBuilder.make(
+            appName: appName,
+            settingsTarget: delegate,
+            commandTarget: delegate
+        )
         app.mainMenu = menu
-        app.windowsMenu = menu.item(at: 2)?.submenu
+        app.windowsMenu = menu.items
+            .first { $0.submenu?.title == "Window" }?
+            .submenu
 
         app.delegate = delegate
         app.run()

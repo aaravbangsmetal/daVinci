@@ -177,9 +177,9 @@ public struct TerminalRenderPlan: Equatable, Sendable {
 /// fixture updates.
 @MainActor
 public final class CoreTextTerminalRenderer {
-    public let font: TerminalFont
+    public private(set) var font: TerminalFont
     public var palette: TerminalPalette
-    public let metrics: TerminalMetrics
+    public private(set) var metrics: TerminalMetrics
 
     public init(
         font: TerminalFont = TerminalFont(),
@@ -187,6 +187,13 @@ public final class CoreTextTerminalRenderer {
     ) {
         self.font = font
         self.palette = palette
+        self.metrics = TerminalMetrics(font: font)
+    }
+
+    /// Replace the measured face and cell geometry. The caller invalidates the
+    /// view after this, because every cached row depends on the old metrics.
+    public func setFont(_ font: TerminalFont) {
+        self.font = font
         self.metrics = TerminalMetrics(font: font)
     }
 

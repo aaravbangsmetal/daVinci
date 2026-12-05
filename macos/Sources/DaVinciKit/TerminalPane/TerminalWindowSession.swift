@@ -97,6 +97,7 @@ public final class TerminalWindowSession {
 
     public let containerView = NSView(frame: .zero)
     public let overlay = TerminalStatusOverlay()
+    public let firstRunView = FirstRunView()
     public let paneView: TerminalPaneView
     public let client: DavinciClient
     public let endpoint: Endpoint
@@ -118,11 +119,7 @@ public final class TerminalWindowSession {
         }
         paneView.onError = { [weak self] error in
             self?.onConnectionStateChange?(.disconnected(reason: .network))
-            self?.overlay.show(
-                title: "The terminal connection was interrupted",
-                detail: TerminalWindowSession.describe(error),
-                actionTitle: "Reconnect"
-            )
+            self?.presentFailure(.interrupted(detail: TerminalWindowSession.describe(error)))
         }
         overlay.onAction = { [weak self] in
             self?.start()
@@ -133,6 +130,10 @@ public final class TerminalWindowSession {
         containerView.addSubview(overlay)
         overlay.frame = containerView.bounds
         overlay.autoresizingMask = [.width, .height]
+        containerView.addSubview(firstRunView)
+        firstRunView.frame = containerView.bounds
+        firstRunView.autoresizingMask = [.width, .height]
+        firstRunView.isHidden = true
     }
 
     public func attach(to window: NSWindow) {
@@ -141,9 +142,41 @@ public final class TerminalWindowSession {
         window.contentView = containerView
     }
 
+    /// Show the first-run explanation instead of connecting straight away. The
+    /// one button starts a shell; it is the only choice on a cold launch.
+    public func showFirstRun(onStart: @escaping () -> Void) {
+        firstRunView.onStart = onStart
+        firstRunView.show()
+    }
+
+    /// Reachable from a test hook and from a remote connection failure. The
+    /// overlay keeps its Retry action bound to a fresh `start()`.
+    public func presentFailure(_ failure: TerminalFailure) {
+        overlay.show(
+            title: failure.title,
+            detail: failure.detail,
+            actionTitle: failure.actionTitle
+        )
+        overlay.actionButton.setAccessibilityHelp(failure.accessibilityHelp)
+    }
+
+    /// Apply the terminal font and palette from `config.toml` to the live pane.
+    public func apply(config: AppConfig, theme: SystemTheme) {
+        paneView.apply(
+            fontFamily: config.terminalFontFamily,
+            fontSize: config.terminalFontSize,
+            theme: theme == .dark ? .dark : .light
+        )
+    }
+
+    public func apply(theme: SystemTheme) {
+        paneView.apply(theme: theme == .dark ? .dark : .light)
+    }
+
     public func start() {
         guard !started else { return }
         started = true
+        firstRunView.hide()
         switch endpoint {
         case .local:
             overlay.show(title: "Connecting to the daemon", detail: "Starting your shell…")
@@ -172,18 +205,17 @@ public final class TerminalWindowSession {
             window?.makeFirstResponder(paneView)
             paneView.refresh()
         case let .failure(failure):
-            FileHandle.standardError.write(Data("daVinci: terminal setup failed: \(failure.title) — \(failure.detail)\n".utf8))
+            let presented = failure.terminalFailure
+            FileHandle.standardError.write(
+                Data("daVinci: terminal setup failed: \(presented.title) — \(presented.detail)\n".utf8)
+            )
             if case .versionMismatch = failure {
                 // The machine answered; only the engine differs.
                 onConnectionStateChange?(.connected)
             } else {
                 onConnectionStateChange?(.disconnected(reason: .network))
             }
-            overlay.show(
-                title: failure.title,
-                detail: failure.detail,
-                actionTitle: failure.isRetryable ? "Try Again" : nil
-            )
+            presentFailure(presented)
         }
     }
 
@@ -218,10 +250,20 @@ public final class TerminalWindowSession {
             }
         }
 
-        var isRetryable: Bool {
+        var isRetryable: Bool { true }
+
+        var terminalFailure: TerminalFailure {
             switch self {
-            case .versionMismatch: return false
-            default: return true
+            case .daemon:
+                return .daemonDown
+            case .unreachable(let detail):
+                return .remoteUnreachable(detail: detail)
+            case .versionMismatch(let detail):
+                return .versionMismatch(detail: detail)
+            case .unsupported(let detail):
+                return .unsupported(detail: detail)
+            case .invalidLayout(let detail):
+                return .invalidLayout(detail: detail)
             }
         }
     }

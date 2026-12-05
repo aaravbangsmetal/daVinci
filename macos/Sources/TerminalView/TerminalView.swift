@@ -247,6 +247,13 @@ public final class TerminalView: NSView {
         invalidateFrame()
     }
 
+    /// Replace the terminal font in one pass. Metrics change, so every row is
+    /// invalidated; the next frame relayouts at the new cell size.
+    public func apply(font: TerminalFont) {
+        renderer.setFont(font)
+        invalidateFrame()
+    }
+
     /// Synchronized output holds intermediate frames until the program
     /// releases the hold, then draws the latest state exactly once.
     public func setSynchronizedOutput(_ held: Bool) {
