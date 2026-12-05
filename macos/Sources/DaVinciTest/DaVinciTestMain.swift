@@ -45,7 +45,7 @@ struct DaVinciTestMain {
         check("ABI view size is 16 bytes", MemoryLayout<davinci_view_size>.size == 16)
 
         let menu = MainMenuBuilder.make(appName: "daVinci")
-        check("main menu has three top-level menus", menu.numberOfItems == 3)
+        check("main menu has six top-level menus", menu.numberOfItems == 6)
 
         let appMenu = menu.item(at: 0)?.submenu
         let quit = appMenu?.items.last
@@ -57,14 +57,14 @@ struct DaVinciTestMain {
             settings?.action == #selector(AppDelegate.showSettings(_:))
         )
 
-        let editMenu = menu.item(at: 1)?.submenu
+        let editMenu = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
         let finder = editMenu?.items.first { $0.keyEquivalent == "k" }
         check(
             "edit menu opens the Finder on Command-K",
             finder?.action == #selector(FinderPanelController.showFinder(_:))
         )
 
-        let windowMenu = menu.item(at: 2)?.submenu
+        let windowMenu = menu.items.first { $0.submenu?.title == "Window" }?.submenu
         check(
             "window menu starts with Minimize",
             windowMenu?.items.first?.action == #selector(NSWindow.performMiniaturize(_:))
@@ -92,6 +92,7 @@ struct DaVinciTestMain {
         BrowserPaneChecks.run(check)
         OpenHereChecks.run(check)
         FirstRunChecks.run(check)
+        ChromeChecks.run(check)
         TerminalPaneChecks.run(check)
         WindowsChecks.run(check)
         MachineChecks.run(check)

@@ -219,6 +219,9 @@ enum SettingsChecks {
             _ = waitUntil(2) { !model.isSaving }
             model.commitFontFamily()
             _ = waitUntil(2) { !model.isSaving }
+            model.restoreWindowFrames = false
+            model.commitRestoreWindowFrames()
+            _ = waitUntil(2) { !model.isSaving }
             if let data = try? Data(contentsOf: url),
                let final = try? ConfigLoader.parse(data) {
                 check(
@@ -227,6 +230,7 @@ enum SettingsChecks {
                         && final.terminalFontSize == 14
                         && final.terminalFontFamily == "Dirty Mono"
                         && final.historySave == false
+                        && final.restoreWindowFrames == false
                 )
             } else {
                 check("settings model: both edits survive the next save", false)

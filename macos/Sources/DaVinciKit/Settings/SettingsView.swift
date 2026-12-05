@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TerminalView
 
 /// The settings window is a thin sheet over `SettingsModel`; all validation
 /// and merging lives in the model and `ConfigWriter`. SwiftUI is used only
@@ -21,9 +22,23 @@ public struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                Text("Follow the system or pin daVinci to one appearance.")
+                ThemePreview(
+                    variant: ThemePreviewResolver.variant(for: model.appearance)
+                )
+                    .frame(height: 104)
+                Text("Follow the system or pin daVinci to one appearance. The preview uses the same palette as the terminal.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Window") {
+                Toggle("Restore window size and position", isOn: restoreBinding)
+                Text(
+                    "The daemon keeps the sessions; this preference only remembers "
+                        + "where the app drew the window and whether it was full screen."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             Section("Terminal Font") {
@@ -121,6 +136,16 @@ public struct SettingsView: View {
             set: {
                 model.fontSize = $0
                 model.commitFontSize()
+            }
+        )
+    }
+
+    private var restoreBinding: Binding<Bool> {
+        Binding(
+            get: { model.restoreWindowFrames },
+            set: {
+                model.restoreWindowFrames = $0
+                model.commitRestoreWindowFrames()
             }
         )
     }

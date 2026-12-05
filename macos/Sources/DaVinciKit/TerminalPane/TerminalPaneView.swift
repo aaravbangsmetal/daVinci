@@ -29,6 +29,21 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         nil
     }
 
+    /// Apply font and palette values from the settings file. The daemon is told
+    /// the new view size after the cell metrics change.
+    public func apply(fontFamily: String, fontSize: Double, theme: TerminalThemeVariant) {
+        let family = fontFamily.isEmpty ? "Menlo" : fontFamily
+        let size = CGFloat(min(72, max(8, fontSize)))
+        surface.apply(font: TerminalFont(family: family, size: size))
+        surface.apply(theme: theme)
+        lastSize = nil
+        layout()
+    }
+
+    public func apply(theme: TerminalThemeVariant) {
+        surface.apply(theme: theme)
+    }
+
     public func begin(streamID: UInt64) {
         self.streamID = streamID
         lastSize = measuredViewSize()

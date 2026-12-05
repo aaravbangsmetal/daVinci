@@ -29,6 +29,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var fontFamily: String
     @Published public var fontSize: Double
     @Published public var appearance: AppearanceMode
+    @Published public var restoreWindowFrames: Bool
     @Published public var historySave: Bool
     @Published public var shortcutText: [ShortcutAction: String]
 
@@ -54,6 +55,7 @@ public final class SettingsModel: ObservableObject {
         self.fontFamily = config.terminalFontFamily
         self.fontSize = config.terminalFontSize
         self.appearance = config.appearance
+        self.restoreWindowFrames = config.restoreWindowFrames
         self.historySave = config.historySave
         self.shortcutText = Self.texts(for: config.shortcuts)
     }
@@ -66,6 +68,9 @@ public final class SettingsModel: ObservableObject {
         if fontFamily == previous.terminalFontFamily { fontFamily = next.terminalFontFamily }
         if fontSize == previous.terminalFontSize { fontSize = next.terminalFontSize }
         if appearance == previous.appearance { appearance = next.appearance }
+        if restoreWindowFrames == previous.restoreWindowFrames {
+            restoreWindowFrames = next.restoreWindowFrames
+        }
         if historySave == previous.historySave { historySave = next.historySave }
 
         let oldTexts = Self.texts(for: previous.shortcuts)
@@ -119,6 +124,14 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.appearance = mode
         save([.string("appearance", mode.rawValue)], updated: updated)
+    }
+
+    public func commitRestoreWindowFrames() {
+        let enabled = restoreWindowFrames
+        guard enabled != lastSaved.restoreWindowFrames else { return }
+        var updated = lastSaved
+        updated.restoreWindowFrames = enabled
+        save([.boolean("window.restoreFrames", enabled)], updated: updated)
     }
 
     public func commitHistorySave() {
@@ -183,6 +196,7 @@ public final class SettingsModel: ObservableObject {
                     self.fontFamily = previous.terminalFontFamily
                     self.fontSize = previous.terminalFontSize
                     self.appearance = previous.appearance
+                    self.restoreWindowFrames = previous.restoreWindowFrames
                     self.historySave = previous.historySave
                     self.shortcutText = Self.texts(for: previous.shortcuts)
                 }
