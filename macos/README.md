@@ -176,6 +176,18 @@ scroll state for P7.3:
 The terminal view supplies lines each frame and forwards mouse drags as
 `SelectionPoint` values; the client adapter implements `PasteSink`.
 
+`TerminalPaneView` now wires those models to the live pane. It folds each
+frame into a bounded `TerminalRetainedContent` cache keyed by the engine's row
+identities, so a selection keeps its text after output pushes it off screen.
+Click, double-click and triple-click map a viewport cell to a stable point;
+Shift extends and Option starts a block. Command-C copies the exact selection,
+Command-V chunks through `Paste`, Command-F toggles the find bar over the
+retained rows, and typing jumps the mirror's viewport back to live output. The
+pane implements `NSMenuItemValidation`, so Cut is absent while Copy, Paste,
+Select All and Find enable only when they can act. Scrolling sends the
+mirror's own up/down/bottom operations and paints a slim indicator while the
+view is away from the bottom.
+
 ### Keyboard selection
 
 `KeyboardSelection` is the mouse selection model driven from the keyboard. It

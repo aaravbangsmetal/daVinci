@@ -12,6 +12,15 @@ public enum DavinciClientError: Error, Equatable, Sendable {
     case responseTooLarge
 }
 
+/// The C ABI's scroll kinds. Values keep their wire/ABI order.
+public enum TerminalScrollKind: UInt32, Sendable {
+    case up = 0
+    case down = 1
+    case top = 2
+    case bottom = 3
+    case absolute = 4
+}
+
 private final class WakeBox: @unchecked Sendable {
     var handler: (@MainActor @Sendable () -> Void)?
 }
@@ -221,6 +230,39 @@ public final class DavinciClient: @unchecked Sendable {
             }
             offset = end
         }
+    }
+
+    /// Send one already-chunked paste event. `Paste.send` uses this so the
+    /// app keeps the chunk model while the daemon still owns bracketed paste.
+    public func sendPaste(
+        streamID: UInt64,
+        pasteID: UInt32,
+        text: String,
+        isLast: Bool
+    ) throws {
+        let bytes = Array(text.utf8)
+        try bytes.withUnsafeBufferPointer { buffer in
+            try Self.check(
+                davinci_client_send_paste(
+                    handle,
+                    streamID,
+                    pasteID,
+                    isLast ? 1 : 0,
+                    buffer.baseAddress,
+                    buffer.count
+                )
+            )
+        }
+    }
+
+    /// Move the mirror viewport. The daemon (or the local mirror) clamps the
+    /// result to retained history; the app never invents a scroll position.
+    public func scroll(
+        streamID: UInt64,
+        kind: TerminalScrollKind,
+        value: Int32 = 0
+    ) throws {
+        try Self.check(davinci_client_scroll(handle, streamID, kind.rawValue, value))
     }
 
     /// Acquires one immutable frame, converts it to the renderer's value

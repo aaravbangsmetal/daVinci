@@ -12,6 +12,23 @@ public struct SelectionPoint: Equatable, Sendable {
     }
 }
 
+/// One painted run of a selection on a single row. The view resolves the line
+/// ID to its current viewport row, so the rectangle follows the text while
+/// output scrolls.
+public struct SelectionRange: Equatable, Sendable {
+    public var line: LineID
+    public var startColumn: Int
+    public var endColumn: Int
+
+    public init(line: LineID, startColumn: Int, endColumn: Int) {
+        self.line = line
+        self.startColumn = startColumn
+        self.endColumn = max(startColumn, endColumn)
+    }
+
+    public var length: Int { max(0, endColumn - startColumn) }
+}
+
 /// What a selection gesture selects.
 public enum SelectionKind: UInt32, Sendable, Equatable {
     case none = 0
@@ -388,6 +405,83 @@ public struct SelectionModel: Sendable {
     }
 
     // MARK: - Resolution
+
+    /// Per-row cell intervals for the current selection. The view paints these
+    /// directly; text extraction still goes through `text(in:)` so copied
+    /// content keeps its logical line breaks and trailing-blank trimming.
+    public func ranges(in lines: [TerminalLine]) -> [SelectionRange] {
+        guard let anchor, let focus else { return [] }
+        guard let anchorIndex = lines.index(of: anchor.line),
+              let focusIndex = lines.index(of: focus.line)
+        else { return [] }
+
+        if kind == .block {
+            let startIndex = min(anchorIndex, focusIndex)
+            let endIndex = max(anchorIndex, focusIndex)
+            let startColumn = min(anchor.column, focus.column)
+            let endColumn = max(anchor.column, focus.column)
+            var result: [SelectionRange] = []
+            for index in startIndex...endIndex {
+                let line = lines[index]
+                var start = min(max(startColumn, 0), line.cells.count)
+                var end = min(max(endColumn, 0), line.cells.count)
+                if start < line.cells.count, start > 0,
+                   line.cells[start].isContinuation {
+                    start -= 1
+                }
+                if end < line.cells.count, end > 0,
+                   line.cells[end].isContinuation {
+                    end = min(line.cells.count, end + 1)
+                }
+                if end > start {
+                    result.append(
+                        SelectionRange(
+                            line: line.id,
+                            startColumn: start,
+                            endColumn: end
+                        )
+                    )
+                }
+            }
+            return result
+        }
+
+        var startIndex = anchorIndex
+        var endIndex = focusIndex
+        var start = anchor
+        var end = focus
+        if endIndex < startIndex || (endIndex == startIndex && end.column < start.column) {
+            swap(&startIndex, &endIndex)
+            swap(&start, &end)
+        }
+
+        var result: [SelectionRange] = []
+        for index in startIndex...endIndex {
+            let line = lines[index]
+            var startColumn = index == startIndex ? start.column : 0
+            var endColumn = index == endIndex ? end.column : line.cells.count
+            startColumn = min(max(startColumn, 0), line.cells.count)
+            endColumn = min(max(endColumn, 0), line.cells.count)
+            if startColumn < line.cells.count, startColumn > 0,
+               line.cells[startColumn].isContinuation {
+                startColumn -= 1
+            }
+            if endColumn < line.cells.count, endColumn > 0,
+               line.cells[endColumn].isContinuation {
+                endColumn = min(line.cells.count, endColumn + 1)
+            }
+            if endColumn > startColumn {
+                result.append(
+                    SelectionRange(
+                        line: line.id,
+                        startColumn: startColumn,
+                        endColumn: endColumn
+                    )
+                )
+            }
+        }
+        return result
+    }
 
     private func resolvedSpan(
         at point: SelectionPoint,

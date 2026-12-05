@@ -117,6 +117,7 @@ struct DaVinciTestMain {
         FirstRunChecks.run(check)
         ChromeChecks.run(check)
         TerminalPaneChecks.run(check)
+        TerminalUXChecks.run(check)
         WindowsChecks.run(check)
         MachineChecks.run(check)
         ShortcutChecks.run(check)
