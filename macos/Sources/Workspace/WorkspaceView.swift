@@ -25,6 +25,25 @@ public final class SplitWorkspaceView: NSView {
     /// Tests turn this off and drive `drainResizes` themselves.
     public var isAutomaticResizeDraining = true
 
+    /// Draws each pane as a card with a header, gutters, a focus ring and a
+    /// dim on unfocused panes, and animates layout changes. Nil tiles content
+    /// edge to edge with a single focus ring.
+    public var cardStyle: WorkspacePaneCardStyle? {
+        didSet {
+            guard cardStyle != oldValue else { return }
+            rebuildCards()
+        }
+    }
+
+    /// Supplies each pane's header. Call `refreshHeaders` when it changes.
+    public var headerProvider: ((WorkspaceID) -> WorkspacePaneHeader)? {
+        didSet { refreshHeaders() }
+    }
+
+    /// A header control was used. The host routes it like the matching menu
+    /// command, after focusing the pane.
+    public var onHeaderCommand: ((WorkspaceID, WorkspacePaneHeaderCommand) -> Void)?
+
     private let coalescer: PaneResizeCoalescer
     private let focusRing = WorkspaceFocusRingView()
     private var contentViews: [WorkspaceID: NSView] = [:]
@@ -33,6 +52,9 @@ public final class SplitWorkspaceView: NSView {
     private var pendingRatios: [WorkspaceID: Double] = [:]
     private var lastRatioDrain: TimeInterval = -.infinity
     private var resizeTimer: Timer?
+    private var cards: [WorkspaceID: WorkspacePaneCardView] = [:]
+    private var isDraggingDivider = false
+    private var hasLaidOutCards = false
 
     public init(
         frame: NSRect = .zero,
@@ -84,8 +106,20 @@ public final class SplitWorkspaceView: NSView {
         splitLayout.focus
     }
 
+    /// True when the focused pane is marked: the ring view, or in card mode
+    /// the focused card's accent ring.
     public var isFocusRingVisible: Bool {
-        !focusRing.isHidden
+        if cardStyle != nil {
+            return splitLayout.visiblePaneCount > 1 && cards[splitLayout.focus]?.isHidden == false
+        }
+        return !focusRing.isHidden
+    }
+
+    /// The rectangle a pane's program is sized to: its placement, less the
+    /// gutter and header in card mode.
+    public func contentRect(for placement: WorkspacePanePlacement) -> WorkspaceRect {
+        guard let style = cardStyle else { return placement.rect }
+        return cardBodyRect(placement.rect, style: style)
     }
 
     public var focusRingFrame: NSRect {
@@ -110,7 +144,7 @@ public final class SplitWorkspaceView: NSView {
         splitLayout = newLayout
         discardRemovedPanes(previous: previous)
         prunePendingRatios()
-        updateFrames()
+        updateFrames(animated: isStructuralChange(from: previous))
         onLayoutChanged?(splitLayout)
     }
 
@@ -122,9 +156,13 @@ public final class SplitWorkspaceView: NSView {
             contentViews[pane] = view
             placeholders[pane]?.removeFromSuperview()
             placeholders[pane] = nil
-            // Content sits behind every divider, even when it is installed
-            // after the split view was laid out.
-            addSubview(view, positioned: .below, relativeTo: nil)
+            if cardStyle != nil, let paneModel = splitLayout.pane(pane) {
+                card(for: paneModel).setBody(view)
+            } else {
+                // Content sits behind every divider, even when it is installed
+                // after the split view was laid out.
+                addSubview(view, positioned: .below, relativeTo: nil)
+            }
         } else {
             contentViews[pane]?.removeFromSuperview()
             contentViews[pane] = nil
@@ -201,8 +239,8 @@ public final class SplitWorkspaceView: NSView {
     // MARK: - Divider drag
 
     func beginDividerDrag() {
-        // The drag itself is stateless; the flag documents the phase for the
-        // resize timer and future cancellation.
+        // A drag tracks the pointer exactly, so it never animates frames.
+        isDraggingDivider = true
     }
 
     func dragDivider(_ split: WorkspaceID, to point: NSPoint) {
@@ -258,6 +296,7 @@ public final class SplitWorkspaceView: NSView {
     }
 
     public func endDividerDrag() {
+        isDraggingDivider = false
         _ = drainResizes(force: true)
         onLayoutChanged?(splitLayout)
     }
@@ -291,7 +330,7 @@ public final class SplitWorkspaceView: NSView {
     private func changed(from previous: SplitLayout, action: WorkspaceAction) {
         discardRemovedPanes(previous: previous)
         prunePendingRatios()
-        updateFrames()
+        updateFrames(animated: isStructuralChange(from: previous))
         onLayoutChanged?(splitLayout)
         onAction?(action)
     }
@@ -307,9 +346,13 @@ public final class SplitWorkspaceView: NSView {
     private func discardRemovedPanes(previous: SplitLayout) {
         let current = Set(splitLayout.paneIDs)
         for pane in previous.paneIDs where !current.contains(pane) {
-            contentViews[pane]?.removeFromSuperview()
+            if let card = cards.removeValue(forKey: pane) {
+                collapse(card)
+            } else {
+                contentViews[pane]?.removeFromSuperview()
+                placeholders[pane]?.removeFromSuperview()
+            }
             contentViews[pane] = nil
-            placeholders[pane]?.removeFromSuperview()
             placeholders[pane] = nil
             coalescer.forget(pane)
             onPaneRemoved?(pane)
@@ -325,14 +368,26 @@ public final class SplitWorkspaceView: NSView {
         }
         let placeholder = WorkspacePanePlaceholderView(pane: pane)
         placeholders[pane.id] = placeholder
-        addSubview(placeholder, positioned: .below, relativeTo: nil)
+        if cardStyle != nil {
+            card(for: pane).setBody(placeholder)
+        } else {
+            addSubview(placeholder, positioned: .below, relativeTo: nil)
+        }
         return placeholder
     }
 
-    private func updateFrames() {
+    private func updateFrames(animated: Bool = false) {
         let size = viewport
         let placements = WorkspaceGeometry.panes(of: splitLayout, in: size)
         let visible = Set(placements.map(\.pane))
+
+        if let style = cardStyle {
+            updateCards(placements, style: style, animated: animated)
+            finishUpdate(placements, size: size, sizeRect: { [self] placement in
+                cardBodyRect(placement.rect, style: style)
+            })
+            return
+        }
 
         for placement in placements {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
@@ -347,9 +402,19 @@ public final class SplitWorkspaceView: NSView {
             view.isHidden = true
         }
 
+        finishUpdate(placements, size: size, sizeRect: { $0.rect })
+    }
+
+    private func finishUpdate(
+        _ placements: [WorkspacePanePlacement],
+        size: WorkspaceViewport,
+        sizeRect: (WorkspacePanePlacement) -> WorkspaceRect
+    ) {
         syncDividerViews(WorkspaceGeometry.dividers(of: splitLayout, in: size))
 
-        if let focused = placements.first(where: { $0.pane == splitLayout.focus }) {
+        if cardStyle != nil {
+            focusRing.isHidden = true
+        } else if let focused = placements.first(where: { $0.pane == splitLayout.focus }) {
             let rect = focused.rect
             focusRing.frame = NSRect(
                 x: CGFloat(rect.x) + 1,
@@ -366,7 +431,7 @@ public final class SplitWorkspaceView: NSView {
             let metrics = metricsProvider(placement.pane)
             guard metrics.cellWidth > 0, metrics.cellHeight > 0 else { continue }
             coalescer.request(
-                WorkspacePaneSize(pane: placement.pane, rect: placement.rect, metrics: metrics)
+                WorkspacePaneSize(pane: placement.pane, rect: sizeRect(placement), metrics: metrics)
             )
         }
         for pane in coalescer.trackedPanes where !splitLayout.contains(pane) {
@@ -395,6 +460,7 @@ public final class SplitWorkspaceView: NSView {
                 view = existing
             } else {
                 view = WorkspaceDividerView(placement: placement)
+                view.isSlim = cardStyle != nil
                 view.workspace = self
                 dividerViews[placement.split] = view
                 addSubview(view, positioned: .below, relativeTo: focusRing)
@@ -406,7 +472,9 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func dividerFrame(_ divider: WorkspaceDividerPlacement) -> NSRect {
-        let thickness: CGFloat = 7
+        // Cards leave a gutter between panes; the hit area spans it and a
+        // little of each neighbour so the thin divider is easy to grab.
+        let thickness: CGFloat = cardStyle.map { $0.gutter + 6 } ?? 7
         let region = divider.splitBounds
         switch divider.axis {
         case .horizontal:
@@ -426,6 +494,204 @@ public final class SplitWorkspaceView: NSView {
 
     private func nsRect(_ rect: WorkspaceRect) -> NSRect {
         NSRect(x: CGFloat(rect.x), y: CGFloat(rect.y), width: CGFloat(rect.width), height: CGFloat(rect.height))
+    }
+
+    // MARK: - Cards
+
+    public func refreshHeaders() {
+        guard let headerProvider else { return }
+        for (pane, card) in cards {
+            card.apply(header: headerProvider(pane), zoomed: splitLayout.zoomed)
+        }
+    }
+
+    private func isStructuralChange(from previous: SplitLayout) -> Bool {
+        previous.paneIDs != splitLayout.paneIDs
+            || previous.zoomed != splitLayout.zoomed
+            || previous.focus != splitLayout.focus
+            || previous.visiblePaneCount != splitLayout.visiblePaneCount
+    }
+
+    private var canAnimate: Bool {
+        window != nil && !inLiveResize && !isDraggingDivider && hasLaidOutCards
+    }
+
+    private func card(for pane: WorkspacePane) -> WorkspacePaneCardView {
+        if let card = cards[pane.id] {
+            return card
+        }
+        let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
+        let id = pane.id
+        card.onActivate = { [weak self] in
+            self?.activate(id)
+        }
+        card.onCommand = { [weak self] command in
+            guard let self else { return }
+            activate(id)
+            onHeaderCommand?(id, command)
+        }
+        card.isHidden = true
+        cards[pane.id] = card
+        addSubview(card, positioned: .below, relativeTo: nil)
+        if let headerProvider {
+            card.apply(header: headerProvider(pane.id), zoomed: splitLayout.zoomed)
+        } else {
+            card.apply(header: WorkspacePaneHeader(title: "Pane \(pane.id.shortPrefix)"), zoomed: splitLayout.zoomed)
+        }
+        return card
+    }
+
+    /// Focus through the responder chain when the content can take it, so
+    /// the host hears about the change exactly as it does for a click inside.
+    private func activate(_ pane: WorkspaceID) {
+        if let body = contentViews[pane], body.acceptsFirstResponder, let window {
+            if window.firstResponder !== body {
+                window.makeFirstResponder(body)
+            }
+        }
+        if splitLayout.focus != pane {
+            focusPane(pane)
+        }
+    }
+
+    private func rebuildCards() {
+        for card in cards.values {
+            card.removeFromSuperview()
+        }
+        cards.removeAll()
+        hasLaidOutCards = false
+        for (pane, view) in contentViews {
+            view.removeFromSuperview()
+            if cardStyle != nil, let model = splitLayout.pane(pane) {
+                card(for: model).setBody(view)
+            } else {
+                addSubview(view, positioned: .below, relativeTo: nil)
+            }
+        }
+        for (pane, view) in placeholders {
+            view.removeFromSuperview()
+            if cardStyle != nil, let model = splitLayout.pane(pane) {
+                card(for: model).setBody(view)
+            } else {
+                addSubview(view, positioned: .below, relativeTo: nil)
+            }
+        }
+        for view in dividerViews.values {
+            view.removeFromSuperview()
+        }
+        dividerViews.removeAll()
+        updateFrames()
+    }
+
+    private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
+        let half = style.gutter / 2
+        let left = rect.x <= 0 ? style.gutter : half
+        let top = rect.y <= 0 ? style.gutter : half
+        let right = rect.maxX >= viewport.width ? style.gutter : half
+        let bottom = rect.maxY >= viewport.height ? style.gutter : half
+        return NSRect(
+            x: CGFloat(rect.x) + left,
+            y: CGFloat(rect.y) + top,
+            width: max(0, CGFloat(rect.width) - left - right),
+            height: max(0, CGFloat(rect.height) - top - bottom)
+        )
+    }
+
+    private func cardBodyRect(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> WorkspaceRect {
+        let frame = cardFrame(rect, style: style)
+        return WorkspaceRect(
+            x: Int(frame.minX),
+            y: Int(frame.minY + style.headerHeight),
+            width: Int(frame.width.rounded(.down)),
+            height: Int(max(0, frame.height - style.headerHeight).rounded(.down))
+        )
+    }
+
+    private func updateCards(
+        _ placements: [WorkspacePanePlacement],
+        style: WorkspacePaneCardStyle,
+        animated requested: Bool
+    ) {
+        let animated = requested && canAnimate
+        let visible = Set(placements.map(\.pane))
+        let showsFocus = placements.count > 1
+        var appearing: [(WorkspacePaneCardView, NSRect)] = []
+        var moving: [(WorkspacePaneCardView, NSRect)] = []
+
+        for placement in placements {
+            guard let pane = splitLayout.pane(placement.pane) else { continue }
+            let card = card(for: pane)
+            if card.style != style { card.style = style }
+            _ = contentView(for: pane)
+            let target = cardFrame(placement.rect, style: style)
+            if card.isHidden {
+                card.isHidden = false
+                if animated {
+                    // A new or restored pane grows in from a smaller card.
+                    card.frame = target.insetBy(dx: target.width * 0.08, dy: target.height * 0.08)
+                    card.alphaValue = 0
+                    appearing.append((card, target))
+                } else {
+                    card.frame = target
+                    card.alphaValue = 1
+                }
+            } else if animated && card.frame != target {
+                moving.append((card, target))
+            } else {
+                card.frame = target
+                card.alphaValue = 1
+            }
+            card.setFocus(placement.pane == splitLayout.focus, showsFocus: showsFocus, animated: hasLaidOutCards && window != nil)
+        }
+
+        var hiding: [WorkspacePaneCardView] = []
+        for (pane, card) in cards where !visible.contains(pane) && !card.isHidden {
+            if animated {
+                hiding.append(card)
+            } else {
+                card.isHidden = true
+            }
+        }
+
+        if animated, !(appearing.isEmpty && moving.isEmpty && hiding.isEmpty) {
+            WorkspaceMotion.animate(WorkspaceMotion.duration, {
+                for (card, target) in appearing + moving {
+                    card.animator().frame = target
+                    card.animator().alphaValue = 1
+                }
+                for card in hiding {
+                    card.animator().alphaValue = 0
+                }
+            }, completion: { [weak self] in
+                guard let self else { return }
+                for card in hiding where !Set(self.panePlacements().map(\.pane)).contains(card.pane) {
+                    card.isHidden = true
+                    card.alphaValue = 1
+                }
+            })
+        }
+        if window != nil && !placements.isEmpty {
+            hasLaidOutCards = true
+        }
+    }
+
+    /// A closed pane shrinks and fades in place, then leaves the hierarchy.
+    private func collapse(_ card: WorkspacePaneCardView) {
+        guard canAnimate, !card.isHidden else {
+            card.body?.removeFromSuperview()
+            card.removeFromSuperview()
+            return
+        }
+        let frame = card.frame
+        WorkspaceMotion.animate(WorkspaceMotion.shortDuration, {
+            card.animator().alphaValue = 0
+            card.animator().frame = frame.insetBy(dx: frame.width * 0.06, dy: frame.height * 0.06)
+        }, completion: {
+            if let body = card.body, body.superview === card {
+                body.removeFromSuperview()
+            }
+            card.removeFromSuperview()
+        })
     }
 
     // MARK: - Timers
@@ -468,6 +734,13 @@ public final class SplitWorkspaceView: NSView {
 private final class WorkspaceDividerView: NSView {
     var placement: WorkspaceDividerPlacement
     weak var workspace: SplitWorkspaceView?
+    /// Slim dividers sit in a card gutter: invisible at rest, a short
+    /// capsule on hover or drag.
+    var isSlim = false
+    private var isHot = false {
+        didSet { if isHot != oldValue { needsDisplay = true } }
+    }
+    private var tracking: NSTrackingArea?
 
     init(placement: WorkspaceDividerPlacement) {
         self.placement = placement
@@ -482,7 +755,40 @@ private final class WorkspaceDividerView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: placement.axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHot = true }
+    override func mouseExited(with event: NSEvent) { isHot = false }
+
     override func draw(_ dirtyRect: NSRect) {
+        if isSlim {
+            guard isHot else { return }
+            NSColor.tertiaryLabelColor.setFill()
+            let length: CGFloat = 36
+            let pill: NSRect
+            switch placement.axis {
+            case .horizontal:
+                pill = NSRect(x: bounds.midX - 1.5, y: bounds.midY - length / 2, width: 3, height: length)
+            case .vertical:
+                pill = NSRect(x: bounds.midX - length / 2, y: bounds.midY - 1.5, width: length, height: 3)
+            }
+            NSBezierPath(roundedRect: pill, xRadius: 1.5, yRadius: 1.5).fill()
+            return
+        }
         NSColor.separatorColor.setFill()
         let line: NSRect
         switch placement.axis {
@@ -495,6 +801,7 @@ private final class WorkspaceDividerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        isHot = true
         workspace?.beginDividerDrag()
         drag(event)
     }

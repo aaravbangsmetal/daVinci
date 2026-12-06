@@ -16,6 +16,8 @@ public final class PaneFailureOverlay: NSView {
     public let titleLabel: NSTextField
     public let detailLabel: NSTextField
     public let actionButton: NSButton
+    private let glass = NSVisualEffectView()
+    private let symbol = NSImageView()
 
     public init() {
         titleLabel = NSTextField(labelWithString: "")
@@ -24,7 +26,12 @@ public final class PaneFailureOverlay: NSView {
         super.init(frame: .zero)
 
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97).cgColor
+        OverlayTransition.styleGlass(glass, radius: 12)
+        addSubview(glass)
+        symbol.symbolConfiguration = .init(pointSize: 26, weight: .regular)
+        symbol.contentTintColor = .secondaryLabelColor
+        symbol.setAccessibilityElement(false)
+        addSubview(symbol)
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -49,6 +56,11 @@ public final class PaneFailureOverlay: NSView {
 
     /// Apply a state and update both the visible text and VoiceOver.
     public func apply(_ state: PaneFailureState) {
+        let wasVisible = !isHidden
+        let previousPresentation = self.state.presentation
+        if wasVisible && !state.presentation.isVisible {
+            OverlayTransition.disappear(self, offset: -8)
+        }
         self.state = state
         isHidden = !state.presentation.isVisible
 
@@ -97,6 +109,10 @@ public final class PaneFailureOverlay: NSView {
         updateResizing()
         needsLayout = true
         needsDisplay = true
+        if state.presentation.isVisible && (!wasVisible || previousPresentation != state.presentation) {
+            layoutSubtreeIfNeeded()
+            OverlayTransition.appear(self, offset: state.presentation == .banner ? -8 : 0)
+        }
     }
 
     /// Frame this overlay should occupy inside a container of `bounds`.
@@ -128,6 +144,12 @@ public final class PaneFailureOverlay: NSView {
         case .none:
             break
         case .banner:
+            // A floating glass strip, so the pane's last output stays in view.
+            glass.isHidden = false
+            symbol.isHidden = true
+            glass.layer?.cornerRadius = 12
+            glass.layer?.borderWidth = 0.5
+            glass.frame = bounds.insetBy(dx: 8, dy: 6)
             let buttonHeight = max(22, buttonSize.height)
             actionButton.frame = NSRect(
                 x: bounds.width - buttonSize.width - inset,
@@ -135,10 +157,19 @@ public final class PaneFailureOverlay: NSView {
                 width: buttonSize.width,
                 height: buttonHeight
             )
-            let textWidth = max(0, actionButton.frame.minX - inset - 10)
-            titleLabel.frame = NSRect(x: inset, y: bounds.height / 2 + 2, width: textWidth, height: 17)
-            detailLabel.frame = NSRect(x: inset, y: bounds.height / 2 - 17, width: textWidth, height: 15)
+            actionButton.frame.origin.x -= 8
+            let textX = inset + 8
+            let textWidth = max(0, actionButton.frame.minX - textX - 10)
+            titleLabel.frame = NSRect(x: textX, y: bounds.height / 2, width: textWidth, height: 17)
+            detailLabel.frame = NSRect(x: textX, y: bounds.height / 2 - 17, width: textWidth, height: 15)
         case .fullPane:
+            glass.isHidden = false
+            glass.layer?.cornerRadius = 0
+            glass.layer?.borderWidth = 0
+            glass.frame = bounds
+            symbol.isHidden = false
+            symbol.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: nil)
+            symbol.frame = NSRect(x: bounds.midX - 18, y: bounds.midY + 46, width: 36, height: 36)
             let contentWidth = min(max(0, bounds.width - 2 * inset), 520)
             let contentX = (bounds.width - contentWidth) / 2
             titleLabel.frame = NSRect(x: contentX, y: bounds.midY + 18, width: contentWidth, height: 20)

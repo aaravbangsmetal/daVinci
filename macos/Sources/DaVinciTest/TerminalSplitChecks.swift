@@ -110,7 +110,7 @@ enum TerminalSplitChecks {
             let metrics = view.surface.renderer.metrics
             let expected = WorkspacePaneSize(
                 pane: placement.pane,
-                rect: placement.rect,
+                rect: workspace.contentRect(for: placement),
                 metrics: WorkspaceCellMetrics(
                     cellWidth: Int(metrics.cellWidth.rounded(.up)),
                     cellHeight: Int(metrics.cellHeight.rounded(.up))

@@ -929,6 +929,14 @@ public final class TerminalWindowSession: NSObject {
             self?.send(size)
         }
         view.minimumPaneSize = 24
+        view.cardStyle = .standard
+        let tabID = tab.daemonTabID
+        view.headerProvider = { [weak self] _ in
+            self?.paneHeader(tabID: tabID) ?? WorkspacePaneHeader(title: TabTitle.fallback)
+        }
+        view.onHeaderCommand = { [weak self] _, command in
+            self?.performHeaderCommand(command)
+        }
         view.autoresizingMask = [.width, .height]
         view.isHidden = true
         contentView.addSubview(view)
@@ -1140,7 +1148,42 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private func notifyUpdate() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.refreshHeaders()
+        }
         onUpdate?()
+    }
+
+    /// Pane headers show the tab's program title and directory; the daemon
+    /// reports both per tab today.
+    private func paneHeader(tabID: String) -> WorkspacePaneHeader {
+        guard let tab = tabs.first(where: { $0.daemonTabID == tabID }) else {
+            return WorkspacePaneHeader(title: TabTitle.fallback)
+        }
+        let title = tab.tab.title.programTitle ?? tab.tab.title.display
+        let directory = tab.tab.title.directory.map { path in
+            let home = NSHomeDirectory()
+            return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        }
+        return WorkspacePaneHeader(
+            symbolName: "terminal",
+            title: title,
+            subtitle: directory == title ? nil : directory
+        )
+    }
+
+    private func performHeaderCommand(_ command: WorkspacePaneHeaderCommand) {
+        guard let workspace = selectedWorkspaceView else { return }
+        switch command {
+        case .splitRight: splitFocusedPane(.right)
+        case .splitDown: splitFocusedPane(.down)
+        case .close: closeFocusedPane()
+        case .toggleZoom:
+            workspace.setZoom(!workspace.splitLayout.zoomed)
+            workspace.flushResizes()
+            workspace.refreshHeaders()
+        }
+        notifyUpdate()
     }
 
     // MARK: - Daemon preparation
