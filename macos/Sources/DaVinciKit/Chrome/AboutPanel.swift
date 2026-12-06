@@ -33,12 +33,12 @@ public enum AboutPanel {
         """
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineSpacing = 2
+        paragraph.lineSpacing = DesignTokens.Space.xxs
         return NSAttributedString(
             string: text,
             attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .font: DesignTokens.Font.caption1,
+                .foregroundColor: DesignTokens.Text.secondary,
                 .paragraphStyle: paragraph,
             ]
         )

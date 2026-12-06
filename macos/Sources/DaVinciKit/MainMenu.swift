@@ -165,7 +165,7 @@ public enum MainMenuBuilder {
             keyEquivalent: "f"
         )
         let finder = menu.addItem(
-            withTitle: "Finder…",
+            withTitle: "Command Palette…",
             action: #selector(FinderPanelController.showFinder(_:)),
             keyEquivalent: "k"
         )

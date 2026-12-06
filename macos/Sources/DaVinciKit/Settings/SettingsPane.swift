@@ -18,34 +18,22 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general: "General"
         case .appearance: "Appearance"
         case .terminal: "Terminal"
-        case .shortcuts: "Shortcuts"
+        case .shortcuts: "Keys"
         case .notifications: "Notifications"
-        case .machines: "Machines"
+        case .machines: "Hosts"
         case .advanced: "Advanced"
         }
     }
 
     var symbol: String {
         switch self {
-        case .general: "gearshape.fill"
+        case .general: "gearshape"
         case .appearance: "circle.lefthalf.filled"
-        case .terminal: "apple.terminal.fill"
-        case .shortcuts: "command"
-        case .notifications: "bell.badge.fill"
-        case .machines: "network"
+        case .terminal: "apple.terminal"
+        case .shortcuts: "keyboard"
+        case .notifications: "bell.badge"
+        case .machines: "server.rack"
         case .advanced: "slider.horizontal.3"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .general: .gray
-        case .appearance: .blue
-        case .terminal: .green
-        case .shortcuts: .indigo
-        case .notifications: .red
-        case .machines: .teal
-        case .advanced: .orange
         }
     }
 
@@ -61,9 +49,9 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general: ["window", "restore", "position", "size", "history", "save", "scrollback"]
         case .appearance: ["theme", "light", "dark", "system", "mode", "colors"]
         case .terminal: ["font", "family", "size", "monospaced", "text"]
-        case .shortcuts: ["keyboard", "keys", "binding", "chord"] + ShortcutAction.allCases.map(\.title)
+        case .shortcuts: ["keyboard", "keys", "shortcuts", "binding", "chord", "record"] + ShortcutAction.allCases.map(\.title)
         case .notifications: ["alerts", "finished", "permission"]
-        case .machines: ["ssh", "remote", "host", "server", "identity", "key"]
+        case .machines: ["ssh", "remote", "machines", "server", "identity", "key"]
         case .advanced: ["config", "toml", "file", "finder", "errors"]
         }
     }
@@ -75,21 +63,14 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// A coloured continuous-corner tile behind a white SF Symbol, the sidebar
-/// icon treatment System Settings uses.
-struct SettingsIconTile: View {
+/// The sidebar icon: a monochrome symbol in the secondary label colour.
+struct SettingsSidebarIcon: View {
     let pane: SettingsPane
-    var size: CGFloat = 20
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(pane.tint.gradient)
-            .frame(width: size, height: size)
-            .overlay {
-                Image(systemName: pane.symbol)
-                    .font(.system(size: size * 0.55, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+        Image(systemName: pane.symbol)
+            .font(.system(size: DesignTokens.Icon.sidebar))
+            .foregroundStyle(Color(nsColor: DesignTokens.Text.secondary))
             .accessibilityHidden(true)
     }
 }

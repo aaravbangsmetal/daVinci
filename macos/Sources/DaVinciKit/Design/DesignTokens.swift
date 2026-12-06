@@ -124,6 +124,26 @@ public enum DesignTokens {
         public static let dividerHover: CGFloat = 3
         /// Divider hit area across the split.
         public static let dividerHitArea: CGFloat = Space.m
+        /// Inner rim of a floating panel such as the command palette.
+        public static let panelRim: CGFloat = 1
+    }
+
+    // MARK: Icons
+
+    public enum Icon {
+        /// Monochrome sidebar symbol in Settings.
+        public static let sidebar: CGFloat = 16
+        /// Symbol above an empty-state title.
+        public static let emptyState: CGFloat = 28
+    }
+
+    // MARK: Command palette
+
+    public enum Palette {
+        public static let width: CGFloat = 560
+        public static let height: CGFloat = 360
+        /// Gap between the bottom of the key window's titlebar and the panel.
+        public static let topOffset: CGFloat = 60
     }
 
     public enum Alpha {
@@ -151,6 +171,17 @@ public enum DesignTokens {
     }
 
     // MARK: Helpers
+
+    /// Draws the panel rim. Resolves the dynamic colour in the layer's own
+    /// appearance, so call it again when the appearance changes.
+    @MainActor
+    public static func applyPanelRim(to view: NSView) {
+        view.wantsLayer = true
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            view.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+        view.layer?.borderWidth = Line.panelRim
+    }
 
     private static func dynamic(_ name: String, dark: UInt32, light: UInt32) -> NSColor {
         NSColor(name: NSColor.Name("davinci.\(name)")) { appearance in

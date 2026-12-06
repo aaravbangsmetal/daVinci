@@ -127,8 +127,24 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `Line.paneHighlight` | 1 | inner pane highlight in `highlight` |
 | `Line.dividerHover` | 3 | divider capsule on hover |
 | `Line.dividerHitArea` | 8 | divider hit area |
+| `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
 | `Alpha.veilDark` | 0.06 | unfocused veil, black, dark |
 | `Alpha.veilLight` | 0.04 | unfocused veil, white, light |
+
+### Icons
+
+| Token | Value | Use |
+|---|---|---|
+| `Icon.sidebar` | 16 | Settings sidebar symbol |
+| `Icon.emptyState` | 28 | empty-state symbol |
+
+### Command palette
+
+| Token | Value | Use |
+|---|---|---|
+| `Palette.width` | 560 | panel width |
+| `Palette.height` | 360 | panel height |
+| `Palette.topOffset` | 60 | gap below the key window's titlebar |
 
 ### Motion
 
@@ -217,7 +233,9 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 
 - Borderless `NSPanel`: `isOpaque = false`, `backgroundColor = .clear`,
   `hasShadow = true`, `level = .floating`, `hidesOnDeactivate = true`.
-- Content: `GlassSurface` panel, radius 14, 1 pt inner rim.
+- Content: `GlassSurface` panel, radius 14, 1 pt inner rim. Until
+  `GlassSurface` is available to it, the palette uses
+  `NSVisualEffectView(.popover)` with the same radius and rim.
 - Anchored to the window's top centre, 60 pt below the titlebar.
 - Search: `NSSearchField`, default size, capsule.
 - Rows: 28 pt, 13 pt single line, right-aligned glyph shortcut, `›` for
