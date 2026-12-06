@@ -9,15 +9,22 @@ public enum FontRole: String, Codable, Sendable {
     case boldItalic = "bold-italic"
 }
 
-/// The four faces the reference renderer needs. P8.1 replaces this with a
-/// measured, fallback-aware font stack; P7.1 only needs predictable metrics.
+/// The four faces the reference renderer needs. An empty family selects the
+/// system monospaced face (SF Mono); fixtures name a family to stay stable.
 public struct TerminalFont: @unchecked Sendable {
     public let regular: CTFont
     public let bold: CTFont
     public let italic: CTFont
     public let boldItalic: CTFont
 
-    public init(family: String = "Menlo", size: CGFloat = 13) {
+    public init(family: String = "", size: CGFloat = TerminalFont.defaultSize) {
+        if family.isEmpty || family == TerminalFont.systemFamilyName {
+            self.regular = TerminalFont.system(size: size, bold: false, italic: false)
+            self.bold = TerminalFont.system(size: size, bold: true, italic: false)
+            self.italic = TerminalFont.system(size: size, bold: false, italic: true)
+            self.boldItalic = TerminalFont.system(size: size, bold: true, italic: true)
+            return
+        }
         if let regular = TerminalFont.make("\(family)-Regular", size: size) {
             self.regular = regular
         } else {
@@ -77,7 +84,10 @@ public struct TerminalMetrics: Equatable, Sendable {
         self.cellWidth = max(1, ceil(advance.width))
         self.ascent = CTFontGetAscent(face)
         self.descent = CTFontGetDescent(face)
-        self.leading = CTFontGetLeading(face)
+        // A tall leading spreads rows apart; cap it so line spacing stays
+        // close to the face. The cell height is whole points so rows never
+        // straddle a pixel.
+        self.leading = min(CTFontGetLeading(face), TerminalFont.maximumLeading)
         self.cellHeight = max(1, ceil(ascent + descent + leading))
     }
 

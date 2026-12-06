@@ -40,6 +40,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private var lastSize: PaneViewSize?
 
     public init(client: DavinciClient) {
+        WorkspaceChrome.installDesignTokens()
         self.client = client
         self.surface = TerminalView(frame: .zero)
         super.init(frame: .zero, sink: nil, optionAsAlt: .none, contentView: surface)
@@ -59,7 +60,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     /// Apply font and palette values from the settings file. The daemon is told
     /// the new view size after the cell metrics change.
     public func apply(fontFamily: String, fontSize: Double, theme: TerminalThemeVariant) {
-        let family = fontFamily.isEmpty ? "Menlo" : fontFamily
+        let family = fontFamily
         let size = CGFloat(min(72, max(8, fontSize)))
         surface.apply(font: TerminalFont(family: family, size: size))
         surface.apply(theme: theme)
@@ -424,4 +425,42 @@ extension TerminalPaneView: WorkspacePaneFocusable {
     public func workspacePaneFocusChanged(_ focused: Bool) {
         surface.isCursorFocused = focused
     }
+}
+
+extension WorkspaceChrome {
+    /// Workspace cannot import the tokens, so the app hands them over before
+    /// the first pane card is built. A pane exists before its workspace, so
+    /// the pane is where that happens; repeat calls are cheap and idempotent.
+    @MainActor static func installDesignTokens() {
+        guard !installed else { return }
+        installed = true
+        let tokens = DesignTokens.self
+        current = WorkspaceChrome(
+            frame: tokens.Surface.frame,
+            pane: tokens.Surface.pane,
+            paneDimmed: tokens.Surface.paneDimmed,
+            recess: tokens.Surface.recess,
+            highlight: tokens.Surface.highlight,
+            headerFont: tokens.Font.body,
+            veilAlphaDark: tokens.Alpha.veilDark,
+            veilAlphaLight: tokens.Alpha.veilLight,
+            edgeWidth: tokens.Line.paneEdge,
+            highlightWidth: tokens.Line.paneHighlight,
+            textGap: tokens.Space.gap,
+            controlSize: tokens.Height.toolbarControl,
+            controlSymbolSize: tokens.Font.body.pointSize,
+            controlSpacing: tokens.Space.m,
+            dividerHitArea: tokens.Line.dividerHitArea,
+            dividerHoverWidth: tokens.Line.dividerHover,
+            hoverDuration: tokens.Motion.hover.duration
+        )
+        WorkspacePaneCardStyle.standard = WorkspacePaneCardStyle(
+            gutter: tokens.Space.paneInset,
+            cornerRadius: tokens.Radius.pane,
+            headerHeight: tokens.Height.paneHeader,
+            padding: tokens.Space.panePadding
+        )
+    }
+
+    @MainActor private static var installed = false
 }
