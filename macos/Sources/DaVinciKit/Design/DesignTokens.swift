@@ -95,6 +95,24 @@ public enum DesignTokens {
         public static let paneMinimum: CGFloat = 56
     }
 
+    // MARK: Tabs
+
+    /// The title-bar tab strip. See the Tabs recipe in `docs/design.md`.
+    public enum Tab {
+        /// Program mark: a circle behind a glyph, or the app's own icon.
+        public static let markSize: CGFloat = 16
+        public static let markGlyph: CGFloat = 10
+        public static let markFillAlpha: CGFloat = 0.10
+        /// Unseen-output or bell dot on the mark's trailing top edge.
+        public static let activityDot: CGFloat = 6
+        public static let closeGlyph: CGFloat = 14
+        public static let closeHitTarget: CGFloat = 16
+        /// Hover shows `Surface.raised` at this opacity.
+        public static let hoverAlpha: CGFloat = 0.60
+        public static let minWidth: CGFloat = 112
+        public static let maxWidth: CGFloat = 240
+    }
+
     // MARK: Motion
 
     public struct Motion: Sendable {

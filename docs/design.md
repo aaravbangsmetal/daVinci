@@ -106,6 +106,19 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `paletteRow` | 28 |
 | `toast` | 32 |
 
+### Tab
+
+| Token | Value |
+|---|---|
+| `markSize` | 16 |
+| `markGlyph` | 10 |
+| `markFillAlpha` | 0.10 (`labelColor`) |
+| `activityDot` | 6 |
+| `closeGlyph` | 14 (small symbol scale) |
+| `closeHitTarget` | 16 |
+| `hoverAlpha` | 0.60 (`raised`) |
+| `minWidth` / `maxWidth` | 112 / 240 |
+
 ### Motion
 
 | Token | Value |
@@ -142,8 +155,11 @@ Pane inset from window: **6**. Pane inner padding: **8**.
   only when the tab is the key window's selected tab. Never a 22 pt bead.
 - Close: 14 pt symbol, 16 pt hit target, appears on hover.
 - Drag/reorder follows the pointer without animation; reflow animates width.
+- Mark: a monochrome `textSecondary` silhouette of the program's app-bundle
+  icon when it runs from a bundle, otherwise the terminal glyph. Unseen output or a bell adds a 6 pt dot to the mark.
 - Material: `GlassSurface` wrapper. Backend is `NSGlassEffectView` on SDK 26,
-  `NSVisualEffectView(.titlebar)` below.
+  `NSVisualEffectView(.titlebar)` below. The window has one band material,
+  behind the toolbar; the strip paints none of its own.
 
 ### Machine control (top right)
 
