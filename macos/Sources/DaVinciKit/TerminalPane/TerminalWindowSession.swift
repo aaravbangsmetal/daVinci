@@ -172,6 +172,14 @@ public final class TerminalWindowSession: NSObject {
     private var primaryViewAssigned = false
     private var config: AppConfig?
     private var theme: SystemTheme?
+    /// The latest `pane.info` per pane ID, for title lines.
+    private var paneInfo: [String: PaneProgramInfo] = [:]
+    private var paneInfoTimer: Timer?
+    private var paneInfoInFlight = false
+    private let programNamer = PaneProgramNamer()
+    /// False once the daemon answers `unsupported`, so an older daemon is
+    /// asked only once.
+    private var paneInfoSupported = true
 
     public init(endpoint: Endpoint = .local, socketPath: String? = nil) throws {
         let client = try DavinciClient(onWake: {})
@@ -213,6 +221,9 @@ public final class TerminalWindowSession: NSObject {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        MainActor.assumeIsolated {
+            paneInfoTimer?.invalidate()
+        }
     }
 
     public func attach(to window: NSWindow) {
@@ -436,6 +447,7 @@ public final class TerminalWindowSession: NSObject {
     // MARK: - Applying daemon results
 
     private func applyLayout(_ layout: DaemonTabLayout, selectLast: Bool) {
+        defer { startPaneInfoPolling() }
         daemonWindowID = layout.windowID
         daemonRevision = layout.revision
         let previousSelection = selectedPaneID
@@ -783,6 +795,7 @@ public final class TerminalWindowSession: NSObject {
         guard workspace.view.focusedPaneID != pane else { return }
         workspace.view.focusPane(pane)
         sendFocusToDaemon(paneID)
+        refreshPaneInfo()
         notifyUpdate()
     }
 
@@ -935,8 +948,9 @@ public final class TerminalWindowSession: NSObject {
         view.paneBackgroundColor = paneView.backgroundColor
         view.cardStyle = .standard
         let tabID = tab.daemonTabID
-        view.headerProvider = { [weak self] _ in
-            self?.paneHeader(tabID: tabID) ?? WorkspacePaneHeader(title: TabTitle.fallback)
+        view.headerProvider = { [weak self] pane in
+            self?.paneHeader(tabID: tabID, paneID: pane.description)
+                ?? WorkspacePaneHeader(title: TabTitle.fallback)
         }
         view.onHeaderCommand = { [weak self] _, command in
             self?.performHeaderCommand(command)
@@ -1158,22 +1172,93 @@ public final class TerminalWindowSession: NSObject {
         onUpdate?()
     }
 
-    /// Pane headers show the tab's program title and directory; the daemon
-    /// reports both per tab today.
-    private func paneHeader(tabID: String) -> WorkspacePaneHeader {
-        guard let tab = tabs.first(where: { $0.daemonTabID == tabID }) else {
-            return WorkspacePaneHeader(title: TabTitle.fallback)
-        }
-        let title = tab.tab.title.programTitle ?? tab.tab.title.display
-        let directory = tab.tab.title.directory.map { path in
+    /// A pane's title line: the program's display name and its directory,
+    /// from `pane.info`. Before the first answer, or from a daemon without
+    /// the method, the tab's title stands in.
+    private func paneHeader(tabID: String, paneID: String) -> WorkspacePaneHeader {
+        let tab = tabs.first(where: { $0.daemonTabID == tabID })
+        let info = paneInfo[paneID]
+        let name = info.flatMap { programNamer.displayName(for: $0, readsFiles: endpoint == .local) }
+        let title = name
+            ?? tab.map { $0.tab.title.programTitle ?? $0.tab.title.display }
+            ?? TabTitle.fallback
+        let path = info?.cwd ?? tab?.tab.title.directory
+        let directory = path.map { path in
             let home = NSHomeDirectory()
-            return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+            return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
         }
         return WorkspacePaneHeader(
             symbolName: "terminal",
             title: title,
             subtitle: directory == title ? nil : directory
         )
+    }
+
+    // MARK: - Program names
+
+    /// Asks the daemon what runs in each visible pane. Local requests are
+    /// cheap; a remote one opens an SSH control channel, so it is asked less
+    /// often. Requests run on the control queue, never on the main thread.
+    private func startPaneInfoPolling() {
+        guard paneInfoTimer == nil else { return }
+        let interval: TimeInterval = endpoint == .local ? 1.5 : 10
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPaneInfo() }
+        }
+        timer.tolerance = interval * 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        paneInfoTimer = timer
+        refreshPaneInfo()
+    }
+
+    private func refreshPaneInfo() {
+        guard paneInfoSupported, !paneInfoInFlight,
+              window?.occlusionState.contains(.visible) != false,
+              let workspace = selectedWorkspaceView
+        else { return }
+        let paneIDs = workspace.splitLayout.paneIDs.map(\.description)
+        guard !paneIDs.isEmpty else { return }
+        paneInfoInFlight = true
+        let client = self.client
+        controlQueue.async { [weak self] in
+            var answers: [String: PaneProgramInfo] = [:]
+            var unsupported = false
+            for paneID in paneIDs {
+                do {
+                    let result = try client.request(method: "pane.info", params: ["pane_id": paneID], timeout: 2)
+                    answers[paneID] = PaneProgramInfo(result: result)
+                } catch let DavinciClientError.daemon(code, _) where code == "unsupported" {
+                    unsupported = true
+                    break
+                } catch {
+                    continue
+                }
+            }
+            Task { @MainActor in
+                self?.applyPaneInfo(answers, unsupported: unsupported)
+            }
+        }
+    }
+
+    private func applyPaneInfo(_ answers: [String: PaneProgramInfo], unsupported: Bool) {
+        paneInfoInFlight = false
+        if unsupported {
+            paneInfoSupported = false
+            paneInfoTimer?.invalidate()
+            paneInfoTimer = nil
+        }
+        var changed = false
+        for (paneID, info) in answers where paneInfo[paneID] != info {
+            paneInfo[paneID] = info
+            changed = true
+        }
+        let live = Set(tabs.flatMap(\.paneIDs))
+        for paneID in paneInfo.keys where !live.contains(paneID) {
+            paneInfo[paneID] = nil
+        }
+        if changed {
+            selectedWorkspaceView?.refreshHeaders()
+        }
     }
 
     private func performHeaderCommand(_ command: WorkspacePaneHeaderCommand) {
