@@ -174,6 +174,26 @@ public final class SettingsModel: ObservableObject {
         save([.shortcut(action, binding)], updated: updated)
     }
 
+    /// The binding a recorder records or clears. `nil` gives the chord back to
+    /// the program. The file keeps the `cmd+shift+d` form.
+    public func setShortcut(_ action: ShortcutAction, to binding: ShortcutBinding?) {
+        shortcutText[action] = Self.text(for: binding)
+        commitShortcut(action)
+    }
+
+    /// The binding the app ships with, for the reset button.
+    public func defaultShortcut(for action: ShortcutAction) -> ShortcutBinding? {
+        ShortcutRegistry.defaults.binding(for: action)
+    }
+
+    public func currentShortcut(for action: ShortcutAction) -> ShortcutBinding? {
+        lastSaved.shortcuts.binding(for: action)
+    }
+
+    public func restoreDefaultShortcut(_ action: ShortcutAction) {
+        setShortcut(action, to: defaultShortcut(for: action))
+    }
+
     public func resetShortcut(_ action: ShortcutAction) {
         shortcutText[action] = Self.text(for: lastSaved.shortcuts.binding(for: action))
         saveError = nil

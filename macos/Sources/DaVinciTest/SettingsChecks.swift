@@ -7,6 +7,7 @@ enum SettingsChecks {
         patchChecks(check)
         mergeChecks(check)
         modelChecks(check)
+        recorderChecks(check)
         machineChecks(check)
     }
 
@@ -269,6 +270,66 @@ enum SettingsChecks {
             } else {
                 check("settings model: the history switch is written", false)
             }
+        }
+    }
+
+    private static func recorderChecks(_ check: (String, Bool) -> Void) {
+        let cmdShiftD = ShortcutBinding([.command, .shift], .d)
+        check(
+            "shortcut recorder: Escape cancels",
+            ShortcutRecording.outcome(for: ShortcutBinding([], .escape)) == .cancel
+        )
+        check(
+            "shortcut recorder: Delete clears",
+            ShortcutRecording.outcome(for: ShortcutBinding([], .delete)) == .clear
+                && ShortcutRecording.outcome(for: ShortcutBinding([], .forwardDelete)) == .clear
+        )
+        check(
+            "shortcut recorder: a chord records",
+            ShortcutRecording.outcome(for: cmdShiftD) == .record(cmdShiftD)
+        )
+        check(
+            "shortcut recorder: a bare key or Shift alone is refused",
+            ShortcutRecording.outcome(for: ShortcutBinding([], .d)) == .reject
+                && ShortcutRecording.outcome(for: ShortcutBinding([.shift], .d)) == .reject
+                && ShortcutRecording.outcome(for: nil) == .reject
+        )
+        check("shortcut recorder: glyph display", cmdShiftD.display == "\u{21E7}\u{2318}D")
+
+        // A recorded chord is written in file form and survives a relaunch:
+        // a fresh model built from the reparsed file shows the same binding.
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([], to: url)
+            let model = SettingsModel(url: url, config: .default)
+            model.setShortcut(.splitDown, to: ShortcutBinding([.command, .option], .j))
+            _ = waitUntil(2) { !model.isSaving }
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            check("shortcut recorder: file keeps the cmd+key form", text.contains("cmd+opt+j") || text.contains("opt+cmd+j"))
+            guard let data = try? Data(contentsOf: url), let reloaded = try? ConfigLoader.parse(data) else {
+                check("shortcut recorder: a recorded chord survives relaunch", false)
+                return
+            }
+            let relaunched = SettingsModel(url: url, config: reloaded)
+            check(
+                "shortcut recorder: a recorded chord survives relaunch",
+                relaunched.currentShortcut(for: .splitDown) == ShortcutBinding([.command, .option], .j)
+            )
+
+            relaunched.setShortcut(.splitDown, to: nil)
+            _ = waitUntil(2) { !relaunched.isSaving }
+            let cleared = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
+            check(
+                "shortcut recorder: a cleared chord is saved as none",
+                cleared.map { $0.shortcuts.binding(for: .splitDown) == nil } == true
+            )
+
+            relaunched.restoreDefaultShortcut(.splitDown)
+            _ = waitUntil(2) { !relaunched.isSaving }
+            let restored = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
+            check(
+                "shortcut recorder: reset restores the default",
+                restored?.shortcuts.binding(for: .splitDown) == ShortcutRegistry.defaults.binding(for: .splitDown)
+            )
         }
     }
 
