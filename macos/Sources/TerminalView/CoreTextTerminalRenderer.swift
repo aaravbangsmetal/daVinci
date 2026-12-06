@@ -172,8 +172,8 @@ public struct TerminalRenderPlan: Equatable, Sendable {
 }
 
 /// The CoreText reference renderer. It is deliberately simple: one measured
-/// cell, one CoreText line per styled run, manual decoration rectangles and a
-/// cursor plan. P8.3 must match this output, so behaviour changes here need
+/// cell, styled runs whose glyphs are placed on the cell grid, box drawing as
+/// geometry, manual decoration rectangles and a cursor plan. P8.3 must match this output, so behaviour changes here need
 /// fixture updates.
 @MainActor
 public final class CoreTextTerminalRenderer {
@@ -583,17 +583,160 @@ public final class CoreTextTerminalRenderer {
         context.stroke(rect.insetBy(dx: 1, dy: 1))
     }
 
+    /// Draws a run one cell at a time. CoreText would lay the run out with
+    /// the face's own advance, which drifts from the measured cell width and
+    /// from any fallback face, so every glyph is placed at its cell's origin.
+    /// Box-drawing and block characters are drawn as geometry so they join
+    /// across cells whatever the font.
     private func draw(_ run: TerminalTextRun, in context: CGContext) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            kCTFontAttributeName as NSAttributedString.Key: font.face(run.font),
-            kCTForegroundColorAttributeName as NSAttributedString.Key: run.foreground.cgColor,
-        ]
-        let attributed = NSAttributedString(string: run.text, attributes: attributes)
-        let line = CTLineCreateWithAttributedString(attributed)
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: run.origin.x, y: run.baseline)
-        CTLineDraw(line, context)
+
+        let characters = Array(run.text)
+        let cells = Self.cellWidths(of: characters, total: run.cellWidth)
+        let face = font.face(run.font)
+        let bold = run.font == .bold || run.font == .boldItalic
+        var pending = ""
+        var pendingColumn = 0
+        var pendingCells: [Int] = []
+
+        func flushText() {
+            guard !pending.isEmpty else { return }
+            drawSnapped(
+                pending,
+                firstCell: pendingColumn,
+                cells: pendingCells,
+                run: run,
+                face: face,
+                context: context
+            )
+            pending = ""
+            pendingCells = []
+        }
+
+        var cell = 0
+        for (offset, character) in characters.enumerated() {
+            defer { cell += cells[offset] }
+            if let scalar = character.unicodeScalars.first,
+               character.unicodeScalars.count == 1,
+               TerminalBoxDrawing.handles(scalar) {
+                flushText()
+                let rect = CGRect(
+                    x: run.origin.x + CGFloat(cell) * metrics.cellWidth,
+                    y: run.origin.y,
+                    width: CGFloat(cells[offset]) * metrics.cellWidth,
+                    height: metrics.cellHeight
+                )
+                context.setFillColor(run.foreground.cgColor)
+                TerminalBoxDrawing.draw(scalar, in: rect, context: context, bold: bold)
+            } else {
+                if pending.isEmpty { pendingColumn = cell }
+                pending.append(character)
+                pendingCells.append(cells[offset])
+            }
+        }
+        flushText()
+    }
+
+    /// Cells per character. The engine already decided widths and the run
+    /// records their sum; a run whose sum equals its character count is all
+    /// narrow, which is the common case. Otherwise East Asian wide and emoji
+    /// presentation characters take two cells, and any disagreement with the
+    /// recorded sum falls back to an even share.
+    private static func cellWidths(of characters: [Character], total: Int) -> [Int] {
+        guard characters.count != total else { return Array(repeating: 1, count: characters.count) }
+        let guessed = characters.map { TerminalCellWidth.of($0) }
+        if guessed.reduce(0, +) == total { return guessed }
+        let share = max(1, total / max(1, characters.count))
+        return Array(repeating: share, count: characters.count)
+    }
+
+    private func drawSnapped(
+        _ text: String,
+        firstCell: Int,
+        cells: [Int],
+        run: TerminalTextRun,
+        face: CTFont,
+        context: CGContext
+    ) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            kCTFontAttributeName as NSAttributedString.Key: face,
+            kCTForegroundColorAttributeName as NSAttributedString.Key: run.foreground.cgColor,
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+
+        // The cell each UTF-16 offset starts in, relative to the run.
+        var cellForOffset: [Int] = []
+        cellForOffset.reserveCapacity(text.utf16.count)
+        var cell = firstCell
+        for (index, character) in text.enumerated() {
+            for _ in 0..<String(character).utf16.count {
+                cellForOffset.append(cell)
+            }
+            cell += index < cells.count ? cells[index] : 1
+        }
+        guard !cellForOffset.isEmpty else { return }
+
+        let cellWidth = metrics.cellWidth
+        guard let glyphRuns = CTLineGetGlyphRuns(line) as? [CTRun] else { return }
+        for glyphRun in glyphRuns {
+            let count = CTRunGetGlyphCount(glyphRun)
+            guard count > 0 else { continue }
+            let range = CFRange(location: 0, length: count)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var indices = [CFIndex](repeating: 0, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            CTRunGetGlyphs(glyphRun, range, &glyphs)
+            CTRunGetStringIndices(glyphRun, range, &indices)
+            CTRunGetAdvances(glyphRun, range, &advances)
+            let runFont = Self.font(of: glyphRun) ?? face
+
+            // Glyphs of one cluster (a base and its marks) keep their relative
+            // advances; each cluster starts at its cell's leading edge.
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var currentIndex = -1
+            var penX: CGFloat = 0
+            for glyph in 0..<count {
+                let index = indices[glyph]
+                if index != currentIndex {
+                    currentIndex = index
+                    let cell = cellForOffset[min(max(0, index), cellForOffset.count - 1)]
+                    penX = run.origin.x + CGFloat(cell) * cellWidth
+                }
+                positions[glyph] = CGPoint(x: penX, y: run.baseline)
+                penX += advances[glyph].width
+            }
+            // Glyph drawing paints with the context fill, not the attribute.
+            context.setFillColor(run.foreground.cgColor)
+            CTFontDrawGlyphs(runFont, glyphs, positions, count, context)
+        }
+    }
+
+    private static func font(of glyphRun: CTRun) -> CTFont? {
+        let attributes = CTRunGetAttributes(glyphRun) as NSDictionary
+        guard let value = attributes[kCTFontAttributeName as String] else { return nil }
+        let object = value as CFTypeRef
+        guard CFGetTypeID(object) == CTFontGetTypeID() else { return nil }
+        return unsafeDowncast(object, to: CTFont.self)
+    }
+}
+
+/// Display width of one character in cells, used only when a run's recorded
+/// width shows it holds wide characters. It follows the engine's East Asian
+/// wide and emoji presentation rules for the common ranges.
+enum TerminalCellWidth {
+    static func of(_ character: Character) -> Int {
+        guard let scalar = character.unicodeScalars.first else { return 1 }
+        if character.unicodeScalars.contains(where: { $0.value == 0xFE0F }) { return 2 }
+        if scalar.properties.isEmojiPresentation { return 2 }
+        switch scalar.value {
+        case 0x1100...0x115F, 0x2E80...0x303E, 0x3041...0x33FF, 0x3400...0x4DBF,
+             0x4E00...0x9FFF, 0xA000...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF,
+             0xFE30...0xFE4F, 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x20000...0x3FFFD:
+            return 2
+        default:
+            return 1
+        }
     }
 }

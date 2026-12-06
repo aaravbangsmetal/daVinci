@@ -91,6 +91,8 @@ pub const Client = struct {
     connection_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
     frame_sequence: u64 = 0,
     frame_mutex: Mutex = .{},
+    /// Pipe that wakes the I/O thread's poll; see `App.wake_fd`.
+    wake_pipe: ?[2]std.posix.fd_t = null,
     render: *terminal.RenderState,
     selection: abi.Selection = .{
         .size = @sizeOf(abi.Selection),
@@ -127,6 +129,15 @@ pub const Client = struct {
         }
         if (self.remote_context) |context| context.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// Cuts the I/O thread's poll short so queued input, resizes and attach
+    /// changes go out now instead of on the next tick.
+    fn kick(self: *Client) void {
+        const pipe = self.wake_pipe orelse return;
+        const byte = [1]u8{1};
+        // A full pipe already guarantees a wakeup, so a short write is fine.
+        _ = std.c.write(pipe[1], &byte, 1);
     }
 
     pub fn setWake(self: *Client, wake: ?Wake) void {
@@ -230,15 +241,43 @@ pub const Client = struct {
         self.failed.store(false, .release);
         self.running.store(true, .release);
         errdefer self.running.store(false, .release);
+        self.openWakePipe();
+        errdefer self.closeWakePipe();
         self.thread = try std.Thread.spawn(.{}, runThread, .{self});
     }
 
     fn stop(self: *Client) void {
         if (self.thread) |thread| {
             self.running.store(false, .release);
+            self.kick();
             thread.join();
             self.thread = null;
         }
+        self.closeWakePipe();
+    }
+
+    /// A pipe that cannot be created leaves the thread on its poll tick,
+    /// which is slower but still correct.
+    fn openWakePipe(self: *Client) void {
+        if (self.wake_pipe != null) return;
+        var fds: [2]std.c.fd_t = undefined;
+        if (std.c.pipe(&fds) != 0) return;
+        for (fds) |fd| {
+            const flags = std.c.fcntl(fd, std.c.F.GETFL);
+            const nonblock: c_int = @bitCast(@as(u32, @bitCast(std.c.O{ .NONBLOCK = true })));
+            _ = std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock);
+            _ = std.c.fcntl(fd, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
+        }
+        self.wake_pipe = fds;
+        self.app.wake_fd = fds[0];
+    }
+
+    fn closeWakePipe(self: *Client) void {
+        const pipe = self.wake_pipe orelse return;
+        self.app.wake_fd = null;
+        _ = std.c.close(pipe[0]);
+        _ = std.c.close(pipe[1]);
+        self.wake_pipe = null;
     }
 
     fn runThread(self: *Client) void {
@@ -278,6 +317,7 @@ pub const Client = struct {
             self.pending_attach = options;
             self.pending_detach = false;
             self.mutex.unlock();
+            self.kick();
         }
         self.pane_id = pane_id;
         self.view_size = view;
@@ -298,6 +338,7 @@ pub const Client = struct {
             self.pending_attach = null;
             self.pending_detach = true;
             self.mutex.unlock();
+            self.kick();
         }
         self.attached = false;
         self.notify();
@@ -313,6 +354,7 @@ pub const Client = struct {
             self.mutex.lock();
             self.pending_history = true;
             self.mutex.unlock();
+            self.kick();
         }
         self.notify();
     }
@@ -331,6 +373,7 @@ pub const Client = struct {
             self.mutex.unlock();
         }
         self.view_size = view;
+        self.kick();
         self.notify();
     }
 
@@ -403,6 +446,7 @@ pub const Client = struct {
             return error.LimitExceeded;
         try self.pending_input.append(self.allocator, .{ .message_type = message_type, .bytes = copy });
         self.pending_input_bytes += copy.len;
+        self.kick();
     }
 
     /// Opens a short-lived synchronous control connection and stores the raw

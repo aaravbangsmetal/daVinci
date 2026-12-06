@@ -125,6 +125,25 @@ fn colorOr(
     };
 }
 
+/// Keeps the program's colour intent: an unset colour stays `color_default`
+/// and a palette colour stays an index, so the viewer's own theme draws
+/// them. Resolving them here would bake in the engine's built-in theme,
+/// which is not what the viewer shows. A cell with no style colour can
+/// still carry a background of its own (an erase with a colour set), which
+/// the engine reports as a resolved value.
+fn cellColor(
+    cells: c.GhosttyRenderStateRowCells,
+    color: c.GhosttyStyleColor,
+    data: c.GhosttyRenderStateRowCellsData,
+    fallback: u32,
+) Error!u32 {
+    return switch (color.tag) {
+        c.GHOSTTY_STYLE_COLOR_PALETTE => color_palette_bit | @as(u32, color.value.palette),
+        c.GHOSTTY_STYLE_COLOR_RGB => rgb(color.value.rgb),
+        else => colorOr(cells, data, fallback),
+    };
+}
+
 fn errorFrom(result: c.GhosttyResult) Error {
     check(result) catch |err| return err;
     return error.UnexpectedEngineResult;
@@ -260,8 +279,8 @@ fn copyCell(
 
     return .{
         .text = text,
-        .fg = try colorOr(cells, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, default_fg),
-        .bg = try colorOr(cells, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, default_bg),
+        .fg = try cellColor(cells, style.fg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, default_fg),
+        .bg = try cellColor(cells, style.bg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, default_bg),
         .style = style.flags,
         .width = width,
         .flags = flags,
@@ -298,8 +317,9 @@ pub fn copy(
             .visible = cursor.visible and cursor.viewport_has_value,
             .blinking = cursor.blinking,
         },
-        .default_fg = rgb(colors.foreground),
-        .default_bg = rgb(colors.background),
+        // The viewer's theme supplies the defaults; see `cellColor`.
+        .default_fg = color_default,
+        .default_bg = color_default,
         .cursor_color = if (colors.cursor_has_value) rgb(colors.cursor) else rgb(colors.foreground),
         .cursor_color_default = !colors.cursor_has_value,
         .row_ids = &.{},

@@ -28,9 +28,9 @@ public enum TerminalColorScheme: UInt8, Sendable {
 public enum TerminalTheme {
     public static let daylight = TerminalPalette(
         foreground: RGBAColor(red: 0x1F / 255, green: 0x25 / 255, blue: 0x2C / 255),
-        background: RGBAColor(red: 0xFA / 255, green: 0xF7 / 255, blue: 0xF1 / 255),
+        background: RGBAColor(red: 0xFB / 255, green: 0xFB / 255, blue: 0xFB / 255),
         cursor: RGBAColor(red: 0x0F / 255, green: 0x73 / 255, blue: 0x78 / 255),
-        cursorText: RGBAColor(red: 0xFA / 255, green: 0xF7 / 255, blue: 0xF1 / 255),
+        cursorText: RGBAColor(red: 0xFB / 255, green: 0xFB / 255, blue: 0xFB / 255),
         ansi: [
             RGBAColor(red: 0x20 / 255, green: 0x26 / 255, blue: 0x2E / 255),
             RGBAColor(red: 0xB3 / 255, green: 0x25 / 255, blue: 0x2F / 255),
@@ -53,9 +53,9 @@ public enum TerminalTheme {
 
     public static let midnight = TerminalPalette(
         foreground: RGBAColor(red: 0xE6 / 255, green: 0xE9 / 255, blue: 0xEC / 255),
-        background: RGBAColor(red: 0x12 / 255, green: 0x16 / 255, blue: 0x1B / 255),
+        background: RGBAColor(red: 0x1E / 255, green: 0x1E / 255, blue: 0x20 / 255),
         cursor: RGBAColor(red: 0x7F / 255, green: 0xD1 / 255, blue: 0xC1 / 255),
-        cursorText: RGBAColor(red: 0x0E / 255, green: 0x12 / 255, blue: 0x16 / 255),
+        cursorText: RGBAColor(red: 0x1E / 255, green: 0x1E / 255, blue: 0x20 / 255),
         ansi: [
             RGBAColor(red: 0x8A / 255, green: 0x96 / 255, blue: 0xA3 / 255),
             RGBAColor(red: 0xF0 / 255, green: 0x7A / 255, blue: 0x82 / 255),
@@ -65,7 +65,7 @@ public enum TerminalTheme {
             RGBAColor(red: 0xC9 / 255, green: 0x9B / 255, blue: 0xF0 / 255),
             RGBAColor(red: 0x6F / 255, green: 0xD4 / 255, blue: 0xD4 / 255),
             RGBAColor(red: 0xD5 / 255, green: 0xDA / 255, blue: 0xE0 / 255),
-            RGBAColor(red: 0x74 / 255, green: 0x81 / 255, blue: 0x8E / 255),
+            RGBAColor(red: 0x7C / 255, green: 0x89 / 255, blue: 0x96 / 255),
             RGBAColor(red: 0xFF / 255, green: 0x9A / 255, blue: 0xA0 / 255),
             RGBAColor(red: 0xA8 / 255, green: 0xE6 / 255, blue: 0x92 / 255),
             RGBAColor(red: 0xF5 / 255, green: 0xD8 / 255, blue: 0x8A / 255),

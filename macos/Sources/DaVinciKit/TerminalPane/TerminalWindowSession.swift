@@ -270,6 +270,9 @@ public final class TerminalWindowSession: NSObject {
         } else {
             view.apply(theme: dark ? .dark : .light)
         }
+        for workspace in tabWorkspaces.values {
+            workspace.view.paneBackgroundColor = view.backgroundColor
+        }
     }
 
     public func start() {
@@ -929,6 +932,7 @@ public final class TerminalWindowSession: NSObject {
             self?.send(size)
         }
         view.minimumPaneSize = 24
+        view.paneBackgroundColor = paneView.backgroundColor
         view.cardStyle = .standard
         let tabID = tab.daemonTabID
         view.headerProvider = { [weak self] _ in
