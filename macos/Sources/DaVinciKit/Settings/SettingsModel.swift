@@ -39,6 +39,8 @@ public final class SettingsModel: ObservableObject {
 
     public private(set) var config: AppConfig
 
+    public var fileURL: URL { url }
+
     private let url: URL
     private let service: ConfigWriteService
     private var lastSaved: AppConfig

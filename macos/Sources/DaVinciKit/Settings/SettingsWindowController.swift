@@ -18,13 +18,18 @@ public final class SettingsWindowController {
     public func show() {
         if window == nil {
             let hosting = NSHostingController(rootView: SettingsView(model: model))
+            // Let SwiftUI own the unified toolbar (back/forward, title) and
+            // the sidebar's full-height glass, as a system settings window.
+            hosting.sceneBridgingOptions = [.toolbars, .title]
             let window = NSWindow(contentViewController: hosting)
             window.title = "Settings"
-            window.styleMask = [.titled, .closable]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .automatic
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 560, height: 620))
+            window.setContentSize(NSSize(width: 760, height: 560))
             window.center()
-            window.setFrameAutosaveName("davinci.settings")
+            window.setFrameAutosaveName("davinci.settings.v2")
             self.window = window
         }
         window?.makeKeyAndOrderFront(nil)
