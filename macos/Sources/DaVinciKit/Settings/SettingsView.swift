@@ -50,7 +50,7 @@ public struct SettingsView: View {
                         Label {
                             Text(pane.title)
                         } icon: {
-                            SettingsIconTile(pane: pane)
+                            SettingsSidebarIcon(pane: pane)
                         }
                         .tag(pane)
                     }
@@ -78,8 +78,11 @@ public struct SettingsView: View {
             }
         }
         .id(pane)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9), value: pane)
+        .transition(.opacity)
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: DesignTokens.Motion.overlay.duration),
+            value: pane
+        )
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 ControlGroup {
@@ -121,7 +124,10 @@ public struct SettingsView: View {
 // MARK: - Shared pieces
 
 /// Keeps the AppKit window title in step with the pane, so the toolbar title,
-/// the Window menu and VoiceOver all name the visible pane.
+/// the Window menu and VoiceOver all name the visible pane. Kept alongside
+/// `.navigationTitle`: in a window hosted by `NSHostingController` the
+/// navigation title has not been shown to update the window title reliably
+/// on every pane change, and nothing here can verify it without a UI test.
 private struct WindowTitle: NSViewRepresentable {
     let title: String
 
@@ -152,7 +158,6 @@ private struct PaneForm<Content: View>: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
     }
 }
 
@@ -175,6 +180,39 @@ private struct RowLabel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// An empty state: a 28 pt symbol, a title, one caption and at most one
+/// capsule button.
+struct SettingsEmptyState: View {
+    let symbol: String
+    let title: String
+    let caption: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: DesignTokens.Space.m) {
+            Image(systemName: symbol)
+                .font(.system(size: DesignTokens.Icon.emptyState))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title)
+                .fontWeight(.semibold)
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, DesignTokens.Space.xxxl)
     }
 }
 
@@ -227,7 +265,7 @@ private struct AppearancePane: View {
                 .fixedSize()
                 ThemePreview(variant: ThemePreviewResolver.variant(for: model.appearance))
                     .frame(height: 104)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
                     .accessibilityLabel("Terminal palette preview")
                 Text("System follows macOS. The preview uses the terminal's palette.")
                     .font(.callout)
@@ -255,7 +293,7 @@ private struct TerminalPane: View {
                     }
                 }
                 LabeledContent("Size") {
-                    HStack(spacing: 6) {
+                    HStack(spacing: DesignTokens.Space.s) {
                         Text(sizeText)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -323,41 +361,34 @@ private struct ShortcutsPane: View {
             Section {
                 ForEach(ShortcutAction.allCases) { action in
                     LabeledContent {
-                        HStack(spacing: 6) {
-                            TextField(action.title, text: binding(for: action), prompt: Text("none"))
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .multilineTextAlignment(.center)
-                                .font(.callout.monospaced())
-                                .frame(width: 160)
-                                .onSubmit { model.commitShortcut(action) }
-                                .accessibilityLabel("\(action.title) shortcut")
+                        HStack(spacing: DesignTokens.Space.s) {
+                            ShortcutRecorder(
+                                title: action.title,
+                                binding: model.currentShortcut(for: action)
+                            ) { binding in
+                                model.setShortcut(action, to: binding)
+                            }
+                            .fixedSize()
                             Button {
-                                model.resetShortcut(action)
+                                model.restoreDefaultShortcut(action)
                             } label: {
                                 Image(systemName: "arrow.uturn.backward")
                             }
                             .buttonStyle(.borderless)
-                            .help("Discard the unsaved change")
-                            .accessibilityLabel("Discard change to \(action.title)")
+                            .disabled(model.currentShortcut(for: action) == model.defaultShortcut(for: action))
+                            .help("Restore the default shortcut")
+                            .accessibilityLabel("Restore default for \(action.title)")
                         }
                     } label: {
                         RowLabel(action.title, detail: action.detail)
                     }
                 }
             } footer: {
-                Text("Type modifiers and a key, such as cmd+shift+d, and press Return. Use \u{201C}none\u{201D} to give the chord back to the program.")
+                Text("Click a shortcut and press a new key chord. Escape cancels; Delete gives the chord back to the program.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func binding(for action: ShortcutAction) -> Binding<String> {
-        Binding(
-            get: { model.shortcutText[action] ?? "none" },
-            set: { model.shortcutText[action] = $0 }
-        )
     }
 }
 
@@ -393,7 +424,6 @@ private struct NotificationsPane: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .task { permission = await SystemNotificationPermission().permission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { permission = await SystemNotificationPermission().permission() }

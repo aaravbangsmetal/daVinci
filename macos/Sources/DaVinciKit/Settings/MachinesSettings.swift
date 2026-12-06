@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Saved SSH hosts as the Machines pane shows them. The list lives in
+/// Saved SSH hosts as the Hosts pane shows them. The list lives in
 /// `machines.toml`, the same file the title-bar machine menu reads, so an
 /// edit here shows up the next time that menu opens. File access stays off
 /// the main actor.
@@ -84,10 +84,13 @@ struct MachinesPane: View {
 
             Section {
                 if list.machines.isEmpty {
-                    Text("No SSH hosts yet.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 6)
+                    SettingsEmptyState(
+                        symbol: "server.rack",
+                        title: "No SSH Hosts",
+                        caption: "Hosts you add appear in the machine menu in the title bar.",
+                        actionTitle: "Add SSH Host\u{2026}",
+                        action: addHost
+                    )
                 } else {
                     ForEach(list.machines, id: \.host) { machine in
                         MachineRow(machine: machine) { list.remove(machine.host) }
@@ -96,15 +99,13 @@ struct MachinesPane: View {
             } header: {
                 Text("SSH Hosts")
             } footer: {
-                HStack {
-                    Text("Hosts appear in the machine menu in the title bar.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Add SSH Host\u{2026}") {
-                        AddSSHHostSheet.present(on: NSApp.keyWindow) { machine in
-                            if let machine { list.add(machine) }
-                        }
+                if !list.machines.isEmpty {
+                    HStack {
+                        Text("Hosts appear in the machine menu in the title bar.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Add SSH Host\u{2026}", action: addHost)
                     }
                 }
             }
@@ -117,10 +118,15 @@ struct MachinesPane: View {
             }
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .onAppear { list.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             list.reload()
+        }
+    }
+
+    private func addHost() {
+        AddSSHHostSheet.present(on: NSApp.keyWindow) { machine in
+            if let machine { list.add(machine) }
         }
     }
 }

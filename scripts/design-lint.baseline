@@ -13,7 +13,6 @@ macos/Sources/DaVinciKit/AppDelegate.swift:color-literal
 macos/Sources/DaVinciKit/AppDelegate.swift:color-literal
 macos/Sources/DaVinciKit/BrowserLoading/BrowserSecurityIndicator.swift:font-size
 macos/Sources/DaVinciKit/BrowserLoading/BrowserSecurityIndicator.swift:nsview-subclass
-macos/Sources/DaVinciKit/Chrome/AboutPanel.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
@@ -25,14 +24,6 @@ macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:font-size
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:font-size
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:nsview-subclass
 macos/Sources/DaVinciKit/Find/FindBarController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
-macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
 macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
 macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
 macos/Sources/DaVinciKit/Tabs/TabStripView.swift:nsview-subclass
