@@ -73,6 +73,7 @@ public struct SettingsView: View {
             case .terminal: TerminalPane(model: model)
             case .shortcuts: ShortcutsPane(model: model)
             case .notifications: NotificationsPane()
+            case .machines: MachinesPane()
             case .advanced: AdvancedPane(model: model)
             }
         }
