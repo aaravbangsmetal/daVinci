@@ -408,24 +408,25 @@ enum TabChecks {
             reserved.reservedTrailing == 30
         )
 
-        let leading = TabStripLayout(items: items, width: 900, reservedLeading: 80)
+        let adjacent = TabStripLayout(items: Array(items.prefix(3)), width: 900)
         check(
-            "tabs-layout: the traffic-light reserve shifts the first tab",
-            (leading.frame(at: 0)?.minX ?? 0) >= 80 + TabStripMetrics.leadingInset - 0.001
-        )
-        let leadingOffset = TabStripLayout.visibilityOffset(
-            for: 0,
-            items: items,
-            width: 900,
-            currentOffset: 500,
-            reservedLeading: 80
-        )
-        let revealed = TabStripLayout(
-            items: items, width: 900, offset: leadingOffset, reservedLeading: 80
+            "tabs-layout: adjacent tabs touch with no gap",
+            adjacent.frame(at: 0)?.maxX == adjacent.frame(at: 1)?.minX
         )
         check(
-            "tabs-layout: a revealed first tab clears the traffic lights",
-            (revealed.frame(at: 0)?.minX ?? 0) >= 80 + TabStripMetrics.leadingInset - 0.001
+            "tabs-layout: tabs are the token height",
+            adjacent.slots.allSatisfy { $0.frame.height == DesignTokens.Height.tab }
+        )
+        check(
+            "tabs-mark: an app-bundle executable shows its bundle",
+            TabMark.forExecutable("/Applications/Example.app/Contents/MacOS/Example")
+                == .application(bundlePath: "/Applications/Example.app")
+        )
+        check(
+            "tabs-mark: a plain executable shows the terminal glyph",
+            TabMark.forExecutable("/bin/zsh") == .terminal
+                && TabMark.forExecutable(nil) == .terminal
+                && TabMark.forExecutable("relative/Example.app/x") == .terminal
         )
 
         var spring = TabSpring(0)
@@ -668,10 +669,8 @@ enum TabChecks {
         }
         check("tabs-view: each tab is an accessibility child", children.count == 100)
         check(
-            "tabs-view: the machine indicator is a menu button",
-            (view.accessibilityChildren() ?? []).contains {
-                ($0 as? NSAccessibilityElement)?.accessibilityRole() == .menuButton
-            }
+            "tabs-view: the strip exposes only tabs; the machine control is a toolbar item",
+            (view.accessibilityChildren() ?? []).count == 100
         )
         if let first = children.first as? NSAccessibilityElement {
             check("tabs-view: tab element is a radio button", first.accessibilityRole() == .radioButton)
@@ -757,9 +756,16 @@ enum TabChecks {
         click(NSPoint(x: firstClose.midX, y: firstClose.midY))
         check("tabs-view: clicking the close control closes its tab", closed.last == 0)
 
-        let plus = view.newTabControlFrame
-        click(NSPoint(x: plus.midX, y: plus.midY))
-        check("tabs-view: clicking the plus control opens a tab", newTabs == 1)
+        let toolbar = TabToolbar(strip: view)
+        let plusItem = toolbar.toolbar(
+            toolbar.toolbar,
+            itemForItemIdentifier: TabToolbar.newTabIdentifier,
+            willBeInsertedIntoToolbar: true
+        )
+        if let plusItem, let action = plusItem.action {
+            NSApp.sendAction(action, to: plusItem.target, from: plusItem)
+        }
+        check("tabs-view: the plus toolbar item opens a tab", newTabs == 1)
 
         view.closeTabUnderPointer(at: NSPoint(x: third.midX, y: third.midY))
         check("tabs-view: middle-click path closes the tab under the pointer", closed.last == 2)
@@ -788,7 +794,7 @@ enum TabChecks {
         view.reload(items: many, selectedIndex: 99)
         check("tabs-view: an overflowing strip scrolls", view.scrollOffset > 0)
         if let lastFrame = view.frameForTab(at: 99) {
-            let rightEdge = view.bounds.width - TabStripMetrics.newTabControlWidth
+            let rightEdge = view.bounds.width
             check(
                 "tabs-view: the selected tab is scrolled into view",
                 lastFrame.minX >= TabStripMetrics.leadingInset - 0.001
@@ -803,6 +809,34 @@ enum TabChecks {
         )
 
         window.orderOut(nil)
+    }
+
+    /// Renders `view` at 2x into a clear bitmap and counts pixels that are
+    /// not transparent. The strip paints no backdrop, so every counted pixel
+    /// is a tab fill, mark, separator or title.
+    private static func inkedPixels(in view: NSView) -> Int {
+        let size = view.bounds.size
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return 0 }
+        rep.size = size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        var count = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.02 {
+                count += 1
+            }
+        }
+        return count
     }
 
     private static func renderChecks(_ check: (String, Bool) -> Void) {        let names = ["build", "server", "tests", "logs"]
@@ -842,6 +876,9 @@ enum TabChecks {
                 "tabs-view: \(name) render produces pixels",
                 rep.pixelsWide > 0 && rep.pixelsHigh > 0
             )
+            let inked = inkedPixels(in: view)
+            print("tabs-view: \(name) 2x render has \(inked) non-background pixels")
+            check("tabs-view: \(name) 2x render has at least 400 non-background pixels", inked >= 400)
             if let snapshots,
                let data = rep.representation(using: .png, properties: [:])
             {
