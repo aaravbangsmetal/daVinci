@@ -375,7 +375,7 @@ private final class WorkspacePaneHeaderView: NSView {
         // The labels may run under hidden controls; while they are shown the
         // text yields its space to them.
         let textLimit = (isHovering ? controls.frame.minX - 6 : bounds.width - inset)
-        let titleWidth = min(ceil(titleLabel.intrinsicContentSize.width), max(0, textLimit - textX))
+        let titleWidth = min(ceil(titleLabel.attributedStringValue.size().width) + 6, max(0, textLimit - textX))
         titleLabel.frame = NSRect(x: textX, y: midY - 8, width: titleWidth, height: 16)
         let subtitleX = titleLabel.frame.maxX + 6
         subtitleLabel.frame = NSRect(

@@ -106,8 +106,20 @@ public final class SplitWorkspaceView: NSView {
         splitLayout.focus
     }
 
+    /// True when the focused pane is marked: the ring view, or in card mode
+    /// the focused card's accent ring.
     public var isFocusRingVisible: Bool {
-        !focusRing.isHidden
+        if cardStyle != nil {
+            return splitLayout.visiblePaneCount > 1 && cards[splitLayout.focus]?.isHidden == false
+        }
+        return !focusRing.isHidden
+    }
+
+    /// The rectangle a pane's program is sized to: its placement, less the
+    /// gutter and header in card mode.
+    public func contentRect(for placement: WorkspacePanePlacement) -> WorkspaceRect {
+        guard let style = cardStyle else { return placement.rect }
+        return cardBodyRect(placement.rect, style: style)
     }
 
     public var focusRingFrame: NSRect {
