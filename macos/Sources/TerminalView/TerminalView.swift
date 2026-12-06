@@ -83,8 +83,8 @@ public final class TerminalView: NSView {
         didSet { needsDisplay = true }
     }
 
-    /// False for a pane that does not have keyboard focus. Its cursor draws
-    /// as a steady hollow block, so only the focused pane's cursor blinks.
+    /// False for a pane that does not have keyboard focus. Its cursor keeps
+    /// the program's shape and stays solid; only the focused pane blinks.
     public var isCursorFocused = true {
         didSet {
             guard isCursorFocused != oldValue else { return }
@@ -188,7 +188,6 @@ public final class TerminalView: NSView {
 
         imageCache.ingest(frame.images)
         if !isCursorFocused, var cursor = frame.cursor {
-            cursor.shape = .hollowBlock
             cursor.blinking = false
             frame.cursor = cursor
         }

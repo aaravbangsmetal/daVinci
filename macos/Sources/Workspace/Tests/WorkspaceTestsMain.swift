@@ -53,6 +53,7 @@ struct WorkspaceTestsMain {
         viewGeometryChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
+        chromePixelChecks(reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) workspace tests passed")
@@ -780,5 +781,129 @@ struct WorkspaceTestsMain {
         } catch {
             reporter.check("performance fixture builds", false, "\(error)")
         }
+    }
+
+    // MARK: - Chrome pixels
+
+    /// Token values from docs/design.md, dark appearance.
+    private static func hex(_ value: UInt32) -> NSColor {
+        NSColor(cgColor: CGColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        ))!
+    }
+
+    private struct Pixel {
+        var r: Int, g: Int, b: Int
+        var luminance: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
+        func near(_ value: UInt32, _ tolerance: Int) -> Bool {
+            abs(r - Int((value >> 16) & 0xFF)) <= tolerance
+                && abs(g - Int((value >> 8) & 0xFF)) <= tolerance
+                && abs(b - Int(value & 0xFF)) <= tolerance
+        }
+        var text: String { String(format: "#%02X%02X%02X", r, g, b) }
+    }
+
+    @MainActor
+    private static func chromePixelChecks(_ reporter: Reporter) {
+        let saved = WorkspaceChrome.current
+        defer { WorkspaceChrome.current = saved }
+        var chrome = WorkspaceChrome.fallback
+        chrome.frame = hex(0x2A2A2A)
+        chrome.pane = hex(0x1D1D1D)
+        chrome.paneDimmed = hex(0x1A1A1A)
+        chrome.recess = hex(0x0C0C0C)
+        chrome.highlight = hex(0x282828)
+        WorkspaceChrome.current = chrome
+
+        let a = id(1)
+        let b = id(2)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        try! layout.focus(a)
+        let size = NSSize(width: 400, height: 200)
+        let view = SplitWorkspaceView(frame: NSRect(origin: .zero, size: size), splitLayout: layout)
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.isAutomaticResizeDraining = false
+        view.paneBackgroundColor = chrome.pane
+        view.cardStyle = WorkspacePaneCardStyle()
+        for pane in [a, b] {
+            let body = NSView()
+            body.wantsLayer = true
+            body.layer?.backgroundColor = chrome.pane.cgColor
+            view.setContentView(body, for: pane)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = view.appearance
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        defer { window.close() }
+
+        guard let focused = view.paneCard(a), let other = view.paneCard(b) else {
+            reporter.check("chrome: cards exist", false)
+            return
+        }
+        reporter.check("chrome: header is 22 pt", abs(focused.bodyRect.minY - 22) <= 1, "\(focused.bodyRect.minY)")
+        reporter.check("chrome: focused pane shows controls", focused.areControlsVisible)
+        reporter.check("chrome: unfocused pane hides controls", !other.areControlsVisible)
+        let minimum = WorkspacePaneCardStyle().bodyRect(in: CGSize(width: 56, height: 56 - 6))
+        reporter.check("chrome: a 56 pt pane keeps a body", minimum.height > 0 && minimum.width > 0)
+
+        let scale: CGFloat = 2
+        let width = Int(size.width * scale)
+        let height = Int(size.height * scale)
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let root = view.layer else {
+            reporter.check("chrome: offscreen context", false)
+            return
+        }
+        // Layers are flipped like the view; draw top-left origin.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            root.render(in: context)
+        }
+        guard let data = context.data else { return }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> Pixel {
+            // CGContext memory starts at the top row.
+            let px = min(width - 1, Int(x * scale))
+            let py = min(height - 1, Int(y * scale))
+            let offset = (py * width + px) * 4
+            return Pixel(r: Int(bytes[offset]), g: Int(bytes[offset + 1]), b: Int(bytes[offset + 2]))
+        }
+
+        let gutter = pixel(1, 100)
+        reporter.check("chrome: gutter equals frame", gutter.near(0x2A2A2A, 1), gutter.text)
+        let frame = focused.frame
+        let body = pixel(frame.midX, frame.midY)
+        reporter.check("chrome: focused pane equals pane", body.near(0x1D1D1D, 1), body.text)
+        let dimmed = pixel(other.frame.midX, other.frame.midY)
+        reporter.check("chrome: unfocused pane is paneDimmed ± 2", dimmed.near(0x1A1A1A, 2), dimmed.text)
+
+        var brightest = Pixel(r: 0, g: 0, b: 0)
+        var darkerEdge = true
+        for y in stride(from: frame.minY + 12, to: frame.maxY - 12, by: 4) {
+            let edge = pixel(frame.minX, y)
+            if edge.luminance > brightest.luminance { brightest = edge }
+            if edge.luminance >= body.luminance { darkerEdge = false }
+            let inner = pixel(frame.minX + 1, y)
+            if inner.luminance > brightest.luminance { brightest = inner }
+        }
+        reporter.check("chrome: pane edge is darker than the pane", darkerEdge)
+        reporter.check("chrome: no edge pixel above #3A3A3A", brightest.r <= 0x3A && brightest.g <= 0x3A && brightest.b <= 0x3A, brightest.text)
+        print("chrome pixels: gutter \(gutter.text) pane \(body.text) dimmed \(dimmed.text) edge max \(brightest.text)")
     }
 }

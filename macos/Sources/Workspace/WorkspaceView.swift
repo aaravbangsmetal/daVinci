@@ -81,9 +81,22 @@ public final class SplitWorkspaceView: NSView {
             self?.resizeSink?(size)
         }
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        applyGutterColor()
         addSubview(focusRing)
         updateFrames()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyGutterColor()
+    }
+
+    /// The gutter between cards is the window's frame surface, one step on
+    /// the same neutral ramp as the panes.
+    private func applyGutterColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = WorkspaceChrome.current.frame.cgColor
+        }
     }
 
     @available(*, unavailable)
@@ -477,14 +490,15 @@ public final class SplitWorkspaceView: NSView {
             }
             view.placement = placement
             view.frame = dividerFrame(placement)
-            view.needsDisplay = true
+            view.needsLayout = true
         }
     }
 
     private func dividerFrame(_ divider: WorkspaceDividerPlacement) -> NSRect {
-        // Cards leave a gutter between panes; the hit area spans it and a
-        // little of each neighbour so the thin divider is easy to grab.
-        let thickness: CGFloat = cardStyle.map { $0.gutter + 6 } ?? 7
+        // The hit area spans the gutter between cards, at least the chrome's
+        // hit width so the thin line is easy to grab.
+        let hitArea = WorkspaceChrome.current.dividerHitArea
+        let thickness: CGFloat = cardStyle.map { max($0.gutter, hitArea) } ?? hitArea
         let region = divider.splitBounds
         switch divider.axis {
         case .horizontal:
@@ -524,6 +538,11 @@ public final class SplitWorkspaceView: NSView {
 
     private var canAnimate: Bool {
         window != nil && !inLiveResize && !isDraggingDivider && hasLaidOutCards
+    }
+
+    /// The card for a pane, for offscreen chrome checks.
+    func paneCard(_ pane: WorkspaceID) -> WorkspacePaneCardView? {
+        cards[pane]
     }
 
     private func card(for pane: WorkspacePane) -> WorkspacePaneCardView {
@@ -744,13 +763,17 @@ public final class SplitWorkspaceView: NSView {
 
 @MainActor
 private final class WorkspaceDividerView: NSView {
-    var placement: WorkspaceDividerPlacement
+    var placement: WorkspaceDividerPlacement {
+        didSet { needsLayout = true }
+    }
     weak var workspace: SplitWorkspaceView?
-    /// Slim dividers sit in a card gutter: invisible at rest, a short
-    /// capsule on hover or drag.
+    /// Kept for the host's two modes; both draw the same line.
     var isSlim = false
+    /// A 1 px separator at rest; a capsule along the whole split on hover
+    /// or drag. No grab handle.
+    private let line = CALayer()
     private var isHot = false {
-        didSet { if isHot != oldValue { needsDisplay = true } }
+        didSet { if isHot != oldValue { updateLine() } }
     }
     private var tracking: NSTrackingArea?
 
@@ -758,6 +781,8 @@ private final class WorkspaceDividerView: NSView {
         self.placement = placement
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.addSublayer(line)
+        setAccessibilityElement(false)
     }
 
     @available(*, unavailable)
@@ -766,6 +791,9 @@ private final class WorkspaceDividerView: NSView {
     }
 
     override var isFlipped: Bool { true }
+
+    var isHighlighted: Bool { isHot }
+    var lineFrame: CGRect { line.frame }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: placement.axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
@@ -786,30 +814,40 @@ private final class WorkspaceDividerView: NSView {
     override func mouseEntered(with event: NSEvent) { isHot = true }
     override func mouseExited(with event: NSEvent) { isHot = false }
 
-    override func draw(_ dirtyRect: NSRect) {
-        if isSlim {
-            guard isHot else { return }
-            NSColor.tertiaryLabelColor.setFill()
-            let length: CGFloat = 36
-            let pill: NSRect
-            switch placement.axis {
-            case .horizontal:
-                pill = NSRect(x: bounds.midX - 1.5, y: bounds.midY - length / 2, width: 3, height: length)
-            case .vertical:
-                pill = NSRect(x: bounds.midX - length / 2, y: bounds.midY - 1.5, width: length, height: 3)
-            }
-            NSBezierPath(roundedRect: pill, xRadius: 1.5, yRadius: 1.5).fill()
-            return
-        }
-        NSColor.separatorColor.setFill()
-        let line: NSRect
+    override func layout() {
+        super.layout()
+        updateLine()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateLine()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLine()
+    }
+
+    private func updateLine() {
+        let chrome = WorkspaceChrome.current
+        let scale = window?.backingScaleFactor ?? 2
+        let width = isHot ? chrome.dividerHoverWidth : 1 / scale
+        let rect: CGRect
         switch placement.axis {
         case .horizontal:
-            line = NSRect(x: floor((bounds.width - 1) / 2), y: 0, width: 1, height: bounds.height)
+            rect = CGRect(x: (bounds.width - width) / 2, y: 0, width: width, height: bounds.height)
         case .vertical:
-            line = NSRect(x: 0, y: floor((bounds.height - 1) / 2), width: bounds.width, height: 1)
+            rect = CGRect(x: 0, y: (bounds.height - width) / 2, width: bounds.width, height: width)
         }
-        NSBezierPath(rect: line).fill()
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(WorkspaceMotion.reduceMotion ? 0 : chrome.hoverDuration)
+        line.frame = rect
+        line.cornerRadius = isHot ? width / 2 : 0
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            line.backgroundColor = (isHot ? NSColor.tertiaryLabelColor : NSColor.separatorColor).cgColor
+        }
+        CATransaction.commit()
     }
 
     /// Where the pointer grabbed the divider, relative to its centre line, so

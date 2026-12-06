@@ -113,6 +113,25 @@ public enum DesignTokens {
         public static let maxWidth: CGFloat = 240
     }
 
+    // MARK: Lines and alpha
+
+    public enum Line {
+        /// Pane edge in `Surface.recess`.
+        public static let paneEdge: CGFloat = 0.5
+        /// Inner pane highlight in `Surface.highlight`.
+        public static let paneHighlight: CGFloat = 1
+        /// Divider capsule under the pointer.
+        public static let dividerHover: CGFloat = 3
+        /// Divider hit area across the split.
+        public static let dividerHitArea: CGFloat = Space.m
+    }
+
+    public enum Alpha {
+        /// Unfocused pane veil: black in dark, white in light.
+        public static let veilDark: CGFloat = 0.06
+        public static let veilLight: CGFloat = 0.04
+    }
+
     // MARK: Motion
 
     public struct Motion: Sendable {

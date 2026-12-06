@@ -1,5 +1,22 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
+
+extension TerminalFont {
+    /// Matches the app's `mono` design token: SF Mono 12.
+    public static let defaultSize: CGFloat = 12
+    /// The settings value that also selects the system face.
+    public static let systemFamilyName = "SF Mono"
+    static let maximumLeading: CGFloat = 1
+
+    static func system(size: CGFloat, bold: Bool, italic: Bool) -> CTFont {
+        let base = NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+        guard italic else { return base as CTFont }
+        let traits = CTFontSymbolicTraits.traitItalic
+        return CTFontCreateCopyWithSymbolicTraits(base as CTFont, size, nil, traits, traits) ?? (base as CTFont)
+    }
+}
 
 /// The two themes daVinci ships. They are original palettes: a warm daylight
 /// paper and a cool midnight ink, both checked for readable contrast.
@@ -24,13 +41,14 @@ public enum TerminalColorScheme: UInt8, Sendable {
     }
 }
 
-/// Original light and dark palettes.
+/// Original light and dark palettes. The backgrounds equal the app's `pane`
+/// surface token so the grid and the pane chrome read as one surface.
 public enum TerminalTheme {
     public static let daylight = TerminalPalette(
         foreground: RGBAColor(red: 0x1F / 255, green: 0x25 / 255, blue: 0x2C / 255),
-        background: RGBAColor(red: 0xFB / 255, green: 0xFB / 255, blue: 0xFB / 255),
+        background: RGBAColor(red: 0xF7 / 255, green: 0xF6 / 255, blue: 0xF3 / 255),
         cursor: RGBAColor(red: 0x0F / 255, green: 0x73 / 255, blue: 0x78 / 255),
-        cursorText: RGBAColor(red: 0xFB / 255, green: 0xFB / 255, blue: 0xFB / 255),
+        cursorText: RGBAColor(red: 0xF7 / 255, green: 0xF6 / 255, blue: 0xF3 / 255),
         ansi: [
             RGBAColor(red: 0x20 / 255, green: 0x26 / 255, blue: 0x2E / 255),
             RGBAColor(red: 0xB3 / 255, green: 0x25 / 255, blue: 0x2F / 255),
@@ -53,9 +71,9 @@ public enum TerminalTheme {
 
     public static let midnight = TerminalPalette(
         foreground: RGBAColor(red: 0xE6 / 255, green: 0xE9 / 255, blue: 0xEC / 255),
-        background: RGBAColor(red: 0x1E / 255, green: 0x1E / 255, blue: 0x20 / 255),
+        background: RGBAColor(red: 0x1D / 255, green: 0x1D / 255, blue: 0x1D / 255),
         cursor: RGBAColor(red: 0x7F / 255, green: 0xD1 / 255, blue: 0xC1 / 255),
-        cursorText: RGBAColor(red: 0x1E / 255, green: 0x1E / 255, blue: 0x20 / 255),
+        cursorText: RGBAColor(red: 0x1D / 255, green: 0x1D / 255, blue: 0x1D / 255),
         ansi: [
             RGBAColor(red: 0x8A / 255, green: 0x96 / 255, blue: 0xA3 / 255),
             RGBAColor(red: 0xF0 / 255, green: 0x7A / 255, blue: 0x82 / 255),
