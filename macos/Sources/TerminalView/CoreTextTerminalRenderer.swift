@@ -172,8 +172,8 @@ public struct TerminalRenderPlan: Equatable, Sendable {
 }
 
 /// The CoreText reference renderer. It is deliberately simple: one measured
-/// cell, one CoreText line per styled run, manual decoration rectangles and a
-/// cursor plan. P8.3 must match this output, so behaviour changes here need
+/// cell, styled runs whose glyphs are placed on the cell grid, box drawing as
+/// geometry, manual decoration rectangles and a cursor plan. P8.3 must match this output, so behaviour changes here need
 /// fixture updates.
 @MainActor
 public final class CoreTextTerminalRenderer {
