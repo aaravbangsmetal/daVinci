@@ -2,10 +2,10 @@ import AppKit
 
 /// Creates the shell window.
 ///
-/// The title bar is unified and transparent: content runs to the top edge and
-/// the tab strip shares the bar with the traffic lights. An empty unified
-/// toolbar gives the bar its height and centres the traffic lights in it. The
-/// title is hidden but kept, because the Window menu, Mission Control and
+/// The title bar is unified and transparent. The window gets its toolbar from
+/// the session that attaches to it (`TabToolbar`): the tab strip is that
+/// toolbar's first item, so the system places it beside the traffic lights.
+/// There is no empty placeholder toolbar. The title is hidden but kept, because the Window menu, Mission Control and
 /// VoiceOver still read it. It carries the client library version so a
 /// successful launch also shows that the Zig call returned.
 @MainActor
@@ -21,7 +21,6 @@ public enum AppWindow {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.toolbar = makeToolbar()
         window.toolbarStyle = .unified
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 480, height: 280)
@@ -30,13 +29,5 @@ public enum AppWindow {
         window.tabbingMode = .disallowed
         window.center()
         return window
-    }
-
-    private static func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "davinci.window")
-        toolbar.showsBaselineSeparator = false
-        toolbar.allowsUserCustomization = false
-        toolbar.displayMode = .iconOnly
-        return toolbar
     }
 }

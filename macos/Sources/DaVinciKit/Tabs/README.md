@@ -20,19 +20,23 @@ daemon being involved.
   usable.
 - `TabStripKeyMapper` maps layout-independent key codes to `TabStripCommand`,
   so keyboard behavior is testable without an `NSEvent`.
-- `TabStripView` is the original AppKit strip and doubles as the window's
-  title bar. It keeps the traffic lights' space clear (none in full screen),
-  draws capsule tabs with a circular icon badge, a hover-only close control,
-  a glass capsule behind the selected tab, unseen-output and bell marks on
-  the badge, the machine identity and the new-tab control at the trailing
-  edge. Empty space drags the window and a double click follows the system
+- `TabStripView` is the original AppKit strip. It is the first item of the
+  window's toolbar, so the system places it after the traffic lights and
+  centres it in the title-bar band; it never measures window buttons. Tabs
+  are 28 pt, touch each other, and use `DesignTokens` for every size, alpha
+  and radius: a `raised` fill for the selected tab, `raised` at 60% on hover,
+  a 16 pt program mark (the app's icon when the program runs from a bundle,
+  otherwise the terminal glyph), a 13 pt title and a close control on hover.
+  Empty space drags the window and a double click follows the system
   title-bar setting. It also does inline rename, mouse reorder and VoiceOver
-  children for every tab.
+  children (a tab group of radio buttons).
+- `TabToolbar` owns the window's one `NSToolbar`: the strip, the machine
+  `NSMenuToolbarItem` (menu from `TabStripView.identityMenuProvider`) and the
+  new-tab item.
 - `TabSpring` drives the strip's motion. Hit testing always uses the
-  laid-out frames; what is drawn follows them on springs, so inserts and
-  removals scale and fade, the selection capsule slides, and a dragged tab
-  follows the pointer while the rest reflow. Every animation is
-  interruptible, and Reduce Motion makes changes immediate.
+  laid-out frames; what is drawn follows them, so inserts and removals fade,
+  the selection slides, and a dragged tab follows the pointer while the rest
+  reflow. Reduce Motion makes changes immediate.
 
 ## Keyboard
 
@@ -51,7 +55,8 @@ daemon being involved.
 
 ## Wiring a view
 
-After any model change, build `TabStripItem`s with `Tab.stripItem` and call
+After any model change, build `TabStripItem`s with `Tab.stripItem` (add a
+`TabMark` with `with(mark:)`) and call
 `reload(items:selectedIndex:)`. Answer the callbacks by applying the same
 action to `TabWorkspace` and reloading:
 
@@ -59,7 +64,8 @@ action to `TabWorkspace` and reloading:
 - `onClose` -> `closeTab`
 - `onRename` -> `renameTab` (`nil` clears the explicit name)
 - `onMove` -> `moveTab(_:toIndex:in:)`
-- `onNewTab` -> create a pane with the host, then `newTab`
+- `onNewTab` -> create a pane with the host, then `newTab` (the toolbar's
+  `+` item calls it too)
 - `onMoveToNewWindow` -> the P10.3 window host moves the tab
 
 Feed daemon title events into `setProgramTitle`/`setDirectory`, output into
