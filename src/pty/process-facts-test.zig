@@ -81,12 +81,16 @@ test "process facts: inspect a real PTY leader and forget it on exit" {
     try testing.expectEqual(@as(?c.pid_t, child.pid), live.pgid);
     try testing.expect(std.mem.eql(u8, "sleep", live.name() orelse return error.MissingName));
     try testing.expect(std.mem.eql(u8, "/private/tmp", live.cwd() orelse return error.MissingCwd));
+    const executable = live.executable() orelse return error.MissingExecutable;
+    try testing.expect(std.mem.startsWith(u8, executable, "/"));
+    try testing.expect(std.mem.endsWith(u8, executable, "/sleep"));
 
     reaped = stopChild(child.pid) == child.pid;
     try testing.expect(reaped);
     const exited = Facts.read(&child.pty);
     try testing.expect(exited.name() == null);
     try testing.expect(exited.cwd() == null);
+    try testing.expect(exited.executable() == null);
 
     child.pty.close();
     const closed = Facts.read(&child.pty);

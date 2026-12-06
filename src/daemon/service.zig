@@ -757,6 +757,7 @@ pub const Service = struct {
                 .@"pane.focus" => try self.focusPane(entry, request.request_id, call.params),
                 .@"pane.undo" => try self.undoClose(entry, request.request_id, call.params),
                 .@"pane.read" => try self.readPane(entry, request.request_id, call.params),
+                .@"pane.info" => try self.infoPane(entry, request.request_id, call.params),
                 .@"pane.send" => try self.sendPane(entry, request.request_id, call.params),
                 .@"pane.wait" => keep_request = try self.waitPane(entry, request.request_id, call.params),
                 .@"pane.attach" => try self.attachPane(entry, request.request_id, call.params),
@@ -1058,6 +1059,39 @@ pub const Service = struct {
             .text = result.text,
             .truncated = result.truncated,
         });
+    }
+
+    fn infoPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const node = self.state.findPane(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes report a program.");
+        const pane = self.findPaneById(id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        // A pane whose child is gone has no foreground process to describe.
+        const facts: ?pty.ProcessFacts = if (pane.handle) |handle| self.loop.processFacts(handle) else null;
+        const Result = struct {
+            name: ?[]const u8 = null,
+            executable: ?[]const u8 = null,
+            cwd: ?[]const u8 = null,
+            title: ?[]const u8 = null,
+        };
+        var result: Result = .{ .title = validText(pane.title()) };
+        if (facts) |*sample| {
+            result.name = validText(sample.name());
+            result.executable = validText(sample.executable());
+            result.cwd = validText(sample.cwd());
+        }
+        // Absent fields are omitted, never sent as null.
+        const payload = try std.json.Stringify.valueAlloc(self.allocator, .{
+            .request_id = request_id,
+            .result = result,
+        }, .{ .emit_null_optional_fields = false });
+        defer self.allocator.free(payload);
+        try entry.connection.queue(self.allocator, .{ .message_type = .response, .payload = payload });
     }
 
     fn sendPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
@@ -1689,6 +1723,13 @@ fn paneApplyViewSize(context: *anyopaque, size: terminal.Size) attach.PaneError!
             else => return error.Winsize,
         };
     }
+}
+
+/// OS names and program titles are arbitrary bytes; a control payload must
+/// be valid UTF-8, so a field that is not is omitted rather than repaired.
+fn validText(bytes: ?[]const u8) ?[]const u8 {
+    const value = bytes orelse return null;
+    return if (std.unicode.utf8ValidateSlice(value)) value else null;
 }
 
 fn scriptTarget(pane: *panes.Pane) scripting.Target {
@@ -2573,6 +2614,51 @@ fn createDevicePane(service: *Service, client: c.fd_t, buffer: []u8) ![32]u8 {
     defer parsed.deinit();
     try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
     return pane_id;
+}
+
+test "pane.info reports the program title and omits facts it cannot read" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-info.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: DeviceSpawn = .{ .size = .{ .cols = 20, .rows = 3 } };
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = DeviceSpawn.run },
+        .default_size = spawner.size,
+    });
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    const pane_id = try createDevicePane(&service, client, &buffer);
+    const pane = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    try rawDescriptor(spawner.slave);
+    try writeSlave(spawner.slave, "\x1b]2;notes\x07ready");
+    try waitForScreen(&service, pane, "ready");
+
+    const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.info\",\"params\":{{\"pane_id\":\"{s}\"}}}}", .{pane_id});
+    defer testing.allocator.free(request);
+    const parsed = try callControl(&service, client, &buffer, request);
+    defer parsed.deinit();
+    const result = parsed.value.object.get("result").?.object;
+    try testing.expectEqualStrings("notes", result.get("title").?.string);
+    // The test PTY has no foreground process, so its facts are omitted,
+    // never sent as null.
+    for ([_][]const u8{ "name", "executable", "cwd" }) |key| {
+        if (result.get(key)) |value| try testing.expect(value == .string);
+    }
+
+    const missing = "{\"request_id\":3,\"method\":\"pane.info\",\"params\":{\"pane_id\":\"0000000000000000000000000000000f\"}}";
+    const failed = try callControl(&service, client, &buffer, missing);
+    defer failed.deinit();
+    try testing.expectEqualStrings("not_found", failed.value.object.get("error").?.object.get("code").?.string);
 }
 
 test "pane.read separates the screen from history and honors the byte limit" {

@@ -126,6 +126,13 @@ pub const EventLoop = struct {
         return if (pane.child) |child| child.pid else null;
     }
 
+    /// Samples the PTY's foreground process on the owner thread. The result
+    /// is a snapshot of untrusted OS bytes; callers never log it.
+    pub fn processFacts(loop: *EventLoop, handle: PaneHandle) ?pty.ProcessFacts {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return null;
+        return pty.ProcessFacts.read(&pane.device);
+    }
+
     fn adoptPane(loop: *EventLoop, device: Pty, child: ?ChildWatch) !PaneHandle {
         try loop.checkDescriptor(device.master);
         for (&loop.panes, 0..) |*slot, index| {

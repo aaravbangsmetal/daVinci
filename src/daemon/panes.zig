@@ -72,6 +72,14 @@ pub const Pane = struct {
     exit_status: ?pty.ExitStatus = null,
     /// Monotonic count of prompt starts seen in the authoritative terminal.
     prompt_count: u64 = 0,
+    /// The latest title the program set, for `pane.info`. Untrusted bytes,
+    /// bounded by the effect queue's title limit; never logged.
+    title_bytes: [terminal.Effects.Queue.title_limit]u8 = undefined,
+    title_len: usize = 0,
+
+    pub fn title(self: *const Pane) ?[]const u8 {
+        return if (self.title_len == 0) null else self.title_bytes[0..self.title_len];
+    }
 
     /// Allocates the authority and its bounded effect queue. The pane joins
     /// the event loop through `attachHandle` once it owns a PaneHandle.
@@ -238,6 +246,11 @@ fn countEffect(context: *anyopaque, effect: terminal.Effects.Effect) void {
         .semantic_prompt => |prompt| switch (prompt) {
             .prompt_start => self.prompt_count +|= 1,
             else => {},
+        },
+        .title => |value| {
+            const len = @min(value.len, self.title_bytes.len);
+            @memcpy(self.title_bytes[0..len], value[0..len]);
+            self.title_len = len;
         },
         else => {},
     }

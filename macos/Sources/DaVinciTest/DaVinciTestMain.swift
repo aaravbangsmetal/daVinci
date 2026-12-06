@@ -124,6 +124,7 @@ struct DaVinciTestMain {
 
         AccessibilityChecks.run(check)
         ConfigChecks.run(check)
+        PaneProgramChecks.run(check)
         ThemeChecks.run(check)
         InteractionChecks.run(check)
         await NotificationChecks.run(check)

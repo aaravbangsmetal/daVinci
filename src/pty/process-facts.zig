@@ -10,6 +10,7 @@ pub const Facts = struct {
     pgid: ?c.pid_t = null,
     name_bytes: [name_capacity]u8 = @splat(0),
     cwd_bytes: [c.PATH_MAX]u8 = @splat(0),
+    executable_bytes: [c.PATH_MAX]u8 = @splat(0),
 
     pub fn name(facts: *const Facts) ?[]const u8 {
         return text(&facts.name_bytes);
@@ -17,6 +18,10 @@ pub const Facts = struct {
 
     pub fn cwd(facts: *const Facts) ?[]const u8 {
         return text(&facts.cwd_bytes);
+    }
+
+    pub fn executable(facts: *const Facts) ?[]const u8 {
+        return text(&facts.executable_bytes);
     }
 
     /// Borrows a live PTY for this call. Only the group leader supplies
@@ -42,6 +47,15 @@ fn readLeader(pgid: c.pid_t, slave_path: [:0]const u8, source: anytype) ?Facts {
     if (!before.matches(pgid, tty_dev)) return null;
 
     const cwd = source.leaderCwd(pgid);
+    const Source = switch (@typeInfo(@TypeOf(source))) {
+        .pointer => |pointer| pointer.child,
+        else => @TypeOf(source),
+    };
+    // Test fakes may omit the executable lookup; they then report none.
+    const executable: ?[c.PATH_MAX]u8 = if (@hasDecl(Source, "leaderPath"))
+        source.leaderPath(pgid)
+    else
+        null;
 
     // proc_pidinfo calls are separate samples. Reject an exiting or reused
     // PID and an observable exec or foreground change during the lookup.
@@ -57,6 +71,9 @@ fn readLeader(pgid: c.pid_t, slave_path: [:0]const u8, source: anytype) ?Facts {
     }
     if (cwd) |path| {
         if (path[0] == '/' and text(&path) != null) facts.cwd_bytes = path;
+    }
+    if (executable) |path| {
+        if (path[0] == '/' and text(&path) != null) facts.executable_bytes = path;
     }
     return facts;
 }
@@ -110,6 +127,7 @@ const VnodePathInfo = extern struct {
 };
 
 extern "c" fn tcgetpgrp(fd: c.fd_t) c.pid_t;
+extern "c" fn proc_pidpath(pid: c_int, buffer: *anyopaque, size: u32) c_int;
 extern "c" fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *anyopaque, size: c_int) c_int;
 
 const Darwin = struct {
@@ -133,5 +151,18 @@ const Darwin = struct {
         var info: VnodePathInfo = undefined;
         if (proc_pidinfo(pid, proc_pidvnodepathinfo, 0, &info, @sizeOf(VnodePathInfo)) != @sizeOf(VnodePathInfo)) return null;
         return info.cwd.path;
+    }
+
+    pub fn leaderPath(_: Darwin, pid: c.pid_t) ?[c.PATH_MAX]u8 {
+        // proc_pidpath rejects buffers smaller than PROC_PIDPATHINFO_MAXSIZE.
+        var buffer: [4 * c.PATH_MAX]u8 = @splat(0);
+        const length = proc_pidpath(pid, &buffer, buffer.len);
+        if (length <= 0) return null;
+        const used: usize = @intCast(length);
+        // A path that cannot keep its terminator in PATH_MAX is unknown.
+        if (used >= c.PATH_MAX) return null;
+        var path: [c.PATH_MAX]u8 = @splat(0);
+        @memcpy(path[0..used], buffer[0..used]);
+        return path;
     }
 };

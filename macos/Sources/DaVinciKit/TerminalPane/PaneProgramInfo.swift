@@ -1,0 +1,146 @@
+import Foundation
+
+/// What `pane.info` reported about a pane's foreground program. Every value
+/// is untrusted program- or OS-controlled text: it is shown, never executed
+/// and never logged.
+public struct PaneProgramInfo: Equatable, Sendable {
+    public var name: String?
+    public var executable: String?
+    public var cwd: String?
+    public var title: String?
+
+    public init(name: String? = nil, executable: String? = nil, cwd: String? = nil, title: String? = nil) {
+        self.name = Self.clean(name)
+        self.executable = Self.clean(executable, limit: 4096)
+        self.cwd = Self.clean(cwd, limit: 4096)
+        self.title = Self.clean(title)
+    }
+
+    public init(result: [String: Any]) {
+        self.init(
+            name: result["name"] as? String,
+            executable: result["executable"] as? String,
+            cwd: result["cwd"] as? String,
+            title: result["title"] as? String
+        )
+    }
+
+    /// Control characters and surrounding space are dropped, and the length
+    /// is bounded so a hostile title cannot stretch the title line. Paths get
+    /// the protocol's path bound instead.
+    static func clean(_ value: String?, limit: Int = 128) -> String? {
+        guard let value else { return nil }
+        let scalars = value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let text = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        return text.count > limit ? String(text.prefix(limit)) : text
+    }
+}
+
+/// Turns a program's process facts into the name a person knows it by,
+/// without a per-program table: an app bundle's display name, then a package
+/// manifest's display name, then the process name as the OS reports it, so a
+/// shell reads `zsh`. A program-set title is used only when the process name
+/// is unusable, such as a bare version number.
+public final class PaneProgramNamer: @unchecked Sendable {
+    private let fileManager: FileManager
+    private let lock = NSLock()
+    private var cache: [String: String?] = [:]
+    private let cacheLimit = 128
+
+    public init(fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+    }
+
+    /// `readsFiles` is false for a remote machine, whose paths mean nothing
+    /// on this Mac.
+    public func displayName(for info: PaneProgramInfo, readsFiles: Bool) -> String? {
+        if readsFiles, let executable = info.executable, executable.hasPrefix("/"),
+           let derived = metadataName(forExecutable: executable) {
+            return derived
+        }
+        if let name = info.name, name.contains(where: \.isLetter) {
+            return name
+        }
+        if let title = info.title {
+            return title
+        }
+        if let executable = info.executable {
+            return Self.meaningfulComponent(of: executable)
+        }
+        return info.name
+    }
+
+    private func metadataName(forExecutable path: String) -> String? {
+        lock.lock()
+        if let cached = cache[path] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let found = searchMetadata(from: URL(fileURLWithPath: path))
+        lock.lock()
+        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
+        cache[path] = found
+        lock.unlock()
+        return found
+    }
+
+    /// Walks up a few directories from the executable. The walk stops at the
+    /// home directory or the volume root, so an unrelated manifest higher up
+    /// is never mistaken for the program's own.
+    private func searchMetadata(from executable: URL) -> String? {
+        let home = fileManager.homeDirectoryForCurrentUser.standardizedFileURL.path
+        var directory = executable.deletingLastPathComponent()
+        for _ in 0..<6 {
+            let path = directory.standardizedFileURL.path
+            if path == "/" || path == home { return nil }
+            if directory.pathExtension == "app",
+               let bundle = Bundle(url: directory),
+               let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String),
+               let cleaned = PaneProgramInfo.clean(name) {
+                return cleaned
+            }
+            let manifest = directory.appendingPathComponent("package.json")
+            if let name = packageName(at: manifest) {
+                return name
+            }
+            directory = directory.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    private func packageName(at url: URL) -> String? {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber, size.intValue <= 256 * 1024,
+              let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        if let display = PaneProgramInfo.clean(object["displayName"] as? String) {
+            return display
+        }
+        guard let raw = PaneProgramInfo.clean(object["name"] as? String) else { return nil }
+        return Self.title(fromPackageName: raw)
+    }
+
+    /// `@scope/claude-code` reads as "Claude Code".
+    static func title(fromPackageName raw: String) -> String {
+        let base = raw.split(separator: "/").last.map(String.init) ?? raw
+        return base
+            .split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." })
+            .map { word in word.prefix(1).uppercased() + word.dropFirst() }
+            .joined(separator: " ")
+    }
+
+    /// For an executable named like a version, the nearest directory whose
+    /// name contains a letter and is not a layout folder names the program.
+    static func meaningfulComponent(of path: String) -> String? {
+        let layout: Set<String> = ["bin", "versions", "releases", "libexec", "current", "lib"]
+        for component in path.split(separator: "/").reversed().map(String.init)
+        where component.contains(where: \.isLetter) && !layout.contains(component.lowercased()) {
+            return component
+        }
+        return nil
+    }
+}
