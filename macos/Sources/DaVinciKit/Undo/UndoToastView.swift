@@ -13,6 +13,7 @@ public final class UndoToastView: NSView {
     public let messageLabel: NSTextField
     public let detailLabel: NSTextField
     public private(set) var toast: UndoToast?
+    private let glass = NSVisualEffectView()
 
     public init() {
         messageLabel = NSTextField(labelWithString: "")
@@ -20,8 +21,13 @@ public final class UndoToastView: NSView {
         super.init(frame: .zero)
 
         wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.92).cgColor
+        OverlayTransition.styleGlass(glass, radius: Self.height / 2)
+        glass.material = .hudWindow
+        addSubview(glass)
+        shadow = NSShadow()
+        layer?.shadowOpacity = 0.18
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = NSSize(width: 0, height: -2)
 
         messageLabel.font = .systemFont(ofSize: 12, weight: .medium)
         messageLabel.lineBreakMode = .byTruncatingTail
@@ -45,6 +51,7 @@ public final class UndoToastView: NSView {
     public func apply(_ newToast: UndoToast?) {
         toast = newToast
         guard let newToast else {
+            OverlayTransition.disappear(self, offset: -10)
             isHidden = true
             messageLabel.stringValue = ""
             detailLabel.stringValue = ""
@@ -54,7 +61,11 @@ public final class UndoToastView: NSView {
             return
         }
 
+        let wasHidden = isHidden
         isHidden = false
+        if wasHidden {
+            OverlayTransition.appear(self, offset: -10)
+        }
         messageLabel.stringValue = newToast.message
         detailLabel.stringValue = newToast.detail
         setAccessibilityElement(true)
@@ -77,7 +88,7 @@ public final class UndoToastView: NSView {
     }
 
     public func frameForSuperview(bounds: NSRect) -> NSRect {
-        let width = min(max(280, bounds.width - 2 * Self.horizontalInset), 460)
+        let width = min(max(260, bounds.width - 2 * Self.horizontalInset), 400)
         return NSRect(
             x: bounds.midX - width / 2,
             y: bounds.minY + 18,
@@ -93,7 +104,8 @@ public final class UndoToastView: NSView {
 
     public override func layout() {
         super.layout()
-        let inset: CGFloat = 12
+        glass.frame = bounds
+        let inset: CGFloat = 16
         let detailWidth = ceil(detailLabel.intrinsicContentSize.width)
         detailLabel.frame = NSRect(
             x: bounds.width - inset - detailWidth,

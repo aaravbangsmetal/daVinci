@@ -47,9 +47,9 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
     private let bar = NSVisualEffectView()
     private let searchField = FindSearchField(frame: .zero)
     private let countLabel = NSTextField(labelWithString: "")
-    private let previousButton = NSButton(title: "Previous", target: nil, action: nil)
-    private let nextButton = NSButton(title: "Next", target: nil, action: nil)
-    private let closeButton = NSButton(title: "Done", target: nil, action: nil)
+    private let previousButton = FindBarController.symbolButton("chevron.up", label: "Previous match")
+    private let nextButton = FindBarController.symbolButton("chevron.down", label: "Next match")
+    private let closeButton = FindBarController.symbolButton("xmark", label: "Close find")
     private var loadedVersion: UInt64?
     nonisolated(unsafe) private var timer: Timer?
 
@@ -82,6 +82,8 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         isVisible = true
         host.addSubview(bar)
         installConstraints()
+        host.layoutSubtreeIfNeeded()
+        OverlayTransition.appear(bar, offset: host.isFlipped ? -8 : 8)
         refreshContent()
         searchField.selectText(nil)
         host.window?.makeFirstResponder(searchField)
@@ -95,6 +97,7 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         guard isVisible else { return }
         isVisible = false
         stopTimer()
+        OverlayTransition.disappear(bar, offset: host.isFlipped ? -8 : 8)
         bar.removeFromSuperview()
         session.clear()
         countLabel.stringValue = ""
@@ -156,12 +159,11 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
     }
 
     private func buildBar() {
-        bar.material = .headerView
-        bar.blendingMode = .withinWindow
-        bar.state = .active
+        OverlayTransition.styleGlass(bar, radius: 12)
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.wantsLayer = true
-        bar.layer?.cornerRadius = 6
+        bar.shadow = nil
+        searchField.controlSize = .small
+        searchField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
         searchField.placeholderString = "Find"
         searchField.delegate = self
@@ -187,9 +189,6 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         configure(button: previousButton, action: #selector(previousPressed(_:)))
         configure(button: nextButton, action: #selector(nextPressed(_:)))
         configure(button: closeButton, action: #selector(closePressed(_:)))
-        previousButton.toolTip = "Previous match"
-        nextButton.toolTip = "Next match"
-        closeButton.toolTip = "Close find"
 
         let stack = NSStackView(views: [
             searchField,
@@ -200,21 +199,33 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         ])
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 8
+        stack.spacing = 4
+        stack.setCustomSpacing(8, after: searchField)
+        stack.setCustomSpacing(6, after: countLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
             stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -6),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -5),
+            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
     }
 
+    private static func symbolButton(_ symbol: String, label: String) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+        let button = NSButton(image: image, target: nil, action: nil)
+        button.isBordered = false
+        button.bezelStyle = .accessoryBarAction
+        button.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        button.contentTintColor = .secondaryLabelColor
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        return button
+    }
+
     private func configure(button: NSButton, action: Selector) {
-        button.bezelStyle = .rounded
-        button.controlSize = .small
         button.target = self
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -222,9 +233,12 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
 
     private func installConstraints() {
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
-            bar.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
-            bar.topAnchor.constraint(equalTo: host.topAnchor, constant: 8),
+            // A compact floating bar in the top trailing corner keeps the
+            // first rows of output readable.
+            bar.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 10),
+            bar.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
+            bar.topAnchor.constraint(equalTo: host.topAnchor, constant: 10),
+            bar.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
         ])
     }
 
