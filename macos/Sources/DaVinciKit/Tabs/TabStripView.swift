@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 /// Accessible tab element. `NSAccessibilityElement` supplies the role, label
 /// and value; this subclass only turns a VoiceOver press into a selection.
@@ -20,13 +21,31 @@ private final class TabRenameField: NSTextField {
     }
 }
 
-/// A horizontal tab strip with our own drawing.
+/// Draws the strip's contents above the title-bar material. It takes no
+/// events; the strip handles every click so hit testing has one owner.
+private final class TabStripCanvas: NSView {
+    var drawContents: ((NSRect) -> Void)?
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawContents?(dirtyRect)
+    }
+}
+
+/// The title bar's tab strip.
+///
+/// It sits in a transparent, full-size title bar: the traffic lights keep the
+/// leading edge, tabs follow as capsules with a circular badge, and the
+/// machine identity and the new-tab control sit at the trailing edge.
 ///
 /// The view owns no model. Call `reload(items:selectedIndex:)` after a model
-/// change and answer the callbacks. Tabs compress and then scroll, so one
-/// hundred tabs remain reachable; the selected tab is always scrolled into
-/// view. Keyboard, mouse, rename and accessibility all operate on the same
-/// flat item list.
+/// change and answer the callbacks. Geometry comes from `TabStripLayout`, so
+/// hit testing is exact; what is drawn follows that geometry on springs, so
+/// inserts, removals, selection and reordering animate and stay
+/// interruptible. Reduce Motion makes every change immediate.
 @MainActor
 public final class TabStripView: NSView, NSTextFieldDelegate {
     public private(set) var items: [TabStripItem] = []
@@ -37,7 +56,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     public var onSelect: ((Int) -> Void)?
     /// The close control or Command-W was used.
     public var onClose: ((Int) -> Void)?
-    /// The plus control was used, or the empty strip was clicked.
+    /// The plus control was used.
     public var onNewTab: (() -> Void)?
     /// Inline rename finished. `nil` clears the explicit name.
     public var onRename: ((Int, String?) -> Void)?
@@ -46,24 +65,66 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     /// The user asked to move the tab to another window.
     public var onMoveToNewWindow: ((Int) -> Void)?
 
+    /// Space for the new-tab control at the trailing edge.
     public var reservedTrailing: CGFloat = TabStripMetrics.newTabControlWidth {
         didSet { refreshLayout() }
+    }
+
+    /// The machine or session this window shows, drawn at the trailing edge.
+    /// An empty string hides it.
+    public var identityTitle: String = TabStripView.localMachineName {
+        didSet {
+            guard identityTitle != oldValue else { return }
+            refreshLayout()
+            canvas.needsDisplay = true
+        }
+    }
+
+    /// `true` for a remote machine; only the identity's symbol changes.
+    public var identityIsRemote = false {
+        didSet { canvas.needsDisplay = true }
     }
 
     private var stripLayout = TabStripLayout(items: [], width: 0)
     /// Exposed so the host and tests can tell how far an overflowing strip
     /// has scrolled. Only the view changes it.
     public private(set) var scrollOffset: CGFloat = 0
-    private var hoverIndex: Int?
+    /// Space kept clear for the traffic lights. Zero in full screen or when
+    /// the strip is not at the top of its window.
+    public private(set) var reservedLeading: CGFloat = 0
+
+    private enum Hover: Equatable {
+        case tab(Int)
+        case close(Int)
+        case newTab
+        case identity
+    }
+
+    private var hover: Hover?
     private var trackingArea: NSTrackingArea?
     private var dragState: DragState?
     private var renameField: TabRenameField?
     private var renameIndex: Int?
     private var tabAccessibilityElements: [NSAccessibilityElement] = []
 
+    private let backdrop = NSVisualEffectView()
+    private let canvas = TabStripCanvas()
+
+    private var presentations: [TabID: TabPresentation] = [:]
+    /// Removed tabs still fading out, drawn beneath the live ones.
+    private var departing: [TabID] = []
+    private var selectionX = TabSpring(0)
+    private var selectionWidth = TabSpring(0)
+    private var selectionPresence = TabSpring(0)
+    private var displayLink: CADisplayLink?
+    private var lastFrameTime: CFTimeInterval?
+    private var windowObservers: [NSObjectProtocol] = []
+
     private struct DragState {
+        let id: TabID
         let index: Int
         let startX: CGFloat
+        let grabOffset: CGFloat
         var currentX: CGFloat
         var active: Bool
     }
@@ -79,6 +140,20 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     }
 
     private func commonInit() {
+        backdrop.material = .titlebar
+        backdrop.blendingMode = .withinWindow
+        backdrop.state = .followsWindowActiveState
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
+
+        canvas.frame = bounds
+        canvas.autoresizingMask = [.width, .height]
+        canvas.drawContents = { [weak self] dirty in
+            MainActor.assumeIsolated { self?.drawStrip(dirty) }
+        }
+        addSubview(canvas)
+
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
@@ -94,6 +169,17 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     public override var acceptsFirstResponder: Bool { true }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The strip moves the window itself from empty space, so a drag that
+    /// starts on a tab reorders instead of moving the window.
+    public override var mouseDownCanMoveWindow: Bool { false }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        if let renameField, let hit = renameField.hitTest(convert(point, from: superview)) {
+            return hit
+        }
+        return super.hitTest(point) == nil ? nil : self
+    }
 
     /// Replace the strip contents. Selection is clamped and optionally
     /// scrolled into view; nothing here calls back into the host.
@@ -113,14 +199,67 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             scrollToSelection()
         }
         refreshLayout()
-        needsDisplay = true
     }
 
     // MARK: Layout
 
     public override func layout() {
         super.layout()
+        updateLeadingReserve()
         refreshLayout()
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers = []
+        stopAnimating()
+        guard let window else { return }
+        let names: [Notification.Name] = [
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+            NSWindow.didResizeNotification,
+        ]
+        for name in names {
+            windowObservers.append(
+                NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: window,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.needsLayout = true
+                    }
+                }
+            )
+        }
+        needsLayout = true
+    }
+
+    /// Keep the first tab clear of the traffic lights while the strip shares
+    /// the title bar with them.
+    private func updateLeadingReserve() {
+        var reserve: CGFloat = 0
+        if let window,
+           !window.styleMask.contains(.fullScreen),
+           let zoom = window.standardWindowButton(.zoomButton),
+           !zoom.isHidden
+        {
+            let frame = convert(zoom.convert(zoom.bounds, to: nil), from: nil)
+            if frame.maxY > bounds.minY, frame.minY < bounds.maxY {
+                reserve = max(0, frame.maxX + 8)
+            }
+        }
+        if reserve != reservedLeading {
+            reservedLeading = reserve
+            scrollToSelection()
+        }
+    }
+
+    private var trailingReserve: CGFloat {
+        reservedTrailing + identityWidth
     }
 
     private func refreshLayout() {
@@ -128,11 +267,14 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             items: items,
             width: bounds.width,
             offset: scrollOffset,
-            reservedTrailing: reservedTrailing
+            reservedTrailing: trailingReserve,
+            reservedLeading: reservedLeading
         )
         scrollOffset = refreshed.offset
         stripLayout = refreshed
         rebuildAccessibility()
+        syncPresentations()
+        canvas.needsDisplay = true
     }
 
     private func scrollToSelection() {
@@ -145,18 +287,56 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             items: items,
             width: bounds.width,
             currentOffset: scrollOffset,
-            reservedTrailing: reservedTrailing
+            reservedTrailing: trailingReserve,
+            reservedLeading: reservedLeading
         )
     }
 
     private var plusRect: NSRect {
-        let side: CGFloat = 18
+        let side: CGFloat = 26
         return NSRect(
             x: max(0, bounds.width - reservedTrailing)
-                + (reservedTrailing - side) / 2,
+                + (reservedTrailing - side) / 2 - 2,
             y: (TabStripMetrics.height - side) / 2,
             width: side,
             height: side
+        )
+    }
+
+    private static let identityFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+    private static let identityHeight: CGFloat = 22
+    private static let identityMaxWidth: CGFloat = 180
+
+    /// Below this width the identity gives its room back to the tabs.
+    private static let identityMinimumStripWidth: CGFloat = 640
+
+    private var identityWidth: CGFloat {
+        guard !identityTitle.isEmpty,
+              bounds.width >= Self.identityMinimumStripWidth
+        else { return 0 }
+        let text = (identityTitle as NSString).size(
+            withAttributes: [.font: Self.identityFont]
+        ).width
+        // icon + gaps + trailing gap before the plus control
+        return min(Self.identityMaxWidth, ceil(text) + 34) + 6
+    }
+
+    private var identityRect: NSRect {
+        let width = max(0, identityWidth - 6)
+        return NSRect(
+            x: bounds.width - reservedTrailing - identityWidth,
+            y: (TabStripMetrics.height - Self.identityHeight) / 2,
+            width: width,
+            height: Self.identityHeight
+        )
+    }
+
+    private var tabViewport: NSRect {
+        NSRect(
+            x: reservedLeading,
+            y: 0,
+            width: max(0, bounds.width - trailingReserve - reservedLeading),
+            height: bounds.height
         )
     }
 
@@ -181,201 +361,520 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     /// The frame of the trailing plus control, in view coordinates.
     public var newTabControlFrame: NSRect { plusRect }
 
-    // MARK: Drawing
+    /// The local machine's user-visible name, read once per launch.
+    public static let localMachineName: String = {
+        Host.current().localizedName ?? "This Mac"
+    }()
 
-    public override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
+    // MARK: Motion
 
-        if items.isEmpty {
-            drawEmptyHint()
+    private var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private var canAnimate: Bool {
+        window != nil && !reduceMotion
+    }
+
+    /// Point every presentation at its laid-out frame. New tabs grow in from
+    /// their slot, removed ones shrink away in place, and the rest slide.
+    private func syncPresentations() {
+        let animate = canAnimate
+        let firstFill = presentations.isEmpty
+        var live = Set<TabID>()
+
+        for slot in stripLayout.slots {
+            let item = items[slot.index]
+            live.insert(item.id)
+            let isDragged = dragState?.active == true && dragState?.id == item.id
+            if var presentation = presentations[item.id] {
+                presentation.item = item
+                if !isDragged {
+                    presentation.x.target = slot.frame.minX
+                }
+                presentation.width.target = slot.frame.width
+                presentation.presence.target = 1
+                presentation.isRemoving = false
+                presentations[item.id] = presentation
+            } else {
+                var presentation = TabPresentation(
+                    item: item,
+                    x: TabSpring(slot.frame.minX),
+                    width: TabSpring(slot.frame.width),
+                    presence: TabSpring(animate && !firstFill ? 0 : 1),
+                    hover: TabSpring(0)
+                )
+                presentation.presence.target = 1
+                presentations[item.id] = presentation
+            }
+        }
+        departing.removeAll { live.contains($0) }
+        for (id, var presentation) in presentations where !live.contains(id) {
+            guard !presentation.isRemoving else { continue }
+            presentation.isRemoving = true
+            presentation.presence.target = 0
+            presentation.hover.target = 0
+            presentations[id] = presentation
+            departing.append(id)
         }
 
-        // The plus control reserves the right edge; clip tabs so a partially
-        // visible trailing tab cannot draw underneath it.
-        let viewport = NSRect(
-            x: 0,
-            y: 0,
-            width: max(0, bounds.width - reservedTrailing),
-            height: bounds.height
+        if dragState?.active == true {
+            applyDragPreview()
+        }
+        updateHoverTargets()
+        updateSelectionTarget(firstFill: firstFill)
+
+        if animate {
+            startAnimating()
+        } else {
+            settleImmediately()
+        }
+    }
+
+    private func updateSelectionTarget(firstFill: Bool) {
+        guard items.indices.contains(selectedIndex),
+              let presentation = presentations[items[selectedIndex].id]
+        else {
+            selectionPresence.target = 0
+            return
+        }
+        selectionX.target = presentation.x.target
+        selectionWidth.target = presentation.width.target
+        if selectionPresence.value < 0.01 || firstFill {
+            // Appear where the tab is rather than sliding in from nowhere.
+            selectionX.snap()
+            selectionWidth.snap()
+            selectionX.value = presentation.x.value
+            selectionWidth.value = presentation.width.value
+        }
+        selectionPresence.target = 1
+        if let drag = dragState, drag.active, drag.id == items[selectedIndex].id {
+            selectionX.value = presentation.x.value
+            selectionX.target = presentation.x.value
+            selectionX.velocity = 0
+        }
+    }
+
+    private func updateHoverTargets() {
+        let hovered: TabID? = switch hover {
+        case .tab(let index), .close(let index):
+            items.indices.contains(index) && dragState?.active != true
+                ? items[index].id : nil
+        default:
+            nil
+        }
+        for (id, var presentation) in presentations {
+            let target: CGFloat = id == hovered ? 1 : 0
+            guard presentation.hover.target != target else { continue }
+            presentation.hover.target = target
+            presentations[id] = presentation
+        }
+    }
+
+    private func settleImmediately() {
+        for (id, var presentation) in presentations {
+            presentation.snap()
+            presentations[id] = presentation
+        }
+        selectionX.snap()
+        selectionWidth.snap()
+        selectionPresence.snap()
+        dropDeparted()
+        stopAnimating()
+        canvas.needsDisplay = true
+    }
+
+    private func dropDeparted() {
+        departing.removeAll { id in
+            guard let presentation = presentations[id] else { return true }
+            guard presentation.presence.target == 0,
+                  presentation.presence.value <= 0.01
+            else { return false }
+            presentations.removeValue(forKey: id)
+            return true
+        }
+    }
+
+    private func startAnimating() {
+        guard displayLink == nil else { return }
+        let link = self.displayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        lastFrameTime = nil
+    }
+
+    private func stopAnimating() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastFrameTime = nil
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        guard !reduceMotion else {
+            settleImmediately()
+            return
+        }
+        let now = link.timestamp
+        let dt = CGFloat(min(max(now - (lastFrameTime ?? now - 1.0 / 60.0), 0), 1.0 / 30.0))
+        lastFrameTime = now
+
+        var settled = true
+        for (id, var presentation) in presentations {
+            presentation.step(dt)
+            presentations[id] = presentation
+            if !presentation.isSettled { settled = false }
+        }
+        selectionX.step(dt)
+        selectionWidth.step(dt)
+        selectionPresence.step(dt)
+        selectionPresence.value = min(max(selectionPresence.value, 0), 1)
+        if !(selectionX.isSettled && selectionWidth.isSettled && selectionPresence.isSettled) {
+            settled = false
+        }
+        dropDeparted()
+        canvas.needsDisplay = true
+        if settled && dragState?.active != true {
+            stopAnimating()
+        }
+    }
+
+    /// While a tab is dragged it follows the pointer and the others reflow
+    /// into the order the drop would produce.
+    private func applyDragPreview() {
+        guard let drag = dragState, drag.active,
+              items.indices.contains(drag.index),
+              let draggedFrame = stripLayout.frame(at: drag.index)
+        else { return }
+        let viewport = tabViewport
+        let x = min(
+            max(drag.currentX - drag.grabOffset, viewport.minX),
+            max(viewport.minX, viewport.maxX - draggedFrame.width)
         )
+        let destination = dragDestination(for: drag)
+        var order = items
+        let moving = order.remove(at: drag.index)
+        order.insert(moving, at: min(destination, order.count))
+        let preview = TabStripLayout(
+            items: order,
+            width: bounds.width,
+            offset: scrollOffset,
+            reservedTrailing: trailingReserve,
+            reservedLeading: reservedLeading
+        )
+        for slot in preview.slots {
+            let id = order[slot.index].id
+            guard var presentation = presentations[id] else { continue }
+            if id == drag.id {
+                presentation.x.value = x
+                presentation.x.target = x
+                presentation.x.velocity = 0
+            } else {
+                presentation.x.target = slot.frame.minX
+            }
+            presentations[id] = presentation
+        }
+    }
+
+    private func dragDestination(for drag: DragState) -> Int {
+        // Unclamped, so dragging past either end of an overflowing strip
+        // still reaches the first or last position.
+        guard let frame = stripLayout.frame(at: drag.index) else { return drag.index }
+        let center = drag.currentX - drag.grabOffset + frame.width / 2
+        return stripLayout.insertionIndex(atX: center, movingFrom: drag.index)
+    }
+
+    // MARK: Drawing
+
+    private static let glassFill = NSColor(name: nil) { appearance in
+        appearance.isDark
+            ? NSColor(white: 1, alpha: 0.13)
+            : NSColor(white: 1, alpha: 0.82)
+    }
+    private static let glassEdge = NSColor(name: nil) { appearance in
+        appearance.isDark
+            ? NSColor(white: 1, alpha: 0.16)
+            : NSColor(white: 0, alpha: 0.07)
+    }
+    private static let glassShadow = NSColor(name: nil) { appearance in
+        appearance.isDark
+            ? NSColor(white: 0, alpha: 0.45)
+            : NSColor(white: 0, alpha: 0.12)
+    }
+
+    private var increaseContrast: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    private func drawStrip(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+
         NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: viewport).addClip()
-        for slot in stripLayout.slots where slot.frame.intersects(dirtyRect) {
-            drawSlot(slot)
+        NSBezierPath(rect: tabViewport).addClip()
+
+        for id in departing {
+            if let presentation = presentations[id] {
+                drawTab(presentation, selected: false, in: context)
+            }
+        }
+
+        if selectionPresence.value > 0.01, !items.isEmpty {
+            let rect = NSRect(
+                x: selectionX.value,
+                y: TabStripMetrics.verticalInset,
+                width: max(0, selectionWidth.value),
+                height: TabStripMetrics.height - 2 * TabStripMetrics.verticalInset
+            )
+            drawGlass(in: rect, alpha: selectionPresence.value, lifted: false)
+        }
+
+        let draggedID = dragState?.active == true ? dragState?.id : nil
+        for (index, item) in items.enumerated() where item.id != draggedID {
+            guard let presentation = presentations[item.id] else { continue }
+            drawTab(presentation, selected: index == selectedIndex, in: context)
+        }
+        if let draggedID, let presentation = presentations[draggedID] {
+            let selected = items.indices.contains(selectedIndex)
+                && items[selectedIndex].id == draggedID
+            drawTab(presentation, selected: selected, lifted: true, in: context)
         }
         NSGraphicsContext.restoreGraphicsState()
 
+        drawIdentity()
         drawNewTabControl()
-        drawDragIndicator()
     }
 
-    private func drawSlot(_ slot: TabStripLayout.Slot) {
-        let isSelected = slot.index == selectedIndex
-        let isHovered = slot.index == hoverIndex
-        let path = NSBezierPath(
-            roundedRect: slot.frame.insetBy(dx: 0.5, dy: 0.5),
-            xRadius: 6,
-            yRadius: 6
+    private func drawGlass(in rect: NSRect, alpha: CGFloat, lifted: Bool) {
+        guard rect.width > 1 else { return }
+        let radius = rect.height / 2
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = Self.glassShadow.withAlphaComponent(
+            Self.glassShadow.alphaComponent * alpha * (lifted ? 1.6 : 1)
         )
+        shadow.shadowBlurRadius = lifted ? 8 : 3
+        shadow.shadowOffset = NSSize(width: 0, height: lifted ? -3 : -1)
+        shadow.set()
+        Self.glassFill.withAlphaComponent(Self.glassFill.alphaComponent * alpha).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
 
-        if isSelected {
-            NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
-            path.fill()
-            NSColor.controlAccentColor.withAlphaComponent(0.55).setStroke()
-            path.lineWidth = 1
-            path.stroke()
+        let edge = increaseContrast ? NSColor.separatorColor : Self.glassEdge
+        edge.withAlphaComponent(edge.alphaComponent * alpha * (increaseContrast ? 2.5 : 1)).setStroke()
+        let stroke = NSBezierPath(
+            roundedRect: rect.insetBy(dx: 0.25, dy: 0.25),
+            xRadius: radius - 0.25,
+            yRadius: radius - 0.25
+        )
+        stroke.lineWidth = increaseContrast ? 1 : 0.5
+        stroke.stroke()
+    }
 
-            let underline = NSRect(
-                x: slot.frame.minX + 7,
-                y: slot.frame.maxY - 2.5,
-                width: max(0, slot.frame.width - 14),
-                height: 2
-            )
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: underline, xRadius: 1, yRadius: 1).fill()
-        } else if isHovered {
-            NSColor.labelColor.withAlphaComponent(0.07).setFill()
-            path.fill()
+    private func drawTab(
+        _ presentation: TabPresentation,
+        selected: Bool,
+        lifted: Bool = false,
+        in context: CGContext
+    ) {
+        let presence = min(max(presentation.presence.value, 0), 1)
+        guard presence > 0.01 else { return }
+        let frame = NSRect(
+            x: presentation.x.value,
+            y: TabStripMetrics.verticalInset,
+            width: max(0, presentation.width.value),
+            height: TabStripMetrics.height - 2 * TabStripMetrics.verticalInset
+        )
+        let scale = (0.82 + 0.18 * presentation.presence.value) * (lifted ? 1.03 : 1)
+
+        context.saveGState()
+        context.translateBy(x: frame.midX, y: frame.midY)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -frame.midX, y: -frame.midY)
+        context.setAlpha(presence)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+
+        let item = presentation.item
+        let hover = presentation.hover.value
+        let radius = frame.height / 2
+
+        if lifted {
+            drawGlass(in: frame, alpha: 1, lifted: true)
+        } else if !selected, hover > 0.01 {
+            NSColor.labelColor.withAlphaComponent(0.07 * hover).setFill()
+            NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
         }
 
-        let item = items[slot.index]
+        let badge = NSRect(
+            x: frame.minX + TabStripMetrics.horizontalPadding - 1,
+            y: frame.midY - TabStripMetrics.badgeSize / 2,
+            width: TabStripMetrics.badgeSize,
+            height: TabStripMetrics.badgeSize
+        )
+        drawBadge(in: badge, item: item, selected: selected)
 
-        if item.hasUnseenOutput {
-            let dot = NSRect(x: slot.frame.minX + 5, y: slot.frame.midY - 2.5, width: 5, height: 5)
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(ovalIn: dot).fill()
-        }
-
-        if item.hasBell {
-            drawBell(
-                at: CGPoint(
-                    x: slot.closeFrame.minX - 7,
-                    y: slot.frame.midY
-                )
-            )
-        }
-
-        let titleX = slot.frame.minX + TabStripMetrics.horizontalPadding
-        let titleRight = slot.closeFrame.minX - (item.hasBell ? 11 : 3)
+        let close = NSRect(
+            x: frame.maxX - TabStripMetrics.closeSize - TabStripMetrics.closeInset,
+            y: frame.midY - TabStripMetrics.closeSize / 2,
+            width: TabStripMetrics.closeSize,
+            height: TabStripMetrics.closeSize
+        )
+        let titleX = badge.maxX + TabStripMetrics.badgeSpacing
         let titleRect = NSRect(
             x: titleX,
-            y: slot.frame.midY - 8,
-            width: max(0, titleRight - titleX),
-            height: 17
+            y: frame.midY - 8,
+            width: max(0, close.minX - 2 - titleX),
+            height: 16
+        )
+        if renameIndex == nil || items.firstIndex(where: { $0.id == item.id }) != renameIndex {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: selected ? .medium : .regular),
+                .foregroundColor: selected ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraph,
+            ]
+            (item.title as NSString).draw(
+                with: titleRect,
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: attributes
+            )
+        }
+
+        if hover > 0.01, !lifted {
+            let index = items.firstIndex { $0.id == item.id }
+            let pressedHover = index.map { hoverOnClose($0) } ?? false
+            drawClose(in: close, alpha: hover, highlighted: pressedHover)
+        }
+
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    private func hoverOnClose(_ index: Int) -> Bool {
+        if case .close(let hovered) = hover { return hovered == index }
+        return false
+    }
+
+    private static func symbol(
+        _ name: String,
+        size: CGFloat,
+        weight: NSFont.Weight,
+        color: NSColor
+    ) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+    }
+
+    private func drawSymbol(_ image: NSImage?, centeredIn rect: NSRect) {
+        guard let image else { return }
+        let size = image.size
+        image.draw(
+            in: NSRect(
+                x: (rect.midX - size.width / 2).rounded(),
+                y: (rect.midY - size.height / 2).rounded(),
+                width: size.width,
+                height: size.height
+            ),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1,
+            respectFlipped: true,
+            hints: nil
+        )
+    }
+
+    private func drawBadge(in rect: NSRect, item: TabStripItem, selected: Bool) {
+        let circle = NSBezierPath(ovalIn: rect)
+        (selected
+            ? NSColor.controlAccentColor
+            : NSColor.labelColor.withAlphaComponent(0.09)).setFill()
+        circle.fill()
+        drawSymbol(
+            Self.symbol(
+                "terminal.fill",
+                size: 8.5,
+                weight: .semibold,
+                color: selected ? .white : .secondaryLabelColor
+            ),
+            centeredIn: rect
+        )
+
+        guard item.hasBell || item.hasUnseenOutput else { return }
+        let dot = NSRect(x: rect.maxX - 5, y: rect.minY - 1, width: 7, height: 7)
+        NSColor.windowBackgroundColor.setFill()
+        NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+        (item.hasBell ? NSColor.systemOrange : NSColor.controlAccentColor).setFill()
+        NSBezierPath(ovalIn: dot).fill()
+    }
+
+    private func drawClose(in rect: NSRect, alpha: CGFloat, highlighted: Bool) {
+        if highlighted {
+            NSColor.labelColor.withAlphaComponent(0.1 * alpha).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+        let image = Self.symbol(
+            "xmark",
+            size: 8,
+            weight: .bold,
+            color: NSColor.secondaryLabelColor.withAlphaComponent(alpha)
+        )
+        drawSymbol(image, centeredIn: rect)
+    }
+
+    private func drawIdentity() {
+        guard identityWidth > 0 else { return }
+        let rect = identityRect
+        guard rect.width > 0 else { return }
+        let radius = rect.height / 2
+        NSColor.labelColor.withAlphaComponent(hover == .identity ? 0.09 : 0.055).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+
+        let icon = NSRect(x: rect.minX + 7, y: rect.minY, width: 14, height: rect.height)
+        drawSymbol(
+            Self.symbol(
+                identityIsRemote ? "network" : "desktopcomputer",
+                size: 10,
+                weight: .medium,
+                color: .secondaryLabelColor
+            ),
+            centeredIn: icon
         )
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(
-                ofSize: 11,
-                weight: isSelected ? .semibold : .regular
-            ),
-            .foregroundColor: isSelected
-                ? NSColor.labelColor
-                : NSColor.secondaryLabelColor,
-            .paragraphStyle: paragraph,
-        ]
-        (item.title as NSString).draw(in: titleRect, withAttributes: attributes)
-
-        if isSelected || isHovered {
-            drawClose(in: slot.closeFrame)
-        }
-    }
-
-    private func drawClose(in rect: NSRect) {
-        let inset = rect.insetBy(dx: 4.5, dy: 4.5)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: inset.minX, y: inset.minY))
-        path.line(to: CGPoint(x: inset.maxX, y: inset.maxY))
-        path.move(to: CGPoint(x: inset.maxX, y: inset.minY))
-        path.line(to: CGPoint(x: inset.minX, y: inset.maxY))
-        path.lineWidth = 1.4
-        path.lineCapStyle = .round
-        NSColor.secondaryLabelColor.setStroke()
-        path.stroke()
-    }
-
-    private func drawBell(at center: CGPoint) {
-        let path = NSBezierPath(
-            roundedRect: NSRect(
-                x: center.x - 3.5,
-                y: center.y - 4,
-                width: 7,
-                height: 7
-            ),
-            xRadius: 3.5,
-            yRadius: 3.5
+        let textRect = NSRect(
+            x: icon.maxX + 4,
+            y: rect.midY - 7,
+            width: max(0, rect.maxX - 9 - icon.maxX - 4),
+            height: 14
         )
-        path.appendRect(
-            NSRect(x: center.x - 1.5, y: center.y + 2.5, width: 3, height: 1.5)
+        (identityTitle as NSString).draw(
+            with: textRect,
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: [
+                .font: Self.identityFont,
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraph,
+            ]
         )
-        NSColor.systemOrange.setFill()
-        path.fill()
     }
 
     private func drawNewTabControl() {
         let rect = plusRect
-        let hovered = hoverIndex == -1
-        if hovered {
+        if hover == .newTab {
             NSColor.labelColor.withAlphaComponent(0.08).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+            NSBezierPath(ovalIn: rect).fill()
         }
-        let inset = rect.insetBy(dx: 5, dy: 5)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: inset.midX, y: inset.minY))
-        path.line(to: CGPoint(x: inset.midX, y: inset.maxY))
-        path.move(to: CGPoint(x: inset.minX, y: inset.midY))
-        path.line(to: CGPoint(x: inset.maxX, y: inset.midY))
-        path.lineWidth = 1.4
-        path.lineCapStyle = .round
-        NSColor.secondaryLabelColor.setStroke()
-        path.stroke()
-    }
-
-    private func drawEmptyHint() {
-        let text = "No tabs"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11),
-            .foregroundColor: NSColor.tertiaryLabelColor,
-        ]
-        let size = (text as NSString).size(withAttributes: attributes)
-        (text as NSString).draw(
-            at: CGPoint(
-                x: TabStripMetrics.leadingInset,
-                y: (TabStripMetrics.height - size.height) / 2
-            ),
-            withAttributes: attributes
+        drawSymbol(
+            Self.symbol("plus", size: 13, weight: .medium, color: .secondaryLabelColor),
+            centeredIn: rect
         )
-    }
-
-    private func drawDragIndicator() {
-        guard let dragState, dragState.active,
-              let layout = stripLayout.slots.isEmpty ? nil : stripLayout
-        else { return }
-        let destination = layout.insertionIndex(
-            atX: dragState.currentX,
-            movingFrom: dragState.index
-        )
-        let x: CGFloat
-        if let frame = layout.frame(at: destination) {
-            x = dragState.currentX > frame.midX ? frame.maxX : frame.minX
-        } else {
-            x = layout.contentWidth - TabStripMetrics.trailingInset - scrollOffset
-        }
-        let line = NSBezierPath()
-        line.move(to: CGPoint(x: x, y: 4))
-        line.line(to: CGPoint(x: x, y: TabStripMetrics.height - 4))
-        line.lineWidth = 2
-        line.lineCapStyle = .round
-        NSColor.controlAccentColor.setStroke()
-        line.stroke()
     }
 
     // MARK: Mouse
 
     public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
         if renameField != nil {
             window?.makeFirstResponder(nil)
         }
@@ -385,13 +884,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             onNewTab?()
             return
         }
-        guard point.x < bounds.width - reservedTrailing else {
-            onNewTab?()
-            return
-        }
 
-        guard let index = stripLayout.index(at: point) else {
-            onNewTab?()
+        guard tabViewport.contains(point), let index = stripLayout.index(at: point) else {
+            handleTitleBarMouseDown(event)
             return
         }
 
@@ -406,38 +901,66 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         }
 
         activate(index: index)
+        let frame = stripLayout.frame(at: index) ?? .zero
         dragState = DragState(
+            id: items[index].id,
             index: index,
             startX: point.x,
+            grabOffset: point.x - frame.minX,
             currentX: point.x,
             active: false
         )
     }
 
+    /// Empty title-bar space behaves like any other title bar: drag moves the
+    /// window and a double click does what the user chose in Desktop & Dock.
+    private func handleTitleBarMouseDown(_ event: NSEvent) {
+        guard let window else { return }
+        if event.clickCount == 2 {
+            let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+            switch action {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+            return
+        }
+        window.performDrag(with: event)
+    }
+
     public override func mouseDragged(with event: NSEvent) {
         guard var dragState else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if abs(point.x - dragState.startX) > 4 {
+        if abs(point.x - dragState.startX) > 4, !dragState.active {
             dragState.active = true
+            hover = nil
         }
         dragState.currentX = point.x
         self.dragState = dragState
-        needsDisplay = true
+        if dragState.active {
+            applyDragPreview()
+            updateHoverTargets()
+            updateSelectionTarget(firstFill: false)
+            if canAnimate {
+                startAnimating()
+            } else {
+                settleImmediately()
+            }
+        }
     }
 
     public override func mouseUp(with event: NSEvent) {
         guard let dragState else { return }
         self.dragState = nil
         if dragState.active {
-            let destination = stripLayout.insertionIndex(
-                atX: dragState.currentX,
-                movingFrom: dragState.index
-            )
+            let destination = dragDestination(for: dragState)
             if destination != dragState.index {
                 onMove?(dragState.index, destination)
             }
+            // Settle into whatever order the host now reports, from where the
+            // tab was dropped.
+            syncPresentations()
         }
-        needsDisplay = true
     }
 
     /// A middle click closes the tab under the pointer, matching the rest of
@@ -467,9 +990,10 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             items: items,
             width: bounds.width,
             offset: 0,
-            reservedTrailing: reservedTrailing
+            reservedTrailing: trailingReserve,
+            reservedLeading: reservedLeading
         )
-        let visible = max(0, bounds.width - reservedTrailing)
+        let visible = max(0, bounds.width - trailingReserve)
         let maximum = max(0, unshifted.contentWidth - visible)
         let next = min(max(0, scrollOffset - delta), maximum)
         guard next != scrollOffset else {
@@ -477,8 +1001,14 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             return
         }
         scrollOffset = next
+        // Scrolling tracks the fingers directly; springs would lag them.
         refreshLayout()
-        needsDisplay = true
+        for (id, var presentation) in presentations where !presentation.isRemoving {
+            presentation.x.snap()
+            presentations[id] = presentation
+        }
+        selectionX.snap()
+        canvas.needsDisplay = true
     }
 
     public override func updateTrackingAreas() {
@@ -498,29 +1028,48 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let index: Int?
-        if plusRect.insetBy(dx: -4, dy: -4).contains(point)
-            || point.x >= bounds.width - reservedTrailing
-        {
-            index = -1
+        let next: Hover?
+        if plusRect.insetBy(dx: -4, dy: -4).contains(point) {
+            next = .newTab
+        } else if identityWidth > 0, identityRect.contains(point) {
+            next = .identity
+        } else if tabViewport.contains(point), let index = stripLayout.index(at: point) {
+            next = stripLayout.closeIndex(at: point) == index ? .close(index) : .tab(index)
         } else {
-            index = stripLayout.index(at: point)
+            next = nil
         }
-        if let index, items.indices.contains(index) {
+        switch next {
+        case .tab(let index), .close(let index):
             toolTip = items[index].title
-        } else {
+        case .newTab:
+            toolTip = "New Tab"
+        case .identity:
+            toolTip = identityTitle
+        case nil:
             toolTip = nil
         }
-        guard index != hoverIndex else { return }
-        hoverIndex = index
-        needsDisplay = true
+        guard next != hover else { return }
+        hover = next
+        updateHoverTargets()
+        if canAnimate {
+            startAnimating()
+        } else {
+            settleImmediately()
+        }
+        canvas.needsDisplay = true
     }
 
     public override func mouseExited(with event: NSEvent) {
         toolTip = nil
-        guard hoverIndex != nil else { return }
-        hoverIndex = nil
-        needsDisplay = true
+        guard hover != nil else { return }
+        hover = nil
+        updateHoverTargets()
+        if canAnimate {
+            startAnimating()
+        } else {
+            settleImmediately()
+        }
+        canvas.needsDisplay = true
     }
 
     // MARK: Keyboard
@@ -608,7 +1157,6 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         selectedIndex = index
         scrollToSelection()
         refreshLayout()
-        needsDisplay = true
         if changed {
             onSelect?(index)
         }
@@ -620,20 +1168,24 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard items.indices.contains(index) else { return }
         finishRename()
         guard let frame = stripLayout.frame(at: index) else { return }
+        let titleX = frame.minX + TabStripMetrics.horizontalPadding - 1
+            + TabStripMetrics.badgeSize + TabStripMetrics.badgeSpacing - 4
         let field = TabRenameField(
             frame: NSRect(
-                x: frame.minX + 5,
-                y: frame.minY + 3,
-                width: max(20, frame.width - 10),
-                height: frame.height - 6
+                x: titleX,
+                y: frame.midY - 10,
+                width: max(40, frame.maxX - 8 - titleX),
+                height: 20
             )
         )
         field.stringValue = items[index].title
-        field.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        field.isBordered = true
+        field.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        field.isBordered = false
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
         field.drawsBackground = true
         field.backgroundColor = NSColor.textBackgroundColor
-        field.focusRingType = .none
+        field.focusRingType = .default
         field.lineBreakMode = .byTruncatingTail
         field.target = self
         field.action = #selector(commitRename(_:))
@@ -645,6 +1197,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         renameIndex = index
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
+        canvas.needsDisplay = true
     }
 
     @objc private func commitRename(_ sender: NSTextField) {
@@ -656,7 +1209,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     private func cancelRename() {
         finishRename()
-        needsDisplay = true
+        canvas.needsDisplay = true
     }
 
     private func finishRename() {
@@ -668,6 +1221,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         if window?.firstResponder === field {
             window?.makeFirstResponder(self)
         }
+        canvas.needsDisplay = true
     }
 
     public func controlTextDidEndEditing(_ notification: Notification) {
@@ -721,5 +1275,11 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard let frame = stripLayout.frame(at: index) else { return .zero }
         guard let window else { return frame }
         return window.convertToScreen(convert(frame, to: nil))
+    }
+}
+
+private extension NSAppearance {
+    var isDark: Bool {
+        bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 }

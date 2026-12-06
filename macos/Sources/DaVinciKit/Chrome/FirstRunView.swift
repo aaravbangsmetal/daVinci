@@ -25,39 +25,55 @@ public struct FirstRunGate {
     }
 }
 
-/// The first-run surface. It explains the daemon/session model in one short
-/// card and starts a shell with one button; it is not a wizard and never asks
-/// the user to choose a profile, shell or directory.
+/// The first-run surface: a quiet, centred empty state. One sentence explains
+/// the daemon/session model and one button starts a shell. It is not a
+/// wizard and never asks the user to choose a profile, shell or directory.
+///
+/// While it is showing it takes keyboard focus, so Return starts the shell
+/// instead of reaching a terminal that is not connected yet.
 @MainActor
 public final class FirstRunView: NSView {
+    public let iconView = NSImageView()
     public let titleLabel = NSTextField(labelWithString: "Welcome to daVinci")
-    public let detailLabel = NSTextField(labelWithString: "")
+    public let detailLabel = NSTextField(wrappingLabelWithString: "")
     public let actionButton = NSButton(title: "Start a Shell", target: nil, action: nil)
+    public let hintLabel = NSTextField(labelWithString: "or press \u{2318}N")
     public var onStart: (() -> Void)?
+
+    private let stack = NSStackView()
+
+    /// True while the welcome is on screen and has not been dismissed.
+    public var isShowing: Bool { !isHidden && !isDismissing }
+
+    private var isDismissing = false
 
     public init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
 
-        titleLabel.font = .systemFont(ofSize: 24, weight: .semibold)
+        iconView.image = NSApp?.applicationIconImage
+            ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.setAccessibilityElement(false)
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 72),
+            iconView.heightAnchor.constraint(equalToConstant: 72),
+        ])
+
+        titleLabel.font = .systemFont(ofSize: 22, weight: .semibold)
+        titleLabel.textColor = .labelColor
         titleLabel.alignment = .center
 
+        detailLabel.stringValue = "Shells run in a small background daemon, so every "
+            + "session keeps going when this window closes."
         detailLabel.font = .systemFont(ofSize: 13)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
-        detailLabel.lineBreakMode = .byWordWrapping
-        detailLabel.cell?.wraps = true
-        detailLabel.stringValue = """
-        daVinci keeps your shells in a small background daemon, so they keep \
-        running while this window is hidden or the app is busy. This window is \
-        one view onto a session; starting a shell creates it in the daemon and \
-        attaches here.
+        detailLabel.preferredMaxLayoutWidth = 340
+        detailLabel.isSelectable = false
 
-        Sessions stay on this Mac unless you name a remote machine.
-        """
-
-        actionButton.bezelStyle = .rounded
+        actionButton.bezelStyle = .push
+        actionButton.controlSize = .large
         actionButton.keyEquivalent = "\r"
         actionButton.target = self
         actionButton.action = #selector(startPressed(_:))
@@ -66,9 +82,29 @@ public final class FirstRunView: NSView {
             "Creates a shell in the daemon and attaches this window to it."
         )
 
-        addSubview(titleLabel)
-        addSubview(detailLabel)
-        addSubview(actionButton)
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = .tertiaryLabelColor
+        hintLabel.alignment = .center
+        hintLabel.setAccessibilityElement(false)
+
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 6
+        for view in [iconView, titleLabel, detailLabel, actionButton, hintLabel] as [NSView] {
+            stack.addArrangedSubview(view)
+        }
+        stack.setCustomSpacing(14, after: iconView)
+        stack.setCustomSpacing(20, after: detailLabel)
+        stack.setCustomSpacing(10, after: actionButton)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            // Optically centred: a little above the true middle.
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -16),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+            detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+        ])
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -82,33 +118,89 @@ public final class FirstRunView: NSView {
         nil
     }
 
-    public override func layout() {
-        super.layout()
-        let inset: CGFloat = 24
-        let width = min(max(0, bounds.width - inset * 2), 520)
-        let x = (bounds.width - width) / 2
-        titleLabel.frame = NSRect(x: x, y: bounds.midY + 70, width: width, height: 30)
-        detailLabel.frame = NSRect(x: x, y: bounds.midY - 60, width: width, height: 120)
-        let button = actionButton.fittingSize
-        actionButton.frame = NSRect(
-            x: (bounds.width - button.width) / 2,
-            y: bounds.midY - 105,
-            width: button.width,
-            height: max(22, button.height)
-        )
+    public override var acceptsFirstResponder: Bool { isShowing }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+
+    public override var isOpaque: Bool { true }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusIfShowing()
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        // Return and keypad Enter; the button's key equivalent covers the
+        // case where another view kept focus.
+        if event.keyCode == 36 || event.keyCode == 76 {
+            start()
+            return
+        }
+        super.keyDown(with: event)
     }
 
     public func show() {
+        let wasHidden = isHidden
+        isDismissing = false
         isHidden = false
         needsLayout = true
         needsDisplay = true
+        if wasHidden, animates {
+            alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.25
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animator().alphaValue = 1
+            }
+        } else {
+            alphaValue = 1
+        }
+        focusIfShowing()
     }
 
     public func hide() {
-        isHidden = true
+        guard !isHidden else { return }
+        isDismissing = true
+        if window?.firstResponder === self {
+            window?.makeFirstResponder(nil)
+        }
+        guard animates else {
+            isHidden = true
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isDismissing else { return }
+                self.isHidden = true
+                self.alphaValue = 1
+            }
+        }
+    }
+
+    /// Start the shell as if the button were pressed. Command-N and Command-T
+    /// use this while the welcome is showing.
+    public func start() {
+        guard isShowing else { return }
+        onStart?()
+    }
+
+    private var animates: Bool {
+        window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func focusIfShowing() {
+        guard isShowing, let window else { return }
+        window.makeFirstResponder(self)
     }
 
     @objc private func startPressed(_ sender: Any?) {
-        onStart?()
+        start()
     }
 }
