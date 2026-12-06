@@ -119,6 +119,17 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `hoverAlpha` | 0.60 (`raised`) |
 | `minWidth` / `maxWidth` | 112 / 240 |
 
+### Lines and alpha
+
+| Token | Value | Use |
+|---|---|---|
+| `Line.paneEdge` | 0.5 | pane edge in `recess` |
+| `Line.paneHighlight` | 1 | inner pane highlight in `highlight` |
+| `Line.dividerHover` | 3 | divider capsule on hover |
+| `Line.dividerHitArea` | 8 | divider hit area |
+| `Alpha.veilDark` | 0.06 | unfocused veil, black, dark |
+| `Alpha.veilLight` | 0.04 | unfocused veil, white, light |
+
 ### Motion
 
 | Token | Value |
