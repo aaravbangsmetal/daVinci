@@ -7,6 +7,7 @@ enum SettingsChecks {
         patchChecks(check)
         mergeChecks(check)
         modelChecks(check)
+        machineChecks(check)
     }
 
     private static func patchChecks(_ check: (String, Bool) -> Void) {
@@ -268,6 +269,31 @@ enum SettingsChecks {
             } else {
                 check("settings model: the history switch is written", false)
             }
+        }
+    }
+
+    private static func machineChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { config in
+            let url = config.deletingLastPathComponent().appendingPathComponent("machines.toml")
+            guard let first = MachineHost(rawValue: "dev@build.example.com:2222"),
+                  let second = MachineHost(rawValue: "ci.example.com")
+            else {
+                check("settings machines: test hosts parse", false)
+                return
+            }
+            SavedMachineStore.save(SavedMachine(host: first, identityFile: "/tmp/id_test"), to: url)
+            SavedMachineStore.save(SavedMachine(host: second), to: url)
+            let removed = MachineListModel.remove(first, from: url)
+            let left = SavedMachineStore.load(from: url)
+            check(
+                "settings machines: remove drops only that host",
+                removed && left == [SavedMachine(host: second)]
+            )
+            check(
+                "settings machines: removing a missing host keeps the rest",
+                MachineListModel.remove(first, from: url)
+                    && SavedMachineStore.load(from: url) == [SavedMachine(host: second)]
+            )
         }
     }
 

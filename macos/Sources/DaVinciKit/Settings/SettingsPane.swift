@@ -8,6 +8,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case terminal
     case shortcuts
     case notifications
+    case machines
     case advanced
 
     var id: String { rawValue }
@@ -19,6 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: "Terminal"
         case .shortcuts: "Shortcuts"
         case .notifications: "Notifications"
+        case .machines: "Machines"
         case .advanced: "Advanced"
         }
     }
@@ -30,6 +32,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: "apple.terminal.fill"
         case .shortcuts: "command"
         case .notifications: "bell.badge.fill"
+        case .machines: "network"
         case .advanced: "slider.horizontal.3"
         }
     }
@@ -41,6 +44,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: .green
         case .shortcuts: .indigo
         case .notifications: .red
+        case .machines: .teal
         case .advanced: .orange
         }
     }
@@ -49,7 +53,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     static let groups: [[SettingsPane]] = [
         [.general, .appearance],
         [.terminal, .shortcuts, .notifications],
-        [.advanced],
+        [.machines, .advanced],
     ]
 
     private var keywords: [String] {
@@ -59,6 +63,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: ["font", "family", "size", "monospaced", "text"]
         case .shortcuts: ["keyboard", "keys", "binding", "chord"] + ShortcutAction.allCases.map(\.title)
         case .notifications: ["alerts", "finished", "permission"]
+        case .machines: ["ssh", "remote", "host", "server", "identity", "key"]
         case .advanced: ["config", "toml", "file", "finder", "errors"]
         }
     }
