@@ -398,7 +398,7 @@ enum TabChecks {
             layout.index(at: CGPoint(x: -10, y: 10)) == nil
         )
 
-        check("tabs-layout: drag right inserts at the end", layout.insertionIndex(atX: 10_000, movingFrom: 0) == 99)
+        check("tabs-layout: drag right inserts at the end", layout.insertionIndex(atX: layout.contentWidth + 100, movingFrom: 0) == 99)
         check("tabs-layout: drag left inserts at the front", layout.insertionIndex(atX: -10_000, movingFrom: 99) == 0)
 
         let reserved = TabStripLayout(items: items, width: 900, reservedTrailing: 30)
@@ -663,8 +663,16 @@ enum TabChecks {
         check("tabs-view: tab group role", view.accessibilityRole() == .tabGroup)
         check("tabs-view: tab group label", view.accessibilityLabel() == "Tabs")
         check("tabs-view: selected title is the value", view.accessibilityValue() as? String == "tab 9")
-        let children = view.accessibilityChildren() ?? []
+        let children = (view.accessibilityChildren() ?? []).filter {
+            ($0 as? NSAccessibilityElement)?.accessibilityRole() == .radioButton
+        }
         check("tabs-view: each tab is an accessibility child", children.count == 100)
+        check(
+            "tabs-view: the machine indicator is a menu button",
+            (view.accessibilityChildren() ?? []).contains {
+                ($0 as? NSAccessibilityElement)?.accessibilityRole() == .menuButton
+            }
+        )
         if let first = children.first as? NSAccessibilityElement {
             check("tabs-view: tab element is a radio button", first.accessibilityRole() == .radioButton)
             check("tabs-view: tab element has a label", first.accessibilityLabel() == "tab 0")

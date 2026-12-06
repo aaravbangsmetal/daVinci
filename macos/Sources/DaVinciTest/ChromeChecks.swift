@@ -199,8 +199,8 @@ enum ChromeChecks {
             (options[.credits] as? NSAttributedString)?.string.contains("daemon") == true
         )
         check(
-            "chrome: the fallback icon is an original 512-point tile",
-            AppIcon.placeholder()?.size == NSSize(width: 512, height: 512)
+            "chrome: About uses the system default icon",
+            options[.applicationIcon] == nil
         )
     }
 

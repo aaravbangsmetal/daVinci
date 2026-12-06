@@ -82,14 +82,12 @@ paper `#F1ECE2` is a deeper variant of the Daylight background.
 | File | Role |
 |---|---|
 | `brand/icon.svg` | Editable source |
-| `brand/davinci.icns` | macOS app icon copied into the bundle |
 | `brand/davinci-icon-1024.png` | Raster master for the site and store listings |
 
-`scripts/bundle` copies `brand/davinci.icns` to
-`Contents/Resources/davinci.icns` and sets `CFBundleIconFile`. `tests/package`
-checks both. Regenerate the `.icns` from the SVG at these sizes: 16, 32, 64,
-128, 256, 512 and 1024 pixels, with a `@2x` copy for each Retina slot. Do not
-add the Leonardo likeness, another owner's mark or a film/video motif.
+The app bundle ships no icon: macOS shows its default application icon in the
+Dock and About panel. `tests/package` fails if `CFBundleIconFile` or an `.icns`
+returns. The SVG and PNG are for the site only. Do not add the Leonardo
+likeness, another owner's mark or a film/video motif.
 
 ## Site
 

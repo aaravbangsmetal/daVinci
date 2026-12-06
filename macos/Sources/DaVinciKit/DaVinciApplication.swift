@@ -13,7 +13,8 @@ public enum DaVinciApplication {
         let delegate = AppDelegate()
         delegate.quitsAfterLaunch = arguments.contains("--smoke-test")
 
-        AppIcon.install()
+        // No icon is installed: AppKit's default application icon is the
+        // intended Dock and About artwork.
 
         let menu = MainMenuBuilder.make(
             appName: appName,

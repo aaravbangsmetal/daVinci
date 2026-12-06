@@ -23,23 +23,24 @@ public struct TabStripItem: Equatable, Sendable {
 
 /// Fixed measurements shared by the layout and the view.
 public enum TabStripMetrics {
-    /// Matches the unified compact title bar, so the strip is the title bar
-    /// and the traffic lights sit centred beside the first tab.
-    public static let height: CGFloat = 38
-    public static let verticalInset: CGFloat = 5
-    public static let minTabWidth: CGFloat = 72
-    public static let maxTabWidth: CGFloat = 220
+    /// Matches the unified title bar, so the strip is the title bar and the
+    /// traffic lights sit centred beside the first tab.
+    public static let height: CGFloat = 52
+    public static let verticalInset: CGFloat = 10
+    public static let minTabWidth: CGFloat = 112
+    public static let maxTabWidth: CGFloat = 240
     public static let leadingInset: CGFloat = 6
-    public static let trailingInset: CGFloat = 6
-    public static let spacing: CGFloat = 4
-    public static let closeSize: CGFloat = 16
+    public static let trailingInset: CGFloat = 8
+    public static let spacing: CGFloat = 6
+    public static let closeSize: CGFloat = 20
     public static let closeInset: CGFloat = 6
-    public static let horizontalPadding: CGFloat = 6
+    /// The badge's inset from the capsule edge; equal on top, left and bottom.
+    public static let horizontalPadding: CGFloat = 5
     /// The circular icon badge at the leading edge of every tab.
-    public static let badgeSize: CGFloat = 18
-    public static let badgeSpacing: CGFloat = 7
-    public static let approximateCharacterWidth: CGFloat = 7
-    public static let newTabControlWidth: CGFloat = 30
+    public static let badgeSize: CGFloat = 22
+    public static let badgeSpacing: CGFloat = 9
+    public static let approximateCharacterWidth: CGFloat = 7.5
+    public static let newTabControlWidth: CGFloat = 40
 }
 
 /// Deterministic tab-strip geometry.

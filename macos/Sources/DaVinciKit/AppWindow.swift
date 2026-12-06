@@ -3,7 +3,7 @@ import AppKit
 /// Creates the shell window.
 ///
 /// The title bar is unified and transparent: content runs to the top edge and
-/// the tab strip shares the bar with the traffic lights. An empty compact
+/// the tab strip shares the bar with the traffic lights. An empty unified
 /// toolbar gives the bar its height and centres the traffic lights in it. The
 /// title is hidden but kept, because the Window menu, Mission Control and
 /// VoiceOver still read it. It carries the client library version so a
@@ -22,7 +22,7 @@ public enum AppWindow {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.toolbar = makeToolbar()
-        window.toolbarStyle = .unifiedCompact
+        window.toolbarStyle = .unified
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 480, height: 280)
         window.isReleasedWhenClosed = false
