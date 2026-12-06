@@ -3,6 +3,7 @@ import CDavinci
 import Foundation
 import Input
 import TerminalView
+import Workspace
 
 /// The pane surface: it owns the frame source, forwards committed text and
 /// keys to the C client, and reports its measured size back to the daemon.
@@ -68,6 +69,11 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func apply(theme: TerminalThemeVariant) {
         surface.apply(theme: theme)
+    }
+
+    /// The fill the surface paints behind text, for the card around it.
+    public var backgroundColor: NSColor {
+        NSColor(cgColor: surface.renderer.palette.background.cgColor) ?? .textBackgroundColor
     }
 
     public func begin(streamID: UInt64) {
@@ -411,5 +417,11 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
+    }
+}
+
+extension TerminalPaneView: WorkspacePaneFocusable {
+    public func workspacePaneFocusChanged(_ focused: Bool) {
+        surface.isCursorFocused = focused
     }
 }

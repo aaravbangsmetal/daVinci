@@ -61,6 +61,37 @@ test "render copy carries cells, styles, cursor and row identities" {
     try testing.expect(!std.mem.eql(u64, &frame.row_ids[0].bits, &frame.row_ids[1].bits));
 }
 
+test "render copy keeps default and palette colours for the viewer's theme" {
+    const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);
+    defer mirror.deinit();
+    // Plain, ANSI red on blue, 256-colour 236 background, then truecolor.
+    try mirror.write("a\x1b[31;44mb\x1b[0m\x1b[48;5;236mc\x1b[0m\x1b[38;2;1;2;3md");
+
+    const state = try root.RenderState.init(testing.allocator);
+    defer state.deinit();
+    var frame = try copyFrame(mirror, state);
+    defer frame.deinit();
+
+    try testing.expectEqual(render.color_default, frame.default_fg);
+    try testing.expectEqual(render.color_default, frame.default_bg);
+
+    const plain = frame.cellAt(0, 0);
+    try testing.expectEqual(render.color_default, plain.fg);
+    try testing.expectEqual(render.color_default, plain.bg);
+
+    const ansi = frame.cellAt(1, 0);
+    try testing.expectEqual(render.color_palette_bit | 1, ansi.fg);
+    try testing.expectEqual(render.color_palette_bit | 4, ansi.bg);
+
+    const indexed = frame.cellAt(2, 0);
+    try testing.expectEqual(render.color_default, indexed.fg);
+    try testing.expectEqual(render.color_palette_bit | 236, indexed.bg);
+
+    const direct = frame.cellAt(3, 0);
+    try testing.expectEqual(@as(u32, 0x010203), direct.fg);
+    try testing.expectEqual(render.color_default, direct.bg);
+}
+
 test "clean makes the next copy report only new dirt" {
     const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);
     defer mirror.deinit();

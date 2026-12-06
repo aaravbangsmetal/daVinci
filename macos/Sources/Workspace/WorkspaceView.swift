@@ -35,6 +35,16 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
+    /// The fill behind each card's title line and content. Hosts set it to
+    /// the terminal background so the title line and text read as one surface.
+    public var paneBackgroundColor: NSColor = .textBackgroundColor {
+        didSet {
+            for card in cards.values {
+                card.paneBackgroundColor = paneBackgroundColor
+            }
+        }
+    }
+
     /// Supplies each pane's header. Call `refreshHeaders` when it changes.
     public var headerProvider: ((WorkspaceID) -> WorkspacePaneHeader)? {
         didSet { refreshHeaders() }
@@ -107,7 +117,7 @@ public final class SplitWorkspaceView: NSView {
     }
 
     /// True when the focused pane is marked: the ring view, or in card mode
-    /// the focused card's accent ring.
+    /// the focused card, which other panes are veiled against.
     public var isFocusRingVisible: Bool {
         if cardStyle != nil {
             return splitLayout.visiblePaneCount > 1 && cards[splitLayout.focus]?.isHidden == false
@@ -521,6 +531,7 @@ public final class SplitWorkspaceView: NSView {
             return card
         }
         let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
+        card.paneBackgroundColor = paneBackgroundColor
         let id = pane.id
         card.onActivate = { [weak self] in
             self?.activate(id)
@@ -599,11 +610,12 @@ public final class SplitWorkspaceView: NSView {
 
     private func cardBodyRect(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> WorkspaceRect {
         let frame = cardFrame(rect, style: style)
+        let body = style.bodyRect(in: frame.size)
         return WorkspaceRect(
-            x: Int(frame.minX),
-            y: Int(frame.minY + style.headerHeight),
-            width: Int(frame.width.rounded(.down)),
-            height: Int(max(0, frame.height - style.headerHeight).rounded(.down))
+            x: Int(frame.minX + body.minX),
+            y: Int(frame.minY + body.minY),
+            width: Int(body.width.rounded(.down)),
+            height: Int(body.height.rounded(.down))
         )
     }
 
@@ -800,10 +812,18 @@ private final class WorkspaceDividerView: NSView {
         NSBezierPath(rect: line).fill()
     }
 
+    /// Where the pointer grabbed the divider, relative to its centre line, so
+    /// the divider never jumps to the pointer on the first drag event.
+    private var grabOffset: CGFloat = 0
+
     override func mouseDown(with event: NSEvent) {
         isHot = true
-        workspace?.beginDividerDrag()
-        drag(event)
+        guard let workspace else { return }
+        let point = workspace.convert(event.locationInWindow, from: nil)
+        grabOffset = placement.axis == .horizontal
+            ? point.x - CGFloat(placement.frame.x)
+            : point.y - CGFloat(placement.frame.y)
+        workspace.beginDividerDrag()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -815,9 +835,16 @@ private final class WorkspaceDividerView: NSView {
         workspace?.endDividerDrag()
     }
 
+    /// The workspace reads split bounds in its own coordinates, so the point
+    /// must be converted there and not to this view, which moves with the drag.
     private func drag(_ event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        workspace?.dragDivider(placement.split, to: point)
+        guard let workspace else { return }
+        var point = workspace.convert(event.locationInWindow, from: nil)
+        switch placement.axis {
+        case .horizontal: point.x -= grabOffset
+        case .vertical: point.y -= grabOffset
+        }
+        workspace.dragDivider(placement.split, to: point)
     }
 }
 

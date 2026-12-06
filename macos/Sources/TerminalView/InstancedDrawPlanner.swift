@@ -452,9 +452,6 @@ public final class InstancedDrawPlanner {
                 bounds: bounds
             )
         }
-        var advances = [CGSize](repeating: .zero, count: glyphs.count)
-        _ = CTFontGetAdvancesForGlyphs(face.font, .horizontal, &glyphs, &advances, glyphs.count)
-
         var out: [DrawInstance] = []
         out.reserveCapacity(glyphs.count)
         var pen = CGPoint(x: run.origin.x, y: run.baseline)
@@ -471,7 +468,9 @@ public final class InstancedDrawPlanner {
                ) {
                 out.append(quad)
             }
-            pen.x += advances[index].width
+            // One cell per character on this path; advancing by the cell
+            // keeps text on the same grid as backgrounds and the reference.
+            pen.x = run.origin.x + CGFloat(index + 1) * reference.metrics.cellWidth
         }
         return out
     }

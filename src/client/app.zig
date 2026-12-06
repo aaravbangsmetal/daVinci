@@ -51,6 +51,10 @@ pub const App = struct {
     thread: ?std.Thread = null,
     running: std.atomic.Value(bool) = .init(false),
     thread_failed: bool = false,
+    /// Read end of a nonblocking pipe that cuts a poll short when another
+    /// thread queues input or a resize. Without it queued work waits for the
+    /// next poll tick, which users feel as typing lag.
+    wake_fd: ?std.posix.fd_t = null,
 
     pub fn init(allocator: std.mem.Allocator, options: Options) App {
         return .{ .allocator = allocator, .options = options };
@@ -168,10 +172,15 @@ pub const App = struct {
         const before = connection.monotonicMs();
         for (self.connections.items) |item| item.step(before);
 
-        var polls: [limits.machines_max * 2]std.posix.pollfd = undefined;
-        var owners: [limits.machines_max * 2]Owner = undefined;
+        var polls: [limits.machines_max * 2 + 1]std.posix.pollfd = undefined;
+        var owners: [limits.machines_max * 2 + 1]Owner = undefined;
         var count: usize = 0;
         var timeout: i32 = max_wait_ms;
+        const wake_index: ?usize = if (self.wake_fd) |fd| blk: {
+            polls[count] = .{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 };
+            count += 1;
+            break :blk 0;
+        } else null;
 
         for (self.connections.items) |item| {
             if (item.pollFd()) |fd| {
@@ -195,8 +204,12 @@ pub const App = struct {
         } else {
             _ = try std.posix.poll(polls[0..count], timeout);
             const ready_at = connection.monotonicMs();
-            for (polls[0..count], owners[0..count]) |poll, owner| {
+            for (polls[0..count], owners[0..count], 0..) |poll, owner, index| {
                 if (poll.revents == 0) continue;
+                if (wake_index == index) {
+                    drainWake(poll.fd);
+                    continue;
+                }
                 if (owner.writable) {
                     owner.item.onWritable(ready_at);
                 } else {
@@ -209,6 +222,14 @@ pub const App = struct {
         for (self.connections.items) |item| item.step(after);
     }
 };
+
+fn drainWake(fd: std.posix.fd_t) void {
+    var buffer: [64]u8 = undefined;
+    while (true) {
+        const read = std.c.read(fd, &buffer, buffer.len);
+        if (read < @as(isize, @intCast(buffer.len))) return;
+    }
+}
 
 const Owner = struct {
     item: *connection.Connection,

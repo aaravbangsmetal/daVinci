@@ -83,6 +83,16 @@ public final class TerminalView: NSView {
         didSet { needsDisplay = true }
     }
 
+    /// False for a pane that does not have keyboard focus. Its cursor draws
+    /// as a steady hollow block, so only the focused pane's cursor blinks.
+    public var isCursorFocused = true {
+        didSet {
+            guard isCursorFocused != oldValue else { return }
+            cursorBlink.reset()
+            invalidateFrame()
+        }
+    }
+
     public private(set) var lastPlan: TerminalRenderPlan?
     public private(set) var hoveredLink: TerminalLink?
     private var trackingArea: NSTrackingArea?
@@ -106,6 +116,10 @@ public final class TerminalView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = renderer.palette.background.cgColor
+        // Redraw at the new size during a resize instead of stretching the
+        // previous bitmap, which reads as the text wobbling under a drag.
+        layerContentsRedrawPolicy = .duringViewResize
+        layerContentsPlacement = .topLeft
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
@@ -139,6 +153,14 @@ public final class TerminalView: NSView {
 
     public override var isOpaque: Bool { true }
 
+    /// A new size must show the latest frame at once; a pane that waited for
+    /// output damage would keep its old bitmap through a divider drag.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed { invalidateFrame() }
+    }
+
     /// The gate value drives tests and window-state changes. Setting it
     /// coalesces any pending frame and starts or stops cursor animation.
     public var isRenderVisible: Bool {
@@ -157,7 +179,7 @@ public final class TerminalView: NSView {
         guard renderGate.allowsDraw else { return }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         defer { renderGate.didDraw() }
-        guard let source = frameSource, let frame = source.acquireFrame() else {
+        guard let source = frameSource, var frame = source.acquireFrame() else {
             context.setFillColor(renderer.palette.background.cgColor)
             context.fill(bounds)
             return
@@ -165,6 +187,11 @@ public final class TerminalView: NSView {
         defer { source.releaseFrame() }
 
         imageCache.ingest(frame.images)
+        if !isCursorFocused, var cursor = frame.cursor {
+            cursor.shape = .hollowBlock
+            cursor.blinking = false
+            frame.cursor = cursor
+        }
         lastFrameHasBlinkingCursor = frame.cursor?.blinking ?? false
         if !lastFrameHasBlinkingCursor {
             cursorBlink.reset()
