@@ -72,7 +72,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         highlight: .textBackgroundColor,
         headerFont: NSFont.preferredFont(forTextStyle: .body),
         veilAlphaDark: 0.06,
-        veilAlphaLight: 0.04,
+        veilAlphaLight: 0.02,
         edgeWidth: 0.5,
         highlightWidth: 1,
         textGap: 8,
@@ -401,7 +401,7 @@ private final class WorkspacePaneOverlayView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let wash: NSColor = dark
             ? NSColor.black.withAlphaComponent(chrome.veilAlphaDark)
-            : NSColor.white.withAlphaComponent(chrome.veilAlphaLight)
+            : NSColor.black.withAlphaComponent(chrome.veilAlphaLight)
         let color = dimmed ? wash.cgColor : NSColor.clear.cgColor
         CATransaction.begin()
         if animated && !WorkspaceMotion.reduceMotion {
