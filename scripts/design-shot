@@ -1,0 +1,66 @@
+#!/bin/sh
+# Render the chrome offscreen in light and dark at 2x and collect the PNGs as
+# the evidence for a UI pull request.
+#
+# Usage: scripts/design-shot [--capture]
+#
+# Builds the Swift package, runs `davinci-app-test --design` and sorts its
+# PNGs into .context/design-shots/<branch>/{light,dark,fullscreen}. Rendering
+# needs no Screen Recording permission. --capture also takes a screenshot of
+# the screen with `screencapture`, but only when this process may record the
+# screen; it is never required.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+capture=0
+case "${1:-}" in
+  "") ;;
+  --capture) capture=1 ;;
+  -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "design-shot: unknown option $1" >&2; exit 2 ;;
+esac
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)
+branch=$(printf '%s' "$branch" | tr '/' '-')
+dest=$root/.context/design-shots/$branch
+raw=$dest/raw
+
+log=$(mktemp "${TMPDIR:-/tmp}/design-shot.XXXXXX")
+trap 'rm -f "$log"' EXIT INT TERM
+if ! (cd macos && swift build --product davinci-app-test) >"$log" 2>&1; then
+  cat "$log"
+  exit 1
+fi
+rm -rf "$dest"
+mkdir -p "$raw" "$dest/light" "$dest/dark" "$dest/fullscreen"
+
+status=0
+macos/.build/debug/davinci-app-test --design --out "$raw" || status=$?
+
+# 1470 pt is the width of a full-screen 14-inch display.
+for png in "$raw"/*.png; do
+  [ -f "$png" ] || continue
+  name=$(basename "$png")
+  case "$name" in
+    *-1470-*) cp "$png" "$dest/fullscreen/" ;;
+    *-dark.png) cp "$png" "$dest/dark/" ;;
+    *-light.png) cp "$png" "$dest/light/" ;;
+  esac
+done
+rm -rf "$raw"
+
+if [ "$capture" = 1 ]; then
+  # screencapture of a protected screen yields only the wallpaper, so probe
+  # the permission first and skip rather than produce a misleading image.
+  if swift -e 'import CoreGraphics; exit(CGPreflightScreenCaptureAccess() ? 0 : 1)' >/dev/null 2>&1; then
+    screencapture -x "$dest/screen.png" && echo "design-shot: captured $dest/screen.png"
+  else
+    echo "design-shot: Screen Recording not granted; skipped the screen capture"
+  fi
+fi
+
+find "$dest" -name '*.png' | sort
+exit "$status"

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Report the macOS SDK the app was linked against (decision D34).
+#
+# Usage: scripts/sdk-check
+# Reads `vtool -show-build` from zig-out/dev/daVinci Dev.app if it exists,
+# otherwise from the built davinci-app-test, which links the same SDK. Below
+# SDK 26 it prints a warning and exits 0, so this gate can land before the
+# toolchain moves; DAVINCI_REQUIRE_SDK26=1 turns the warning into a failure.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+app="zig-out/dev/daVinci Dev.app/Contents/MacOS"
+binary=
+if [ -d "$app" ]; then
+  for candidate in "$app"/*; do
+    [ -f "$candidate" ] && [ -x "$candidate" ] && { binary=$candidate; break; }
+  done
+fi
+[ -n "$binary" ] || binary=macos/.build/debug/davinci-app-test
+
+if [ ! -f "$binary" ]; then
+  echo "sdk-check: no built app; run scripts/dev --no-launch or swift build" >&2
+  exit 1
+fi
+
+sdk=$(vtool -show-build "$binary" | awk '$1 == "sdk" { print $2; exit }')
+if [ -z "$sdk" ]; then
+  echo "sdk-check: $binary has no LC_BUILD_VERSION sdk" >&2
+  exit 1
+fi
+
+echo "sdk $sdk ($binary)"
+major=${sdk%%.*}
+if [ "$major" -lt 26 ]; then
+  if [ "${DAVINCI_REQUIRE_SDK26:-0}" = 1 ]; then
+    echo "error: SDK $sdk is below 26; system glass materials are unavailable (D34)" >&2
+    exit 1
+  fi
+  echo "warning: SDK $sdk is below 26; system glass materials are unavailable (D34)"
+fi

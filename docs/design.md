@@ -129,7 +129,7 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `Line.dividerHitArea` | 8 | divider hit area |
 | `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
 | `Alpha.veilDark` | 0.06 | unfocused veil, black, dark |
-| `Alpha.veilLight` | 0.04 | unfocused veil, white, light |
+| `Alpha.veilLight` | 0.02 | unfocused veil, black, light |
 
 ### Icons
 
@@ -204,7 +204,7 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 - Controls: 24×24 `NSButton` (`.accessoryBarAction`), 13 pt symbol,
   `contentTintColor = textSecondary`, 8 pt spacing, visible on the focused
   pane and on hover only.
-- Unfocused: veil `black @ 0.06` (dark) / `white @ 0.04` (light). Text is not
+- Unfocused: veil `black @ 0.06` (dark) / `black @ 0.02` (light). Text is not
   dimmed by the veil.
 - Cursor: solid block in every pane; blinking only in the focused pane. Never
   hollow.

@@ -149,7 +149,7 @@ public enum DesignTokens {
     public enum Alpha {
         /// Unfocused pane veil: black in dark, white in light.
         public static let veilDark: CGFloat = 0.06
-        public static let veilLight: CGFloat = 0.04
+        public static let veilLight: CGFloat = 0.02
     }
 
     // MARK: Motion

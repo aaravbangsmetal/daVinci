@@ -92,7 +92,14 @@ step budgets tests/budgets/run
 # Banned UI patterns from docs/design.md, against a shrinking baseline.
 step design-lint ./scripts/design-lint
 
-# App checks go here once macos/ exists (P0.3): swift build, the swift test
-# executable, and a check that the app links only libdavinci_client.a.
+# Render the real tab strip, pane card and palette offscreen at 2x and check
+# their pixels against docs/design.md. The PNGs stay in .context for review.
+design_render() {
+  (cd macos && swift build --product davinci-app-test) || return 1
+  macos/.build/debug/davinci-app-test --design --out "$PWD/.context/design-shots/check"
+}
+step design-render design_render
+# Last, because it only warns until the app links SDK 26 (D34).
+step sdk-check ./scripts/sdk-check
 
 echo "check: all passed"

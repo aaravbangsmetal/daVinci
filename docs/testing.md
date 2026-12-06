@@ -63,10 +63,57 @@ Generate sequences of output, resize, input, attach, disconnect, slow-read, exit
 For a UI change:
 
 1. `scripts/design-lint` passes. `scripts/check` runs it.
-2. Launch the dev build and check light and dark, Increase Contrast, Reduce Motion, 1× and 2×, VoiceOver role, label, value and focus order, full screen and split screen.
-3. Attach light and dark 2× captures, with before/after when chrome changes.
+2. `davinci-app-test --design` passes. `scripts/check` runs it as
+   `design-render`.
+3. Launch the dev build and check light and dark, Increase Contrast, Reduce Motion, 1× and 2×, VoiceOver role, label, value and focus order, full screen and split screen.
+4. Attach the `scripts/design-shot` PNGs, light and dark at 2×, with
+   before/after when chrome changes. They are the evidence a UI PR carries.
 
-Planned and not yet available: `scripts/design-shot` for repeatable captures, a `davinci-app-test --design` render test that draws the tab strip, pane card and palette offscreen at 2× and asserts the pixel rules in [design](design.md), and an SDK check for D34. Until they exist, say so in the PR.
+### Design render mode
+
+`macos/.build/debug/davinci-app-test --design [--out <dir>]` creates the shared
+`NSApplication` and renders the real views offscreen at 2× into sRGB bitmaps,
+in dark and light. Each view is hosted in a borderless window that is never
+ordered on screen, so no Screen Recording permission is needed. PNGs go to
+`--out`, default `.context/design-shots/current/`:
+
+| File | View |
+|---|---|
+| `tabstrip-900-*.png`, `tabstrip-1470-*.png` | `TabStripView`, 900×52 and 1470×52, two tabs on the `frame` band |
+| `pane-focused-*.png`, `pane-unfocused-*.png` | `WorkspacePaneCardView`, 600×400 |
+| `palette-*.png` | the command palette's content view, taken from a panel that is never shown |
+
+It asserts, printing `ok:` or `FAIL:` and exiting 1 on any failure:
+
+- the title-bar band has at least 400 pixels that are not `frame` (tabs drew);
+- the selected tab fill is 28 ± 1 pt tall;
+- the pane's outer edge pixel is darker than the pane fill, and in dark no
+  edge pixel is brighter than `#3A3A3A`;
+- the unfocused pane body is `paneDimmed` ± 2 per channel;
+- no chrome pixel is a saturated colour, except the selected program mark;
+- a 0 pt tab strip fails the first two checks, naming a pixel and coordinate.
+
+`--broken-strip` runs the strip assertions against a 0 pt strip to show a
+failure. A failure names the device pixel as `px (x, y)` from the top left of
+the PNG and its colour, so open the PNG to see it. The pane card is internal
+to `Workspace`, so the test uses `@testable import`; that works in the debug
+build `swift build` makes, which is what `scripts/check` runs.
+
+### Design shots
+
+`scripts/design-shot` builds the test binary, runs the design mode and sorts
+the PNGs into `.context/design-shots/<branch>/light`, `/dark` and
+`/fullscreen` (the 1470 pt strips), then prints their paths. It exits 1 if a
+render check failed, after copying the PNGs. `--capture` also runs
+`screencapture`, but only when Screen Recording is granted; it is never
+required.
+
+### SDK gate
+
+`scripts/sdk-check` prints the SDK from `vtool -show-build` of
+`zig-out/dev/daVinci Dev.app`, or of `davinci-app-test` when no dev app has
+been built. Below SDK 26 (decision D34) it prints a `warning:` and exits 0;
+with `DAVINCI_REQUIRE_SDK26=1` it exits 1. `scripts/check` runs it last.
 
 ## Handoff
 
