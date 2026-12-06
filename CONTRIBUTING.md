@@ -28,9 +28,18 @@ Use macOS 14 or later, the exact Zig version in [.zig-version](.zig-version), an
 
 Run `scripts/check` once it is available on your branch. It is the local entry point for CI. Until then, run `zig build fmt-check`, `zig build`, and `zig build test`. Record results and any checks that couldn't run. A maintainer reviews the PR and verifies the applicable checks before squash merging. Once CI is enabled on `main`, the `check` job must pass before merging.
 
-UI changes need screenshots in light and dark mode and an accessibility check. Performance claims need before/after numbers, hardware and method.
+UI changes follow [Design and UI changes](#design-and-ui-changes). Performance claims need before/after numbers, hardware and method.
 
-## Design changes
+## Design and UI changes
+
+- Read [design](docs/design.md) before touching a view.
+- Every new surface needs a recipe in `docs/design.md` and tokens in `DesignTokens.swift`; document new tokens in the same PR.
+- `scripts/design-lint` passes. Remove baseline lines for violations you fix.
+- Attach captures in light and dark at 2×, with before/after when chrome changes.
+- Check the accessibility and appearance matrix in `docs/design.md`: Increase Contrast, Reduce Motion, 1× and 2×, VoiceOver, full screen and split screen.
+- Implement Apple's platform patterns; do not copy another product's layout. See [originality](#originality).
+
+## Architecture decisions
 
 Add an entry to [decisions](docs/decisions.md) before implementing a change to process ownership, protocol, persistence format, a dependency or a security boundary.
 

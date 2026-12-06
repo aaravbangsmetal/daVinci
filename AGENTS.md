@@ -4,7 +4,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 
 ## Before editing
 
-1. Read [architecture](docs/architecture.md), then the doc for your area.
+1. Read [architecture](docs/architecture.md), then the doc for your area. For any UI change, read [design](docs/design.md).
 2. Take one task from [phases](docs/phases.md), or use the tracking issue for maintainer-approved work outside a phase. Follow [coordination](docs/coordination.md).
 3. Load the matching skill:
 
@@ -31,6 +31,7 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 11. The daemon encodes keys, mouse, paste and focus. Clients send events.
 12. A remote daemon is untrusted and SSH is its only transport. Keep the protocol transport-neutral.
 13. On attach: apply size, snapshot, subscribe, in one loop turn.
+14. Chrome uses AppKit/SwiftUI controls and the tokens in [design](docs/design.md). Do not hand-draw a control, material, shadow or border; do not invent a font size, radius, spacing or colour. A UI change without light/dark captures and a passing `scripts/design-lint` is not ready.
 
 ## Working rules
 
@@ -50,7 +51,9 @@ Requires Zig 0.17.1 (`.zig-version`) and Command Line Tools. Targets macOS 14 or
 - `zig build test`: run unit tests for every module.
 - `zig build fmt-check`: fail on unformatted `src/`, `build.zig` or `build.zig.zon`; `zig fmt src build.zig build.zig.zon` fixes them.
 - `zig build -Dtarget=x86_64-macos`: Intel cross-build.
-- `scripts/check`: everything CI runs (`.github/workflows/check.yml`): format, build, test, then fail if `davincid` links AppKit, WebKit, Cocoa, the Swift runtime, or any library outside `/usr/lib`. Run it before handing work off.
+- `scripts/design-lint`: fail on a UI pattern banned by [design](docs/design.md) that is not in `scripts/design-lint.baseline`; `--update-baseline` rewrites the baseline after a fix.
+- `scripts/design-shot`: light/dark captures of the dev build. Not yet added; the work that adds it updates this line.
+- `scripts/check`: everything CI runs (`.github/workflows/check.yml`): format, build, test, design lint, then fail if `davincid` links AppKit, WebKit, Cocoa, the Swift runtime, or any library outside `/usr/lib`. Run it before handing work off.
 
 The module graph in `build.zig` enforces the dependency rules in [architecture](docs/architecture.md); a forbidden `@import` fails with "no module named". P0.4 adds `scripts/dev` and must update this section. Do not invent commands.
 

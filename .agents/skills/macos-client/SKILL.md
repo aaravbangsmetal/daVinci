@@ -16,4 +16,13 @@ Read `docs/macos.md` and `docs/product.md`.
 7. For browser panes, follow the WebKit boundary in `docs/macos.md`: no native page bridge, lazy loading, isolated private data and explicit permissions.
 8. Test privacy and launch behavior only with a signed installed build, not an Xcode-parented process.
 
+## Design gate
+
+1. Read `docs/design.md` before touching a view.
+2. Use the recipe for the surface. If none exists, add one first.
+3. Use `DesignTokens`; never a literal size, spacing, radius, alpha or colour.
+4. Use this, not that: `NSButton`, not a drawn glyph; `NSVisualEffectView` or system glass, not fake fills; semantic colours, not RGB; text styles, not point sizes; `NSSplitView` behaviour, not a custom divider draw.
+5. Run `scripts/design-lint`, and `scripts/design-shot` once it exists.
+6. Attach light and dark 2× captures to the PR.
+
 Verify light/dark, full screen, multiple displays/scales, sleep/wake, keyboard layouts, IME, VoiceOver, reduced motion and reconnect. Use original UI and assets.

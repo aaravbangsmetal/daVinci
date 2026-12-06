@@ -17,3 +17,11 @@
 - [ ] Contracts, docs and notices updated if needed
 - [ ] No secrets, terminal contents or unapproved third-party material
 - [ ] UI evidence or performance numbers included where relevant
+
+## UI evidence (delete if not UI)
+
+- [ ] Light and dark captures (2×)
+- [ ] Reduce Motion and Increase Contrast checked
+- [ ] `scripts/design-lint` passes
+- [ ] `scripts/design-shot` before/after attached when chrome changed
+- [ ] New tokens documented in docs/design.md
