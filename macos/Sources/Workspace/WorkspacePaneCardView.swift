@@ -1,39 +1,127 @@
 import AppKit
 
+/// Colours and control metrics for pane chrome. The app installs the
+/// values from its design tokens at launch; Workspace cannot import them
+/// because the tokens live in a module that depends on this one. The
+/// fallback keeps the standalone tests and previews close to the contract.
+public struct WorkspaceChrome: @unchecked Sendable {
+    public var frame: NSColor
+    public var pane: NSColor
+    public var paneDimmed: NSColor
+    public var recess: NSColor
+    public var highlight: NSColor
+    public var headerFont: NSFont
+    /// Veil over an unfocused pane, per appearance.
+    public var veilAlphaDark: CGFloat
+    public var veilAlphaLight: CGFloat
+    public var edgeWidth: CGFloat
+    public var highlightWidth: CGFloat
+    public var textGap: CGFloat
+    public var controlSize: CGFloat
+    public var controlSymbolSize: CGFloat
+    public var controlSpacing: CGFloat
+    public var dividerHitArea: CGFloat
+    public var dividerHoverWidth: CGFloat
+    public var hoverDuration: TimeInterval
+
+    public init(
+        frame: NSColor,
+        pane: NSColor,
+        paneDimmed: NSColor,
+        recess: NSColor,
+        highlight: NSColor,
+        headerFont: NSFont,
+        veilAlphaDark: CGFloat,
+        veilAlphaLight: CGFloat,
+        edgeWidth: CGFloat,
+        highlightWidth: CGFloat,
+        textGap: CGFloat,
+        controlSize: CGFloat,
+        controlSymbolSize: CGFloat,
+        controlSpacing: CGFloat,
+        dividerHitArea: CGFloat,
+        dividerHoverWidth: CGFloat,
+        hoverDuration: TimeInterval
+    ) {
+        self.frame = frame
+        self.pane = pane
+        self.paneDimmed = paneDimmed
+        self.recess = recess
+        self.highlight = highlight
+        self.headerFont = headerFont
+        self.veilAlphaDark = veilAlphaDark
+        self.veilAlphaLight = veilAlphaLight
+        self.edgeWidth = edgeWidth
+        self.highlightWidth = highlightWidth
+        self.textGap = textGap
+        self.controlSize = controlSize
+        self.controlSymbolSize = controlSymbolSize
+        self.controlSpacing = controlSpacing
+        self.dividerHitArea = dividerHitArea
+        self.dividerHoverWidth = dividerHoverWidth
+        self.hoverDuration = hoverDuration
+    }
+
+    /// Semantic system colours stand in for the token ramp until the app
+    /// installs it.
+    public static let fallback = WorkspaceChrome(
+        frame: .windowBackgroundColor,
+        pane: .textBackgroundColor,
+        paneDimmed: .textBackgroundColor,
+        recess: .separatorColor,
+        highlight: .textBackgroundColor,
+        headerFont: NSFont.preferredFont(forTextStyle: .body),
+        veilAlphaDark: 0.06,
+        veilAlphaLight: 0.04,
+        edgeWidth: 0.5,
+        highlightWidth: 1,
+        textGap: 8,
+        controlSize: 24,
+        controlSymbolSize: 13,
+        controlSpacing: 8,
+        dividerHitArea: 8,
+        dividerHoverWidth: 3,
+        hoverDuration: 0.12
+    )
+
+    @MainActor public static var current = WorkspaceChrome.fallback
+}
+
 /// Spacing and shape for panes drawn as cards. A workspace without a style
 /// tiles its content edge to edge, which is what the geometry tests expect.
 public struct WorkspacePaneCardStyle: Equatable, Sendable {
     public var gutter: CGFloat
     public var cornerRadius: CGFloat
     public var headerHeight: CGFloat
-    /// Space between the card edge and the content at the sides and bottom,
-    /// so text never touches the rounded edge.
-    public var contentInset: CGFloat
+    /// Space between the card edge and the terminal grid at the sides and
+    /// bottom, so text never touches the rounded edge.
+    public var padding: CGFloat
 
     public init(
         gutter: CGFloat = 6,
         cornerRadius: CGFloat = 10,
-        headerHeight: CGFloat = 30,
-        contentInset: CGFloat = 10
+        headerHeight: CGFloat = 22,
+        padding: CGFloat = 8
     ) {
         self.gutter = gutter
         self.cornerRadius = cornerRadius
         self.headerHeight = headerHeight
-        self.contentInset = contentInset
+        self.padding = padding
     }
 
     /// The content rectangle inside a card of `size`, in the card's flipped
     /// coordinates. The split host sizes programs from the same rectangle.
     public func bodyRect(in size: CGSize) -> CGRect {
         CGRect(
-            x: contentInset,
+            x: padding,
             y: headerHeight,
-            width: max(0, size.width - contentInset * 2),
-            height: max(0, size.height - headerHeight - contentInset)
+            width: max(0, size.width - padding * 2),
+            height: max(0, size.height - headerHeight - padding)
         )
     }
 
-    public static let standard = WorkspacePaneCardStyle()
+    /// Set by the app from its design tokens alongside `WorkspaceChrome`.
+    @MainActor public static var standard = WorkspacePaneCardStyle()
 }
 
 /// What a pane header shows. The host owns the facts; the card only draws them.
@@ -97,9 +185,10 @@ public protocol WorkspacePaneFocusable: AnyObject {
     func workspacePaneFocusChanged(_ focused: Bool)
 }
 
-/// One pane drawn as a continuous-corner card: a quiet title line on the
-/// pane's own background, then the content. The focused pane is shown at
-/// full brightness with its controls; the others sit under a soft veil.
+/// One pane drawn as a continuous-corner card: a title line on the pane's
+/// own surface, then the content. The edge is a dark hairline with a faint
+/// inner highlight, never a light border. Unfocused panes sit under a faint
+/// veil; their text keeps its colour.
 @MainActor
 final class WorkspacePaneCardView: NSView {
     let pane: WorkspaceID
@@ -108,15 +197,19 @@ final class WorkspacePaneCardView: NSView {
     }
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
-    var paneBackgroundColor: NSColor = .textBackgroundColor {
+    /// The pane surface, which the terminal background matches.
+    var paneBackgroundColor: NSColor = WorkspaceChrome.current.pane {
         didSet { applyStyle() }
     }
 
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
-    private let veil = WorkspacePaneVeilView()
+    private let overlay = WorkspacePaneOverlayView()
     private var isFocused = false
     private var showsFocus = false
+    private var tracking: NSTrackingArea?
+
+    private var isActive: Bool { isFocused || !showsFocus }
 
     init(pane: WorkspaceID, style: WorkspacePaneCardStyle) {
         self.pane = pane
@@ -126,7 +219,7 @@ final class WorkspacePaneCardView: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         addSubview(header)
-        addSubview(veil)
+        addSubview(overlay)
         header.onCommand = { [weak self] command in
             self?.onCommand?(command)
         }
@@ -152,7 +245,7 @@ final class WorkspacePaneCardView: NSView {
         }
         body = view
         addSubview(view, positioned: .below, relativeTo: header)
-        (view as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isFocused || !showsFocus)
+        (view as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
@@ -183,9 +276,10 @@ final class WorkspacePaneCardView: NSView {
     }
 
     private func layoutChildren() {
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: style.headerHeight)
+        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: min(style.headerHeight, bounds.height))
+        header.leadingInset = style.padding
         body?.frame = bodyRect
-        veil.frame = bounds
+        overlay.frame = bounds
     }
 
     func apply(header model: WorkspacePaneHeader, zoomed: Bool) {
@@ -198,49 +292,68 @@ final class WorkspacePaneCardView: NSView {
         guard focused != isFocused || showsFocus != self.showsFocus else { return }
         isFocused = focused
         self.showsFocus = showsFocus
-        let active = focused || !showsFocus
-        header.setActive(active, animated: animated)
-        veil.update(dimmed: !active, animated: animated)
-        (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(active)
+        header.setActive(isActive, animated: animated)
+        overlay.update(dimmed: !isActive, animated: animated)
+        (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
     }
+
+    // Controls appear while the pointer is anywhere over the pane.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { header.setHovering(true) }
+    override func mouseExited(with event: NSEvent) { header.setHovering(false) }
+
+    var areControlsVisible: Bool { header.controlsVisible }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStyle()
-        veil.update(dimmed: !(isFocused || !showsFocus), animated: false)
+        overlay.update(dimmed: !isActive, animated: false)
     }
 
     private func applyStyle() {
         layer?.cornerRadius = style.cornerRadius
         var fill = NSColor.black.cgColor
-        var edge = NSColor.black.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             fill = paneBackgroundColor.cgColor
-            edge = NSColor.separatorColor.withAlphaComponent(
-                WorkspaceMotion.increaseContrast ? 1 : 0.55
-            ).cgColor
         }
         layer?.backgroundColor = fill
-        // A hairline keeps neighbouring panes apart without a coloured ring.
-        layer?.borderColor = edge
-        layer?.borderWidth = 0.5
-        veil.cornerRadius = style.cornerRadius
+        overlay.cornerRadius = style.cornerRadius
         needsLayout = true
     }
 }
 
-/// The unfocused veil: a faint dark wash that never takes a click.
+/// Above the content: the unfocused veil and the pane edge. It never takes
+/// a click.
 @MainActor
-private final class WorkspacePaneVeilView: NSView {
-    var cornerRadius: CGFloat = 10 {
-        didSet { layer?.cornerRadius = cornerRadius }
+private final class WorkspacePaneOverlayView: NSView {
+    var cornerRadius: CGFloat = 0 {
+        didSet { needsLayout = true }
     }
+
+    private let veil = CALayer()
+    private let recess = CALayer()
+    private let highlight = CALayer()
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerCurve = .continuous
+        for sublayer in [veil, highlight, recess] {
+            sublayer.cornerCurve = .continuous
+            layer?.addSublayer(sublayer)
+        }
         setAccessibilityElement(false)
+        applyEdge()
     }
 
     @available(*, unavailable)
@@ -252,60 +365,95 @@ private final class WorkspacePaneVeilView: NSView {
         nil
     }
 
+    override func layout() {
+        super.layout()
+        let chrome = WorkspaceChrome.current
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        veil.frame = bounds
+        veil.cornerRadius = cornerRadius
+        recess.frame = bounds
+        recess.cornerRadius = cornerRadius
+        // The highlight sits just inside the hairline, concentric with it.
+        let inset = chrome.edgeWidth
+        highlight.frame = bounds.insetBy(dx: inset, dy: inset)
+        highlight.cornerRadius = max(0, cornerRadius - inset)
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyEdge()
+    }
+
+    private func applyEdge() {
+        let chrome = WorkspaceChrome.current
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            recess.borderColor = chrome.recess.cgColor
+            highlight.borderColor = chrome.highlight.cgColor
+        }
+        recess.borderWidth = chrome.edgeWidth
+        highlight.borderWidth = chrome.highlightWidth
+    }
+
     func update(dimmed: Bool, animated: Bool) {
-        guard let layer else { return }
+        let chrome = WorkspaceChrome.current
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        // Increase Contrast keeps the veil lighter so dimmed text stays legible.
-        let strength: CGFloat = dark
-            ? (WorkspaceMotion.increaseContrast ? 0.14 : 0.24)
-            : (WorkspaceMotion.increaseContrast ? 0.03 : 0.05)
-        let color = dimmed ? NSColor.black.withAlphaComponent(strength).cgColor : NSColor.clear.cgColor
+        let wash: NSColor = dark
+            ? NSColor.black.withAlphaComponent(chrome.veilAlphaDark)
+            : NSColor.white.withAlphaComponent(chrome.veilAlphaLight)
+        let color = dimmed ? wash.cgColor : NSColor.clear.cgColor
         CATransaction.begin()
         if animated && !WorkspaceMotion.reduceMotion {
             let animation = CABasicAnimation(keyPath: "backgroundColor")
-            animation.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+            animation.fromValue = veil.presentation()?.backgroundColor ?? veil.backgroundColor
             animation.toValue = color
             animation.duration = WorkspaceMotion.shortDuration
             animation.timingFunction = WorkspaceMotion.spring
-            layer.add(animation, forKey: "backgroundColor")
+            veil.add(animation, forKey: "backgroundColor")
         } else {
             CATransaction.setDisableActions(true)
         }
-        layer.backgroundColor = color
+        veil.backgroundColor = color
         CATransaction.commit()
     }
+
+    var veilColor: CGColor? { veil.backgroundColor }
 }
 
-/// The title line: program name and directory on the pane's own background.
-/// The active pane always shows its controls; another pane reveals them
-/// while the pointer is over its title line.
+/// The title line: program name and folder. Controls show on the active
+/// pane and while the pointer is over the pane.
 @MainActor
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
+    var leadingInset: CGFloat = 8 {
+        didSet { if leadingInset != oldValue { needsLayout = true } }
+    }
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let controls = NSStackView()
-    private let splitRightButton: WorkspacePaneControlButton
-    private let splitDownButton: WorkspacePaneControlButton
-    private let zoomButton: WorkspacePaneControlButton
-    private let closeButton: WorkspacePaneControlButton
-    private var tracking: NSTrackingArea?
+    private let splitRightButton: NSButton
+    private let splitDownButton: NSButton
+    private let zoomButton: NSButton
+    private let closeButton: NSButton
     private var isHovering = false
     private var isActive = true
 
     init() {
-        splitRightButton = WorkspacePaneControlButton(symbol: "rectangle.split.2x1", label: "Split Right")
-        splitDownButton = WorkspacePaneControlButton(symbol: "rectangle.split.1x2", label: "Split Down")
-        zoomButton = WorkspacePaneControlButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane")
-        closeButton = WorkspacePaneControlButton(symbol: "xmark", label: "Close Pane")
+        splitRightButton = Self.makeButton(symbol: "rectangle.split.2x1", label: "Split Right")
+        splitDownButton = Self.makeButton(symbol: "rectangle.split.1x2", label: "Split Down")
+        zoomButton = Self.makeButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane")
+        closeButton = Self.makeButton(symbol: "xmark", label: "Close Pane")
         super.init(frame: .zero)
 
-        titleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        let chrome = WorkspaceChrome.current
+        titleLabel.font = chrome.headerFont
+        titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        subtitleLabel.font = .systemFont(ofSize: 12)
+        subtitleLabel.font = chrome.headerFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingHead
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
@@ -321,18 +469,41 @@ private final class WorkspacePaneHeaderView: NSView {
             controls.addArrangedSubview(button)
         }
         controls.orientation = .horizontal
-        controls.spacing = 4
+        controls.spacing = chrome.controlSpacing
         controls.wantsLayer = true
 
         for view in [titleLabel, subtitleLabel, controls] as [NSView] {
             addSubview(view)
         }
-        setActive(true, animated: false)
+        updateControls(animated: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
+    }
+
+    private static func makeButton(symbol: String, label: String) -> NSButton {
+        let chrome = WorkspaceChrome.current
+        let button = NSButton()
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageOnly
+        button.symbolConfiguration = .init(pointSize: chrome.controlSymbolSize, weight: .regular)
+        button.contentTintColor = .secondaryLabelColor
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: chrome.controlSize),
+            button.heightAnchor.constraint(equalToConstant: chrome.controlSize),
+        ])
+        setSymbol(button, symbol: symbol, label: label)
+        return button
+    }
+
+    private static func setSymbol(_ button: NSButton, symbol: String, label: String) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
     }
 
     override var isFlipped: Bool { true }
@@ -341,23 +512,30 @@ private final class WorkspacePaneHeaderView: NSView {
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle ?? ""
         let zoomSymbol = zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-        zoomButton.setSymbol(zoomSymbol, label: zoomed ? "Restore Pane" : "Zoom Pane")
+        Self.setSymbol(zoomButton, symbol: zoomSymbol, label: zoomed ? "Restore Pane" : "Zoom Pane")
         needsLayout = true
     }
 
+    /// Text keeps its colour on an unfocused pane; only the veil marks it.
     func setActive(_ active: Bool, animated: Bool) {
         isActive = active
-        titleLabel.textColor = active ? .labelColor : .secondaryLabelColor
-        subtitleLabel.textColor = active ? .secondaryLabelColor : .tertiaryLabelColor
         updateControls(animated: animated)
     }
 
-    private var controlsVisible: Bool { isActive || isHovering }
+    func setHovering(_ hovering: Bool) {
+        guard hovering != isHovering else { return }
+        isHovering = hovering
+        updateControls(animated: true)
+    }
+
+    var controlsVisible: Bool { isActive || isHovering }
 
     private func updateControls(animated: Bool) {
         let alpha: CGFloat = controlsVisible ? 1 : 0
-        if animated {
-            WorkspaceMotion.animate(WorkspaceMotion.shortDuration) {
+        if animated && !WorkspaceMotion.reduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = WorkspaceChrome.current.hoverDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 controls.animator().alphaValue = alpha
             }
         } else {
@@ -368,48 +546,33 @@ private final class WorkspacePaneHeaderView: NSView {
 
     override func layout() {
         super.layout()
-        let inset: CGFloat = 12
+        let chrome = WorkspaceChrome.current
         let midY = bounds.height / 2
         let controlsSize = controls.fittingSize
+        // The trailing control lines up with the grid's trailing padding.
+        let trailing = max(0, leadingInset - (chrome.controlSize - chrome.controlSymbolSize) / 2)
         controls.frame = NSRect(
-            x: bounds.width - controlsSize.width - 6,
+            x: bounds.width - controlsSize.width - trailing,
             y: midY - controlsSize.height / 2,
             width: controlsSize.width,
             height: controlsSize.height
         )
         // Labels may run under hidden controls; shown controls keep their room.
-        let textLimit = controlsVisible ? controls.frame.minX - 8 : bounds.width - inset
-        let titleWidth = min(ceil(titleLabel.attributedStringValue.size().width) + 4, max(0, textLimit - inset))
-        titleLabel.frame = NSRect(x: inset, y: midY - 8, width: titleWidth, height: 16)
-        let subtitleX = titleLabel.frame.maxX + 4
+        let textLimit = controlsVisible ? controls.frame.minX - chrome.textGap : bounds.width - leadingInset
+        let lineHeight = ceil(titleLabel.intrinsicContentSize.height)
+        let textY = (midY - lineHeight / 2).rounded()
+        let titleWidth = min(
+            ceil(titleLabel.intrinsicContentSize.width),
+            max(0, textLimit - leadingInset)
+        )
+        titleLabel.frame = NSRect(x: leadingInset, y: textY, width: titleWidth, height: lineHeight)
+        let subtitleX = titleLabel.frame.maxX + chrome.textGap
         subtitleLabel.frame = NSRect(
             x: subtitleX,
-            y: midY - 8,
+            y: textY,
             width: max(0, textLimit - subtitleX),
-            height: 16
+            height: lineHeight
         )
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking {
-            removeTrackingArea(tracking)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self
-        )
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        setHovering(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        setHovering(false)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -417,12 +580,6 @@ private final class WorkspacePaneHeaderView: NSView {
         if event.clickCount == 2 {
             onCommand?(.toggleZoom)
         }
-    }
-
-    private func setHovering(_ hovering: Bool) {
-        guard hovering != isHovering else { return }
-        isHovering = hovering
-        updateControls(animated: true)
     }
 
     // Hidden controls stay reachable for VoiceOver and keyboard users; only
@@ -439,84 +596,4 @@ private final class WorkspacePaneHeaderView: NSView {
     @objc private func splitDown(_ sender: Any?) { onCommand?(.splitDown) }
     @objc private func toggleZoom(_ sender: Any?) { onCommand?(.toggleZoom) }
     @objc private func close(_ sender: Any?) { onCommand?(.close) }
-}
-
-/// A borderless symbol button with a soft rounded highlight under the
-/// pointer and a deeper one while pressed.
-@MainActor
-private final class WorkspacePaneControlButton: NSButton {
-    private var tracking: NSTrackingArea?
-    private var isHovering = false {
-        didSet { updateHighlight(animated: true) }
-    }
-
-    init(symbol: String, label: String) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 22))
-        isBordered = false
-        bezelStyle = .regularSquare
-        imagePosition = .imageOnly
-        symbolConfiguration = .init(pointSize: 12, weight: .regular, scale: .medium)
-        contentTintColor = .secondaryLabelColor
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.cornerCurve = .continuous
-        setButtonType(.momentaryChange)
-        setSymbol(symbol, label: label)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: 26, height: 22) }
-
-    func setSymbol(_ symbol: String, label: String) {
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        toolTip = label
-        setAccessibilityLabel(label)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self
-        )
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
-
-    override func mouseDown(with event: NSEvent) {
-        layer?.backgroundColor = highlight(0.16)
-        super.mouseDown(with: event)
-        updateHighlight(animated: true)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateHighlight(animated: false)
-    }
-
-    private func highlight(_ alpha: CGFloat) -> CGColor {
-        var color = NSColor.clear.cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            color = NSColor.labelColor.withAlphaComponent(alpha).cgColor
-        }
-        return color
-    }
-
-    private func updateHighlight(animated: Bool) {
-        contentTintColor = isHovering ? .labelColor : .secondaryLabelColor
-        let target = isHovering ? highlight(0.09) : NSColor.clear.cgColor
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(animated && !WorkspaceMotion.reduceMotion ? WorkspaceMotion.shortDuration : 0)
-        layer?.backgroundColor = target
-        CATransaction.commit()
-    }
 }
