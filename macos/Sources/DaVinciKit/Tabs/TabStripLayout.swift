@@ -1,5 +1,27 @@
 import Foundation
 
+/// What identifies a tab's program at a glance.
+public enum TabMark: Equatable, Sendable {
+    /// The terminal glyph, for shells and command-line programs.
+    case terminal
+    /// A program running from an app bundle shows that bundle's icon.
+    case application(bundlePath: String)
+
+    /// The outermost `.app` directory an executable lives in, if any. Pure
+    /// path work: nothing is read from disk.
+    public static func forExecutable(_ path: String?) -> TabMark {
+        guard let path, path.hasPrefix("/") else { return .terminal }
+        var bundle: [Substring] = []
+        for component in path.split(separator: "/") {
+            bundle.append(component)
+            if component.count > 4, component.lowercased().hasSuffix(".app") {
+                return .application(bundlePath: "/" + bundle.joined(separator: "/"))
+            }
+        }
+        return .terminal
+    }
+}
+
 /// A flat value the strip can draw. It contains no live model reference, so
 /// the view never reads a pane while drawing.
 public struct TabStripItem: Equatable, Sendable {
@@ -7,40 +29,50 @@ public struct TabStripItem: Equatable, Sendable {
     public let title: String
     public let hasUnseenOutput: Bool
     public let hasBell: Bool
+    public let mark: TabMark
 
     public init(
         id: TabID,
         title: String,
         hasUnseenOutput: Bool = false,
-        hasBell: Bool = false
+        hasBell: Bool = false,
+        mark: TabMark = .terminal
     ) {
         self.id = id
         self.title = title
         self.hasUnseenOutput = hasUnseenOutput
         self.hasBell = hasBell
+        self.mark = mark
+    }
+
+    public func with(mark: TabMark) -> TabStripItem {
+        TabStripItem(
+            id: id,
+            title: title,
+            hasUnseenOutput: hasUnseenOutput,
+            hasBell: hasBell,
+            mark: mark
+        )
     }
 }
 
-/// Fixed measurements shared by the layout and the view.
+/// Measurements shared by the layout and the view, all from `DesignTokens`.
+/// The toolbar places the strip after the traffic lights, so the strip has
+/// no leading reserve of its own.
 public enum TabStripMetrics {
-    /// Matches the unified title bar, so the strip is the title bar and the
-    /// traffic lights sit centred beside the first tab.
-    public static let height: CGFloat = 52
-    public static let verticalInset: CGFloat = 10
-    public static let minTabWidth: CGFloat = 112
-    public static let maxTabWidth: CGFloat = 240
-    public static let leadingInset: CGFloat = 6
-    public static let trailingInset: CGFloat = 8
-    public static let spacing: CGFloat = 6
-    public static let closeSize: CGFloat = 20
-    public static let closeInset: CGFloat = 6
-    /// The badge's inset from the capsule edge; equal on top, left and bottom.
-    public static let horizontalPadding: CGFloat = 5
-    /// The circular icon badge at the leading edge of every tab.
-    public static let badgeSize: CGFloat = 22
-    public static let badgeSpacing: CGFloat = 9
+    public static let height: CGFloat = DesignTokens.Height.tab
+    public static let minTabWidth: CGFloat = DesignTokens.Tab.minWidth
+    public static let maxTabWidth: CGFloat = DesignTokens.Tab.maxWidth
+    public static let leadingInset: CGFloat = 0
+    public static let trailingInset: CGFloat = 0
+    /// Adjacent tabs touch; a separator, not a gap, divides them.
+    public static let spacing: CGFloat = 0
+    public static let closeSize: CGFloat = DesignTokens.Tab.closeHitTarget
+    public static let closeInset: CGFloat = DesignTokens.Space.s
+    public static let horizontalPadding: CGFloat = DesignTokens.Space.m
+    public static let markSize: CGFloat = DesignTokens.Tab.markSize
+    public static let markSpacing: CGFloat = DesignTokens.Space.s
     public static let approximateCharacterWidth: CGFloat = 7.5
-    public static let newTabControlWidth: CGFloat = 40
 }
 
 /// Deterministic tab-strip geometry.
@@ -60,24 +92,21 @@ public struct TabStripLayout: Equatable {
     public let offset: CGFloat
     public let viewportWidth: CGFloat
     public let reservedTrailing: CGFloat
-    /// Space kept clear at the leading edge for the window's traffic lights.
-    public let reservedLeading: CGFloat
 
     public init(
         items: [TabStripItem],
         width: CGFloat,
         offset: CGFloat = 0,
-        reservedTrailing: CGFloat = 0,
-        reservedLeading: CGFloat = 0
+        reservedTrailing: CGFloat = 0
     ) {
         let viewport = max(0, width)
         let available = max(
             0,
-            viewport - reservedLeading - TabStripMetrics.leadingInset
+            viewport - TabStripMetrics.leadingInset
                 - TabStripMetrics.trailingInset - reservedTrailing
         )
         let widths = TabStripLayout.widths(items: items, available: available)
-        let content = reservedLeading + TabStripMetrics.leadingInset
+        let content = TabStripMetrics.leadingInset
             + widths.reduce(0, +)
             + TabStripMetrics.spacing * CGFloat(max(0, widths.count - 1))
             + TabStripMetrics.trailingInset
@@ -85,13 +114,13 @@ public struct TabStripLayout: Equatable {
         let clamped = min(max(0, offset), maximumOffset)
 
         var slots: [Slot] = []
-        var x = reservedLeading + TabStripMetrics.leadingInset - clamped
-        let tabHeight = TabStripMetrics.height - 2 * TabStripMetrics.verticalInset
+        var x = TabStripMetrics.leadingInset - clamped
+        let tabHeight = TabStripMetrics.height
         for index in items.indices {
             let tabWidth = widths[index]
             let frame = CGRect(
                 x: x,
-                y: TabStripMetrics.verticalInset,
+                y: 0,
                 width: tabWidth,
                 height: tabHeight
             )
@@ -110,7 +139,6 @@ public struct TabStripLayout: Equatable {
         self.offset = clamped
         self.viewportWidth = viewport
         self.reservedTrailing = reservedTrailing
-        self.reservedLeading = reservedLeading
     }
 
     static func widths(items: [TabStripItem], available: CGFloat) -> [CGFloat] {
@@ -120,7 +148,7 @@ public struct TabStripLayout: Equatable {
                 TabStripMetrics.minTabWidth,
                 CGFloat(item.title.count) * TabStripMetrics.approximateCharacterWidth
                     + 2 * TabStripMetrics.horizontalPadding
-                    + TabStripMetrics.badgeSize + TabStripMetrics.badgeSpacing
+                    + TabStripMetrics.markSize + TabStripMetrics.markSpacing
                     + TabStripMetrics.closeSize + TabStripMetrics.closeInset
             )
             return min(TabStripMetrics.maxTabWidth, text)
@@ -195,21 +223,19 @@ public struct TabStripLayout: Equatable {
         items: [TabStripItem],
         width: CGFloat,
         currentOffset: CGFloat,
-        reservedTrailing: CGFloat = 0,
-        reservedLeading: CGFloat = 0
+        reservedTrailing: CGFloat = 0
     ) -> CGFloat {
         let unshifted = TabStripLayout(
             items: items,
             width: width,
             offset: 0,
-            reservedTrailing: reservedTrailing,
-            reservedLeading: reservedLeading
+            reservedTrailing: reservedTrailing
         )
         guard let frame = unshifted.frame(at: index) else { return 0 }
         let rightEdge = max(0, width - reservedTrailing)
 
         var offset = max(0, currentOffset)
-        let leading = reservedLeading + TabStripMetrics.leadingInset
+        let leading = TabStripMetrics.leadingInset
         let leftVisible = offset + leading
         if frame.minX < leftVisible {
             offset = max(0, frame.minX - leading)

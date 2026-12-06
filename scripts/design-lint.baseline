@@ -18,6 +18,7 @@ macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:font-size
 macos/Sources/DaVinciKit/Chrome/FirstRunView.swift:nsview-subclass
+macos/Sources/DaVinciKit/Design/GlassSurface.swift:nsview-subclass
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:border-width
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:border-width
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:font-size
@@ -34,15 +35,6 @@ macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
 macos/Sources/DaVinciKit/Finder/FinderPanelController.swift:font-size
 macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
 macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:color-literal
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:font-size
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:font-size
-macos/Sources/DaVinciKit/Tabs/TabStripView.swift:font-size
 macos/Sources/DaVinciKit/Tabs/TabStripView.swift:nsview-subclass
 macos/Sources/DaVinciKit/Tabs/TabStripView.swift:nsview-subclass
 macos/Sources/DaVinciKit/TerminalPane/OverlayTransition.swift:border-width

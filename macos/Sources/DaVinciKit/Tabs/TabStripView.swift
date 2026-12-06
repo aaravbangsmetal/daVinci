@@ -37,15 +37,17 @@ private final class TabStripCanvas: NSView {
 
 /// The title bar's tab strip.
 ///
-/// It sits in a transparent, full-size title bar: the traffic lights keep the
-/// leading edge, tabs follow as capsules with a circular badge, and the
-/// machine identity and the new-tab control sit at the trailing edge.
+/// It is the first item of the window's toolbar (`TabToolbar`), which places
+/// it after the traffic lights and centres it in the title-bar band. Tabs are
+/// 28 pt, touch each other, and show a program mark, a title and a close
+/// control on hover. The machine control and the new-tab button are toolbar
+/// items of their own.
 ///
 /// The view owns no model. Call `reload(items:selectedIndex:)` after a model
 /// change and answer the callbacks. Geometry comes from `TabStripLayout`, so
-/// hit testing is exact; what is drawn follows that geometry on springs, so
-/// inserts, removals, selection and reordering animate and stay
-/// interruptible. Reduce Motion makes every change immediate.
+/// hit testing is exact; what is drawn follows that geometry, so inserts,
+/// removals and reflow animate. A dragged tab follows the pointer directly.
+/// Reduce Motion makes every change immediate.
 @MainActor
 public final class TabStripView: NSView, NSTextFieldDelegate {
     public private(set) var items: [TabStripItem] = []
@@ -56,7 +58,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     public var onSelect: ((Int) -> Void)?
     /// The close control or Command-W was used.
     public var onClose: ((Int) -> Void)?
-    /// The plus control was used.
+    /// The new-tab toolbar item or Command-T was used.
     public var onNewTab: (() -> Void)?
     /// Inline rename finished. `nil` clears the explicit name.
     public var onRename: ((Int, String?) -> Void)?
@@ -64,40 +66,32 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     public var onMove: ((Int, Int) -> Void)?
     /// The user asked to move the tab to another window.
     public var onMoveToNewWindow: ((Int) -> Void)?
+    /// The machine identity changed; the toolbar's machine control follows.
+    public var onIdentityChange: (() -> Void)?
 
-    /// Space for the new-tab control at the trailing edge.
-    public var reservedTrailing: CGFloat = TabStripMetrics.newTabControlWidth {
-        didSet { refreshLayout() }
-    }
-
-    /// The machine or session this window shows, drawn at the trailing edge.
-    /// An empty string hides it.
+    /// The machine or session this window shows. The toolbar's machine
+    /// control displays it; an empty string shows the symbol alone.
     public var identityTitle: String = TabStripView.localMachineName {
         didSet {
             guard identityTitle != oldValue else { return }
-            refreshLayout()
-            canvas.needsDisplay = true
+            onIdentityChange?()
         }
     }
 
     /// `true` for a remote machine; only the identity's symbol changes.
     public var identityIsRemote = false {
-        didSet { canvas.needsDisplay = true }
+        didSet {
+            guard identityIsRemote != oldValue else { return }
+            onIdentityChange?()
+        }
     }
 
-    /// Supplies the machine menu shown when the identity is clicked. It is a
-    /// static hook so the machine controller can serve every window's strip
-    /// without the window session knowing about machines.
+    /// Supplies the machine menu. It is a static hook so the machine
+    /// controller can serve every window without the window session knowing
+    /// about machines.
     public static var identityMenuProvider: (@MainActor (TabStripView) -> NSMenu?)?
 
-    /// The identity's frame in view coordinates, for tests and menu anchoring.
-    public var identityFrame: NSRect { identityWidth > 0 ? identityRect : .zero }
-
-    private var identityMenuOpen = false {
-        didSet { canvas.needsDisplay = true }
-    }
-
-    private var identitySymbolName: String {
+    public var identitySymbolName: String {
         identityIsRemote ? "server.rack" : Self.localMachineSymbolName
     }
 
@@ -112,31 +106,13 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         return model.hasPrefix("MacBook") ? "laptopcomputer" : "desktopcomputer"
     }()
 
-    private func showIdentityMenu() {
-        guard let menu = Self.identityMenuProvider?(self) else { return }
-        let rect = identityRect
-        identityMenuOpen = true
-        menu.popUp(
-            positioning: nil,
-            at: NSPoint(x: rect.minX, y: rect.maxY + 4),
-            in: self
-        )
-        identityMenuOpen = false
-    }
-
     private var stripLayout = TabStripLayout(items: [], width: 0)
     /// Exposed so the host and tests can tell how far an overflowing strip
     /// has scrolled. Only the view changes it.
     public private(set) var scrollOffset: CGFloat = 0
-    /// Space kept clear for the traffic lights. Zero in full screen or when
-    /// the strip is not at the top of its window.
-    public private(set) var reservedLeading: CGFloat = 0
-
     private enum Hover: Equatable {
         case tab(Int)
         case close(Int)
-        case newTab
-        case identity
     }
 
     private var hover: Hover?
@@ -145,10 +121,14 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     private var renameField: TabRenameField?
     private var renameIndex: Int?
     private var tabAccessibilityElements: [NSAccessibilityElement] = []
-    private let identityAccessibilityElement = TabAccessibilityElement()
 
-    private let backdrop = NSVisualEffectView()
+    /// Selected and hovered tab fills. Plain layer-backed views, so the
+    /// radius uses the continuous curve and the colour stays a token.
+    private let selectionFill = NSView()
+    private let hoverFill = NSView()
     private let canvas = TabStripCanvas()
+    private var markIcons: [String: NSImage] = [:]
+    private static let markIconLimit = 64
 
     private var presentations: [TabID: TabPresentation] = [:]
     /// Removed tabs still fading out, drawn beneath the live ones.
@@ -180,12 +160,16 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     }
 
     private func commonInit() {
-        backdrop.material = .titlebar
-        backdrop.blendingMode = .withinWindow
-        backdrop.state = .followsWindowActiveState
-        backdrop.frame = bounds
-        backdrop.autoresizingMask = [.width, .height]
-        addSubview(backdrop)
+        wantsLayer = true
+        clipsToBounds = true
+        for fill in [hoverFill, selectionFill] {
+            fill.wantsLayer = true
+            fill.layer?.cornerRadius = DesignTokens.Radius.control
+            fill.layer?.cornerCurve = .continuous
+            fill.alphaValue = 0
+            addSubview(fill)
+        }
+        applyFillColours()
 
         canvas.frame = bounds
         canvas.autoresizingMask = [.width, .height]
@@ -205,6 +189,26 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     }
 
     public override var isFlipped: Bool { true }
+
+    public override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: TabStripMetrics.height)
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyFillColours()
+        redraw()
+    }
+
+    /// Resolve the dynamic token for this view's appearance; a layer holds a
+    /// static `CGColor`.
+    private func applyFillColours() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let raised = DesignTokens.Surface.raised.cgColor
+            selectionFill.layer?.backgroundColor = raised
+            hoverFill.layer?.backgroundColor = raised
+        }
+    }
 
     public override var acceptsFirstResponder: Bool { true }
 
@@ -245,7 +249,6 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     public override func layout() {
         super.layout()
-        updateLeadingReserve()
         refreshLayout()
     }
 
@@ -258,9 +261,8 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         stopAnimating()
         guard let window else { return }
         let names: [Notification.Name] = [
-            NSWindow.didEnterFullScreenNotification,
-            NSWindow.didExitFullScreenNotification,
-            NSWindow.didResizeNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
         ]
         for name in names {
             windowObservers.append(
@@ -270,7 +272,8 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
                     queue: .main
                 ) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        self?.needsLayout = true
+                        // The selected mark is accented only in the key window.
+                        self?.canvas.needsDisplay = true
                     }
                 }
             )
@@ -278,43 +281,17 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    /// Keep the first tab clear of the traffic lights while the strip shares
-    /// the title bar with them.
-    private func updateLeadingReserve() {
-        var reserve: CGFloat = 0
-        if let window,
-           !window.styleMask.contains(.fullScreen),
-           let zoom = window.standardWindowButton(.zoomButton),
-           !zoom.isHidden
-        {
-            let frame = convert(zoom.convert(zoom.bounds, to: nil), from: nil)
-            if frame.maxY > bounds.minY, frame.minY < bounds.maxY {
-                reserve = max(0, frame.maxX + 8)
-            }
-        }
-        if reserve != reservedLeading {
-            reservedLeading = reserve
-            scrollToSelection()
-        }
-    }
-
-    private var trailingReserve: CGFloat {
-        reservedTrailing + identityWidth
-    }
-
     private func refreshLayout() {
         let refreshed = TabStripLayout(
             items: items,
             width: bounds.width,
-            offset: scrollOffset,
-            reservedTrailing: trailingReserve,
-            reservedLeading: reservedLeading
+            offset: scrollOffset
         )
         scrollOffset = refreshed.offset
         stripLayout = refreshed
         rebuildAccessibility()
         syncPresentations()
-        canvas.needsDisplay = true
+        redraw()
     }
 
     private func scrollToSelection() {
@@ -326,59 +303,11 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             for: selectedIndex,
             items: items,
             width: bounds.width,
-            currentOffset: scrollOffset,
-            reservedTrailing: trailingReserve,
-            reservedLeading: reservedLeading
+            currentOffset: scrollOffset
         )
     }
 
-    private var plusRect: NSRect {
-        let side: CGFloat = 30
-        return NSRect(
-            x: max(0, bounds.width - reservedTrailing)
-                + (reservedTrailing - side) / 2 - 2,
-            y: (TabStripMetrics.height - side) / 2,
-            width: side,
-            height: side
-        )
-    }
-
-    private static let identityFont = NSFont.systemFont(ofSize: 13, weight: .medium)
-    private static let identityHeight: CGFloat = 30
-    private static let identityMaxWidth: CGFloat = 240
-
-    /// Below this width the identity gives its room back to the tabs.
-    private static let identityMinimumStripWidth: CGFloat = 640
-
-    private var identityWidth: CGFloat {
-        guard !identityTitle.isEmpty,
-              bounds.width >= Self.identityMinimumStripWidth
-        else { return 0 }
-        let text = (identityTitle as NSString).size(
-            withAttributes: [.font: Self.identityFont]
-        ).width
-        // icon + gaps + trailing gap before the plus control
-        return min(Self.identityMaxWidth, ceil(text) + 50) + 6
-    }
-
-    private var identityRect: NSRect {
-        let width = max(0, identityWidth - 6)
-        return NSRect(
-            x: bounds.width - reservedTrailing - identityWidth,
-            y: (TabStripMetrics.height - Self.identityHeight) / 2,
-            width: width,
-            height: Self.identityHeight
-        )
-    }
-
-    private var tabViewport: NSRect {
-        NSRect(
-            x: reservedLeading,
-            y: 0,
-            width: max(0, bounds.width - trailingReserve - reservedLeading),
-            height: bounds.height
-        )
-    }
+    private var tabViewport: NSRect { bounds }
 
     /// The laid-out frame of a tab. The host uses it for hit testing and
     /// tests use it to prove an overflowing strip still exposes every tab.
@@ -397,9 +326,6 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard let index = stripLayout.index(at: point) else { return }
         onClose?(index)
     }
-
-    /// The frame of the trailing plus control, in view coordinates.
-    public var newTabControlFrame: NSRect { plusRect }
 
     /// The local machine's user-visible name, read once per launch.
     public static let localMachineName: String = {
@@ -521,7 +447,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         selectionPresence.snap()
         dropDeparted()
         stopAnimating()
-        canvas.needsDisplay = true
+        redraw()
     }
 
     private func dropDeparted() {
@@ -572,7 +498,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             settled = false
         }
         dropDeparted()
-        canvas.needsDisplay = true
+        redraw()
         if settled && dragState?.active != true {
             stopAnimating()
         }
@@ -597,9 +523,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         let preview = TabStripLayout(
             items: order,
             width: bounds.width,
-            offset: scrollOffset,
-            reservedTrailing: trailingReserve,
-            reservedLeading: reservedLeading
+            offset: scrollOffset
         )
         for slot in preview.slots {
             let id = order[slot.index].id
@@ -625,47 +549,72 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     // MARK: Drawing
 
-    private static let glassFill = NSColor(name: nil) { appearance in
-        appearance.isDark
-            ? NSColor(white: 1, alpha: 0.13)
-            : NSColor(white: 1, alpha: 0.82)
-    }
-    private static let glassEdge = NSColor(name: nil) { appearance in
-        appearance.isDark
-            ? NSColor(white: 1, alpha: 0.16)
-            : NSColor(white: 0, alpha: 0.07)
-    }
-    private static let glassShadow = NSColor(name: nil) { appearance in
-        appearance.isDark
-            ? NSColor(white: 0, alpha: 0.45)
-            : NSColor(white: 0, alpha: 0.12)
+    private var tabY: CGFloat {
+        ((bounds.height - TabStripMetrics.height) / 2).rounded()
     }
 
-    private var increaseContrast: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    private func tabFrame(_ presentation: TabPresentation) -> NSRect {
+        NSRect(
+            x: presentation.x.value,
+            y: tabY,
+            width: max(0, presentation.width.value),
+            height: TabStripMetrics.height
+        )
+    }
+
+    private var selectedID: TabID? {
+        items.indices.contains(selectedIndex) ? items[selectedIndex].id : nil
+    }
+
+    private var hoveredIndex: Int? {
+        switch hover {
+        case .tab(let index), .close(let index): index
+        case nil: nil
+        }
+    }
+
+    /// Fills are views, so they move with the presentation and the canvas
+    /// redraws the marks and titles above them.
+    private func redraw() {
+        positionFills()
+        canvas.needsDisplay = true
+    }
+
+    private func positionFills() {
+        if selectionPresence.value > 0.01, selectedID != nil {
+            selectionFill.frame = NSRect(
+                x: selectionX.value,
+                y: tabY,
+                width: max(0, selectionWidth.value),
+                height: TabStripMetrics.height
+            )
+            selectionFill.alphaValue = min(max(selectionPresence.value, 0), 1)
+        } else {
+            selectionFill.alphaValue = 0
+        }
+
+        let hovered = presentations.values
+            .filter { $0.item.id != selectedID && $0.hover.value > 0.01 }
+            .max { $0.hover.value < $1.hover.value }
+        if let hovered {
+            hoverFill.frame = tabFrame(hovered)
+            hoverFill.alphaValue = DesignTokens.Tab.hoverAlpha
+                * min(max(hovered.hover.value, 0), 1)
+                * min(max(hovered.presence.value, 0), 1)
+        } else {
+            hoverFill.alphaValue = 0
+        }
     }
 
     private func drawStrip(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: tabViewport).addClip()
 
         for id in departing {
             if let presentation = presentations[id] {
                 drawTab(presentation, selected: false, in: context)
             }
         }
-
-        if selectionPresence.value > 0.01, !items.isEmpty {
-            let rect = NSRect(
-                x: selectionX.value,
-                y: TabStripMetrics.verticalInset,
-                width: max(0, selectionWidth.value),
-                height: TabStripMetrics.height - 2 * TabStripMetrics.verticalInset
-            )
-            drawGlass(in: rect, alpha: selectionPresence.value, lifted: false)
-        }
+        drawSeparators()
 
         let draggedID = dragState?.active == true ? dragState?.id : nil
         for (index, item) in items.enumerated() where item.id != draggedID {
@@ -673,85 +622,59 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             drawTab(presentation, selected: index == selectedIndex, in: context)
         }
         if let draggedID, let presentation = presentations[draggedID] {
-            let selected = items.indices.contains(selectedIndex)
-                && items[selectedIndex].id == draggedID
-            drawTab(presentation, selected: selected, lifted: true, in: context)
+            drawTab(presentation, selected: draggedID == selectedID, in: context)
         }
-        NSGraphicsContext.restoreGraphicsState()
-
-        drawIdentity()
-        drawNewTabControl()
     }
 
-    private func drawGlass(in rect: NSRect, alpha: CGFloat, lifted: Bool) {
-        guard rect.width > 1 else { return }
-        let radius = rect.height / 2
-        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = Self.glassShadow.withAlphaComponent(
-            Self.glassShadow.alphaComponent * alpha * (lifted ? 1.6 : 1)
-        )
-        shadow.shadowBlurRadius = lifted ? 8 : 3
-        shadow.shadowOffset = NSSize(width: 0, height: lifted ? -3 : -1)
-        shadow.set()
-        Self.glassFill.withAlphaComponent(Self.glassFill.alphaComponent * alpha).setFill()
-        path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        let edge = increaseContrast ? NSColor.separatorColor : Self.glassEdge
-        edge.withAlphaComponent(edge.alphaComponent * alpha * (increaseContrast ? 2.5 : 1)).setStroke()
-        let stroke = NSBezierPath(
-            roundedRect: rect.insetBy(dx: 0.25, dy: 0.25),
-            xRadius: radius - 0.25,
-            yRadius: radius - 0.25
-        )
-        stroke.lineWidth = increaseContrast ? 1 : 0.5
-        stroke.stroke()
+    /// One device pixel of `separatorColor` between two resting tabs. None
+    /// beside the selected or hovered tab, whose fill already divides them.
+    private func drawSeparators() {
+        guard dragState?.active != true else { return }
+        let width = 1 / (window?.backingScaleFactor ?? 2)
+        let hovered = hoveredIndex
+        let inset = DesignTokens.Space.s
+        NSColor.separatorColor.setFill()
+        for index in items.indices.dropFirst() {
+            let touching = [index - 1, index]
+            guard !touching.contains(selectedIndex),
+                  hovered.map({ !touching.contains($0) }) ?? true,
+                  let presentation = presentations[items[index].id]
+            else { continue }
+            NSRect(
+                x: presentation.x.value - width / 2,
+                y: tabY + inset,
+                width: width,
+                height: TabStripMetrics.height - 2 * inset
+            ).fill(using: .sourceOver)
+        }
     }
 
     private func drawTab(
         _ presentation: TabPresentation,
         selected: Bool,
-        lifted: Bool = false,
         in context: CGContext
     ) {
         let presence = min(max(presentation.presence.value, 0), 1)
         guard presence > 0.01 else { return }
-        let frame = NSRect(
-            x: presentation.x.value,
-            y: TabStripMetrics.verticalInset,
-            width: max(0, presentation.width.value),
-            height: TabStripMetrics.height - 2 * TabStripMetrics.verticalInset
-        )
-        let scale = (0.82 + 0.18 * presentation.presence.value) * (lifted ? 1.03 : 1)
+        let frame = tabFrame(presentation)
 
         context.saveGState()
-        context.translateBy(x: frame.midX, y: frame.midY)
-        context.scaleBy(x: scale, y: scale)
-        context.translateBy(x: -frame.midX, y: -frame.midY)
         context.setAlpha(presence)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
-
-        let item = presentation.item
-        let hover = presentation.hover.value
-        let radius = frame.height / 2
-
-        if lifted {
-            drawGlass(in: frame, alpha: 1, lifted: true)
-        } else if !selected {
-            let rest: CGFloat = increaseContrast ? 0.08 : 0.04
-            NSColor.labelColor.withAlphaComponent(rest + 0.05 * hover).setFill()
-            NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
+        defer {
+            context.endTransparencyLayer()
+            context.restoreGState()
         }
 
-        let badge = NSRect(
+        let item = presentation.item
+        let hover = dragState?.active == true ? 0 : presentation.hover.value
+        let mark = NSRect(
             x: frame.minX + TabStripMetrics.horizontalPadding,
-            y: frame.midY - TabStripMetrics.badgeSize / 2,
-            width: TabStripMetrics.badgeSize,
-            height: TabStripMetrics.badgeSize
+            y: frame.midY - TabStripMetrics.markSize / 2,
+            width: TabStripMetrics.markSize,
+            height: TabStripMetrics.markSize
         )
-        drawBadge(in: badge, item: item, selected: selected)
+        drawMark(in: mark, item: item, selected: selected)
 
         let close = NSRect(
             x: frame.maxX - TabStripMetrics.closeSize - TabStripMetrics.closeInset,
@@ -759,36 +682,39 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             width: TabStripMetrics.closeSize,
             height: TabStripMetrics.closeSize
         )
-        let titleX = badge.maxX + TabStripMetrics.badgeSpacing
+        let font = DesignTokens.Font.body
+        let lineHeight = ceil(font.ascender - font.descender)
+        let titleX = mark.maxX + TabStripMetrics.markSpacing
+        let titleEnd = hover > 0.01
+            ? close.minX - DesignTokens.Space.xxs
+            : frame.maxX - TabStripMetrics.horizontalPadding
         let titleRect = NSRect(
             x: titleX,
-            y: frame.midY - 9,
-            width: max(0, (hover > 0.01 ? close.minX - 2 : frame.maxX - 12) - titleX),
-            height: 18
+            y: frame.midY - lineHeight / 2,
+            width: max(0, titleEnd - titleX),
+            height: lineHeight
         )
-        if renameIndex == nil || items.firstIndex(where: { $0.id == item.id }) != renameIndex {
+        let index = items.firstIndex { $0.id == item.id }
+        if renameIndex == nil || index != renameIndex {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byTruncatingTail
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .medium),
-                .foregroundColor: selected ? NSColor.labelColor : NSColor.secondaryLabelColor,
-                .paragraphStyle: paragraph,
-            ]
             (item.title as NSString).draw(
                 with: titleRect,
                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                attributes: attributes
+                attributes: [
+                    .font: font,
+                    .foregroundColor: selected
+                        ? DesignTokens.Text.primary
+                        : DesignTokens.Text.secondary,
+                    .paragraphStyle: paragraph,
+                ]
             )
         }
 
-        if hover > 0.01, !lifted {
-            let index = items.firstIndex { $0.id == item.id }
-            let pressedHover = index.map { hoverOnClose($0) } ?? false
-            drawClose(in: close, alpha: hover, highlighted: pressedHover)
+        if hover > 0.01 {
+            let pressed = index.map { hoverOnClose($0) } ?? false
+            drawClose(in: close, alpha: min(hover, 1), highlighted: pressed)
         }
-
-        context.endTransparencyLayer()
-        context.restoreGState()
     }
 
     private func hoverOnClose(_ index: Int) -> Bool {
@@ -799,10 +725,10 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     private static func symbol(
         _ name: String,
         size: CGFloat,
-        weight: NSFont.Weight,
+        scale: NSImage.SymbolScale = .medium,
         color: NSColor
     ) -> NSImage? {
-        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .regular, scale: scale)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration)
@@ -826,100 +752,71 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         )
     }
 
-    private func drawBadge(in rect: NSRect, item: TabStripItem, selected: Bool) {
-        let circle = NSBezierPath(ovalIn: rect)
-        if selected {
-            // A soft top-to-bottom accent gradient reads as a lit glass bead.
-            let accent = NSColor.controlAccentColor
-            let top = accent.blended(withFraction: 0.18, of: .white) ?? accent
-            NSGradient(starting: top, ending: accent)?.draw(in: circle, angle: -90)
-            NSColor.white.withAlphaComponent(0.22).setStroke()
-            let rim = NSBezierPath(ovalIn: rect.insetBy(dx: 0.25, dy: 0.25))
-            rim.lineWidth = 0.5
-            rim.stroke()
+    /// A monochrome silhouette of the app's icon when the program runs from a
+    /// bundle; otherwise a quiet circle with the terminal glyph, accented only for the key
+    /// window's selected tab.
+    private func drawMark(in rect: NSRect, item: TabStripItem, selected: Bool) {
+        if case .application(let path) = item.mark, let icon = markIcon(forBundle: path) {
+            icon.draw(
+                in: rect,
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1,
+                respectFlipped: true,
+                hints: nil
+            )
         } else {
-            NSColor.labelColor.withAlphaComponent(0.1).setFill()
-            circle.fill()
+            NSColor.labelColor.withAlphaComponent(DesignTokens.Tab.markFillAlpha).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            let accented = selected && window?.isKeyWindow == true
+            drawSymbol(
+                Self.symbol(
+                    "terminal",
+                    size: DesignTokens.Tab.markGlyph,
+                    color: accented ? .controlAccentColor : DesignTokens.Text.secondary
+                ),
+                centeredIn: rect
+            )
         }
-        drawSymbol(
-            Self.symbol(
-                "apple.terminal.fill",
-                size: 10.5,
-                weight: .semibold,
-                color: selected ? .white : .secondaryLabelColor
-            ),
-            centeredIn: rect
-        )
 
         guard item.hasBell || item.hasUnseenOutput else { return }
-        let dot = NSRect(x: rect.maxX - 6, y: rect.minY - 1, width: 8, height: 8)
-        NSColor.windowBackgroundColor.setFill()
-        NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+        let side = DesignTokens.Tab.activityDot
+        let dot = NSRect(x: rect.maxX - side, y: rect.minY, width: side, height: side)
         (item.hasBell ? NSColor.systemOrange : NSColor.controlAccentColor).setFill()
         NSBezierPath(ovalIn: dot).fill()
     }
 
+    /// Bundle icons are read once per path and the cache is bounded.
+    private func markIcon(forBundle path: String) -> NSImage? {
+        if let cached = markIcons[path] { return cached }
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        if markIcons.count >= Self.markIconLimit { markIcons.removeAll() }
+        let source = NSWorkspace.shared.icon(forFile: path)
+        let side = TabStripMetrics.markSize
+        // Marks are monochrome: the bundle icon becomes a silhouette tinted
+        // like the glyph mark, so a colourful icon never outweighs the label.
+        let icon = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+            source.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+            DesignTokens.Text.secondary.setFill()
+            bounds.fill(using: .sourceAtop)
+            return true
+        }
+        markIcons[path] = icon
+        return icon
+    }
+
     private func drawClose(in rect: NSRect, alpha: CGFloat, highlighted: Bool) {
         if highlighted {
-            NSColor.labelColor.withAlphaComponent(0.1 * alpha).setFill()
+            NSColor.labelColor.withAlphaComponent(DesignTokens.Tab.markFillAlpha * alpha).setFill()
             NSBezierPath(ovalIn: rect).fill()
         }
-        let image = Self.symbol(
-            "xmark",
-            size: 9,
-            weight: .bold,
-            color: NSColor.secondaryLabelColor.withAlphaComponent(alpha)
-        )
-        drawSymbol(image, centeredIn: rect)
-    }
-
-    private func drawIdentity() {
-        guard identityWidth > 0 else { return }
-        let rect = identityRect
-        guard rect.width > 0 else { return }
-        let radius = rect.height / 2
-        let pressed = identityMenuOpen
-        let fill: CGFloat = pressed ? 0.12 : hover == .identity ? 0.085 : (increaseContrast ? 0.08 : 0.045)
-        NSColor.labelColor.withAlphaComponent(fill).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-
-        let icon = NSRect(x: rect.minX + 8, y: rect.minY, width: 20, height: rect.height)
         drawSymbol(
             Self.symbol(
-                identitySymbolName,
-                size: 13,
-                weight: .regular,
-                color: .secondaryLabelColor
+                "xmark",
+                size: DesignTokens.Tab.closeGlyph,
+                scale: .small,
+                color: DesignTokens.Text.secondary.withAlphaComponent(alpha)
             ),
-            centeredIn: icon
-        )
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let textRect = NSRect(
-            x: icon.maxX + 6,
-            y: rect.midY - 8.5,
-            width: max(0, rect.maxX - 12 - icon.maxX - 6),
-            height: 17
-        )
-        (identityTitle as NSString).draw(
-            with: textRect,
-            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-            attributes: [
-                .font: Self.identityFont,
-                .foregroundColor: NSColor.secondaryLabelColor,
-                .paragraphStyle: paragraph,
-            ]
-        )
-    }
-
-    private func drawNewTabControl() {
-        let rect = plusRect
-        if hover == .newTab {
-            NSColor.labelColor.withAlphaComponent(0.08).setFill()
-            NSBezierPath(ovalIn: rect).fill()
-        }
-        drawSymbol(
-            Self.symbol("plus", size: 15, weight: .regular, color: .secondaryLabelColor),
             centeredIn: rect
         )
     }
@@ -931,16 +828,6 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             window?.makeFirstResponder(nil)
         }
         let point = convert(event.locationInWindow, from: nil)
-
-        if plusRect.insetBy(dx: -4, dy: -4).contains(point) {
-            onNewTab?()
-            return
-        }
-
-        if identityWidth > 0, identityRect.contains(point) {
-            showIdentityMenu()
-            return
-        }
 
         guard tabViewport.contains(point), let index = stripLayout.index(at: point) else {
             handleTitleBarMouseDown(event)
@@ -1046,11 +933,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         let unshifted = TabStripLayout(
             items: items,
             width: bounds.width,
-            offset: 0,
-            reservedTrailing: trailingReserve,
-            reservedLeading: reservedLeading
+            offset: 0
         )
-        let visible = max(0, bounds.width - trailingReserve)
+        let visible = bounds.width
         let maximum = max(0, unshifted.contentWidth - visible)
         let next = min(max(0, scrollOffset - delta), maximum)
         guard next != scrollOffset else {
@@ -1065,7 +950,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             presentations[id] = presentation
         }
         selectionX.snap()
-        canvas.needsDisplay = true
+        redraw()
     }
 
     public override func updateTrackingAreas() {
@@ -1086,11 +971,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let next: Hover?
-        if plusRect.insetBy(dx: -4, dy: -4).contains(point) {
-            next = .newTab
-        } else if identityWidth > 0, identityRect.contains(point) {
-            next = .identity
-        } else if tabViewport.contains(point), let index = stripLayout.index(at: point) {
+        if tabViewport.contains(point), let index = stripLayout.index(at: point) {
             next = stripLayout.closeIndex(at: point) == index ? .close(index) : .tab(index)
         } else {
             next = nil
@@ -1098,10 +979,6 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         switch next {
         case .tab(let index), .close(let index):
             toolTip = items[index].title
-        case .newTab:
-            toolTip = "New Tab"
-        case .identity:
-            toolTip = identityTitle
         case nil:
             toolTip = nil
         }
@@ -1113,7 +990,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         } else {
             settleImmediately()
         }
-        canvas.needsDisplay = true
+        redraw()
     }
 
     public override func mouseExited(with event: NSEvent) {
@@ -1126,7 +1003,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         } else {
             settleImmediately()
         }
-        canvas.needsDisplay = true
+        redraw()
     }
 
     // MARK: Keyboard
@@ -1225,18 +1102,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard items.indices.contains(index) else { return }
         finishRename()
         guard let frame = stripLayout.frame(at: index) else { return }
-        let titleX = frame.minX + TabStripMetrics.horizontalPadding
-            + TabStripMetrics.badgeSize + TabStripMetrics.badgeSpacing - 4
-        let field = TabRenameField(
-            frame: NSRect(
-                x: titleX,
-                y: frame.midY - 11,
-                width: max(40, frame.maxX - 8 - titleX),
-                height: 22
-            )
-        )
+        let field = TabRenameField(frame: .zero)
         field.stringValue = items[index].title
-        field.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        field.font = DesignTokens.Font.body
         field.isBordered = false
         field.isBezeled = true
         field.bezelStyle = .roundedBezel
@@ -1248,13 +1116,24 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         field.action = #selector(commitRename(_:))
         field.delegate = self
         field.setAccessibilityLabel("Rename tab")
+        // The field's bezel starts a little before the title so the text
+        // does not jump when editing begins.
+        let x = frame.minX + TabStripMetrics.horizontalPadding
+            + TabStripMetrics.markSize + TabStripMetrics.markSpacing - DesignTokens.Space.xs
+        let height = min(field.intrinsicContentSize.height, frame.height)
+        field.frame = NSRect(
+            x: x,
+            y: frame.midY - height / 2,
+            width: max(0, frame.maxX - TabStripMetrics.horizontalPadding - x),
+            height: height
+        )
         field.onCancel = { [weak self] in self?.cancelRename() }
         addSubview(field)
         renameField = field
         renameIndex = index
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
-        canvas.needsDisplay = true
+        redraw()
     }
 
     @objc private func commitRename(_ sender: NSTextField) {
@@ -1266,7 +1145,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     private func cancelRename() {
         finishRename()
-        canvas.needsDisplay = true
+        redraw()
     }
 
     private func finishRename() {
@@ -1278,7 +1157,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         if window?.firstResponder === field {
             window?.makeFirstResponder(self)
         }
-        canvas.needsDisplay = true
+        redraw()
     }
 
     public func controlTextDidEndEditing(_ notification: Notification) {
@@ -1311,18 +1190,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
                 elements.append(element)
             }
             tabAccessibilityElements = elements
-            setAccessibilityChildren(elements + [identityAccessibilityElement])
+            setAccessibilityChildren(elements)
         }
 
-        identityAccessibilityElement.setAccessibilityRole(.menuButton)
-        identityAccessibilityElement.setAccessibilityParent(self)
-        identityAccessibilityElement.setAccessibilityLabel("Machine: \(identityTitle)")
-        if let window, identityWidth > 0 {
-            identityAccessibilityElement.setAccessibilityFrame(
-                window.convertToScreen(convert(identityRect, to: nil))
-            )
-        }
-        identityAccessibilityElement.onPress = { [weak self] in self?.showIdentityMenu() }
 
         for (index, item) in items.enumerated() {
             let element = tabAccessibilityElements[index]
@@ -1342,11 +1212,5 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard let frame = stripLayout.frame(at: index) else { return .zero }
         guard let window else { return frame }
         return window.convertToScreen(convert(frame, to: nil))
-    }
-}
-
-private extension NSAppearance {
-    var isDark: Bool {
-        bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 }

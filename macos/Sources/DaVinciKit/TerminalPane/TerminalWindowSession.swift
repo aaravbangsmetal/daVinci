@@ -104,6 +104,7 @@ public final class TerminalWindowSession: NSObject {
     public let containerView: NSView
     public let contentView: NSView = PaneContentView(frame: .zero)
     public let tabStripView = TabStripView(frame: .zero)
+    public let tabToolbar: TabToolbar
     public let overlay = TerminalStatusOverlay()
     public let firstRunView = FirstRunView()
     public let paneView: TerminalPaneView
@@ -187,8 +188,8 @@ public final class TerminalWindowSession: NSObject {
         self.endpoint = endpoint
         self.socketPath = socketPath
         self.paneView = TerminalPaneView(client: client)
+        self.tabToolbar = TabToolbar(strip: tabStripView)
         let container = TabbedTerminalContainerView(
-            header: tabStripView,
             body: contentView,
             overlay: overlay,
             firstRun: firstRunView
@@ -208,7 +209,6 @@ public final class TerminalWindowSession: NSObject {
         }
         overlay.onAction = { [weak self] in self?.start() }
 
-        tabStripView.reservedTrailing = TabStripMetrics.newTabControlWidth
         tabStripView.onSelect = { [weak self] index in self?.selectTab(at: index) }
         tabStripView.onClose = { [weak self] index in self?.requestCloseTab(at: index) }
         tabStripView.onNewTab = { [weak self] in self?.newTab() }
@@ -228,7 +228,8 @@ public final class TerminalWindowSession: NSObject {
 
     public func attach(to window: NSWindow) {
         self.window = window
-        containerView.frame = window.contentLayoutRect
+        tabToolbar.install(in: window)
+        containerView.frame = window.contentView?.frame ?? window.contentLayoutRect
         window.contentView = containerView
         containerView.layoutSubtreeIfNeeded()
     }
@@ -944,7 +945,7 @@ public final class TerminalWindowSession: NSObject {
         view.resizeSink = { [weak self] size in
             self?.send(size)
         }
-        view.minimumPaneSize = 24
+        view.minimumPaneSize = DesignTokens.Height.paneMinimum
         view.paneBackgroundColor = paneView.backgroundColor
         view.cardStyle = .standard
         let tabID = tab.daemonTabID
@@ -1136,9 +1137,20 @@ public final class TerminalWindowSession: NSObject {
 
     private func reloadStrip() {
         tabStripView.reload(
-            items: tabs.map(\.stripItem),
+            items: tabs.map { $0.stripItem.with(mark: mark(for: $0)) },
             selectedIndex: selectedTabIndex
         )
+    }
+
+    /// The app bundle a tab's program runs from, if any. Remote paths mean
+    /// nothing on this Mac, so a remote tab always shows the terminal glyph.
+    private func mark(for tab: TerminalTab) -> TabMark {
+        guard endpoint == .local else { return .terminal }
+        for paneID in tab.paneIDs {
+            let mark = TabMark.forExecutable(paneInfo[paneID]?.executable)
+            if mark != .terminal { return mark }
+        }
+        return .terminal
     }
 
     private func showEmptyState() {
@@ -1247,6 +1259,7 @@ public final class TerminalWindowSession: NSObject {
             paneInfoTimer?.invalidate()
             paneInfoTimer = nil
         }
+        let marksBefore = tabs.map(mark(for:))
         var changed = false
         for (paneID, info) in answers where paneInfo[paneID] != info {
             paneInfo[paneID] = info
@@ -1258,6 +1271,10 @@ public final class TerminalWindowSession: NSObject {
         }
         if changed {
             selectedWorkspaceView?.refreshHeaders()
+        }
+        // Only a changed mark redraws the strip, so polling never scrolls it.
+        if tabs.map(mark(for:)) != marksBefore {
+            reloadStrip()
         }
     }
 
@@ -1678,24 +1695,26 @@ private final class TabSplitWorkspace {
     }
 }
 
-/// Lays the tab strip above the pane content so a resize never overlaps the
-/// two and the overlay only covers the body.
+/// The window's content: the pane body below the title-bar band, the band's
+/// material, and the overlays. The tab strip lives in the toolbar, so nothing
+/// here measures or places it.
 @MainActor
 private final class TabbedTerminalContainerView: NSView {
-    private let header: NSView
     private let body: NSView
     private let statusOverlay: NSView
     private let firstRun: NSView
+    /// The one band material. The toolbar is transparent and the strip paints
+    /// no backdrop, so this is the only surface behind the tabs.
+    private let band = GlassSurface(material: .titlebar)
 
-    init(header: NSView, body: NSView, overlay: NSView, firstRun: NSView) {
-        self.header = header
+    init(body: NSView, overlay: NSView, firstRun: NSView) {
         self.body = body
         self.statusOverlay = overlay
         self.firstRun = firstRun
         super.init(frame: .zero)
+        addSubview(band)
         addSubview(body)
         addSubview(overlay)
-        addSubview(header)
         addSubview(firstRun)
     }
 
@@ -1706,18 +1725,14 @@ private final class TabbedTerminalContainerView: NSView {
 
     override func layout() {
         super.layout()
-        let headerHeight = min(TabStripMetrics.height, bounds.height)
-        header.frame = NSRect(
-            x: 0,
-            y: bounds.height - headerHeight,
+        // The safe area excludes the toolbar band, in and out of full screen.
+        let content = safeAreaRect.intersection(bounds)
+        body.frame = content
+        band.frame = NSRect(
+            x: bounds.minX,
+            y: content.maxY,
             width: bounds.width,
-            height: headerHeight
-        )
-        body.frame = NSRect(
-            x: 0,
-            y: 0,
-            width: bounds.width,
-            height: max(0, bounds.height - headerHeight)
+            height: max(0, bounds.maxY - content.maxY)
         )
         statusOverlay.frame = body.frame
         firstRun.frame = bounds
