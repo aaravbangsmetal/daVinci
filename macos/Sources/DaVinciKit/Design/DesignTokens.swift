@@ -1,0 +1,140 @@
+import AppKit
+
+/// The only source of UI constants. See `docs/design.md` section 2.
+/// A missing value is added here and in the contract in the same change.
+public enum DesignTokens {
+    // MARK: Surfaces
+
+    /// One neutral ramp with no hue shift, so window, gutter, pane and
+    /// overlay read as steps of the same material.
+    public enum Surface {
+        public static let frame = dynamic("frame", dark: 0x2A2A2A, light: 0xE9E7E3)
+        public static let pane = dynamic("pane", dark: 0x1D1D1D, light: 0xF7F6F3)
+        public static let paneDimmed = dynamic("paneDimmed", dark: 0x1A1A1A, light: 0xF2F1EE)
+        public static let raised = dynamic("raised", dark: 0x242424, light: 0xFFFFFF)
+        public static let recess = dynamic("recess", dark: 0x0C0C0C, light: 0xD6D3CE)
+        public static let highlight = dynamic("highlight", dark: 0x282828, light: 0xFFFFFF)
+        public static let overlay = dynamic("overlay", dark: 0x1C1C1C, light: 0xFBFBF9)
+    }
+
+    // MARK: Text colour
+
+    public enum Text {
+        public static var primary: NSColor { .labelColor }
+        public static var secondary: NSColor { .secondaryLabelColor }
+        public static var tertiary: NSColor { .tertiaryLabelColor }
+        public static var disabled: NSColor { .disabledControlTextColor }
+    }
+
+    // MARK: Type
+
+    /// Text styles track the system so Dynamic Type and future SDK metrics
+    /// apply. Two contract styles have no exact macOS style: `headline` is
+    /// semibold, not the system's bold, and `caption1` is 11 pt, which macOS
+    /// names `subheadline`.
+    public enum Font {
+        public static var title1: NSFont { NSFont.preferredFont(forTextStyle: .title1) }
+        public static var title3: NSFont { NSFont.preferredFont(forTextStyle: .title3) }
+        public static var headline: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .semibold) }
+        public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
+        public static var callout: NSFont { NSFont.preferredFont(forTextStyle: .callout) }
+        public static var caption1: NSFont { NSFont.preferredFont(forTextStyle: .subheadline) }
+        /// The terminal and key glyphs are the only fixed-size text.
+        public static let monoSize: CGFloat = 12
+        public static var mono: NSFont { NSFont.monospacedSystemFont(ofSize: monoSize, weight: .regular) }
+
+        private static func weighted(_ font: NSFont, _ weight: NSFont.Weight) -> NSFont {
+            let descriptor = font.fontDescriptor.addingAttributes([
+                .traits: [NSFontDescriptor.TraitKey.weight: weight],
+            ])
+            return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        }
+    }
+
+    // MARK: Spacing
+
+    public enum Space {
+        public static let xxs: CGFloat = 2
+        public static let xs: CGFloat = 4
+        public static let s: CGFloat = 6
+        public static let m: CGFloat = 8
+        public static let l: CGFloat = 12
+        public static let xl: CGFloat = 16
+        public static let xxl: CGFloat = 20
+        public static let xxxl: CGFloat = 24
+        public static let huge: CGFloat = 32
+
+        public static let gap: CGFloat = m
+        public static let paneInset: CGFloat = s
+        public static let panePadding: CGFloat = m
+    }
+
+    // MARK: Radii
+
+    public enum Radius {
+        public static let control: CGFloat = 6
+        public static let window: CGFloat = 16
+        /// Concentric with the window: window radius minus the pane inset.
+        public static let pane: CGFloat = window - Space.paneInset
+        public static let panel: CGFloat = 14
+        /// Pills only.
+        public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
+    }
+
+    // MARK: Heights
+
+    /// The titlebar has no token: the system's unified toolbar sets it.
+    public enum Height {
+        public static let tab: CGFloat = 28
+        public static let toolbarControl: CGFloat = 24
+        public static let paneHeader: CGFloat = 22
+        public static let row: CGFloat = 28
+        public static let paletteRow: CGFloat = 28
+        public static let toast: CGFloat = 32
+        /// Header, a 24 pt body and padding must fit.
+        public static let paneMinimum: CGFloat = 56
+    }
+
+    // MARK: Motion
+
+    public struct Motion: Sendable {
+        public let duration: TimeInterval
+        public let timing: CAMediaTimingFunctionName
+
+        public var timingFunction: CAMediaTimingFunction { CAMediaTimingFunction(name: timing) }
+
+        public static let hover = Motion(duration: 0.12, timing: .easeOut)
+        public static let overlay = Motion(duration: 0.20, timing: .easeInEaseOut)
+        public static let structural = Motion(duration: 0.24, timing: .easeInEaseOut)
+
+        /// Zero when Reduce Motion is on, so callers never branch.
+        @MainActor public var effectiveDuration: TimeInterval {
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : duration
+        }
+    }
+
+    // MARK: Helpers
+
+    private static func dynamic(_ name: String, dark: UInt32, light: UInt32) -> NSColor {
+        NSColor(name: NSColor.Name("davinci.\(name)")) { appearance in
+            rgb(appearance.isDarkVariant ? dark : light)
+        }
+    }
+
+    private static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+
+extension NSAppearance {
+    /// True for every dark variant, including high-contrast and vibrant dark.
+    public var isDarkVariant: Bool {
+        bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+            .map { $0 == .darkAqua || $0 == .accessibilityHighContrastDarkAqua } ?? false
+    }
+}
