@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// The ⌘K panel: one field over a `FinderSource` snapshot.
+/// The ⌘K command palette: one field over a `FinderSource` snapshot.
 ///
 /// The panel owns no workspace state. `present` asks the source for a fresh
 /// snapshot, every keystroke recomputes the list from the immutable index, and
@@ -31,24 +31,33 @@ public final class FinderPanelController: NSWindowController {
     private let searchField = NSSearchField()
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
-    private let emptyLabel = NSTextField(labelWithString: "No matches")
+
+    private let surface = NSVisualEffectView()
+    private let emptyState = NSStackView()
+    private let footer = NSTextField(labelWithString: "")
 
     public init() {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+        let panel = PalettePanel(
+            contentRect: NSRect(
+                x: 0, y: 0,
+                width: DesignTokens.Palette.width,
+                height: DesignTokens.Palette.height
+            ),
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Finder"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+        panel.title = "Command Palette"
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         super.init(window: panel)
+        panel.delegate = self
         configureContent()
     }
 
@@ -62,20 +71,25 @@ public final class FinderPanelController: NSWindowController {
     public func present(from parent: NSWindow? = nil) {
         reloadItems()
         guard let window else { return }
-        if let anchor = parent ?? NSApp.keyWindow {
-            let anchorFrame = anchor.frame
-            let size = window.frame.size
-            let origin = NSPoint(
-                x: anchorFrame.midX - size.width / 2,
-                y: anchorFrame.midY - size.height / 2 + anchorFrame.height / 6
-            )
-            window.setFrame(NSRect(origin: origin, size: size), display: false)
+        if let anchor = parent ?? NSApp.keyWindow, anchor !== window {
+            window.setFrameOrigin(Self.origin(for: window.frame.size, below: anchor))
         } else {
             window.center()
         }
+        DesignTokens.applyPanelRim(to: surface)
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
+    }
+
+    /// Top centre of the anchor, a fixed gap below its titlebar and toolbar.
+    static func origin(for size: NSSize, below anchor: NSWindow) -> NSPoint {
+        let frame = anchor.frame
+        let contentTop = frame.minY + anchor.contentLayoutRect.maxY
+        return NSPoint(
+            x: (frame.midX - size.width / 2).rounded(),
+            y: (contentTop - DesignTokens.Palette.topOffset - size.height).rounded()
+        )
     }
 
     public func dismiss() {
@@ -131,7 +145,7 @@ public final class FinderPanelController: NSWindowController {
     }
 
     private func reload() {
-        emptyLabel.isHidden = !model.results.isEmpty
+        emptyState.isHidden = !model.results.isEmpty
         tableView.reloadData()
         syncSelection()
     }
@@ -148,58 +162,119 @@ public final class FinderPanelController: NSWindowController {
     // MARK: Content
 
     private func configureContent() {
-        guard let content = window?.contentView else { return }
+        guard let panel = window else { return }
 
-        searchField.placeholderString = "Search panes, tabs, windows, directories and commands"
-        searchField.font = .systemFont(ofSize: 16)
-        searchField.focusRingType = .none
+        surface.material = .popover
+        surface.blendingMode = .behindWindow
+        surface.state = .active
+        surface.wantsLayer = true
+        surface.layer?.cornerRadius = DesignTokens.Radius.panel
+        surface.layer?.cornerCurve = .continuous
+        surface.layer?.masksToBounds = true
+        panel.contentView = surface
+        let content = surface
+
+        searchField.placeholderString = "Search commands, panes, tabs and directories"
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.setAccessibilityLabel("Finder search")
+        searchField.setAccessibilityLabel("Command palette search")
 
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("finder"))
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("palette"))
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
         tableView.headerView = nil
-        tableView.rowHeight = 44
+        tableView.style = .inset
+        tableView.rowHeight = DesignTokens.Height.paletteRow
+        tableView.intercellSpacing = .zero
         tableView.dataSource = self
         tableView.delegate = self
         tableView.backgroundColor = .clear
         tableView.focusRingType = .none
         tableView.target = self
-        tableView.doubleAction = #selector(activateClickedRow(_:))
-        tableView.setAccessibilityLabel("Finder results")
+        tableView.action = #selector(activateClickedRow(_:))
+        tableView.setAccessibilityLabel("Command palette results")
 
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.alignment = .center
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        configureEmptyState()
 
-        content.addSubview(searchField)
-        content.addSubview(scrollView)
-        content.addSubview(emptyLabel)
+        footer.attributedStringValue = Self.footerText()
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        footer.setAccessibilityLabel("Up and Down to move, Return to open, Escape to close")
 
+        for view in [searchField, scrollView, emptyState, footer] as [NSView] {
+            content.addSubview(view)
+        }
+
+        let space = DesignTokens.Space.self
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
-            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
-            searchField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
+            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: space.l),
+            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: space.l),
+            searchField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -space.l),
 
-            scrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 12),
+            scrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: space.m),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            scrollView.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -space.m),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            footer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: space.l),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -space.l),
+            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -space.m),
+
+            emptyState.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+            emptyState.widthAnchor.constraint(lessThanOrEqualTo: scrollView.widthAnchor, constant: -space.huge),
         ])
 
         reload()
+    }
+
+    /// No-results state: symbol, title and one caption. There is no action to
+    /// offer, so there is no button.
+    private func configureEmptyState() {
+        let config = NSImage.SymbolConfiguration(pointSize: DesignTokens.Icon.emptyState, weight: .regular)
+        let symbol = NSImageView(
+            image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) ?? NSImage()
+        )
+        symbol.contentTintColor = DesignTokens.Text.secondary
+        let title = NSTextField(labelWithString: "No Results")
+        title.font = DesignTokens.Font.title1
+        title.textColor = DesignTokens.Text.primary
+        let caption = NSTextField(labelWithString: "Try a different search.")
+        caption.font = DesignTokens.Font.caption1
+        caption.textColor = DesignTokens.Text.secondary
+
+        emptyState.orientation = .vertical
+        emptyState.alignment = .centerX
+        emptyState.spacing = DesignTokens.Space.m
+        for view in [symbol, title, caption] { emptyState.addArrangedSubview(view) }
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        emptyState.isHidden = true
+    }
+
+    private static func footerText() -> NSAttributedString {
+        let hints: [(String, String)] = [
+            ("\u{2191}\u{2193}", "Move"),
+            ("\u{21A9}", "Open"),
+            ("\u{238B}", "Close"),
+        ]
+        let text = NSMutableAttributedString()
+        for (index, hint) in hints.enumerated() {
+            if index > 0 { text.append(NSAttributedString(string: "    ")) }
+            text.append(NSAttributedString(string: hint.0, attributes: [
+                .font: DesignTokens.Font.caption1,
+                .foregroundColor: DesignTokens.Text.secondary,
+            ]))
+            text.append(NSAttributedString(string: " " + hint.1, attributes: [
+                .font: DesignTokens.Font.caption1,
+                .foregroundColor: DesignTokens.Text.tertiary,
+            ]))
+        }
+        return text
     }
 
     @objc private func activateClickedRow(_ sender: Any?) {
@@ -266,60 +341,54 @@ extension FinderPanelController: NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
-/// One row: kind, title with matched runs emphasised, detail and shortcut.
+extension FinderPanelController: NSWindowDelegate {
+    public func windowDidResignKey(_ notification: Notification) {
+        dismiss()
+    }
+}
+
+/// Borderless panels refuse key status by default; the palette needs it for
+/// its search field.
+private final class PalettePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// One 28 pt row: the title with matched runs emphasised, and the shortcut
+/// glyphs right-aligned. No kind column and no subtitle.
 @MainActor
 private final class FinderRowView: NSTableCellView {
-    private let kindLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
-    private let detailLabel = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
 
-        kindLabel.font = .systemFont(ofSize: 10, weight: .semibold)
-        kindLabel.textColor = .tertiaryLabelColor
-        kindLabel.alignment = .right
-
-        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        titleLabel.font = DesignTokens.Font.body
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        detailLabel.font = .systemFont(ofSize: 11)
-        detailLabel.textColor = .secondaryLabelColor
-        detailLabel.lineBreakMode = .byTruncatingMiddle
-        detailLabel.maximumNumberOfLines = 1
-
-        shortcutLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        shortcutLabel.textColor = .secondaryLabelColor
+        shortcutLabel.font = DesignTokens.Font.body
+        shortcutLabel.textColor = DesignTokens.Text.secondary
         shortcutLabel.alignment = .right
+        shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        for label in [kindLabel, titleLabel, detailLabel, shortcutLabel] {
+        for label in [titleLabel, shortcutLabel] {
             label.translatesAutoresizingMaskIntoConstraints = false
             addSubview(label)
         }
+        textField = titleLabel
 
+        let space = DesignTokens.Space.self
         NSLayoutConstraint.activate([
-            kindLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            kindLabel.widthAnchor.constraint(equalToConstant: 58),
-            kindLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            titleLabel.leadingAnchor.constraint(equalTo: kindLabel.trailingAnchor, constant: 10),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: space.m),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(
                 lessThanOrEqualTo: shortcutLabel.leadingAnchor,
-                constant: -10
+                constant: -space.m
             ),
-
-            detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            detailLabel.trailingAnchor.constraint(
-                lessThanOrEqualTo: shortcutLabel.leadingAnchor,
-                constant: -10
-            ),
-            detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -7),
-
-            shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -space.m),
             shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -329,21 +398,21 @@ private final class FinderRowView: NSTableCellView {
     }
 
     func configure(with result: FinderResult) {
-        kindLabel.stringValue = result.item.kind.label.uppercased()
         titleLabel.attributedStringValue = Self.highlighted(
             result.item.title,
             ranges: result.titleRanges
         )
-        detailLabel.stringValue = result.item.detail
-        shortcutLabel.stringValue = result.item.shortcut?.display ?? ""
+        shortcutLabel.stringValue = result.item.shortcut?.display
+            ?? (result.item.opensSubmenu ? "\u{203A}" : "")
+        setAccessibilityLabel(result.item.title)
     }
 
     private static func highlighted(_ title: String, ranges: [Range<Int>]) -> NSAttributedString {
-        let baseFont = NSFont.systemFont(ofSize: 13, weight: .medium)
-        let boldFont = NSFont.systemFont(ofSize: 13, weight: .bold)
+        let baseFont = DesignTokens.Font.body
+        let boldFont = DesignTokens.Font.headline
         let text = NSMutableAttributedString(
             string: title,
-            attributes: [.font: baseFont, .foregroundColor: NSColor.labelColor]
+            attributes: [.font: baseFont, .foregroundColor: DesignTokens.Text.primary]
         )
         guard !ranges.isEmpty else { return text }
 

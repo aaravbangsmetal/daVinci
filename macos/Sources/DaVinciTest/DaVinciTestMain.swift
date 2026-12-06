@@ -82,8 +82,9 @@ struct DaVinciTestMain {
         let editMenu = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
         let finder = editMenu?.items.first { $0.keyEquivalent == "k" }
         check(
-            "edit menu opens the Finder on Command-K",
+            "edit menu opens the Command Palette on Command-K",
             finder?.action == #selector(FinderPanelController.showFinder(_:))
+                && finder?.title == "Command Palette\u{2026}"
         )
 
         let viewMenu = menu.items.first { $0.submenu?.title == "View" }?.submenu

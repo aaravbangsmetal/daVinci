@@ -1,3 +1,4 @@
+import AppKit
 import DaVinciKit
 import Dispatch
 import Foundation
@@ -366,6 +367,48 @@ enum FinderChecks {
         check("finder: reload clears the query", panel.model.query.isEmpty)
         check("finder: reload restores every row", panel.model.results.count == 3)
         check("finder: rejected action reports failure", !panel.activateSelected())
+
+        // Palette chrome: borderless, no traffic lights, 28 pt rows.
+        let window = panel.window
+        check(
+            "palette: borderless with no titlebar",
+            window.map { !$0.styleMask.contains(.titled) } == true
+        )
+        check(
+            "palette: no close, minimise or zoom button",
+            [.closeButton, .miniaturizeButton, .zoomButton].allSatisfy {
+                window?.standardWindowButton($0) == nil
+            }
+        )
+        check(
+            "palette: clear, shadowed, floating panel that hides on deactivate",
+            window?.isOpaque == false
+                && window?.backgroundColor == .clear
+                && window?.hasShadow == true
+                && window?.level == .floating
+                && window?.hidesOnDeactivate == true
+        )
+        check("palette: panel can take key focus", window?.canBecomeKey == true)
+        let effect = window?.contentView as? NSVisualEffectView
+        check(
+            "palette: popover material with panel radius",
+            effect?.material == .popover
+                && effect?.layer?.cornerRadius == DesignTokens.Radius.panel
+        )
+        let table = window?.contentView.flatMap { firstTable(in: $0) }
+        check(
+            "palette: rows are 28 pt",
+            table.map { abs($0.rowHeight - 28) <= 1 } == true
+        )
+        check("palette: one column, no category column", table?.numberOfColumns == 1)
+    }
+
+    private static func firstTable(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView { return table }
+        for subview in view.subviews {
+            if let table = firstTable(in: subview) { return table }
+        }
+        return nil
     }
 }
 

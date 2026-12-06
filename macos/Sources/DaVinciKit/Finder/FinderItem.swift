@@ -128,6 +128,10 @@ public enum FinderAction: Equatable, Sendable {
 
 /// One searchable row.
 public struct FinderItem: Identifiable, Equatable, Sendable {
+    /// True when choosing the row opens a further choice instead of acting,
+    /// so the palette shows `›` in place of a shortcut.
+    public var opensSubmenu: Bool { action == .promptConnectMachine }
+
     public let id: FinderItemID
     public let kind: FinderItemKind
     public let title: String
