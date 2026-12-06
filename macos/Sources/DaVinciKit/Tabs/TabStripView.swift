@@ -85,6 +85,45 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         didSet { canvas.needsDisplay = true }
     }
 
+    /// Supplies the machine menu shown when the identity is clicked. It is a
+    /// static hook so the machine controller can serve every window's strip
+    /// without the window session knowing about machines.
+    public static var identityMenuProvider: (@MainActor (TabStripView) -> NSMenu?)?
+
+    /// The identity's frame in view coordinates, for tests and menu anchoring.
+    public var identityFrame: NSRect { identityWidth > 0 ? identityRect : .zero }
+
+    private var identityMenuOpen = false {
+        didSet { canvas.needsDisplay = true }
+    }
+
+    private var identitySymbolName: String {
+        identityIsRemote ? "server.rack" : Self.localMachineSymbolName
+    }
+
+    /// `laptopcomputer` or `desktopcomputer`, from the hardware model.
+    public static let localMachineSymbolName: String = {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        guard size > 0 else { return "desktopcomputer" }
+        var bytes = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.model", &bytes, &size, nil, 0)
+        let model = String(cString: bytes)
+        return model.hasPrefix("MacBook") ? "laptopcomputer" : "desktopcomputer"
+    }()
+
+    private func showIdentityMenu() {
+        guard let menu = Self.identityMenuProvider?(self) else { return }
+        let rect = identityRect
+        identityMenuOpen = true
+        menu.popUp(
+            positioning: nil,
+            at: NSPoint(x: rect.minX, y: rect.maxY + 4),
+            in: self
+        )
+        identityMenuOpen = false
+    }
+
     private var stripLayout = TabStripLayout(items: [], width: 0)
     /// Exposed so the host and tests can tell how far an overflowing strip
     /// has scrolled. Only the view changes it.
@@ -106,6 +145,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     private var renameField: TabRenameField?
     private var renameIndex: Int?
     private var tabAccessibilityElements: [NSAccessibilityElement] = []
+    private let identityAccessibilityElement = TabAccessibilityElement()
 
     private let backdrop = NSVisualEffectView()
     private let canvas = TabStripCanvas()
@@ -293,7 +333,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
     }
 
     private var plusRect: NSRect {
-        let side: CGFloat = 26
+        let side: CGFloat = 30
         return NSRect(
             x: max(0, bounds.width - reservedTrailing)
                 + (reservedTrailing - side) / 2 - 2,
@@ -303,9 +343,9 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         )
     }
 
-    private static let identityFont = NSFont.systemFont(ofSize: 11, weight: .medium)
-    private static let identityHeight: CGFloat = 22
-    private static let identityMaxWidth: CGFloat = 180
+    private static let identityFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    private static let identityHeight: CGFloat = 30
+    private static let identityMaxWidth: CGFloat = 240
 
     /// Below this width the identity gives its room back to the tabs.
     private static let identityMinimumStripWidth: CGFloat = 640
@@ -318,7 +358,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             withAttributes: [.font: Self.identityFont]
         ).width
         // icon + gaps + trailing gap before the plus control
-        return min(Self.identityMaxWidth, ceil(text) + 34) + 6
+        return min(Self.identityMaxWidth, ceil(text) + 50) + 6
     }
 
     private var identityRect: NSRect {
@@ -699,13 +739,14 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
         if lifted {
             drawGlass(in: frame, alpha: 1, lifted: true)
-        } else if !selected, hover > 0.01 {
-            NSColor.labelColor.withAlphaComponent(0.07 * hover).setFill()
+        } else if !selected {
+            let rest: CGFloat = increaseContrast ? 0.08 : 0.04
+            NSColor.labelColor.withAlphaComponent(rest + 0.05 * hover).setFill()
             NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
         }
 
         let badge = NSRect(
-            x: frame.minX + TabStripMetrics.horizontalPadding - 1,
+            x: frame.minX + TabStripMetrics.horizontalPadding,
             y: frame.midY - TabStripMetrics.badgeSize / 2,
             width: TabStripMetrics.badgeSize,
             height: TabStripMetrics.badgeSize
@@ -721,15 +762,15 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         let titleX = badge.maxX + TabStripMetrics.badgeSpacing
         let titleRect = NSRect(
             x: titleX,
-            y: frame.midY - 8,
-            width: max(0, close.minX - 2 - titleX),
-            height: 16
+            y: frame.midY - 9,
+            width: max(0, (hover > 0.01 ? close.minX - 2 : frame.maxX - 12) - titleX),
+            height: 18
         )
         if renameIndex == nil || items.firstIndex(where: { $0.id == item.id }) != renameIndex {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byTruncatingTail
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 12, weight: selected ? .medium : .regular),
+                .font: NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .medium),
                 .foregroundColor: selected ? NSColor.labelColor : NSColor.secondaryLabelColor,
                 .paragraphStyle: paragraph,
             ]
@@ -787,14 +828,23 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
     private func drawBadge(in rect: NSRect, item: TabStripItem, selected: Bool) {
         let circle = NSBezierPath(ovalIn: rect)
-        (selected
-            ? NSColor.controlAccentColor
-            : NSColor.labelColor.withAlphaComponent(0.09)).setFill()
-        circle.fill()
+        if selected {
+            // A soft top-to-bottom accent gradient reads as a lit glass bead.
+            let accent = NSColor.controlAccentColor
+            let top = accent.blended(withFraction: 0.18, of: .white) ?? accent
+            NSGradient(starting: top, ending: accent)?.draw(in: circle, angle: -90)
+            NSColor.white.withAlphaComponent(0.22).setStroke()
+            let rim = NSBezierPath(ovalIn: rect.insetBy(dx: 0.25, dy: 0.25))
+            rim.lineWidth = 0.5
+            rim.stroke()
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.1).setFill()
+            circle.fill()
+        }
         drawSymbol(
             Self.symbol(
-                "terminal.fill",
-                size: 8.5,
+                "apple.terminal.fill",
+                size: 10.5,
                 weight: .semibold,
                 color: selected ? .white : .secondaryLabelColor
             ),
@@ -802,7 +852,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         )
 
         guard item.hasBell || item.hasUnseenOutput else { return }
-        let dot = NSRect(x: rect.maxX - 5, y: rect.minY - 1, width: 7, height: 7)
+        let dot = NSRect(x: rect.maxX - 6, y: rect.minY - 1, width: 8, height: 8)
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
         (item.hasBell ? NSColor.systemOrange : NSColor.controlAccentColor).setFill()
@@ -816,7 +866,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         }
         let image = Self.symbol(
             "xmark",
-            size: 8,
+            size: 9,
             weight: .bold,
             color: NSColor.secondaryLabelColor.withAlphaComponent(alpha)
         )
@@ -828,15 +878,17 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         let rect = identityRect
         guard rect.width > 0 else { return }
         let radius = rect.height / 2
-        NSColor.labelColor.withAlphaComponent(hover == .identity ? 0.09 : 0.055).setFill()
+        let pressed = identityMenuOpen
+        let fill: CGFloat = pressed ? 0.12 : hover == .identity ? 0.085 : (increaseContrast ? 0.08 : 0.045)
+        NSColor.labelColor.withAlphaComponent(fill).setFill()
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
 
-        let icon = NSRect(x: rect.minX + 7, y: rect.minY, width: 14, height: rect.height)
+        let icon = NSRect(x: rect.minX + 8, y: rect.minY, width: 20, height: rect.height)
         drawSymbol(
             Self.symbol(
-                identityIsRemote ? "network" : "desktopcomputer",
-                size: 10,
-                weight: .medium,
+                identitySymbolName,
+                size: 13,
+                weight: .regular,
                 color: .secondaryLabelColor
             ),
             centeredIn: icon
@@ -844,10 +896,10 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let textRect = NSRect(
-            x: icon.maxX + 4,
-            y: rect.midY - 7,
-            width: max(0, rect.maxX - 9 - icon.maxX - 4),
-            height: 14
+            x: icon.maxX + 6,
+            y: rect.midY - 8.5,
+            width: max(0, rect.maxX - 12 - icon.maxX - 6),
+            height: 17
         )
         (identityTitle as NSString).draw(
             with: textRect,
@@ -867,7 +919,7 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
             NSBezierPath(ovalIn: rect).fill()
         }
         drawSymbol(
-            Self.symbol("plus", size: 13, weight: .medium, color: .secondaryLabelColor),
+            Self.symbol("plus", size: 15, weight: .regular, color: .secondaryLabelColor),
             centeredIn: rect
         )
     }
@@ -882,6 +934,11 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
 
         if plusRect.insetBy(dx: -4, dy: -4).contains(point) {
             onNewTab?()
+            return
+        }
+
+        if identityWidth > 0, identityRect.contains(point) {
+            showIdentityMenu()
             return
         }
 
@@ -1168,18 +1225,18 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
         guard items.indices.contains(index) else { return }
         finishRename()
         guard let frame = stripLayout.frame(at: index) else { return }
-        let titleX = frame.minX + TabStripMetrics.horizontalPadding - 1
+        let titleX = frame.minX + TabStripMetrics.horizontalPadding
             + TabStripMetrics.badgeSize + TabStripMetrics.badgeSpacing - 4
         let field = TabRenameField(
             frame: NSRect(
                 x: titleX,
-                y: frame.midY - 10,
+                y: frame.midY - 11,
                 width: max(40, frame.maxX - 8 - titleX),
-                height: 20
+                height: 22
             )
         )
         field.stringValue = items[index].title
-        field.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        field.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         field.isBordered = false
         field.isBezeled = true
         field.bezelStyle = .roundedBezel
@@ -1254,8 +1311,18 @@ public final class TabStripView: NSView, NSTextFieldDelegate {
                 elements.append(element)
             }
             tabAccessibilityElements = elements
-            setAccessibilityChildren(elements)
+            setAccessibilityChildren(elements + [identityAccessibilityElement])
         }
+
+        identityAccessibilityElement.setAccessibilityRole(.menuButton)
+        identityAccessibilityElement.setAccessibilityParent(self)
+        identityAccessibilityElement.setAccessibilityLabel("Machine: \(identityTitle)")
+        if let window, identityWidth > 0 {
+            identityAccessibilityElement.setAccessibilityFrame(
+                window.convertToScreen(convert(identityRect, to: nil))
+            )
+        }
+        identityAccessibilityElement.onPress = { [weak self] in self?.showIdentityMenu() }
 
         for (index, item) in items.enumerated() {
             let element = tabAccessibilityElements[index]

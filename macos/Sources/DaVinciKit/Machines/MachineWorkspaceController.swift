@@ -43,6 +43,96 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         self.workspace = MachineWorkspace()
         self.windowMenu = windowMenu
         super.init()
+        TabStripView.identityMenuProvider = { [weak self] strip in
+            self?.machineMenu(for: strip)
+        }
+    }
+
+    // MARK: - Title-bar machine menu
+
+    /// The menu behind the title bar's machine indicator: this Mac, every
+    /// saved or connected SSH machine, then "Add SSH Host…".
+    public func machineMenu(for strip: TabStripView) -> NSMenu {
+        let current = strip.window.flatMap { bindings[ObjectIdentifier($0)]?.machine }
+            ?? workspace.localMachineID
+        let menu = NSMenu(title: "Machines")
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: "Machines"))
+
+        let local = NSMenuItem(
+            title: TabStripView.localMachineName,
+            action: #selector(focusLocalMachine(_:)),
+            keyEquivalent: ""
+        )
+        local.target = self
+        local.image = Self.menuSymbol(TabStripView.localMachineSymbolName)
+        local.state = current == workspace.localMachineID ? .on : .off
+        menu.addItem(local)
+
+        var hosts: [MachineHost] = SavedMachineStore.load().map(\.host)
+        for machine in workspace.remoteMachines {
+            if let host = machine.host, !hosts.contains(host) { hosts.append(host) }
+        }
+        let connected = Dictionary(
+            workspace.remoteMachines.compactMap { machine in machine.host.map { ($0, machine) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for host in hosts {
+            let item = NSMenuItem(
+                title: host.user.map { "\($0)@\(host.displayName)" } ?? host.displayName,
+                action: #selector(connectMachine(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = host.rawValue
+            item.image = Self.menuSymbol("server.rack")
+            if let machine = connected[host] {
+                item.state = machine.id == current ? .on : .off
+                if !machine.state.acceptsInput {
+                    item.toolTip = machine.state.label
+                    if #available(macOS 14.4, *) { item.subtitle = machine.state.label }
+                }
+            }
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+        let add = NSMenuItem(
+            title: "Add SSH Host…",
+            action: #selector(addSSHHost(_:)),
+            keyEquivalent: ""
+        )
+        add.target = self
+        add.image = Self.menuSymbol("plus")
+        menu.addItem(add)
+        return menu
+    }
+
+    private static func menuSymbol(_ name: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    }
+
+    @objc private func focusLocalMachine(_ sender: NSMenuItem) {
+        guard let window = windows[workspace.localMachineID]?.first(where: { $0.isVisible })
+            ?? windows[workspace.localMachineID]?.first
+        else { return }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    @objc private func connectMachine(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let host = MachineHost(rawValue: raw)
+        else { return }
+        connect(to: host)
+    }
+
+    @objc private func addSSHHost(_ sender: NSMenuItem) {
+        AddSSHHostSheet.present(on: NSApp.keyWindow) { [weak self] machine in
+            guard let machine else { return }
+            SavedMachineStore.save(machine)
+            self?.connect(to: machine.host)
+        }
     }
 
     public var localMachineID: MachineID { workspace.localMachineID }
@@ -81,6 +171,8 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
                 self?.setState(state, for: machineID)
             }
             session.attach(to: window)
+            session.tabStripView.identityTitle = host.displayName
+            session.tabStripView.identityIsRemote = true
             sessions[ObjectIdentifier(window)] = session
             session.start()
         } catch {

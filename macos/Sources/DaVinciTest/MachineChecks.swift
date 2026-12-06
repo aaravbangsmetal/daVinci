@@ -12,6 +12,44 @@ enum MachineChecks {
         finderChecks(check)
         windowChecks(check)
         remoteWindowChecks(check)
+        savedMachineChecks(check)
+    }
+
+    private static func savedMachineChecks(_ check: (String, Bool) -> Void) {
+        let full = SavedMachine.make(
+            address: "build.example", user: "deploy", port: "2222", identityFile: "~/.ssh/id_ed25519"
+        )
+        check("saved machines: fields form a host", full?.host.sshDestination == "deploy@build.example")
+        check("saved machines: port is kept", full?.host.port == 2222)
+        check("saved machines: port 22 is implied", SavedMachine.make(
+            address: "a.example", user: "", port: "22", identityFile: ""
+        )?.host.port == nil)
+        check("saved machines: IPv6 is bracketed", SavedMachine.make(
+            address: "fe80::1", user: "me", port: "2200", identityFile: ""
+        )?.host.address == "fe80::1")
+        check("saved machines: option-like host is rejected", SavedMachine.make(
+            address: "-oProxyCommand=x", user: "", port: "", identityFile: ""
+        ) == nil)
+        check("saved machines: bad port is rejected", SavedMachine.make(
+            address: "a.example", user: "", port: "70000", identityFile: ""
+        ) == nil)
+        check("saved machines: relative key path is rejected", SavedMachine.make(
+            address: "a.example", user: "", port: "", identityFile: "id_rsa"
+        ) == nil)
+
+        guard let full else { return }
+        let text = SavedMachineStore.render([full])
+        check("saved machines: render round-trips", SavedMachineStore.parse(text) == [full])
+        check("saved machines: junk is skipped", SavedMachineStore.parse(
+            "[[host]]\naddress = \"-bad\"\n[[host]]\naddress = \"ok.example\"\n"
+        ).map(\.host.address) == ["ok.example"])
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-machines-\(UUID().uuidString).toml")
+        defer { try? FileManager.default.removeItem(at: url) }
+        SavedMachineStore.save(full, to: url)
+        SavedMachineStore.save(full, to: url)
+        check("saved machines: save replaces the same host", SavedMachineStore.load(from: url) == [full])
     }
 
     private static func hostChecks(_ check: (String, Bool) -> Void) {

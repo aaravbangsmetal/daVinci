@@ -80,9 +80,8 @@ fallback and window restoration.
   states. `TerminalWindowSession` shows the same overlay for each and binds its
   Retry/Reconnect button to a fresh connection attempt.
 - `AboutPanel` reads `CFBundleShortVersionString` and `CFBundleVersion` from the
-  bundle and falls back to the client version outside a bundle. `AppIcon` uses
-  the original `brand/davinci.icns` when present and otherwise draws a small
-  procedural tile; neither is derived from another terminal.
+  bundle and falls back to the client version outside a bundle. The app sets no
+  icon, so the Dock and About panel show AppKit's default application icon.
 - `WindowRestorationController` merges one window's frame into
   `window-frames.json` beside the other app state, honors
   `window.restoreFrames`, and restores the display, frame and full-screen state
