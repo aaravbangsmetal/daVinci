@@ -408,6 +408,43 @@ enum TabChecks {
             reserved.reservedTrailing == 30
         )
 
+        let leading = TabStripLayout(items: items, width: 900, reservedLeading: 80)
+        check(
+            "tabs-layout: the traffic-light reserve shifts the first tab",
+            (leading.frame(at: 0)?.minX ?? 0) >= 80 + TabStripMetrics.leadingInset - 0.001
+        )
+        let leadingOffset = TabStripLayout.visibilityOffset(
+            for: 0,
+            items: items,
+            width: 900,
+            currentOffset: 500,
+            reservedLeading: 80
+        )
+        let revealed = TabStripLayout(
+            items: items, width: 900, offset: leadingOffset, reservedLeading: 80
+        )
+        check(
+            "tabs-layout: a revealed first tab clears the traffic lights",
+            (revealed.frame(at: 0)?.minX ?? 0) >= 80 + TabStripMetrics.leadingInset - 0.001
+        )
+
+        var spring = TabSpring(0)
+        spring.target = 100
+        var frames = 0
+        var overshot = false
+        while !spring.isSettled, frames < 600 {
+            spring.step(1.0 / 60.0)
+            if spring.value > 100 { overshot = true }
+            frames += 1
+        }
+        check("tabs-motion: a spring settles on its target", abs(spring.value - 100) < 0.05)
+        check("tabs-motion: a spring settles within half a second", frames <= 30)
+        check("tabs-motion: a spring has a small springy overshoot", overshot)
+        spring.target = 0
+        spring.step(1.0 / 60.0)
+        let redirected = spring.value
+        check("tabs-motion: a new target redirects without a jump", redirected > 90 && redirected <= 100)
+
         let empty = TabStripLayout(items: [], width: 900)
         check("tabs-layout: empty strip has no slots", empty.slots.isEmpty)
         check("tabs-layout: zero width does not trap", TabStripLayout(items: items, width: 0).slots.count == 100)

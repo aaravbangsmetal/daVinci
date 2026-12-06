@@ -20,9 +20,19 @@ daemon being involved.
   usable.
 - `TabStripKeyMapper` maps layout-independent key codes to `TabStripCommand`,
   so keyboard behavior is testable without an `NSEvent`.
-- `TabStripView` is the original AppKit strip: rounded tabs, an accent
-  underline on the selected tab, unseen-output dot, drawn bell, inline rename,
-  mouse reorder and VoiceOver children for every tab.
+- `TabStripView` is the original AppKit strip and doubles as the window's
+  title bar. It keeps the traffic lights' space clear (none in full screen),
+  draws capsule tabs with a circular icon badge, a hover-only close control,
+  a glass capsule behind the selected tab, unseen-output and bell marks on
+  the badge, the machine identity and the new-tab control at the trailing
+  edge. Empty space drags the window and a double click follows the system
+  title-bar setting. It also does inline rename, mouse reorder and VoiceOver
+  children for every tab.
+- `TabSpring` drives the strip's motion. Hit testing always uses the
+  laid-out frames; what is drawn follows them on springs, so inserts and
+  removals scale and fade, the selection capsule slides, and a dragged tab
+  follows the pointer while the rest reflow. Every animation is
+  interruptible, and Reduce Motion makes changes immediate.
 
 ## Keyboard
 

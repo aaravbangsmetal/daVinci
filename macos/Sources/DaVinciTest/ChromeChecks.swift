@@ -235,6 +235,29 @@ enum ChromeChecks {
         view.onStart = { started += 1 }
         view.actionButton.performClick(nil)
         check("chrome: the first-run button starts exactly one shell", started == 1)
+        check("chrome: the first-run view is showing before start", view.isShowing)
+        view.start()
+        check("chrome: Command-N on the welcome starts the shell", started == 2)
+        view.hide()
+        check("chrome: a dismissed welcome is not showing", !view.isShowing)
+        view.start()
+        check("chrome: a dismissed welcome cannot start a second shell", started == 2)
+        view.show()
+        check("chrome: the welcome can be shown again", view.isShowing && !view.isHidden)
+
+        let window = AppWindow.make(version: "test")
+        check(
+            "chrome: the window has a unified transparent title bar",
+            window.styleMask.contains(.fullSizeContentView)
+                && window.titlebarAppearsTransparent
+                && window.titleVisibility == .hidden
+                && window.title == "daVinci test"
+        )
+        check(
+            "chrome: the window keeps its traffic lights",
+            window.standardWindowButton(.closeButton) != nil
+                && window.standardWindowButton(.zoomButton) != nil
+        )
     }
 
     // MARK: - Failures

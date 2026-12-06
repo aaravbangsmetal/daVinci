@@ -103,7 +103,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         applyChromeConfig(configStore?.config ?? .default)
         NSApp.activate()
         if !quitsAfterLaunch {
-            window.makeFirstResponder(terminalSession?.paneView)
+            // The welcome keeps focus so Return starts the shell rather than
+            // typing into a terminal that is not connected yet.
+            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+                window.makeFirstResponder(firstRun)
+            } else {
+                window.makeFirstResponder(terminalSession?.paneView)
+            }
             terminalSession?.paneView.refresh()
         }
 
@@ -218,11 +224,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .find:
             NotificationCenter.default.post(name: .davinciShowFind, object: nil)
         case .newWindow:
+            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+                firstRun.start()
+                return
+            }
             NotificationCenter.default.post(
                 name: .davinciShortcutAction, object: ShortcutAction.newWindow
             )
         case .newTab:
-            if let session = activeTerminalSession {
+            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+                firstRun.start()
+            } else if let session = activeTerminalSession {
                 session.newTab()
             } else {
                 NotificationCenter.default.post(
@@ -349,8 +361,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func startConfig() {
         let store = ConfigStore(url: ConfigFile.defaultURL())
         let dispatcher = ShortcutDispatcher(registry: store.config.shortcuts)
-        dispatcher.handler = { action in
-            NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
+        dispatcher.handler = { [weak self] action in
+            // The monitor consumes Command-T and Command-N before the menu
+            // sees them, so route them through the same path as the menu.
+            switch action {
+            case .newTab:
+                self?.perform(.newTab)
+            case .newWindow:
+                self?.perform(.newWindow)
+            default:
+                NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
+            }
         }
         dispatcher.start()
         shortcuts = dispatcher
