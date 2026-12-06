@@ -89,6 +89,8 @@ step release-tests tests/release/run
 # Compare the recorded P8.4 pacing and P0.6 terminal baselines with their
 # targets. See tests/budgets/README.md.
 step budgets tests/budgets/run
+# Banned UI patterns from docs/design.md, against a shrinking baseline.
+step design-lint ./scripts/design-lint
 
 # App checks go here once macos/ exists (P0.3): swift build, the swift test
 # executable, and a check that the app links only libdavinci_client.a.

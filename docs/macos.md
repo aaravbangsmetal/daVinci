@@ -30,6 +30,10 @@ mirror VT → render state → shaped/cached rows → glyph atlas → Metal draw
 
 Build order: correct CoreText view, then Metal. Keep the CoreText path as a test/debug reference, not a second production feature path.
 
+## UI construction
+
+Chrome uses system controls (`NSButton`, `NSSearchField`, `NSTableView`, `NSToolbarItem`, SwiftUI `Form` and `List`), system materials (`NSVisualEffectView`, and system glass once D34's SDK is in use) and semantic colours. Every constant comes from `DesignTokens.swift`. Custom drawing is limited to the tab strip's geometry, split geometry and the terminal grid (D35). [Design](design.md) holds the recipes and the banned patterns that `scripts/design-lint` enforces.
+
 ## Input
 
 Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win; other keys go to the daemon as events and are encoded there. Use `@preconcurrency NSTextInputClient` in Swift 6 mode. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.

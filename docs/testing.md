@@ -58,6 +58,16 @@ Generate sequences of output, resize, input, attach, disconnect, slow-read, exit
 - bounded queues stay bounded;
 - final output precedes exit.
 
+## Visual verification
+
+For a UI change:
+
+1. `scripts/design-lint` passes. `scripts/check` runs it.
+2. Launch the dev build and check light and dark, Increase Contrast, Reduce Motion, 1× and 2×, VoiceOver role, label, value and focus order, full screen and split screen.
+3. Attach light and dark 2× captures, with before/after when chrome changes.
+
+Planned and not yet available: `scripts/design-shot` for repeatable captures, a `davinci-app-test --design` render test that draws the tab strip, pane card and palette offscreen at 2× and asserts the pixel rules in [design](design.md), and an SDK check for D34. Until they exist, say so in the PR.
+
 ## Handoff
 
 Report toolchain, commands, pass/fail, unrun checks and platform. A build alone is not app verification; launch and exercise it.

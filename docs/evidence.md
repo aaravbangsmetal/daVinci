@@ -36,6 +36,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | WebKit SOCKS proxy | Routed `example.com`; made no proxy request for `localhost` or `127.0.0.1` | Remote loopback needs a port forward |
 | WebKit loading | Loopback HTTP worked; remote HTTP failed with −1022 until web-content HTTP was allowed | Scope the exception to web content |
 | Swift 6 text input | Plain `NSTextInputClient` conformance failed with SDK 15.5; `@preconcurrency` compiled | Use it |
+| Toolchain, 6 Dec 2026 | macOS 26.5.1 with Command Line Tools only: SDK 15.5, no `actool`; `vtool` reports the app built with `sdk 15.5`, and it runs in the legacy appearance | An SDK-26 build is required for the system design (D34). Assumption: no pixels have been measured on an SDK-26 build yet |
 
 ## Limits of these tests
 

@@ -89,6 +89,14 @@ Dock and About panel. `tests/package` fails if `CFBundleIconFile` or an `.icns`
 returns. The SVG and PNG are for the site only. Do not add the Leonardo
 likeness, another owner's mark or a film/video motif.
 
+### Icon pipeline
+
+The `V` above is retired as an app icon and no placeholder icon ships. A future
+app icon is a separate design task and follows the macOS 26 pipeline (D34): an
+Icon Composer `.icon` source, compiled by `actool` into `Assets.car` and named
+by `CFBundleIconName`. An `.icns` is only a fallback for systems before macOS
+26. Adding either updates `tests/package` in the same change.
+
 ## Site
 
 `site/index.html` is a single static page: no analytics, cookies, third-party

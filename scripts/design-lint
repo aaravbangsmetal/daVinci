@@ -1,0 +1,93 @@
+#!/bin/sh
+# Fail on a UI pattern that docs/design.md bans, unless the baseline already
+# records it. The baseline is a ratchet: each change that fixes a violation
+# removes its line, and nothing may be added except by --update-baseline in a
+# reviewed change.
+#
+# Usage: scripts/design-lint [--update-baseline]
+# Prints `path:line: message` for each new violation and exits 1 if any.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+root=macos/Sources
+baseline=scripts/design-lint.baseline
+tokens=$root/DaVinciKit/Design/DesignTokens.swift
+
+update=0
+case "${1:-}" in
+  "") ;;
+  --update-baseline) update=1 ;;
+  *) echo "usage: scripts/design-lint [--update-baseline]" >&2; exit 2 ;;
+esac
+
+hits=$(mktemp "${TMPDIR:-/tmp}/design-lint.XXXXXX")
+current=$(mktemp "${TMPDIR:-/tmp}/design-lint.XXXXXX")
+known=$(mktemp "${TMPDIR:-/tmp}/design-lint.XXXXXX")
+trap 'rm -f "$hits" "$current" "$known"' EXIT INT TERM
+
+# rule ID REGEX EXEMPT_PATH_REGEX MESSAGE
+# Appends `path<TAB>line<TAB>id<TAB>message` for each match outside the
+# exempt paths.
+rule() {
+  id=$1 regex=$2 exempt=$3 message=$4
+  grep -rnE --include='*.swift' "$regex" "$root" 2>/dev/null |
+    while IFS= read -r match; do
+      path=${match%%:*}
+      rest=${match#*:}
+      line=${rest%%:*}
+      if [ -n "$exempt" ] && printf '%s\n' "$path" | grep -Eq "$exempt"; then
+        continue
+      fi
+      printf '%s\t%s\t%s\t%s\n' "$path" "$line" "$id" "$message"
+    done >>"$hits"
+}
+
+rule separator-alpha 'separatorColor\.withAlphaComponent' '' \
+  'separatorColor is used at its own alpha (docs/design.md rule 6)'
+rule color-literal 'NSColor\((white|srgbRed):' "^$tokens\$" \
+  'colour literal in chrome; use a DesignTokens surface or a semantic colour'
+rule font-size '(systemFont|monospacedSystemFont)\(ofSize:' "^($tokens|.*/TerminalTheme[^/]*\.swift)\$" \
+  'literal font size; use a DesignTokens.Font text style'
+rule border-width 'layer\?\.borderWidth' "^$tokens\$" \
+  'hand-made border; use the pane edge recipe in docs/design.md'
+rule custom-drawing '(NSBezierPath|NSGradient|NSShadow)' "^($root/TerminalView/.*|$root/DaVinciKit/Tabs/TabStripView\.swift)\$" \
+  'custom drawing outside the terminal renderer and tab strip geometry'
+rule titled-panel 'NSPanel\(styleMask: *\[\.titled' '' \
+  'a palette or popover is a borderless NSPanel (docs/design.md, Command palette)'
+rule shortcut-textfield '(^|[^A-Za-z])(NS)?TextField\((string|text)?.*[Ss]hortcut' '' \
+  'shortcuts use a recorder button, not a text field'
+rule nsview-subclass '(class|final class) [A-Za-z0-9_]+ *: *NSView([^A-Za-z0-9_]|$)' '' \
+  'new NSView subclass; add its recipe to docs/design.md and the baseline in the same change'
+
+cut -f1,3 "$hits" | tr '\t' ':' | LC_ALL=C sort >"$current"
+
+if [ "$update" -eq 1 ]; then
+  cp "$current" "$baseline"
+  echo "design-lint: baseline updated ($(wc -l <"$baseline" | tr -d ' ') entries)"
+  exit 0
+fi
+
+if [ -f "$baseline" ]; then
+  LC_ALL=C sort "$baseline" >"$known"
+else
+  : >"$known"
+fi
+
+# Compare as multisets so a second copy of a recorded pattern in the same
+# file is still new.
+new=$(LC_ALL=C comm -23 "$current" "$known")
+if [ -z "$new" ]; then
+  exit 0
+fi
+
+# Report every line for each new path:pattern, since the baseline does not
+# record which occurrence is the new one.
+printf '%s\n' "$new" | LC_ALL=C sort -u | while IFS= read -r key; do
+  path=${key%:*}
+  id=${key##*:}
+  awk -F '\t' -v p="$path" -v i="$id" '$1 == p && $3 == i { printf "%s:%s: %s [%s]\n", $1, $2, $4, $3 }' "$hits"
+done
+echo "design-lint: new violations; fix them or see docs/design.md" >&2
+exit 1
