@@ -447,6 +447,10 @@ test "view, input and wait fields enforce v0 numeric and cross-field rules" {
     try expectRequest("pane.read", base ++ ",\"source\":\"screen\",\"limit_bytes\":0}", true);
     try expectRequest("pane.read", base ++ ",\"source\":\"future\"}", false);
     try expectResult(.@"pane.read", "{\"text\":\"sample\",\"truncated\":7}", false);
+    try expectRequest("pane.info", base ++ "}", true);
+    try expectResult(.@"pane.info", "{}", true);
+    try expectResult(.@"pane.info", "{\"name\":\"zsh\",\"cwd\":\"/Users\"}", true);
+    try expectResult(.@"pane.info", "{\"name\":7}", false);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"prompt\",\"timeout_ms\":0}", true);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"text\",\"timeout_ms\":0,\"text\":\"sample\"}", true);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"text\",\"timeout_ms\":0,\"text\":\"\"}", false);

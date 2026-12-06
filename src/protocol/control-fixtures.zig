@@ -141,6 +141,15 @@ pub const methods = [_]Fixture{
         .message = "Pane not found.",
     },
     .{
+        .method = .@"pane.info",
+        .request_id = 31,
+        .request = "{\"request_id\":31,\"method\":\"pane.info\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\"}}",
+        .success = "{\"request_id\":31,\"result\":{\"name\":\"vim\",\"executable\":\"/usr/bin/vim\",\"cwd\":\"/tmp\",\"title\":\"notes\"}}",
+        .failure = "{\"request_id\":31,\"error\":{\"code\":\"not_found\",\"message\":\"Pane not found.\"}}",
+        .code = .not_found,
+        .message = "Pane not found.",
+    },
+    .{
         .method = .@"pane.read",
         .request_id = 13,
         .request = "{\"request_id\":13,\"method\":\"pane.read\",\"params\":{\"pane_id\":\"00000000000000000000000000000004\",\"source\":\"history\",\"limit_bytes\":8}}",

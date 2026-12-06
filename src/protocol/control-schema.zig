@@ -50,6 +50,7 @@ pub const Method = enum {
     @"pane.undo",
     @"pane.resize",
     @"pane.read",
+    @"pane.info",
     @"pane.send",
     @"pane.wait",
     @"pane.attach",
@@ -76,6 +77,7 @@ pub fn validParams(method: Method, params: Object) bool {
         .@"pane.resize" => fields(params, &.{ pane_id, required("view_size", .view_size) }),
         .@"pane.attach" => fields(params, &.{ pane_id, required("view_size", .view_size), optional("subscription", .subscription_options) }),
         .@"pane.read" => fields(params, &.{ pane_id, required("source", .read_source), optional("limit_bytes", .uint32) }),
+        .@"pane.info" => fields(params, &.{pane_id}),
         .@"pane.send" => fields(params, &.{ pane_id, optional("text", .text), optional("key", .key) }) and
             ((params.get("text") != null) != (params.get("key") != null)),
         .@"pane.wait" => validWaitParams(params),
@@ -96,6 +98,7 @@ pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
         .@"pane.undo" => fields(result, &.{ required("restored_id", .id), required("kind", .close_kind), revision }),
         .@"pane.resize", .@"pane.send", .@"pane.detach", .@"server.stop" => true,
         .@"pane.read" => fields(result, &.{ required("text", .text), required("truncated", .boolean) }),
+        .@"pane.info" => fields(result, &.{ optional("name", .title), optional("executable", .path), optional("cwd", .path), optional("title", .title) }),
         .@"pane.wait" => validWaitResult(result, wait_kind orelse return false),
         .@"pane.attach" => fields(result, &.{ stream_id, required("epoch", .uint32), optional("output_window_bytes", .window_bytes) }),
     };
