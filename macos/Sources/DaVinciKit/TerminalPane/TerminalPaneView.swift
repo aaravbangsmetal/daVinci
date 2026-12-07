@@ -123,9 +123,15 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         return accepted
     }
 
+    /// The window this pane last focused itself in. Moving a pane between
+    /// split views removes and re-adds it inside the same window; that must
+    /// not make an old pane grab focus back from the pane the user split.
+    private weak var focusedWindow: NSWindow?
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
+        guard let window, window !== focusedWindow else { return }
+        focusedWindow = window
         if window.firstResponder == nil || window.firstResponder === window {
             window.makeFirstResponder(self)
         }
@@ -450,8 +456,6 @@ extension WorkspaceChrome {
             headerIconSize: tokens.Icon.paneHeader,
             controlSize: tokens.Height.paneControl,
             controlSymbolSize: tokens.Icon.paneControl,
-            dividerHitArea: tokens.Line.dividerHitArea,
-            dividerHoverWidth: tokens.Line.dividerHover,
             hoverDuration: tokens.Motion.hover.duration
         )
         WorkspacePaneCardStyle.standard = WorkspacePaneCardStyle(

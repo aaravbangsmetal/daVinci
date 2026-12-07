@@ -115,10 +115,6 @@ public enum DesignTokens {
     public enum Line {
         /// Pane hairline in `separatorColor`.
         public static let paneEdge: CGFloat = 0.5
-        /// Divider capsule under the pointer.
-        public static let dividerHover: CGFloat = 3
-        /// Divider hit area across the split.
-        public static let dividerHitArea: CGFloat = Space.paneGap
         /// Inner rim of a floating panel such as the command palette.
         public static let panelRim: CGFloat = 1
     }

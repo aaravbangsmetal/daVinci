@@ -14,8 +14,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var headerIconSize: CGFloat
     public var controlSize: CGFloat
     public var controlSymbolSize: CGFloat
-    public var dividerHitArea: CGFloat
-    public var dividerHoverWidth: CGFloat
     public var hoverDuration: TimeInterval
 
     public init(
@@ -27,8 +25,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
-        dividerHitArea: CGFloat,
-        dividerHoverWidth: CGFloat,
         hoverDuration: TimeInterval
     ) {
         self.separator = separator
@@ -39,8 +35,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.headerIconSize = headerIconSize
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
-        self.dividerHitArea = dividerHitArea
-        self.dividerHoverWidth = dividerHoverWidth
         self.hoverDuration = hoverDuration
     }
 
@@ -55,8 +49,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: 14,
         controlSize: 24,
         controlSymbolSize: 14,
-        dividerHitArea: 9,
-        dividerHoverWidth: 3,
         hoverDuration: 0.12
     )
 
@@ -347,7 +339,9 @@ final class WorkspacePaneCardView: NSView {
 }
 
 /// The title line: program name and folder. Controls show on the active
-/// pane and while the pointer is over the pane.
+/// pane and while the pointer is over the pane. Everything is placed by
+/// frame; the chrome never engages Auto Layout, which would pin the window
+/// through the split view.
 @MainActor
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
@@ -359,23 +353,19 @@ private final class WorkspacePaneHeaderView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let titleLine = NSStackView()
-    private let controls = NSStackView()
-    private let splitRightButton: NSButton
-    private let splitDownButton: NSButton
-    private let newWindowButton: NSButton
-    private let zoomButton: NSButton
-    private let closeButton: NSButton
+    private let buttons: [NSButton]
     private var trafficLights: NSView?
     private var isHovering = false
     private var isActive = true
 
     init() {
-        splitRightButton = Self.makeButton(symbol: "rectangle.split.2x1", label: "Split Right")
-        splitDownButton = Self.makeButton(symbol: "rectangle.split.1x2", label: "Split Down")
-        newWindowButton = Self.makeButton(symbol: "square.on.square", label: "New Window")
-        zoomButton = Self.makeButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane")
-        closeButton = Self.makeButton(symbol: "xmark", label: "Close Pane")
+        buttons = [
+            Self.makeButton(symbol: "rectangle.split.2x1", label: "Split Right"),
+            Self.makeButton(symbol: "rectangle.split.1x2", label: "Split Down"),
+            Self.makeButton(symbol: "square.on.square", label: "New Window"),
+            Self.makeButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane"),
+            Self.makeButton(symbol: "xmark", label: "Close Pane"),
+        ]
         super.init(frame: .zero)
 
         let chrome = WorkspaceChrome.current
@@ -385,42 +375,26 @@ private final class WorkspacePaneHeaderView: NSView {
         titleLabel.font = chrome.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
-        // The program name keeps its full width; the folder gives way first.
-        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingHead
-        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        titleLine.orientation = .horizontal
-        titleLine.alignment = .firstBaseline
-        titleLine.spacing = chrome.textGap
-        titleLine.detachesHiddenViews = true
-        for view in [iconView, titleLabel, subtitleLabel] as [NSView] {
-            titleLine.addArrangedSubview(view)
-        }
 
-        for (button, action) in [
-            (splitRightButton, #selector(splitRight(_:))),
-            (splitDownButton, #selector(splitDown(_:))),
-            (newWindowButton, #selector(newWindow(_:))),
-            (zoomButton, #selector(toggleZoom(_:))),
-            (closeButton, #selector(close(_:))),
-        ] {
+        let actions = [
+            #selector(splitRight(_:)),
+            #selector(splitDown(_:)),
+            #selector(newWindow(_:)),
+            #selector(toggleZoom(_:)),
+            #selector(close(_:)),
+        ]
+        for (button, action) in zip(buttons, actions) {
             button.target = self
             button.action = action
-            controls.addArrangedSubview(button)
+            addSubview(button)
         }
-        controls.orientation = .horizontal
-        controls.spacing = 0
-        controls.wantsLayer = true
-
-        zoomButton.setButtonType(.pushOnPushOff)
-        for view in [titleLine, controls] as [NSView] {
-            addSubview(view)
-        }
+        buttons[3].setButtonType(.pushOnPushOff)
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(subtitleLabel)
         updateControls(animated: false)
     }
 
@@ -431,17 +405,17 @@ private final class WorkspacePaneHeaderView: NSView {
 
     private static func makeButton(symbol: String, label: String) -> NSButton {
         let chrome = WorkspaceChrome.current
-        let button = NSButton()
+        let button = NSButton(frame: NSRect(
+            x: 0,
+            y: 0,
+            width: chrome.controlSize,
+            height: chrome.controlSize
+        ))
         button.bezelStyle = .accessoryBarAction
         button.showsBorderOnlyWhileMouseInside = true
         button.imagePosition = .imageOnly
         button.symbolConfiguration = .init(pointSize: chrome.controlSymbolSize, weight: .regular)
         button.contentTintColor = .secondaryLabelColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: chrome.controlSize),
-            button.heightAnchor.constraint(equalToConstant: chrome.controlSize),
-        ])
         setSymbol(button, symbol: symbol, label: label)
         return button
     }
@@ -465,6 +439,7 @@ private final class WorkspacePaneHeaderView: NSView {
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         // A zoomed pane shows its toggle on, with the selected bezel.
+        let zoomButton = buttons[3]
         zoomButton.state = zoomed ? .on : .off
         let zoomSymbol = zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         Self.setSymbol(zoomButton, symbol: zoomSymbol, label: zoomed ? "Restore Pane" : "Zoom Pane")
@@ -491,10 +466,10 @@ private final class WorkspacePaneHeaderView: NSView {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = WorkspaceChrome.current.hoverDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                controls.animator().alphaValue = alpha
+                for button in buttons { button.animator().alphaValue = alpha }
             }
         } else {
-            controls.alphaValue = alpha
+            for button in buttons { button.alphaValue = alpha }
         }
         needsLayout = true
     }
@@ -520,35 +495,52 @@ private final class WorkspacePaneHeaderView: NSView {
         super.layout()
         let chrome = WorkspaceChrome.current
         let midY = bounds.height / 2
-        let controlsSize = controls.fittingSize
-        // The controls end at the pane padding, the same inset as the text.
-        controls.frame = NSRect(
-            x: max(0, bounds.width - controlsSize.width - padding),
-            y: midY - controlsSize.height / 2,
-            width: controlsSize.width,
-            height: controlsSize.height
-        )
 
-        if let trafficLights {
-            let size = trafficLights.frame.size
-            trafficLights.frame.origin = NSPoint(
-                x: padding,
-                y: midY - size.height / 2
+        let buttonSize = chrome.controlSize
+        let controlsLeft = max(0, bounds.width - padding - CGFloat(buttons.count) * buttonSize)
+        for (index, button) in buttons.enumerated() {
+            button.frame = NSRect(
+                x: controlsLeft + CGFloat(index) * buttonSize,
+                y: midY - buttonSize / 2,
+                width: buttonSize,
+                height: buttonSize
             )
         }
 
+        if let trafficLights {
+            let size = trafficLights.frame.size
+            trafficLights.frame.origin = NSPoint(x: padding, y: midY - size.height / 2)
+        }
         let trafficTrailing = trafficLights.map { $0.frame.maxX + chrome.textGap } ?? padding
-        // Labels may run under hidden controls; shown controls keep their room.
-        let textLimit = controlsVisible
-            ? controls.frame.minX - chrome.textGap
-            : bounds.width - padding
-        let lineSize = titleLine.fittingSize
-        titleLine.frame = NSRect(
+
+        let iconSize = chrome.headerIconSize
+        iconView.frame = NSRect(
             x: trafficTrailing,
-            y: (midY - lineSize.height / 2).rounded(),
-            width: max(0, min(lineSize.width, textLimit - trafficTrailing)),
-            height: lineSize.height
+            y: midY - iconSize / 2,
+            width: iconSize,
+            height: iconSize
         )
+
+        // One line height for both labels keeps their baselines together.
+        let titleSize = titleLabel.fittingSize
+        let subtitleSize = subtitleLabel.isHidden ? .zero : subtitleLabel.fittingSize
+        let lineHeight = max(titleSize.height, subtitleSize.height)
+        let lineY = (bounds.height - lineHeight) / 2
+        let textLimit = controlsVisible ? controlsLeft - chrome.textGap : bounds.width - padding
+        let iconTrailing = iconView.frame.maxX + chrome.textGap
+        let titleWidth = max(0, min(titleSize.width, textLimit - iconTrailing))
+        titleLabel.frame = NSRect(x: iconTrailing, y: lineY, width: titleWidth, height: lineHeight)
+        if subtitleLabel.isHidden {
+            subtitleLabel.frame = .zero
+        } else {
+            let subtitleX = titleLabel.frame.maxX + chrome.textGap
+            subtitleLabel.frame = NSRect(
+                x: subtitleX,
+                y: lineY,
+                width: max(0, min(subtitleSize.width, textLimit - subtitleX)),
+                height: lineHeight
+            )
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -567,7 +559,7 @@ private final class WorkspacePaneHeaderView: NSView {
     // belong to the header itself so a drag there moves the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if hit.isDescendant(of: controls) {
+        if buttons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
             return controlsVisible ? hit : self
         }
         if let trafficLights, hit === trafficLights || hit.isDescendant(of: trafficLights) {
