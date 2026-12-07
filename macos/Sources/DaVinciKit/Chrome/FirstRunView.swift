@@ -60,13 +60,13 @@ public final class FirstRunView: NSView {
             iconView.heightAnchor.constraint(equalToConstant: 72),
         ])
 
-        titleLabel.font = .systemFont(ofSize: 22, weight: .semibold)
+        titleLabel.font = NSFont.preferredFont(forTextStyle: .title1)
         titleLabel.textColor = .labelColor
         titleLabel.alignment = .center
 
         detailLabel.stringValue = "Shells run in a small background daemon, so every "
             + "session keeps going when this window closes."
-        detailLabel.font = .systemFont(ofSize: 13)
+        detailLabel.font = NSFont.preferredFont(forTextStyle: .body)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
         detailLabel.preferredMaxLayoutWidth = 340
@@ -82,7 +82,7 @@ public final class FirstRunView: NSView {
             "Creates a shell in the daemon and attaches this window to it."
         )
 
-        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         hintLabel.textColor = .tertiaryLabelColor
         hintLabel.alignment = .center
         hintLabel.setAccessibilityElement(false)

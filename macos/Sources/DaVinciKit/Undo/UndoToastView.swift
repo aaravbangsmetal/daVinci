@@ -24,15 +24,14 @@ public final class UndoToastView: NSView {
         OverlayTransition.styleGlass(glass, radius: Self.height / 2)
         glass.material = .hudWindow
         addSubview(glass)
-        shadow = NSShadow()
-        layer?.shadowOpacity = 0.18
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = NSSize(width: 0, height: -2)
 
-        messageLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        messageLabel.font = NSFont.preferredFont(forTextStyle: .callout)
         messageLabel.lineBreakMode = .byTruncatingTail
         messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        detailLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.font = .monospacedDigitSystemFont(
+            ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize,
+            weight: .regular
+        )
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .right
         detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)

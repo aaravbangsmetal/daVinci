@@ -84,19 +84,19 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     public let inspectorButton: NSButton
     public let openExternalButton: NSButton
 
-    public let findBar: NSView
+    public let findBar: NSVisualEffectView
     public let findField: NSTextField
     public let findStatusLabel: NSTextField
     public let findPreviousButton: NSButton
     public let findNextButton: NSButton
     public let findDoneButton: NSButton
 
-    public let limitsBar: NSView
+    public let limitsBar: NSVisualEffectView
     public let limitsLabel: NSTextField
     public let limitsOpenExternalButton: NSButton
     public let limitsDismissButton: NSButton
 
-    public let downloadsBar: NSView
+    public let downloadsBar: NSVisualEffectView
     public let downloadsSummaryLabel: NSTextField
     public let downloadsDestinationLabel: NSTextField
     public let downloadsRevealButton: NSButton
@@ -123,18 +123,18 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         addressField.lineBreakMode = .byTruncatingTail
         addressField.setAccessibilityLabel("Address")
 
-        findBar = NSView()
+        findBar = NSVisualEffectView()
         findField = NSTextField()
         findField.placeholderString = "Find in page"
         findField.setAccessibilityLabel("Find in page")
         findStatusLabel = NSTextField(labelWithString: "")
-        findStatusLabel.font = .systemFont(ofSize: 11)
+        findStatusLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         findStatusLabel.textColor = .secondaryLabelColor
         findPreviousButton = NSButton(title: "Previous", target: nil, action: nil)
         findNextButton = NSButton(title: "Next", target: nil, action: nil)
         findDoneButton = NSButton(title: "Done", target: nil, action: nil)
 
-        limitsBar = NSView()
+        limitsBar = NSVisualEffectView()
         limitsLabel = NSTextField(wrappingLabelWithString: "")
         limitsOpenExternalButton = NSButton(
             title: BrowserLimitations.openExternalTitle,
@@ -147,7 +147,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
             action: nil
         )
 
-        downloadsBar = NSView()
+        downloadsBar = NSVisualEffectView()
         downloadsSummaryLabel = NSTextField(labelWithString: "")
         downloadsDestinationLabel = NSTextField(labelWithString: "")
         downloadsRevealButton = NSButton(title: "Show in Finder", target: nil, action: nil)
@@ -162,6 +162,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         rootStack.orientation = .vertical
         rootStack.spacing = 0
         rootStack.distribution = .fill
+        rootStack.alignment = .width
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
         NSLayoutConstraint.activate([
@@ -284,9 +285,22 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     }
 
     private func buildLimitsBar() {
-        limitsBar.wantsLayer = true
-        limitsBar.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.12).cgColor
+        limitsBar.material = .contentBackground
+        limitsBar.blendingMode = .withinWindow
+        limitsBar.state = .followsWindowActiveState
         limitsBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let tint = NSView()
+        tint.wantsLayer = true
+        tint.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.12).cgColor
+        tint.translatesAutoresizingMaskIntoConstraints = false
+        limitsBar.addSubview(tint)
+        NSLayoutConstraint.activate([
+            tint.leadingAnchor.constraint(equalTo: limitsBar.leadingAnchor),
+            tint.trailingAnchor.constraint(equalTo: limitsBar.trailingAnchor),
+            tint.topAnchor.constraint(equalTo: limitsBar.topAnchor),
+            tint.bottomAnchor.constraint(equalTo: limitsBar.bottomAnchor),
+        ])
 
         let stack = NSStackView()
         stack.orientation = .horizontal
@@ -295,11 +309,11 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: BrowserLimitations.title)
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.font = NSFont.preferredFont(forTextStyle: .headline)
         title.setContentHuggingPriority(.required, for: .horizontal)
         stack.addArrangedSubview(title)
 
-        limitsLabel.font = .systemFont(ofSize: 11)
+        limitsLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         limitsLabel.textColor = .secondaryLabelColor
         limitsLabel.maximumNumberOfLines = 2
         limitsLabel.lineBreakMode = .byWordWrapping
@@ -332,8 +346,9 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     }
 
     private func buildDownloadsBar() {
-        downloadsBar.wantsLayer = true
-        downloadsBar.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        downloadsBar.material = .headerView
+        downloadsBar.blendingMode = .withinWindow
+        downloadsBar.state = .followsWindowActiveState
         downloadsBar.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
@@ -343,16 +358,16 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: "Downloads")
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.font = NSFont.preferredFont(forTextStyle: .headline)
         title.setContentHuggingPriority(.required, for: .horizontal)
         stack.addArrangedSubview(title)
 
-        downloadsSummaryLabel.font = .systemFont(ofSize: 11)
+        downloadsSummaryLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         downloadsSummaryLabel.lineBreakMode = .byTruncatingMiddle
         downloadsSummaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.addArrangedSubview(downloadsSummaryLabel)
 
-        downloadsDestinationLabel.font = .systemFont(ofSize: 11)
+        downloadsDestinationLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         downloadsDestinationLabel.textColor = .secondaryLabelColor
         downloadsDestinationLabel.lineBreakMode = .byTruncatingMiddle
         downloadsDestinationLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -377,8 +392,9 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     }
 
     private func buildFindBar() {
-        findBar.wantsLayer = true
-        findBar.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        findBar.material = .headerView
+        findBar.blendingMode = .withinWindow
+        findBar.state = .followsWindowActiveState
         findBar.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
@@ -388,7 +404,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: "Find")
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.font = NSFont.preferredFont(forTextStyle: .headline)
         stack.addArrangedSubview(label)
 
         findField.translatesAutoresizingMaskIntoConstraints = false

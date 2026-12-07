@@ -14,18 +14,24 @@ public final class BrowserPaneFailureOverlay: NSView {
     public let detailLabel: NSTextField
     public let reloadButton: NSButton
 
+    private let surface = NSVisualEffectView()
+
     public init() {
         titleLabel = NSTextField(labelWithString: "")
         detailLabel = NSTextField(labelWithString: "")
         reloadButton = NSButton(title: "", target: nil, action: nil)
         super.init(frame: .zero)
 
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.97).cgColor
+        surface.material = .contentBackground
+        surface.blendingMode = .withinWindow
+        surface.state = .followsWindowActiveState
+        surface.autoresizingMask = [.width, .height]
+        surface.frame = bounds
+        addSubview(surface)
 
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = NSFont.preferredFont(forTextStyle: .title3)
         titleLabel.alignment = .center
-        detailLabel.font = .systemFont(ofSize: 12)
+        detailLabel.font = NSFont.preferredFont(forTextStyle: .callout)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
         detailLabel.lineBreakMode = .byWordWrapping

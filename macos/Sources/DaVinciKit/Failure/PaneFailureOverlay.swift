@@ -33,9 +33,9 @@ public final class PaneFailureOverlay: NSView {
         symbol.setAccessibilityElement(false)
         addSubview(symbol)
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = NSFont.preferredFont(forTextStyle: .headline)
         titleLabel.lineBreakMode = .byTruncatingTail
-        detailLabel.font = .systemFont(ofSize: 11)
+        detailLabel.font = NSFont.preferredFont(forTextStyle: .subheadline)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.lineBreakMode = .byTruncatingTail
         actionButton.bezelStyle = .rounded
@@ -148,7 +148,6 @@ public final class PaneFailureOverlay: NSView {
             glass.isHidden = false
             symbol.isHidden = true
             glass.layer?.cornerRadius = 12
-            glass.layer?.borderWidth = 0.5
             glass.frame = bounds.insetBy(dx: 8, dy: 6)
             let buttonHeight = max(22, buttonSize.height)
             actionButton.frame = NSRect(
@@ -165,7 +164,6 @@ public final class PaneFailureOverlay: NSView {
         case .fullPane:
             glass.isHidden = false
             glass.layer?.cornerRadius = 0
-            glass.layer?.borderWidth = 0
             glass.frame = bounds
             symbol.isHidden = false
             symbol.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: nil)

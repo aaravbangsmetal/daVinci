@@ -10,14 +10,20 @@ public final class TerminalStatusOverlay: NSView {
     public let actionButton = NSButton(title: "", target: nil, action: nil)
     public var onAction: (() -> Void)?
 
+    private let surface = NSVisualEffectView()
+
     public init() {
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.98).cgColor
+        surface.material = .contentBackground
+        surface.blendingMode = .withinWindow
+        surface.state = .followsWindowActiveState
+        surface.autoresizingMask = [.width, .height]
+        surface.frame = bounds
+        addSubview(surface)
 
-        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = NSFont.preferredFont(forTextStyle: .title3)
         titleLabel.alignment = .center
-        detailLabel.font = .systemFont(ofSize: 12)
+        detailLabel.font = NSFont.preferredFont(forTextStyle: .callout)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
         detailLabel.lineBreakMode = .byWordWrapping
