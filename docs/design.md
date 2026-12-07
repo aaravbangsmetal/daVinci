@@ -27,9 +27,9 @@ The reasons are recorded in [decisions](decisions.md) D34 and D35.
    `selectedContentBackgroundColor`. No `NSColor(white:alpha:)` in chrome.
 7. **Dynamic colours stay dynamic.** Never take `.cgColor` of a dynamic
    `NSColor` outside `effectiveAppearance.performAsCurrentDrawingAppearance`.
-8. **Real materials.** `NSGlassEffectView` (SDK 26) or
-   `NSVisualEffectView` with a semantic material. No hand-built glass, gradient
-   "beads" or fake rims.
+8. **Real materials.** Real glass on macOS 26+ (`NSGlassEffectView`);
+   `NSVisualEffectView` with a semantic material is the fallback below. Glass
+   supplies its own edge. No hand-built glass, gradient "beads" or fake rims.
 9. **No decorative colour.** Colour comes from the accent, program icons, and
    terminal content. Chrome is monochrome.
 10. **Motion is quiet.** 0.15–0.25 s, ease in/out. No scaling from 0.92, no
@@ -92,6 +92,7 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `control` | 6 |
 | `pane` | 10 (window 16 − inset 6) |
 | `panel` | 14 |
+| `overlay` | 12 (find bar, failure banner) |
 | `capsule` | height / 2, pills only |
 
 ### Heights
@@ -127,7 +128,6 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 | `Line.paneHighlight` | 1 | inner pane highlight in `highlight` |
 | `Line.dividerHover` | 3 | divider capsule on hover |
 | `Line.dividerHitArea` | 8 | divider hit area |
-| `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
 | `Alpha.veilDark` | 0.06 | unfocused veil, black, dark |
 | `Alpha.veilLight` | 0.02 | unfocused veil, black, light |
 
@@ -184,7 +184,7 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 - Drag/reorder follows the pointer without animation; reflow animates width.
 - Mark: a monochrome `textSecondary` silhouette of the program's app-bundle
   icon when it runs from a bundle, otherwise the terminal glyph. Unseen output or a bell adds a 6 pt dot to the mark.
-- Material: `GlassSurface` wrapper. Backend is `NSGlassEffectView` on SDK 26,
+- Material: `GlassSurface` wrapper. Backend is real glass on macOS 26+, with
   `NSVisualEffectView(.titlebar)` below. The window has one band material,
   behind the toolbar; the strip paints none of its own.
 
@@ -225,17 +225,18 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 
 ### Overlays (find, failure, undo)
 
-- `NSVisualEffectView(.popover)` or glass; radius 12; no hand-made shadow;
-  no 0.5 pt border.
+- Real glass on macOS 26+, `NSVisualEffectView(.popover)` fallback below;
+  radius 12 (capsule for the toast); glass provides its own edge. No
+  hand-made shadow and no border.
 - Toast: 32 pt tall, 13 pt message, 11 pt countdown.
 
 ### Command palette
 
 - Borderless `NSPanel`: `isOpaque = false`, `backgroundColor = .clear`,
   `hasShadow = true`, `level = .floating`, `hidesOnDeactivate = true`.
-- Content: `GlassSurface` panel, radius 14, 1 pt inner rim. Until
-  `GlassSurface` is available to it, the palette uses
-  `NSVisualEffectView(.popover)` with the same radius and rim.
+- Content: `GlassSurface` in the `.regular` style, radius 14. On macOS 26+ it
+  is real glass; below that it is `NSVisualEffectView(.popover)`. Glass
+  provides its own edge, so there is no inner rim.
 - Anchored to the window's top centre, 60 pt below the titlebar.
 - Search: `NSSearchField`, default size, capsule.
 - Rows: 28 pt, 13 pt single line, right-aligned glyph shortcut, `›` for
