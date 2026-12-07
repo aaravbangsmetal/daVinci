@@ -77,6 +77,8 @@ public enum DesignTokens {
         /// Concentric with the window: window radius minus the pane inset.
         public static let pane: CGFloat = window - Space.paneInset
         public static let panel: CGFloat = 14
+        /// Floating overlays: find bar and pane failure banner.
+        public static let overlay: CGFloat = 12
         /// Pills only.
         public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
     }
@@ -124,8 +126,6 @@ public enum DesignTokens {
         public static let dividerHover: CGFloat = 3
         /// Divider hit area across the split.
         public static let dividerHitArea: CGFloat = Space.m
-        /// Inner rim of a floating panel such as the command palette.
-        public static let panelRim: CGFloat = 1
     }
 
     // MARK: Icons
@@ -171,17 +171,6 @@ public enum DesignTokens {
     }
 
     // MARK: Helpers
-
-    /// Draws the panel rim. Resolves the dynamic colour in the layer's own
-    /// appearance, so call it again when the appearance changes.
-    @MainActor
-    public static func applyPanelRim(to view: NSView) {
-        view.wantsLayer = true
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            view.layer?.borderColor = NSColor.separatorColor.cgColor
-        }
-        view.layer?.borderWidth = Line.panelRim
-    }
 
     private static func dynamic(_ name: String, dark: UInt32, light: UInt32) -> NSColor {
         NSColor(name: NSColor.Name("davinci.\(name)")) { appearance in

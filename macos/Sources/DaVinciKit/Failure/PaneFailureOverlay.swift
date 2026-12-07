@@ -16,7 +16,7 @@ public final class PaneFailureOverlay: NSView {
     public let titleLabel: NSTextField
     public let detailLabel: NSTextField
     public let actionButton: NSButton
-    private let glass = NSVisualEffectView()
+    private let glass = GlassSurface(cornerRadius: DesignTokens.Radius.overlay)
     private let symbol = NSImageView()
 
     public init() {
@@ -26,17 +26,16 @@ public final class PaneFailureOverlay: NSView {
         super.init(frame: .zero)
 
         wantsLayer = true
-        OverlayTransition.styleGlass(glass, radius: 12)
         addSubview(glass)
         symbol.symbolConfiguration = .init(pointSize: 26, weight: .regular)
-        symbol.contentTintColor = .secondaryLabelColor
+        symbol.contentTintColor = DesignTokens.Text.secondary
         symbol.setAccessibilityElement(false)
         addSubview(symbol)
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = DesignTokens.Font.headline
         titleLabel.lineBreakMode = .byTruncatingTail
-        detailLabel.font = .systemFont(ofSize: 11)
-        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.font = DesignTokens.Font.caption1
+        detailLabel.textColor = DesignTokens.Text.secondary
         detailLabel.lineBreakMode = .byTruncatingTail
         actionButton.bezelStyle = .rounded
         actionButton.target = self
@@ -147,8 +146,7 @@ public final class PaneFailureOverlay: NSView {
             // A floating glass strip, so the pane's last output stays in view.
             glass.isHidden = false
             symbol.isHidden = true
-            glass.layer?.cornerRadius = 12
-            glass.layer?.borderWidth = 0.5
+            glass.cornerRadius = DesignTokens.Radius.overlay
             glass.frame = bounds.insetBy(dx: 8, dy: 6)
             let buttonHeight = max(22, buttonSize.height)
             actionButton.frame = NSRect(
@@ -164,8 +162,7 @@ public final class PaneFailureOverlay: NSView {
             detailLabel.frame = NSRect(x: textX, y: bounds.height / 2 - 17, width: textWidth, height: 15)
         case .fullPane:
             glass.isHidden = false
-            glass.layer?.cornerRadius = 0
-            glass.layer?.borderWidth = 0
+            glass.cornerRadius = 0
             glass.frame = bounds
             symbol.isHidden = false
             symbol.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: nil)

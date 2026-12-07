@@ -44,7 +44,8 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
 
     private weak var source: (any FindContentSource)?
     private let host: NSView
-    private let bar = NSVisualEffectView()
+    private let bar = GlassSurface(cornerRadius: DesignTokens.Radius.overlay)
+    private let content = NSView()
     private let searchField = FindSearchField(frame: .zero)
     private let countLabel = NSTextField(labelWithString: "")
     private let previousButton = FindBarController.symbolButton("chevron.up", label: "Previous match")
@@ -159,11 +160,10 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
     }
 
     private func buildBar() {
-        OverlayTransition.styleGlass(bar, radius: 12)
+        bar.contentView = content
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.shadow = nil
         searchField.controlSize = .small
-        searchField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        searchField.font = DesignTokens.Font.caption1
 
         searchField.placeholderString = "Find"
         searchField.delegate = self
@@ -203,12 +203,12 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         stack.setCustomSpacing(8, after: searchField)
         stack.setCustomSpacing(6, after: countLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(stack)
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
-            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -5),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -5),
             searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
     }

@@ -13,27 +13,23 @@ public final class UndoToastView: NSView {
     public let messageLabel: NSTextField
     public let detailLabel: NSTextField
     public private(set) var toast: UndoToast?
-    private let glass = NSVisualEffectView()
+    private let glass = GlassSurface(
+        cornerRadius: DesignTokens.Radius.capsule(height: UndoToastView.height),
+        style: .regular
+    )
 
     public init() {
         messageLabel = NSTextField(labelWithString: "")
         detailLabel = NSTextField(labelWithString: "")
         super.init(frame: .zero)
 
-        wantsLayer = true
-        OverlayTransition.styleGlass(glass, radius: Self.height / 2)
-        glass.material = .hudWindow
         addSubview(glass)
-        shadow = NSShadow()
-        layer?.shadowOpacity = 0.18
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = NSSize(width: 0, height: -2)
 
-        messageLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        messageLabel.font = DesignTokens.Font.body
         messageLabel.lineBreakMode = .byTruncatingTail
         messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        detailLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.font = DesignTokens.Font.caption1
+        detailLabel.textColor = DesignTokens.Text.secondary
         detailLabel.alignment = .right
         detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 

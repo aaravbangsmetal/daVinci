@@ -56,19 +56,6 @@ enum OverlayTransition {
             MainActor.assumeIsolated { ghost.removeFromSuperview() }
         })
     }
-
-    /// Round a glass view with a continuous corner and a hairline edge.
-    static func styleGlass(_ view: NSVisualEffectView, radius: CGFloat) {
-        view.material = .popover
-        view.blendingMode = .withinWindow
-        view.state = .active
-        view.wantsLayer = true
-        view.layer?.cornerRadius = radius
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        view.layer?.borderWidth = 0.5
-        view.layer?.borderColor = NSColor.separatorColor.cgColor
-    }
 }
 
 private final class GhostView: NSImageView {

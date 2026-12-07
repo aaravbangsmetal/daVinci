@@ -32,7 +32,11 @@ public final class FinderPanelController: NSWindowController {
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
 
-    private let surface = NSVisualEffectView()
+    private let surface = GlassSurface(
+        cornerRadius: DesignTokens.Radius.panel,
+        style: .regular
+    )
+    private let content = NSView()
     private let emptyState = NSStackView()
     private let footer = NSTextField(labelWithString: "")
 
@@ -76,7 +80,6 @@ public final class FinderPanelController: NSWindowController {
         } else {
             window.center()
         }
-        DesignTokens.applyPanelRim(to: surface)
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
@@ -164,15 +167,8 @@ public final class FinderPanelController: NSWindowController {
     private func configureContent() {
         guard let panel = window else { return }
 
-        surface.material = .popover
-        surface.blendingMode = .behindWindow
-        surface.state = .active
-        surface.wantsLayer = true
-        surface.layer?.cornerRadius = DesignTokens.Radius.panel
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.masksToBounds = true
+        surface.contentView = content
         panel.contentView = surface
-        let content = surface
 
         searchField.placeholderString = "Search commands, panes, tabs and directories"
         searchField.delegate = self
