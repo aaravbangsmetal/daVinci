@@ -208,9 +208,15 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 ### Terminal
 
-- SF Mono 12 (`NSFont.monospacedSystemFont`), line height 14, text `#D8D8D8`.
+- SF Mono 13 (`NSFont.monospacedSystemFont`); cell width is the `0` advance
+  rounded to a whole backing pixel, so glyphs keep the face's tracking.
+- Cell height is ascent + descent + leading rounded up to a backing pixel;
+  rows and columns share an edge with no gap or seam.
+- Text `labelColor`, background `textBackgroundColor`, cursor
+  `controlAccentColor`; each resolves for the current appearance.
 - 10 pt horizontal padding, 6 pt below the header, no card inset.
-- Selection = `selectedContentBackgroundColor`, find highlight = accent @ 0.25.
+- Selection = `selectedTextBackgroundColor` blended over the grid, find
+  highlight = accent @ 0.25.
 
 ### Overlays (find, failure, undo)
 

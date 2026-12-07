@@ -116,14 +116,21 @@ for source files. Only the approved schemes are ever handed to the system.
 
 ## Themes
 
-`TerminalTheme.swift` defines the original **Daylight** and **Midnight**
-palettes, the WCAG contrast helper used by the tests, and the mode-2031 report
-bytes. `TerminalThemeController` changes variant at most once per actual
-light/dark switch; `TerminalView.apply(theme:)` updates the renderer palette
-and requests one display pass. Repeating the active palette is a no-op, so a
-duplicate appearance callback cannot redraw or notify a program twice. The
-daemon applies the same palette to the authoritative engine defaults, which
-makes `OSC 10/11/12` and `CSI ? 996 n` agree with what the view draws.
+`TerminalTheme.swift` resolves the **Daylight** and **Midnight** palettes from
+system colours (`labelColor`, `textBackgroundColor`, `controlAccentColor`,
+`selectedTextBackgroundColor`) for the aqua or darkAqua appearance, plus the 16
+original ANSI entries and the WCAG contrast helper used by the tests. It also
+carries the mode-2031 report bytes. `TerminalThemeController` changes variant at
+most once per actual light/dark switch; `TerminalView.apply(theme:)` updates the
+renderer palette and requests one display pass. Repeating the active palette is
+a no-op, so a duplicate appearance callback cannot redraw or notify a program
+twice.
+
+The client palette is not sent to the daemon, so the engine keeps its own
+defaults. A program that asks for the default colours (`OSC 10/11/12`) or the
+colour scheme (`CSI ? 996 n`) therefore sees the engine defaults, not the
+client surface. Aligning them needs a theme message in the protocol; until then
+a TUI that detects the background can pick a panel colour that does not match.
 
 ## P6.2 adapter
 
