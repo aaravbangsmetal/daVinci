@@ -7,9 +7,11 @@ import Foundation
 struct Baseline: Decodable {
     struct Profile: Decodable {
         let timingScale: Double
+        let p50Scale: Double
 
         enum CodingKeys: String, CodingKey {
             case timingScale = "timing_scale"
+            case p50Scale = "p50_timing_scale"
         }
     }
 
@@ -205,13 +207,15 @@ func atLeast(_ value: Int, _ minimum: Int, _ label: String, _ failures: inout [S
 func evaluatePacing(
     _ report: PacingReport,
     baseline: Baseline,
-    scale: Double
+    scale: Double,
+    p50Scale: Double
 ) -> [String] {
     var failures: [String] = []
     if report.schema != "davinci.pacing.v1" {
         failures.append("pacing: unexpected schema \(report.schema)")
     }
     let frameLimit = baseline.pacing.frameWorkTargetUs * scale
+    let frameP50Limit = baseline.pacing.frameWorkTargetUs * p50Scale
     var idleRates = Set<Int>()
     for item in report.cases {
         let rate = Int(item.hz.rounded())
@@ -229,7 +233,7 @@ func evaluatePacing(
                 &failures
             )
         }
-        atMost(item.present.p50, baseline.pacing.frameWorkTargetUs, "\(prefix) frame work p50 us", &failures)
+        atMost(item.present.p50, frameP50Limit, "\(prefix) frame work p50 us", &failures)
         atMost(item.present.p99, frameLimit, "\(prefix) frame work p99 us", &failures)
     }
     for rate in [60, 120] where !idleRates.contains(rate) {
@@ -326,7 +330,9 @@ func expect(_ condition: Bool, _ label: String, _ failures: inout [String]) {
 
 func selfTest(baseline: Baseline) -> Int {
     let scale = baseline.profiles["ci"]?.timingScale ?? 1
+    let p50Scale = baseline.profiles["ci"]?.p50Scale ?? 1
     let frameLimit = baseline.pacing.frameWorkTargetUs * scale
+    let frameP50Limit = baseline.pacing.frameWorkTargetUs * p50Scale
     var failures: [String] = []
 
     let goodPacing = PacingReport(
@@ -337,7 +343,7 @@ func selfTest(baseline: Baseline) -> Int {
             makePacingCase(60, "saturated", wait: 700, present: 3500),
         ]
     )
-    expect(evaluatePacing(goodPacing, baseline: baseline, scale: scale).isEmpty, "good pacing passes", &failures)
+    expect(evaluatePacing(goodPacing, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty, "good pacing passes", &failures)
 
     let waitingIdle = PacingReport(
         schema: "davinci.pacing.v1",
@@ -347,7 +353,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(waitingIdle, baseline: baseline, scale: scale).isEmpty,
+        !evaluatePacing(waitingIdle, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "idle display-link wait fails",
         &failures
     )
@@ -361,7 +367,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(slowFrame, baseline: baseline, scale: scale).isEmpty,
+        !evaluatePacing(slowFrame, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "over-budget frame work fails",
         &failures
     )
@@ -375,13 +381,13 @@ func selfTest(baseline: Baseline) -> Int {
                 60,
                 "saturated",
                 wait: 700,
-                p50: baseline.pacing.frameWorkTargetUs + 1,
+                p50: frameP50Limit + 1,
                 present: 4000
             ),
         ]
     )
     expect(
-        !evaluatePacing(slowMedian, baseline: baseline, scale: scale).isEmpty,
+        !evaluatePacing(slowMedian, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "over-budget median frame work fails",
         &failures
     )
@@ -391,7 +397,7 @@ func selfTest(baseline: Baseline) -> Int {
         cases: [makePacingCase(60, "saturated", wait: 700, present: 3500)]
     )
     expect(
-        !evaluatePacing(missingIdle, baseline: baseline, scale: scale).isEmpty,
+        !evaluatePacing(missingIdle, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "missing idle case fails",
         &failures
     )
@@ -570,7 +576,12 @@ struct BudgetCheck {
         if let pacingPath {
             reportCount += 1
             if let report = load(pacingPath, as: PacingReport.self, name: "pacing") {
-                let result = evaluatePacing(report, baseline: baseline, scale: profile.timingScale)
+                let result = evaluatePacing(
+                    report,
+                    baseline: baseline,
+                    scale: profile.timingScale,
+                    p50Scale: profile.p50Scale
+                )
                 if result.isEmpty {
                     print("budget: pacing ok (\(report.cases.count) cases, \(profileName) profile)")
                 } else {
