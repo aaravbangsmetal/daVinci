@@ -2,17 +2,15 @@ import AppKit
 
 /// Creates the shell window.
 ///
-/// The title bar is unified and transparent. The window gets its toolbar from
-/// the session that attaches to it (`TabToolbar`): the tab strip is that
-/// toolbar's first item, so the system places it beside the traffic lights.
-/// There is no empty placeholder toolbar. The title is hidden but kept, because the Window menu, Mission Control and
-/// VoiceOver still read it. It carries the client library version so a
-/// successful launch also shows that the Zig call returned.
+/// There is no title-bar band and no toolbar: `.fullSizeContentView` with a
+/// transparent title bar lets the workspace start at the window's top edge.
+/// The title stays hidden but set, because the Window menu, Mission Control
+/// and VoiceOver still read it. The session replaces it with its name.
 @MainActor
 public enum AppWindow {
     public static func make(version: String, title: String? = nil) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -21,9 +19,8 @@ public enum AppWindow {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.toolbarStyle = .unified
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 480, height: 280)
+        window.minSize = NSSize(width: 640, height: 420)
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed

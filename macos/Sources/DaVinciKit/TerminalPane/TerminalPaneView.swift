@@ -441,24 +441,33 @@ extension WorkspaceChrome {
             paneDimmed: tokens.Surface.paneDimmed,
             recess: tokens.Surface.recess,
             highlight: tokens.Surface.highlight,
-            headerFont: tokens.Font.body,
+            headerFont: tokens.Font.paneTitle,
+            subtitleFont: tokens.Font.body,
             veilAlphaDark: tokens.Alpha.veilDark,
             veilAlphaLight: tokens.Alpha.veilLight,
             edgeWidth: tokens.Line.paneEdge,
             highlightWidth: tokens.Line.paneHighlight,
-            textGap: tokens.Space.gap,
-            controlSize: tokens.Height.toolbarControl,
-            controlSymbolSize: tokens.Font.body.pointSize,
-            controlSpacing: tokens.Space.m,
+            textGap: tokens.Space.paneHeaderTextGap,
+            headerIconSize: tokens.Icon.paneHeader,
+            headerIconLeading: tokens.Space.paneHeaderIcon,
+            headerTitleLeading: tokens.Space.paneHeaderTitle,
+            trafficIconCentre: tokens.Space.paneTrafficIconCentre,
+            trafficTitleLeading: tokens.Space.paneTrafficTitle,
+            controlSize: tokens.Height.paneControl,
+            controlSymbolSize: tokens.Icon.paneControl,
+            controlSpacing: tokens.Space.paneControlSpacing,
+            controlTrailing: tokens.Space.paneControlTrailing,
             dividerHitArea: tokens.Line.dividerHitArea,
             dividerHoverWidth: tokens.Line.dividerHover,
             hoverDuration: tokens.Motion.hover.duration
         )
         WorkspacePaneCardStyle.standard = WorkspacePaneCardStyle(
-            gutter: tokens.Space.paneInset,
+            outerInset: tokens.Space.paneInset,
+            gap: tokens.Space.paneGap,
             cornerRadius: tokens.Radius.pane,
             headerHeight: tokens.Height.paneHeader,
-            padding: tokens.Space.panePadding
+            padding: tokens.Space.panePadding,
+            contentTopGap: tokens.Space.paneContentGap
         )
     }
 

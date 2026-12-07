@@ -64,10 +64,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     public var defaultBinding: ShortcutBinding {
         switch self {
         case .newTab: ShortcutBinding(.command, .t)
-        case .newWindow: ShortcutBinding(.command, .n)
+        case .newWindow: ShortcutBinding([.command, .shift], .n)
         case .splitRight: ShortcutBinding(.command, .d)
         case .splitDown: ShortcutBinding([.command, .shift], .d)
-        case .closePane: ShortcutBinding([.command, .shift], .w)
+        case .closePane: ShortcutBinding([.command, .option], .w)
         case .focusLeft: ShortcutBinding([.command, .option], .left)
         case .focusRight: ShortcutBinding([.command, .option], .right)
         case .focusUp: ShortcutBinding([.command, .option], .up)

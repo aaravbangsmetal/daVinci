@@ -7,11 +7,16 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case about
     case settings
     case checkForUpdates
+    case newSession
     case newWindow
     case newTab
     case closeTab
     case nextTab
     case previousTab
+    case closeSession
+    case renameSession
+    case goToDirectory
+    case addRemoteHost
     case closeWindow
     case reopen
     case undo
@@ -98,10 +103,11 @@ public enum MenuValidation {
         case .checkForUpdates:
             return context.hasUpdates
 
-        case .newWindow:
+        case .newWindow, .goToDirectory, .addRemoteHost:
             return true
 
-        case .newTab, .closeTab, .nextTab, .previousTab, .closeWindow,
+        case .newSession, .newTab, .closeTab, .nextTab, .previousTab,
+             .closeSession, .renameSession, .closeWindow,
              .splitRight, .splitDown, .closePane,
              .focusLeft, .focusRight, .focusUp, .focusDown,
              .zoomPane, .equalizePanes, .find:

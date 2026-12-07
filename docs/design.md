@@ -13,9 +13,9 @@ The reasons are recorded in [decisions](decisions.md) D34 and D35.
    SwiftUI `Form`/`List`/`LabeledContent`/`Toggle`. Reach for a custom `NSView`
    only when AppKit has no public control for the job.
 2. **Custom drawing is allowed only for surfaces AppKit does not provide:**
-   the terminal grid, the tab strip's geometry (drag/reorder), and the split
-   layout the daemon owns. Those must still use system materials, semantic
-   colours, the type scale below, and tokens for every number.
+   the terminal grid and the split layout the daemon owns. Those must still
+   use system materials, semantic colours, the type scale below, and tokens
+   for every number.
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
@@ -46,12 +46,12 @@ The reasons are recorded in [decisions](decisions.md) D34 and D35.
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `frame` | `#2A2A2A` | `#E9E7E3` | window edge, gutter, titlebar |
-| `pane` | `#1D1D1D` | `#F7F6F3` | pane body, terminal background |
+| `frame` | `#131313` | `#E9E7E3` | window edge and the gap between panes |
+| `pane` | `#202020` | `#F7F6F3` | focused pane, terminal background |
 | `paneDimmed` | `#1A1A1A` | `#F2F1EE` | unfocused pane |
 | `raised` | `#242424` | `#FFFFFF` | hover, selected row |
 | `recess` | `#0C0C0C` | `#D6D3CE` | pane edge, divider at rest |
-| `highlight` | `#282828` | `#FFFFFF` | pane inner highlight |
+| `highlight` | `#2C2C2C` | `#FFFFFF` | focused-pane inner highlight |
 | `overlay` | `#1C1C1C` | `#FBFBF9` | popover/panel base |
 
 ### Text
@@ -74,23 +74,24 @@ the only exception.
 |---|---|---|
 | `title1` | 22 semibold | empty-state title |
 | `title3` | 15 semibold | overlay title |
-| `headline` | 13 semibold | section header, active tab |
-| `body` | 13 regular | labels, rows |
-| `callout` | 12 regular | pane header |
-| `caption1` | 11 regular | hints, paths |
+| `headline` | 13 semibold | section header |
+| `paneTitle` | 13 medium | pane header program name |
+| `body` | 13 regular | labels, rows, pane path |
+| `caption1` | 11 regular | hints |
 | `mono` | `monospacedSystemFont(12)` | terminal, key glyphs |
 
 ### Spacing
 
-`2, 4, 6, 8, 12, 16, 20, 24, 32`. Standard gap is **8**.
-Pane inset from window: **6**. Pane inner padding: **8**.
+`2, 4, 6, 8, 9, 12, 16, 20, 24, 32`. Standard gap is **8**.
+Pane inset from the window: **8**. Gap between panes: **9**.
+Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 ### Radii
 
 | Token | Value |
 |---|---|
 | `control` | 6 |
-| `pane` | 10 (window 16 − inset 6) |
+| `pane` | 10 |
 | `panel` | 14 |
 | `capsule` | height / 2, pills only |
 
@@ -98,26 +99,26 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 
 | Token | Value |
 |---|---|
-| `titlebar` | system (52 unified) |
-| `tab` | 28 |
-| `toolbarControl` | 24 × 24 |
-| `paneHeader` | 22 |
+| `paneHeader` | 35 |
+| `paneControl` | 24 × 24 |
 | `row` | 28 |
 | `paletteRow` | 28 |
 | `toast` | 32 |
+| `paneMinimum` | 80 |
 
-### Tab
+### Pane header
 
-| Token | Value |
-|---|---|
-| `markSize` | 16 |
-| `markGlyph` | 10 |
-| `markFillAlpha` | 0.10 (`labelColor`) |
-| `activityDot` | 6 |
-| `closeGlyph` | 14 (small symbol scale) |
-| `closeHitTarget` | 16 |
-| `hoverAlpha` | 0.60 (`raised`) |
-| `minWidth` / `maxWidth` | 112 / 240 |
+| Token | Value | Use |
+|---|---|---|
+| `Space.paneHeaderIcon` | 18 | program icon leading |
+| `Space.paneHeaderTitle` | 30 | title leading |
+| `Space.paneHeaderTextGap` | 6 | title to path |
+| `Space.paneTrafficIconCentre` | 99 | first pane's icon centre |
+| `Space.paneTrafficTitle` | 146 | first pane's title |
+| `Space.paneControlTrailing` | 18 | last control's centre from the trailing edge |
+| `Space.paneControlSpacing` | 0 | 24 pt boxes give 24 pt centre spacing |
+| `Icon.paneHeader` | 14 | program mark |
+| `Icon.paneControl` | 14 | control glyph |
 
 ### Lines and alpha
 
@@ -160,55 +161,44 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 ### Window
 
 - `.titled`, `.closable`, `.miniaturizable`, `.resizable`,
-  `.fullSizeContentView`; transparent titlebar.
-- **One real `NSToolbar`**, no empty toolbar. Its first item is the tab strip
-  as a custom `NSToolbarItem.view` with Auto Layout constraints. The toolbar
-  places it after the traffic lights (measured: x=91 in a 900 pt window, 4 pt
-  leading inset, 28 pt tall centred in the 52 pt band). Trailing items are the
-  machine `NSMenuToolbarItem` and the `+` `NSToolbarItem`.
-- Because the toolbar owns the placement, delete `reservedLeading`, the
-  zoom-button measurement and the content-view header. The strip never has to
-  guess where the traffic lights are.
-- `window.backgroundColor` = terminal background (no flash on theme switch).
+  `.fullSizeContentView`; transparent title bar, hidden title, no toolbar,
+  `titlebarSeparatorStyle = .none`. Content starts at the window's top edge.
+- Default 1440 × 860, minimum 640 × 420.
+- One window shows one session. The title is hidden but set, because the
+  Window menu, Mission Control and VoiceOver still read it.
+- `window.backgroundColor` = `Surface.frame` (no flash on theme switch).
 
-### Tabs (our layout: top, in the titlebar)
+### Sessions
 
-- Height 28, continuous radius 6, **no gap** between adjacent tabs.
-- Selected: `raised` fill. Unselected: transparent. Hover: `raised` at 60%.
-- 1 px `separatorColor` used at its own alpha between tabs.
-- Label 13 regular, `textPrimary` selected / `textSecondary` otherwise.
-  No weight change.
-- Program mark: 16 pt circle, `labelColor @ 0.10` fill, 10 pt glyph, accent
-  only when the tab is the key window's selected tab. Never a 22 pt bead.
-- Close: 14 pt symbol, 16 pt hit target, appears on hover.
-- Drag/reorder follows the pointer without animation; reflow animates width.
-- Mark: a monochrome `textSecondary` silhouette of the program's app-bundle
-  icon when it runs from a bundle, otherwise the terminal glyph. Unseen output or a bell adds a 6 pt dot to the mark.
-- Material: `GlassSurface` wrapper. Backend is `NSGlassEffectView` on SDK 26,
-  `NSVisualEffectView(.titlebar)` below. The window has one band material,
-  behind the toolbar; the strip paints none of its own.
-
-### Machine control (top right)
-
-- `NSMenuToolbarItem` / `NSMenuButton`: 16 pt `laptopcomputer`/`server.rack`,
-  13 pt label, standard toolbar padding.
-- Anchors its menu at the control. No hand-drawn pill, no 30 pt rect.
+- A session is one daemon tab: a split tree of panes with a stable,
+  single-word name (`andromeda`, `orion`, `lyra`, …).
+- Sessions live in the File menu: New Session, New Window, Add Remote Host…,
+  Go to Directory…, Open Session ▸, Rename Session…, Close Session.
+- The Open Session submenu is rebuilt in `menuNeedsUpdate`; no polling.
+- Names are lowercase letters only, one word, unique, and stored against the
+  daemon tab id. Rename validates before it writes.
+- There is no tab strip, tab bar or tab menu item anywhere.
 
 ### Panes
 
-- No gutter of a different colour: the 6 pt inset is `frame`.
-- No light border. Edge = 0.5 pt `recess` + 1 pt `highlight` inside.
-- Radius 10, concentric with the window.
-- Header 22 pt: 13 pt program name in `textPrimary`, folder in
-  `textSecondary`, 8 pt gap. **No program icon** (product decision: name only).
-- Controls: 24×24 `NSButton` (`.accessoryBarAction`), 13 pt symbol,
-  `contentTintColor = textSecondary`, 8 pt spacing, visible on the focused
-  pane and on hover only.
+- The 8 pt outer inset and the 9 pt gaps are `frame`.
+- No light border. Edge = 0.5 pt `recess`; only the focused pane adds a 1 pt
+  `highlight` inside.
+- Radius 10.
+- Header 35 pt, same fill as the pane, no separator:
+  - Program icon 14 pt at 18 pt leading; title at 30.
+  - Title 13 medium `textPrimary`; path 13 regular `textSecondary`, 6 pt after
+    the title.
+  - The first (top-left) pane reserves the traffic lights: icon centre 99,
+    title 146.
+  - Controls 14 pt glyphs in 24 pt boxes, `contentTintColor = textSecondary`,
+    centres 24 pt apart, last centre 18 pt from the trailing edge. Visible on
+    the focused pane and on hover only. Split right, split down, zoom, close.
 - Unfocused: veil `black @ 0.06` (dark) / `black @ 0.02` (light). Text is not
   dimmed by the veil.
 - Cursor: solid block in every pane; blinking only in the focused pane. Never
   hollow.
-- Minimum pane size must fit chrome: header 22 + body 24 + padding = **56**.
+- Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
 
 ### Divider
 
@@ -218,9 +208,8 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 
 ### Terminal
 
-- SF Mono 12 (`NSFont.monospacedSystemFont`), integer cell height, leading
-  capped at 1 pt.
-- 8 pt padding inside the pane, no card inset.
+- SF Mono 12 (`NSFont.monospacedSystemFont`), line height 14, text `#D8D8D8`.
+- 10 pt horizontal padding, 6 pt below the header, no card inset.
 - Selection = `selectedContentBackgroundColor`, find highlight = accent @ 0.25.
 
 ### Overlays (find, failure, undo)
@@ -272,6 +261,10 @@ Pane inset from window: **6**. Pane inner padding: **8**.
 ### Menus
 
 - Standard titles and order. "Command Palette…", not "Finder…".
+- File: New Session ⌘N, New Window ⇧⌘N, Add Remote Host…, Go to Directory… ⇧⌘G,
+  Open Session ▸, Rename Session…, Close Session ⇧⌘W, Close Window ⌘W, Reopen
+  Closed Pane ⇧⌘T.
+- No New Tab, Next Tab, Previous Tab or Close Tab anywhere.
 - Appearance submenu lives in Settings, not duplicated in View.
 
 
@@ -287,8 +280,7 @@ review. When the baseline is empty, delete it.
 - `systemFont(ofSize:` / `monospacedSystemFont(ofSize:` outside
   `DesignTokens` and `TerminalTheme`.
 - `layer?.borderWidth` outside `DesignTokens`.
-- `NSBezierPath` / `NSGradient` / `NSShadow` outside the terminal renderer and
-  the tab strip's geometry.
+- `NSBezierPath` / `NSGradient` / `NSShadow` outside the terminal renderer.
 - `NSPanel(styleMask: [.titled` for a palette/popover.
 - `TextField` for a shortcut.
 - A new `NSView` subclass without a recipe in this file.
@@ -315,11 +307,12 @@ work that adds them updates this section and [testing](testing.md).
   runs it.
 - `scripts/design-shot` — launches the dev build, sets the window frame, takes
   light/dark captures into `.context/design-shots/<branch>/`.
-- `davinci-app-test --design` — renders the tab strip, pane card and palette
-  offscreen at 2× and asserts:
-  - the titlebar band contains ≥ 400 non-background pixels;
+- `davinci-app-test --design` — renders the focused and unfocused pane card
+  (with its header) and the palette offscreen at 2× and asserts:
   - the pane edge is darker than the pane;
-  - the gutter equals `frame`;
+  - the unfocused fill is `paneDimmed`;
+  - the header is 35 pt, the title 13 pt and the program mark 14 pt;
+  - controls are visible on the focused pane and hidden otherwise;
   - no chrome pixel exceeds `#3A3A3A` except text/glyphs.
 
 A PR that changes chrome without these artefacts is not ready.

@@ -72,7 +72,6 @@ public struct TerminalTab: Equatable, Sendable, Identifiable {
         self.paneID = firstPane
     }
 
-    public var stripItem: TabStripItem { tab.stripItem }
 }
 
 /// The app's view of one daemon window: its revision and terminal tabs.

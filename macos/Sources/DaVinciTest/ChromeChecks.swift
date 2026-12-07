@@ -45,9 +45,17 @@ enum ChromeChecks {
 
         let file = menu.items[1].submenu
         check(
-            "chrome: File has New Window and New Tab on Command-N/T",
-            file?.items.first { $0.title == "New Window" }?.keyEquivalent == "n"
-                && file?.items.first { $0.title == "New Tab" }?.keyEquivalent == "t"
+            "chrome: File has New Session and New Window on Command-N/Shift-Command-N",
+            file?.items.first { $0.title == "New Session" }?.keyEquivalent == "n"
+                && file?.items.first { $0.title == "New Window" }?.keyEquivalent == "n"
+                && file?.items.first { $0.title == "New Window" }?
+                    .keyEquivalentModifierMask == [.command, .shift]
+        )
+        check(
+            "chrome: File lists, renames and closes sessions",
+            file?.items.contains { $0.title == "Open Session" } == true
+                && file?.items.contains { $0.title == "Rename Session\u{2026}" } == true
+                && file?.items.first { $0.title == "Close Session" }?.keyEquivalent == "w"
         )
         check(
             "chrome: File can close a window and reopen a closed pane",
@@ -257,6 +265,20 @@ enum ChromeChecks {
             "chrome: the window keeps its traffic lights",
             window.standardWindowButton(.closeButton) != nil
                 && window.standardWindowButton(.zoomButton) != nil
+        )
+        check("chrome: the window has no toolbar", window.toolbar == nil)
+        check(
+            "chrome: the window has no titlebar separator",
+            window.titlebarSeparatorStyle == .none
+        )
+        let content = window.contentRect(forFrameRect: window.frame)
+        check(
+            "chrome: the window opens at 1440 x 860",
+            content.width == 1440 && content.height == 860
+        )
+        check(
+            "chrome: the window minimum is 640 x 420",
+            window.minSize == NSSize(width: 640, height: 420)
         )
     }
 

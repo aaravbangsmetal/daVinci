@@ -101,10 +101,8 @@ public final class TerminalWindowSession: NSObject {
         case remote(MachineHost)
     }
 
-    public let containerView: NSView
+    public let containerView = NSView(frame: .zero)
     public let contentView: NSView = PaneContentView(frame: .zero)
-    public let tabStripView = TabStripView(frame: .zero)
-    public let tabToolbar: TabToolbar
     public let overlay = TerminalStatusOverlay()
     public let firstRunView = FirstRunView()
     public let paneView: TerminalPaneView
@@ -161,6 +159,10 @@ public final class TerminalWindowSession: NSObject {
     public var onUpdate: (() -> Void)?
 
     private let socketPath: String?
+    /// A new window asks the daemon for its own window instead of adopting
+    /// whatever `window.list` returns first. That keeps one window to one
+    /// daemon window, so New Window never mirrors an existing session.
+    private let forceNewWindow: Bool
     private weak var window: NSWindow?
     private let setupQueue = DispatchQueue(label: "davinci.terminal-setup", qos: .userInitiated)
     private let controlQueue = DispatchQueue(label: "davinci.terminal-control", qos: .userInitiated)
@@ -182,21 +184,23 @@ public final class TerminalWindowSession: NSObject {
     /// asked only once.
     private var paneInfoSupported = true
 
-    public init(endpoint: Endpoint = .local, socketPath: String? = nil) throws {
+    public init(
+        endpoint: Endpoint = .local,
+        socketPath: String? = nil,
+        forceNewWindow: Bool = false
+    ) throws {
         let client = try DavinciClient(onWake: {})
         self.client = client
         self.endpoint = endpoint
         self.socketPath = socketPath
+        self.forceNewWindow = forceNewWindow
         self.paneView = TerminalPaneView(client: client)
-        self.tabToolbar = TabToolbar(strip: tabStripView)
-        let container = TabbedTerminalContainerView(
-            body: contentView,
-            overlay: overlay,
-            firstRun: firstRunView
-        )
-        self.containerView = container
         super.init()
 
+        contentView.autoresizingMask = [.width, .height]
+        containerView.addSubview(contentView)
+        containerView.addSubview(overlay)
+        containerView.addSubview(firstRunView)
         paneView.frame = contentView.bounds
         paneView.autoresizingMask = [.width, .height]
         contentView.addSubview(paneView)
@@ -209,13 +213,6 @@ public final class TerminalWindowSession: NSObject {
         }
         overlay.onAction = { [weak self] in self?.start() }
 
-        tabStripView.onSelect = { [weak self] index in self?.selectTab(at: index) }
-        tabStripView.onClose = { [weak self] index in self?.requestCloseTab(at: index) }
-        tabStripView.onNewTab = { [weak self] in self?.newTab() }
-        tabStripView.onMove = { [weak self] from, to in self?.moveTab(from: from, to: to) }
-        tabStripView.onRename = { [weak self] index, name in
-            self?.renameTab(at: index, to: name)
-        }
         observeWorkspaceCommands()
     }
 
@@ -228,9 +225,13 @@ public final class TerminalWindowSession: NSObject {
 
     public func attach(to window: NSWindow) {
         self.window = window
-        tabToolbar.install(in: window)
-        containerView.frame = window.contentView?.frame ?? window.contentLayoutRect
+        containerView.autoresizingMask = [.width, .height]
         window.contentView = containerView
+        let bounds = containerView.bounds
+        for child in [contentView, overlay, firstRunView] {
+            child.frame = bounds
+            child.autoresizingMask = [.width, .height]
+        }
         containerView.layoutSubtreeIfNeeded()
     }
 
@@ -299,6 +300,7 @@ public final class TerminalWindowSession: NSObject {
         }
         let client = self.client
         let endpoint = self.endpoint
+        let forceNewWindow = self.forceNewWindow
         let path: String?
         switch endpoint {
         case .local:
@@ -312,7 +314,8 @@ public final class TerminalWindowSession: NSObject {
             let result = Self.prepare(
                 client: client,
                 endpoint: endpoint,
-                socketPath: path
+                socketPath: path,
+                forceNewWindow: forceNewWindow
             )
             Task { @MainActor in
                 self?.apply(result)
@@ -342,21 +345,29 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    // MARK: - Tabs
+    // MARK: - Sessions
 
-    public func newTab() {
+    /// Create a new session (a daemon tab) and select it. A `directory`
+    /// becomes the new shell's working directory; nil leaves it to the
+    /// daemon.
+    public func newTab(directory: String? = nil) {
         guard isReady else {
             if !started { start() }
             return
         }
         guard let windowID = daemonWindowID else {
-            createWindowWithTab()
+            createWindowWithTab(directory: directory)
             return
         }
         let client = self.client
         let index = tabs.count
         controlQueue.async { [weak self] in
-            let outcome = Self.createTab(client: client, windowID: windowID, index: index)
+            let outcome = Self.createTab(
+                client: client,
+                windowID: windowID,
+                index: index,
+                directory: directory
+            )
             Task { @MainActor in self?.applyCreate(outcome) }
         }
     }
@@ -372,48 +383,47 @@ public final class TerminalWindowSession: NSObject {
         showSelectedTab(focus: true)
     }
 
-    public func selectNextTab() {
-        guard !tabs.isEmpty else { return }
-        selectedTabIndex = (selectedTabIndex + 1) % tabs.count
-        showSelectedTab(focus: true)
-    }
-
-    public func selectPreviousTab() {
-        guard !tabs.isEmpty else { return }
-        selectedTabIndex = (selectedTabIndex - 1 + tabs.count) % tabs.count
-        showSelectedTab(focus: true)
-    }
-
-    public func moveTab(from source: Int, to destination: Int) {
-        guard tabs.indices.contains(source),
-              let windowID = daemonWindowID
-        else { return }
-        let clamped = min(max(0, destination), max(0, tabs.count - 1))
-        guard clamped != source else { return }
-        let tab = tabs[source]
-        let revision = daemonRevision
-        let client = self.client
-        controlQueue.async { [weak self] in
-            let outcome = Self.moveTab(
-                client: client,
-                tabID: tab.daemonTabID,
-                windowID: windowID,
-                index: clamped,
-                revision: revision
-            )
-            Task { @MainActor in
-                self?.applyMove(
-                    daemonTabID: tab.daemonTabID,
-                    destination: clamped,
-                    outcome: outcome
-                )
-            }
+    /// Every session's display name, in daemon order.
+    public var sessionNames: [String] {
+        var taken = Set<String>()
+        return tabs.map { tab in
+            let name = SessionNames.name(for: tab.daemonTabID, taken: taken)
+            taken.insert(name)
+            return name
         }
     }
 
-    private func requestCloseTab(at index: Int) {
-        guard tabs.indices.contains(index) else { return }
-        requestClose(tab: tabs[index])
+    public func sessionName(at index: Int) -> String? {
+        guard tabs.indices.contains(index) else { return nil }
+        return sessionNames[index]
+    }
+
+    public var selectedSessionName: String? {
+        sessionName(at: selectedTabIndex)
+    }
+
+    /// Rename the selected session after validating it. The chosen name is
+    /// stored against the daemon tab id and the window title follows.
+    public func renameSelectedSession(
+        to raw: String
+    ) -> Result<String, SessionNames.NameError> {
+        guard tabs.indices.contains(selectedTabIndex) else {
+            return .failure(.noSession)
+        }
+        let tabID = tabs[selectedTabIndex].daemonTabID
+        var taken = Set(sessionNames)
+        if let current = selectedSessionName {
+            taken.remove(current)
+        }
+        switch SessionNames.rename(raw, for: tabID, taken: taken) {
+        case let .success(name):
+            tabs[selectedTabIndex].tab.title.rename(name)
+            updateWindowTitle()
+            notifyUpdate()
+            return .success(name)
+        case let .failure(error):
+            return .failure(error)
+        }
     }
 
     private func requestClose(tab: TerminalTab) {
@@ -431,18 +441,19 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    private func renameTab(at index: Int, to name: String?) {
-        guard tabs.indices.contains(index) else { return }
-        tabs[index].tab.title.rename(name)
-        reloadStrip()
-    }
-
-    private func createWindowWithTab() {
+    private func createWindowWithTab(directory: String?) {
         let client = self.client
         controlQueue.async { [weak self] in
-            let outcome = Self.createWindow(client: client)
+            let outcome = Self.createWindow(client: client, directory: directory)
             Task { @MainActor in self?.applyCreatedWindow(outcome) }
         }
+    }
+
+    /// The window title is the session name. It stays hidden but is what the
+    /// Window menu, Mission Control and VoiceOver read.
+    private func updateWindowTitle() {
+        guard let window else { return }
+        window.title = selectedSessionName ?? "daVinci"
     }
 
     // MARK: - Applying daemon results
@@ -509,7 +520,7 @@ public final class TerminalWindowSession: NSObject {
             if tabs.isEmpty {
                 daemonWindowID = nil
                 selectedTabIndex = 0
-                reloadStrip()
+                updateWindowTitle()
                 showEmptyState()
                 notifyUpdate()
                 return
@@ -520,35 +531,6 @@ public final class TerminalWindowSession: NSObject {
                 selectedTabIndex = min(index, tabs.count - 1)
             }
             showSelectedTab(focus: true)
-        case let .failed(failure):
-            handle(failure)
-        }
-    }
-
-    private func applyMove(
-        daemonTabID: String,
-        destination: Int,
-        outcome: MoveOutcome
-    ) {
-        switch outcome {
-        case let .moved(revision):
-            daemonRevision = revision
-            let selectedID = tabs.indices.contains(selectedTabIndex)
-                ? tabs[selectedTabIndex].daemonTabID
-                : nil
-            guard let source = tabs.firstIndex(where: { $0.daemonTabID == daemonTabID }) else {
-                return
-            }
-            let tab = tabs.remove(at: source)
-            tabs.insert(tab, at: min(max(0, destination), tabs.count))
-            if let selectedID,
-               let index = tabs.firstIndex(where: { $0.daemonTabID == selectedID })
-            {
-                selectedTabIndex = index
-            } else {
-                selectedTabIndex = min(selectedTabIndex, max(0, tabs.count - 1))
-            }
-            showSelectedTab(focus: false)
         case let .failed(failure):
             handle(failure)
         }
@@ -922,7 +904,7 @@ public final class TerminalWindowSession: NSObject {
         for paneID in workspace.view.splitLayout.paneIDs {
             paneViews[paneID.description]?.refresh()
         }
-        reloadStrip()
+        updateWindowTitle()
         if focus, window?.isKeyWindow != false,
            let focused = paneViews[workspace.view.focusedPaneID.description]
         {
@@ -1135,24 +1117,6 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    private func reloadStrip() {
-        tabStripView.reload(
-            items: tabs.map { $0.stripItem.with(mark: mark(for: $0)) },
-            selectedIndex: selectedTabIndex
-        )
-    }
-
-    /// The app bundle a tab's program runs from, if any. Remote paths mean
-    /// nothing on this Mac, so a remote tab always shows the terminal glyph.
-    private func mark(for tab: TerminalTab) -> TabMark {
-        guard endpoint == .local else { return .terminal }
-        for paneID in tab.paneIDs {
-            let mark = TabMark.forExecutable(paneInfo[paneID]?.executable)
-            if mark != .terminal { return mark }
-        }
-        return .terminal
-    }
-
     private func showEmptyState() {
         for workspace in tabWorkspaces.values {
             workspace.view.isHidden = true
@@ -1161,12 +1125,11 @@ public final class TerminalWindowSession: NSObject {
         for view in paneViews.values {
             view.isHidden = true
         }
-        tabStripView.reload(items: [], selectedIndex: 0)
         overlay.onAction = { [weak self] in self?.newTab() }
         overlay.show(
-            title: "No tabs",
-            detail: "Press Command-T to open a terminal.",
-            actionTitle: "New Tab"
+            title: "No sessions",
+            detail: "Press Command-N to open a session.",
+            actionTitle: "New Session"
         )
         notifyUpdate()
     }
@@ -1259,7 +1222,6 @@ public final class TerminalWindowSession: NSObject {
             paneInfoTimer?.invalidate()
             paneInfoTimer = nil
         }
-        let marksBefore = tabs.map(mark(for:))
         var changed = false
         for (paneID, info) in answers where paneInfo[paneID] != info {
             paneInfo[paneID] = info
@@ -1271,10 +1233,6 @@ public final class TerminalWindowSession: NSObject {
         }
         if changed {
             selectedWorkspaceView?.refreshHeaders()
-        }
-        // Only a changed mark redraws the strip, so polling never scrolls it.
-        if tabs.map(mark(for:)) != marksBefore {
-            reloadStrip()
         }
     }
 
@@ -1359,11 +1317,6 @@ public final class TerminalWindowSession: NSObject {
         case failed(ControlFailure)
     }
 
-    private enum MoveOutcome: Sendable {
-        case moved(revision: UInt64)
-        case failed(ControlFailure)
-    }
-
     private enum LayoutOutcome: Sendable {
         case layout(DaemonTabLayout)
         case failed(ControlFailure)
@@ -1372,7 +1325,8 @@ public final class TerminalWindowSession: NSObject {
     nonisolated private static func prepare(
         client: DavinciClient,
         endpoint: Endpoint,
-        socketPath: String?
+        socketPath: String?,
+        forceNewWindow: Bool
     ) -> SetupResult {
         let isRemote: Bool
         switch endpoint {
@@ -1411,45 +1365,34 @@ public final class TerminalWindowSession: NSObject {
             }
         }
 
-        let list: [String: Any]
-        do {
-            list = try client.request(method: "window.list")
-        } catch let error as DavinciClientError {
-            if isRemote { return .failure(.unreachable(describeRemote(error))) }
-            if case let .daemon(code, _) = error, code == "unsupported" {
-                return .failure(.unsupported(describe(error)))
+        if !forceNewWindow {
+            let list: [String: Any]
+            do {
+                list = try client.request(method: "window.list")
+            } catch let error as DavinciClientError {
+                if isRemote { return .failure(.unreachable(describeRemote(error))) }
+                if case let .daemon(code, _) = error, code == "unsupported" {
+                    return .failure(.unsupported(describe(error)))
+                }
+                return .failure(.daemon(describe(error)))
+            } catch {
+                if isRemote {
+                    return .failure(.unreachable("The machine did not answer the daemon request."))
+                }
+                return .failure(.daemon("The daemon did not answer window.list."))
             }
-            return .failure(.daemon(describe(error)))
-        } catch {
-            if isRemote {
-                return .failure(.unreachable("The machine did not answer the daemon request."))
+
+            if let failure = handshakeFailure(client: client, isRemote: isRemote) {
+                return failure
             }
-            return .failure(.daemon("The daemon did not answer window.list."))
-        }
 
-        let deadline = Date().addingTimeInterval(3)
-        var state = client.connectionState
-        while state == 0, Date() < deadline {
-            usleep(50_000)
-            state = client.connectionState
-        }
-        if state == 2 {
-            return .failure(.versionMismatch(
-                "This app and the running daemon were built with different terminal engines. Quit the daemon or restart it with this build before attaching."
-            ))
-        }
-        if isRemote, state == 3 {
-            return .failure(.unreachable(
-                "The machine answered SSH but not the daemon handshake. Check Remote Login and that davincid is installed there."
-            ))
-        }
-
-        let preferredPaneID = ProcessInfo.processInfo.environment["DAVINCI_PANE"]
-        if let layout = DaemonTabLayout.parse(
-            windowList: list,
-            preferredPaneID: preferredPaneID
-        ) {
-            return .ready(layout)
+            let preferredPaneID = ProcessInfo.processInfo.environment["DAVINCI_PANE"]
+            if let layout = DaemonTabLayout.parse(
+                windowList: list,
+                preferredPaneID: preferredPaneID
+            ) {
+                return .ready(layout)
+            }
         }
 
         let created: [String: Any]
@@ -1470,10 +1413,40 @@ public final class TerminalWindowSession: NSObject {
             }
             return .failure(.invalidLayout("The first terminal pane could not be created."))
         }
+
+        if forceNewWindow, let failure = handshakeFailure(client: client, isRemote: isRemote) {
+            return failure
+        }
+
         guard let layout = DaemonTabLayout.parseCreation(created) else {
             return .failure(.invalidLayout("The daemon returned no terminal pane."))
         }
         return .ready(layout)
+    }
+
+    /// A first request triggers the daemon handshake. Report an engine or
+    /// transport mismatch before attaching anything.
+    nonisolated private static func handshakeFailure(
+        client: DavinciClient,
+        isRemote: Bool
+    ) -> SetupResult? {
+        let deadline = Date().addingTimeInterval(3)
+        var state = client.connectionState
+        while state == 0, Date() < deadline {
+            usleep(50_000)
+            state = client.connectionState
+        }
+        if state == 2 {
+            return .failure(.versionMismatch(
+                "This app and the running daemon were built with different terminal engines. Quit the daemon or restart it with this build before attaching."
+            ))
+        }
+        if isRemote, state == 3 {
+            return .failure(.unreachable(
+                "The machine answered SSH but not the daemon handshake. Check Remote Login and that davincid is installed there."
+            ))
+        }
+        return nil
     }
 
     nonisolated private static func loadLayout(
@@ -1525,17 +1498,19 @@ public final class TerminalWindowSession: NSObject {
     nonisolated private static func createTab(
         client: DavinciClient,
         windowID: String,
-        index: Int
+        index: Int,
+        directory: String?
     ) -> CreateOutcome {
         do {
-            let result = try client.request(
-                method: "tab.create",
-                params: [
-                    "window_id": windowID,
-                    "index": index,
-                    "title": "Terminal",
-                ]
-            )
+            var params: [String: Any] = [
+                "window_id": windowID,
+                "index": index,
+                "title": "Terminal",
+            ]
+            if let directory {
+                params["new_pane"] = ["cwd": directory]
+            }
+            let result = try client.request(method: "tab.create", params: params)
             guard let tabID = result["tab_id"] as? String,
                   let paneID = result["pane_id"] as? String,
                   let tab = TerminalTab(daemonTabID: tabID, paneID: paneID)
@@ -1553,12 +1528,16 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    nonisolated private static func createWindow(client: DavinciClient) -> LayoutOutcome {
+    nonisolated private static func createWindow(
+        client: DavinciClient,
+        directory: String?
+    ) -> LayoutOutcome {
         do {
-            let result = try client.request(
-                method: "window.create",
-                params: ["title": "daVinci", "tab_title": "Terminal"]
-            )
+            var params: [String: Any] = ["title": "daVinci", "tab_title": "Terminal"]
+            if let directory {
+                params["new_pane"] = ["cwd": directory]
+            }
+            let result = try client.request(method: "window.create", params: params)
             guard let layout = DaemonTabLayout.parseCreation(result) else {
                 return .failed(ControlFailure(
                     title: "The tab could not be created",
@@ -1621,30 +1600,6 @@ public final class TerminalWindowSession: NSObject {
         )
     }
 
-    nonisolated private static func moveTab(
-        client: DavinciClient,
-        tabID: String,
-        windowID: String,
-        index: Int,
-        revision: UInt64
-    ) -> MoveOutcome {
-        do {
-            let result = try client.request(
-                method: "tab.move",
-                params: [
-                    "tab_id": tabID,
-                    "window_id": windowID,
-                    "index": index,
-                    "expected_revision": revision,
-                ]
-            )
-            let revision = (result["revision"] as? NSNumber)?.uint64Value ?? revision
-            return .moved(revision: revision)
-        } catch {
-            return .failed(controlFailure("The tab could not be moved", error))
-        }
-    }
-
     nonisolated private static func controlFailure(
         _ title: String,
         _ error: Error
@@ -1695,52 +1650,8 @@ private final class TabSplitWorkspace {
     }
 }
 
-/// The window's content: the pane body below the title-bar band, the band's
-/// material, and the overlays. The tab strip lives in the toolbar, so nothing
-/// here measures or places it.
-@MainActor
-private final class TabbedTerminalContainerView: NSView {
-    private let body: NSView
-    private let statusOverlay: NSView
-    private let firstRun: NSView
-    /// The one band material. The toolbar is transparent and the strip paints
-    /// no backdrop, so this is the only surface behind the tabs.
-    private let band = GlassSurface(material: .titlebar)
-
-    init(body: NSView, overlay: NSView, firstRun: NSView) {
-        self.body = body
-        self.statusOverlay = overlay
-        self.firstRun = firstRun
-        super.init(frame: .zero)
-        addSubview(band)
-        addSubview(body)
-        addSubview(overlay)
-        addSubview(firstRun)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override func layout() {
-        super.layout()
-        // The safe area excludes the toolbar band, in and out of full screen.
-        let content = safeAreaRect.intersection(bounds)
-        body.frame = content
-        band.frame = NSRect(
-            x: bounds.minX,
-            y: content.maxY,
-            width: bounds.width,
-            height: max(0, bounds.maxY - content.maxY)
-        )
-        statusOverlay.frame = body.frame
-        firstRun.frame = bounds
-    }
-}
-
-/// Keeps every pane view the same size as the body. Background tabs stay in
-/// the hierarchy so their mirror, renderer and scroll position survive a
+/// Keeps every pane view the same size as the body. Background sessions stay
+/// in the hierarchy so their mirror, renderer and scroll position survive a
 /// switch; only `isHidden` changes.
 @MainActor
 private final class PaneContentView: NSView {

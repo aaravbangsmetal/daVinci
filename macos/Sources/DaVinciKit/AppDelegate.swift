@@ -3,7 +3,7 @@ import CDavinci
 import Darwin
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private var window: NSWindow?
     private var configStore: ConfigStore?
     private var themeController: SystemThemeController?
@@ -14,6 +14,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var machines: MachineWorkspaceController?
     private var launchAgent: LaunchAgentController?
     private var terminalSession: TerminalWindowSession?
+    private var extraWindows: [NSWindow] = []
+    private var extraSessions: [ObjectIdentifier: TerminalWindowSession] = [:]
+    private var extraHideDelegates: [ObjectIdentifier: WindowHideDelegate] = [:]
     private var restoration: WindowRestorationController?
     private var firstRunGate = FirstRunGate()
     private let configWrite = ConfigWriteService()
@@ -169,24 +172,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// The session behind the key window. A remote machine window keeps its
     /// session inside `MachineWorkspaceController`; the first local window
     /// stays on the delegate.
+    private var activeWindow: NSWindow? {
+        NSApp.keyWindow ?? window
+    }
+
     private var activeTerminalSession: TerminalWindowSession? {
-        if let key = NSApp.keyWindow,
-           let remote = machines?.session(for: key)
-        {
-            return remote
+        if let key = NSApp.keyWindow {
+            if let remote = machines?.session(for: key) {
+                return remote
+            }
+            if let local = extraSessions[ObjectIdentifier(key)] {
+                return local
+            }
         }
         return terminalSession
     }
 
+    private var allSessions: [TerminalWindowSession] {
+        [terminalSession].compactMap { $0 } + Array(extraSessions.values)
+    }
+
     private var menuContext: MenuContext {
         MenuContext(
-            hasWindow: window != nil,
+            hasWindow: activeWindow != nil,
             hasPane: activeTerminalSession != nil,
             canPaste: NSPasteboard.general.string(forType: .string)?.isEmpty == false,
             hasSelection: false,
             canReopen: false,
             isZoomed: false,
-            isFullScreen: window?.styleMask.contains(.fullScreen) ?? false,
+            isFullScreen: activeWindow?.styleMask.contains(.fullScreen) ?? false,
             appearance: configStore?.config.appearance ?? .system,
             fontSize: configStore?.config.terminalFontSize ?? MenuValidation.defaultFontSize,
             hasUpdates: UpdateConfiguration.current() != nil
@@ -218,7 +232,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .resetFont:
             writeFontSize(MenuValidation.defaultFontSize)
         case .closeWindow:
-            window?.performClose(nil)
+            activeWindow?.performClose(nil)
         case .reopen:
             NotificationCenter.default.post(name: .davinciReopenClosed, object: nil)
         case .find:
@@ -228,25 +242,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 firstRun.start()
                 return
             }
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.newWindow
-            )
+            openWindow()
+        case .newSession:
+            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+                firstRun.start()
+            } else if let session = activeTerminalSession {
+                session.newTab()
+            } else {
+                openWindow()
+            }
         case .newTab:
             if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
                 firstRun.start()
             } else if let session = activeTerminalSession {
                 session.newTab()
             } else {
-                NotificationCenter.default.post(
-                    name: .davinciShortcutAction, object: ShortcutAction.newTab
-                )
+                openWindow()
             }
-        case .closeTab:
+        case .closeTab, .closeSession:
             activeTerminalSession?.closeSelectedTab()
+        case .renameSession:
+            renameSession()
+        case .goToDirectory:
+            goToDirectory()
+        case .addRemoteHost:
+            machines?.addRemoteHost(from: activeWindow)
         case .nextTab:
-            activeTerminalSession?.selectNextTab()
+            selectRelativeSession(1)
         case .previousTab:
-            activeTerminalSession?.selectPreviousTab()
+            selectRelativeSession(-1)
         case .splitRight:
             NotificationCenter.default.post(
                 name: .davinciShortcutAction, object: ShortcutAction.splitRight
@@ -276,7 +300,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 name: .davinciShortcutAction, object: ShortcutAction.focusDown
             )
         case .toggleFullScreen:
-            window?.toggleFullScreen(nil)
+            activeWindow?.toggleFullScreen(nil)
         case .zoomPane, .equalizePanes:
             NotificationCenter.default.post(
                 name: .davinciMenuCommand, object: command.rawValue
@@ -296,6 +320,122 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
     }
 
+    // MARK: - Sessions
+
+    /// Rebuild the open-session list from the key window's session. AppKit
+    /// calls this just before the menu appears, so no polling is needed.
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.title == "Open Session" else { return }
+        menu.removeAllItems()
+        guard let session = activeTerminalSession else { return }
+        for (index, name) in session.sessionNames.enumerated() {
+            let item = NSMenuItem(
+                title: name,
+                action: #selector(openSession(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = NSNumber(value: index)
+            item.state = index == session.selectedTabIndex ? .on : .off
+            menu.addItem(item)
+        }
+    }
+
+    @objc public func openSession(_ sender: Any?) {
+        guard let index = (sender as? NSMenuItem)?.representedObject as? NSNumber,
+              let session = activeTerminalSession
+        else { return }
+        session.selectTab(at: index.intValue)
+        activeWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func selectRelativeSession(_ delta: Int) {
+        guard let session = activeTerminalSession, !session.tabs.isEmpty else { return }
+        let count = session.tabs.count
+        let index = ((session.selectedTabIndex + delta) % count + count) % count
+        session.selectTab(at: index)
+    }
+
+    private func renameSession() {
+        guard let session = activeTerminalSession,
+              let current = session.selectedSessionName
+        else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Session"
+        alert.informativeText = "Use one lowercase word with letters only."
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = current
+        field.setAccessibilityLabel("Session name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if case let .failure(error) = session.renameSelectedSession(to: field.stringValue) {
+            let warning = NSAlert()
+            warning.messageText = "That name cannot be used"
+            warning.informativeText = error.message
+            warning.addButton(withTitle: "OK")
+            warning.runModal()
+        }
+    }
+
+    private func goToDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Open"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            if let session = self.activeTerminalSession {
+                session.newTab(directory: url.path)
+            } else {
+                self.openWindow()
+            }
+        }
+    }
+
+    /// A second window starts its own daemon window instead of adopting the
+    /// first one, so each window shows one session.
+    @discardableResult
+    private func openWindow() -> NSWindow {
+        let newWindow = AppWindow.make(version: version)
+        newWindow.backgroundColor = DesignTokens.Surface.frame
+        let hide = WindowHideDelegate()
+        hide.onHide = { [weak self] _ in
+            self?.windowMenuController?.refresh()
+        }
+        newWindow.delegate = hide
+        extraHideDelegates[ObjectIdentifier(newWindow)] = hide
+        extraWindows.append(newWindow)
+        windowMenuController?.register(newWindow)
+
+        do {
+            let session = try TerminalWindowSession(forceNewWindow: true)
+            session.attach(to: newWindow)
+            extraSessions[ObjectIdentifier(newWindow)] = session
+            session.start()
+            applyChromeConfig(configStore?.config ?? .default)
+            newWindow.makeFirstResponder(session.paneView)
+        } catch {
+            let container = NSView(frame: newWindow.contentLayoutRect)
+            let overlay = TerminalStatusOverlay()
+            overlay.frame = container.bounds
+            overlay.autoresizingMask = [.width, .height]
+            overlay.show(
+                title: "daVinci could not open a terminal",
+                detail: "The client library could not allocate a connection."
+            )
+            container.addSubview(overlay)
+            newWindow.contentView = container
+        }
+
+        newWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return newWindow
+    }
+
     private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(
             options: AboutPanel.options(clientVersion: version)
@@ -307,12 +447,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let alert = NSAlert()
         alert.messageText = "daVinci Help"
         alert.informativeText = """
-        A window shows panes from the background daemon. Closing the window \
-        hides it and keeps its shells running.
+        A window shows one session from the background daemon. Closing the \
+        window hides it and keeps its shells running.
 
-        Command-T opens a tab, Command-D splits right, Command-Shift-D splits \
-        down, Command-K searches everything, and Command-comma opens Settings. \
-        The full reference is in docs/ in the daVinci repository.
+        Command-N opens a session, Shift-Command-N opens a window, Command-D \
+        splits right, Command-Shift-D splits down, Command-K searches \
+        everything, and Command-comma opens Settings. The full reference is \
+        in docs/ in the daVinci repository.
         """
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -437,20 +578,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let controller = SystemThemeController()
         apply(theme: controller.theme, to: window)
         controller.onChange = { [weak self] theme in
-            guard let self, let window = self.window else { return }
-            self.apply(theme: theme, to: window)
+            self?.applyThemeToAllWindows(theme)
         }
         controller.start()
         themeController = controller
     }
 
+    private func applyThemeToAllWindows(_ theme: SystemTheme) {
+        for window in [window].compactMap({ $0 }) + extraWindows {
+            apply(theme: theme, to: window)
+        }
+        for session in allSessions {
+            session.apply(theme: theme)
+        }
+    }
+
     private func apply(theme: SystemTheme, to window: NSWindow) {
-        // The window's backing color matches the terminal paper so a theme
-        // switch is one redraw rather than a flash between two surfaces.
-        let color: NSColor = theme == .dark
-            ? NSColor(srgbRed: 0x12 / 255, green: 0x16 / 255, blue: 0x1B / 255, alpha: 1)
-            : NSColor(srgbRed: 0xFA / 255, green: 0xF7 / 255, blue: 0xF1 / 255, alpha: 1)
-        window.backgroundColor = color
+        // The window fills with the gap surface so a theme switch is one
+        // redraw rather than a flash between two colours.
+        window.backgroundColor = DesignTokens.Surface.frame
         window.contentView?.needsDisplay = true
         terminalSession?.apply(theme: theme)
     }
@@ -460,7 +606,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// without reopening the app.
     private func applyChromeConfig(_ config: AppConfig) {
         restoration?.isEnabled = config.restoreWindowFrames
-        terminalSession?.apply(config: config, theme: themeController?.theme ?? .dark)
+        for session in allSessions {
+            session.apply(config: config, theme: themeController?.theme ?? .dark)
+        }
     }
 
     private func fail(_ message: String) -> Never {
