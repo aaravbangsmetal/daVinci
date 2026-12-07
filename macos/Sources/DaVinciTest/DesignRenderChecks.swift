@@ -52,6 +52,11 @@ enum DesignRenderChecks {
                 )
             }
 
+            if let shot = renderAddHost(appearance: appearance) {
+                save(shot, "add-host-\(appearance.name)", in: out)
+                report("add host \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
+            }
+
             if let shot = renderPalette(appearance: appearance) {
                 save(shot, "palette-\(appearance.name)", in: out)
                 report("palette \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
@@ -115,6 +120,22 @@ enum DesignRenderChecks {
     }
 
     /// The palette's content view, taken from a panel that is never shown.
+    static func renderAddHost(appearance: Appearance) -> Shot? {
+        let sheet = AddSSHHostSheet()
+        guard let content = sheet.contentView else { return nil }
+        let size = content.fittingSize
+        content.removeFromSuperview()
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.appearance = appearance.appearance
+        container.wantsLayer = true
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            container.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        }
+        content.frame = container.bounds
+        container.addSubview(content)
+        return snapshot(container, appearance: appearance)
+    }
+
     static func renderPalette(appearance: Appearance) -> Shot? {
         let controller = FinderPanelController()
         guard let content = controller.window?.contentView else { return nil }
