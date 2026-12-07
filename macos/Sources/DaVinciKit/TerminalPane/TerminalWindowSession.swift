@@ -1163,7 +1163,7 @@ public final class TerminalWindowSession: NSObject {
             return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
         }
         return WorkspacePaneHeader(
-            symbolName: "terminal",
+            symbolName: "apple.terminal",
             title: title,
             subtitle: directory == title ? nil : directory
         )
@@ -1242,6 +1242,10 @@ public final class TerminalWindowSession: NSObject {
         case .splitRight: splitFocusedPane(.right)
         case .splitDown: splitFocusedPane(.down)
         case .close: closeFocusedPane()
+        case .newWindow:
+            let item = NSMenuItem()
+            item.representedObject = MenuCommand.newWindow.rawValue
+            NSApp.sendAction(#selector(AppDelegate.performMenuCommand(_:)), to: nil, from: item)
         case .toggleZoom:
             workspace.setZoom(!workspace.splitLayout.zoomed)
             workspace.flushResizes()

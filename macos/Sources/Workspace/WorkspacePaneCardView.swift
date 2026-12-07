@@ -21,8 +21,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var headerIconSize: CGFloat
     public var headerIconLeading: CGFloat
     public var headerTitleLeading: CGFloat
-    public var trafficIconCentre: CGFloat
-    public var trafficTitleLeading: CGFloat
     public var controlSize: CGFloat
     public var controlSymbolSize: CGFloat
     public var controlSpacing: CGFloat
@@ -47,8 +45,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: CGFloat,
         headerIconLeading: CGFloat,
         headerTitleLeading: CGFloat,
-        trafficIconCentre: CGFloat,
-        trafficTitleLeading: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
         controlSpacing: CGFloat,
@@ -72,8 +68,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.headerIconSize = headerIconSize
         self.headerIconLeading = headerIconLeading
         self.headerTitleLeading = headerTitleLeading
-        self.trafficIconCentre = trafficIconCentre
-        self.trafficTitleLeading = trafficTitleLeading
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
         self.controlSpacing = controlSpacing
@@ -101,8 +95,6 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: 14,
         headerIconLeading: 18,
         headerTitleLeading: 30,
-        trafficIconCentre: 99,
-        trafficTitleLeading: 146,
         controlSize: 24,
         controlSymbolSize: 14,
         controlSpacing: 0,
@@ -170,7 +162,7 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
 
     /// `symbolName` is kept for hosts that pass one; the title line shows
     /// text only, since a program icon would be guessed rather than known.
-    public init(symbolName: String = "terminal", title: String, subtitle: String? = nil) {
+    public init(symbolName: String = "apple.terminal", title: String, subtitle: String? = nil) {
         self.symbolName = symbolName
         self.title = title
         self.subtitle = subtitle
@@ -180,6 +172,7 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
 public enum WorkspacePaneHeaderCommand: Equatable, Sendable {
     case splitRight
     case splitDown
+    case newWindow
     case toggleZoom
     case close
 }
@@ -377,7 +370,9 @@ final class WorkspacePaneCardView: NSView {
 
     private func applyStyle() {
         layer?.cornerRadius = style.cornerRadius
-        let fillColor = isActive ? paneBackgroundColor : WorkspaceChrome.current.paneDimmed
+        // One fill for every pane, matching the terminal paper; a different
+        // card tone would show as a band around an unfocused grid.
+        let fillColor = paneBackgroundColor
         var fill = NSColor.black.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             fill = fillColor.cgColor
@@ -492,9 +487,11 @@ private final class WorkspacePaneHeaderView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
+    private let titleLine = NSStackView()
     private let controls = NSStackView()
     private let splitRightButton: NSButton
     private let splitDownButton: NSButton
+    private let newWindowButton: NSButton
     private let zoomButton: NSButton
     private let closeButton: NSButton
     private var isHovering = false
@@ -503,6 +500,7 @@ private final class WorkspacePaneHeaderView: NSView {
     init() {
         splitRightButton = Self.makeButton(symbol: "rectangle.split.2x1", label: "Split Right")
         splitDownButton = Self.makeButton(symbol: "rectangle.split.1x2", label: "Split Down")
+        newWindowButton = Self.makeButton(symbol: "square.on.square", label: "New Window")
         zoomButton = Self.makeButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane")
         closeButton = Self.makeButton(symbol: "xmark", label: "Close Pane")
         super.init(frame: .zero)
@@ -514,15 +512,27 @@ private final class WorkspacePaneHeaderView: NSView {
         titleLabel.font = chrome.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The program name keeps its full width; the folder gives way first.
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
         subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingHead
-        subtitleLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleLine.orientation = .horizontal
+        titleLine.alignment = .firstBaseline
+        titleLine.spacing = chrome.textGap
+        titleLine.detachesHiddenViews = true
+        for view in [iconView, titleLabel, subtitleLabel] as [NSView] {
+            titleLine.addArrangedSubview(view)
+        }
 
         for (button, action) in [
             (splitRightButton, #selector(splitRight(_:))),
             (splitDownButton, #selector(splitDown(_:))),
+            (newWindowButton, #selector(newWindow(_:))),
             (zoomButton, #selector(toggleZoom(_:))),
             (closeButton, #selector(close(_:))),
         ] {
@@ -534,7 +544,8 @@ private final class WorkspacePaneHeaderView: NSView {
         controls.spacing = chrome.controlSpacing
         controls.wantsLayer = true
 
-        for view in [iconView, titleLabel, subtitleLabel, controls] as [NSView] {
+        zoomButton.setButtonType(.pushOnPushOff)
+        for view in [titleLine, controls] as [NSView] {
             addSubview(view)
         }
         updateControls(animated: false)
@@ -573,11 +584,15 @@ private final class WorkspacePaneHeaderView: NSView {
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
         let chrome = WorkspaceChrome.current
         let symbol = NSImage(systemSymbolName: model.symbolName, accessibilityDescription: nil)
+        // The symbol scales with the title's font, so both share a baseline.
         iconView.image = symbol?.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: chrome.headerIconSize, weight: .regular)
+            NSImage.SymbolConfiguration(pointSize: chrome.headerFont.pointSize, weight: .regular)
         )
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle ?? ""
+        subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
+        // A zoomed pane shows its toggle on, with the selected bezel.
+        zoomButton.state = zoomed ? .on : .off
         let zoomSymbol = zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         Self.setSymbol(zoomButton, symbol: zoomSymbol, label: zoomed ? "Restore Pane" : "Zoom Pane")
         needsLayout = true
@@ -626,35 +641,48 @@ private final class WorkspacePaneHeaderView: NSView {
             height: controlsSize.height
         )
 
-        let iconCentre = reservesTrafficLights
-            ? chrome.trafficIconCentre
-            : chrome.headerIconLeading + chrome.headerIconSize / 2
-        let titleX = reservesTrafficLights ? chrome.trafficTitleLeading : chrome.headerTitleLeading
-        iconView.frame = NSRect(
-            x: iconCentre - chrome.headerIconSize / 2,
-            y: midY - chrome.headerIconSize / 2,
-            width: chrome.headerIconSize,
-            height: chrome.headerIconSize
-        )
-
+        let leading = trafficLightsTrailing().map { $0 + chrome.headerIconLeading }
+            ?? chrome.headerIconLeading
         // Labels may run under hidden controls; shown controls keep their room.
         let textLimit = controlsVisible
             ? controls.frame.minX - chrome.textGap
             : bounds.width - chrome.headerIconLeading
-        let lineHeight = ceil(max(titleLabel.intrinsicContentSize.height, subtitleLabel.intrinsicContentSize.height))
-        let textY = (midY - lineHeight / 2).rounded()
-        let titleWidth = min(
-            ceil(titleLabel.intrinsicContentSize.width),
-            max(0, textLimit - titleX)
+        let lineSize = titleLine.fittingSize
+        titleLine.frame = NSRect(
+            x: leading,
+            y: (midY - lineSize.height / 2).rounded(),
+            width: max(0, min(lineSize.width, textLimit - leading)),
+            height: lineSize.height
         )
-        titleLabel.frame = NSRect(x: titleX, y: textY, width: titleWidth, height: lineHeight)
-        let subtitleX = titleLabel.frame.maxX + chrome.textGap
-        subtitleLabel.frame = NSRect(
-            x: subtitleX,
-            y: textY,
-            width: max(0, textLimit - subtitleX),
-            height: lineHeight
-        )
+    }
+
+    /// The trailing edge of the window's own zoom button in this view, when
+    /// this header shares the row with it. Full screen hides the buttons, so
+    /// the header then starts at its usual inset.
+    private func trafficLightsTrailing() -> CGFloat? {
+        guard reservesTrafficLights,
+              let window,
+              !window.styleMask.contains(.fullScreen),
+              let zoom = window.standardWindowButton(.zoomButton),
+              let host = zoom.superview,
+              !zoom.isHidden
+        else { return nil }
+        return convert(zoom.frame, from: host).maxX
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard let window else { return }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowFullScreenChanged(_:)), name: name, object: window
+            )
+        }
+    }
+
+    @objc private func windowFullScreenChanged(_ note: Notification) {
+        needsLayout = true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -676,6 +704,7 @@ private final class WorkspacePaneHeaderView: NSView {
 
     @objc private func splitRight(_ sender: Any?) { onCommand?(.splitRight) }
     @objc private func splitDown(_ sender: Any?) { onCommand?(.splitDown) }
+    @objc private func newWindow(_ sender: Any?) { onCommand?(.newWindow) }
     @objc private func toggleZoom(_ sender: Any?) { onCommand?(.toggleZoom) }
     @objc private func close(_ sender: Any?) { onCommand?(.close) }
 }
