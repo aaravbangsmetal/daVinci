@@ -3,12 +3,13 @@ import AppKit
 /// A system material behind chrome.
 ///
 /// Callers choose a role, a style and a corner radius; the backend is private.
-/// macOS 26 and later use the real `NSGlassEffectView`; macOS 14–15 fall back
-/// to `NSVisualEffectView`. It never paints a fill, rim, border or shadow of
-/// its own, because the system material supplies its own edge.
+/// On macOS 26 and later the system's glass view is created when the running
+/// system provides it; macOS 14–15 fall back to `NSVisualEffectView`. It never
+/// paints a fill, rim, border or shadow of its own, because the system
+/// material supplies its own edge.
 @MainActor
 public final class GlassSurface: NSView {
-    public enum Style: Equatable, Sendable {
+    public enum Style: Int, Equatable, Sendable {
         case regular
         case clear
     }
@@ -46,26 +47,26 @@ public final class GlassSurface: NSView {
     /// Tints the glass toward this colour. Ignored by the fallback.
     public var tintColor: NSColor? {
         didSet {
-            if #available(macOS 26.0, *) {
-                (glassView as? NSGlassEffectView)?.tintColor = tintColor
-            }
+            glassView?.setValue(tintColor, forKey: Self.tintColorKey)
         }
     }
 
     public var style: Style {
         didSet {
-            if #available(macOS 26.0, *) {
-                (glassView as? NSGlassEffectView)?.style = style.glassStyle
-            }
+            glassView?.setValue(NSNumber(value: style.rawValue), forKey: Self.styleKey)
         }
     }
 
     /// Responds to interaction when set. macOS 27 and later only.
     public var effectIsInteractive: Bool = false {
         didSet {
-            if #available(macOS 27.0, *) {
-                (glassView as? NSGlassEffectView)?.effectIsInteractive = effectIsInteractive
-            }
+            guard let glassView,
+                  glassView.responds(to: NSSelectorFromString("setEffectIsInteractive:"))
+            else { return }
+            glassView.setValue(
+                NSNumber(value: effectIsInteractive),
+                forKey: Self.effectIsInteractiveKey
+            )
         }
     }
 
@@ -74,6 +75,14 @@ public final class GlassSurface: NSView {
         didSet { fallbackView?.material = material.visualEffect }
     }
 
+    private static let glassClassName = "NSGlassEffectView"
+    private static let cornerRadiusKey = "cornerRadius"
+    private static let tintColorKey = "tintColor"
+    private static let styleKey = "style"
+    private static let contentViewKey = "contentView"
+    private static let effectIsInteractiveKey = "effectIsInteractive"
+
+    /// Non-nil when the running system supplied the glass view.
     private let glassView: NSView?
     private let fallbackView: NSVisualEffectView?
 
@@ -88,12 +97,12 @@ public final class GlassSurface: NSView {
         self.style = style
         self.material = material
 
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.tintColor = tintColor
-            glass.style = style.glassStyle
-            glass.frame = .zero
+        let glassClass = NSClassFromString(Self.glassClassName) as? NSView.Type
+        if let glassClass {
+            let glass = glassClass.init(frame: .zero)
+            glass.setValue(NSNumber(value: Double(cornerRadius)), forKey: Self.cornerRadiusKey)
+            glass.setValue(tintColor, forKey: Self.tintColorKey)
+            glass.setValue(NSNumber(value: style.rawValue), forKey: Self.styleKey)
             glass.autoresizingMask = [.width, .height]
             glassView = glass
             fallbackView = nil
@@ -130,9 +139,9 @@ public final class GlassSurface: NSView {
     private func install(_ view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         let host: NSView
-        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
-            glass.contentView = view
-            host = glass
+        if let glassView {
+            glassView.setValue(view, forKey: Self.contentViewKey)
+            host = glassView
         } else if let fallbackView {
             fallbackView.addSubview(view)
             host = fallbackView
@@ -149,8 +158,8 @@ public final class GlassSurface: NSView {
     }
 
     private func applyCornerRadius() {
-        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
-            glass.cornerRadius = cornerRadius
+        if let glassView {
+            glassView.setValue(NSNumber(value: Double(cornerRadius)), forKey: Self.cornerRadiusKey)
             return
         }
         guard let fallbackView else { return }
@@ -158,12 +167,5 @@ public final class GlassSurface: NSView {
         fallbackView.layer?.cornerRadius = cornerRadius
         fallbackView.layer?.cornerCurve = .continuous
         fallbackView.layer?.masksToBounds = cornerRadius > 0
-    }
-}
-
-extension GlassSurface.Style {
-    @available(macOS 26.0, *)
-    var glassStyle: NSGlassEffectView.Style {
-        self == .clear ? .clear : .regular
     }
 }

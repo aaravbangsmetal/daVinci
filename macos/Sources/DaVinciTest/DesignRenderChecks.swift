@@ -71,7 +71,7 @@ enum DesignRenderChecks {
             }
         }
 
-        if #available(macOS 26.0, *) {
+        if NSClassFromString("NSGlassEffectView") != nil {
             let palette = FinderPanelController()
             if let content = palette.window?.contentView {
                 content.frame = NSRect(
@@ -82,9 +82,10 @@ enum DesignRenderChecks {
                 )
                 content.layoutSubtreeIfNeeded()
                 if let glass = firstGlass(in: content) {
+                    let inner = (glass.value(forKey: "contentView") as? NSView)?.frame ?? .zero
                     print(
-                        "design: glass \(type(of: glass)) frame \(glass.frame) "
-                            + "content \(glass.contentView?.frame ?? .zero)"
+                        "design: glass \(NSStringFromClass(type(of: glass))) "
+                            + "frame \(glass.frame) content \(inner)"
                     )
                     report("palette uses the system glass view", [])
                 } else {
@@ -111,9 +112,8 @@ enum DesignRenderChecks {
         return failures
     }
 
-    @available(macOS 26.0, *)
-    private static func firstGlass(in view: NSView) -> NSGlassEffectView? {
-        if let glass = view as? NSGlassEffectView { return glass }
+    private static func firstGlass(in view: NSView) -> NSView? {
+        if NSStringFromClass(type(of: view)) == "NSGlassEffectView" { return view }
         for subview in view.subviews {
             if let glass = firstGlass(in: subview) { return glass }
         }
