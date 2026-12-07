@@ -718,3 +718,4 @@ real keyboard or mouse events, no app renderer and no pane resize. One arm64
 host was measured; Intel hardware and macOS 14–16 were not. No published
 conformance suite (vttest, esctest or similar) was installed or run. The
 [compatibility matrix](compatibility.md) marks each of these as a gap.
+
