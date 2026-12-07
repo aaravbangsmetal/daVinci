@@ -309,29 +309,6 @@ public final class SplitWorkspaceView: NSView {
         changed(from: previous, action: .equalize)
     }
 
-    // MARK: - Divider drag
-
-    func beginDividerDrag() {
-        // A drag tracks the pointer exactly, so it never animates frames.
-        isDraggingDivider = true
-    }
-
-    func dragDivider(_ split: WorkspaceID, to point: NSPoint) {
-        guard let divider = dividerPlacements().first(where: { $0.split == split }) else { return }
-        let ratio: Double
-        switch divider.axis {
-        case .horizontal:
-            guard divider.splitBounds.width > 0 else { return }
-            ratio = (Double(point.x) - Double(divider.splitBounds.x))
-                / Double(divider.splitBounds.width)
-        case .vertical:
-            guard divider.splitBounds.height > 0 else { return }
-            ratio = (Double(point.y) - Double(divider.splitBounds.y))
-                / Double(divider.splitBounds.height)
-        }
-        previewDividerRatio(split, ratio: ratio)
-    }
-
     /// A real `NSSplitView` moved its divider. The model and the daemon sizes
     /// follow; the split view has already laid out its child frames.
     fileprivate func splitDividerMoved(_ split: WorkspaceID, to ratio: Double) {
