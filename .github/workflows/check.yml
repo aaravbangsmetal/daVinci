@@ -15,9 +15,10 @@ concurrency:
 jobs:
   check:
     # Apple silicon. Pinned rather than macos-latest so an image change is a
-    # reviewed edit, not a surprise.
-    runs-on: macos-15
-    timeout-minutes: 30
+    # reviewed edit, not a surprise. macOS 26 is the minimum SDK for the system
+    # glass API the app uses (D34).
+    runs-on: macos-26
+    timeout-minutes: 60
     env:
       # Must match .zig-version. The hash is the one ziglang.org publishes in
       # https://ziglang.org/download/index.json for this tarball.
@@ -27,6 +28,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Report toolchain
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version
+          swift --version
+
+      - name: Cache the Swift build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.3.1
+        with:
+          path: macos/.build
+          key: swift-${{ runner.os }}-${{ hashFiles('macos/Package.swift') }}-${{ hashFiles('macos/Package.resolved') }}
+          restore-keys: |
+            swift-${{ runner.os }}-
 
       - name: Install Zig
         run: |
