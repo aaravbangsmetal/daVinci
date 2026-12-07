@@ -11,6 +11,10 @@ struct DaVinciTestMain {
         // AppKit needs the shared application before menus and windows exist.
         _ = NSApplication.shared
 
+        if CommandLine.arguments.contains("--settings-shots") {
+            exit(Int32(SettingsShots.run(arguments: CommandLine.arguments)))
+        }
+
         // `--design` renders the chrome offscreen and checks its pixels only.
         if CommandLine.arguments.contains("--design") {
             let failures = DesignRenderChecks.run(arguments: CommandLine.arguments)

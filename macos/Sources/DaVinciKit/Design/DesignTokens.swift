@@ -93,6 +93,8 @@ public enum DesignTokens {
 
     public enum Radius {
         public static let control: CGFloat = 6
+        /// A Settings sidebar icon tile.
+        public static let settingsTile: CGFloat = 5
         public static let window: CGFloat = 16
         /// Pane corner, concentric with the window at the measured inset.
         public static let pane: CGFloat = 10
@@ -136,6 +138,11 @@ public enum DesignTokens {
     public enum Icon {
         /// Monochrome sidebar symbol in Settings.
         public static let sidebar: CGFloat = 16
+        /// The coloured tile behind a Settings sidebar symbol, and the symbol.
+        public static let settingsTile: CGFloat = 20
+        public static let settingsGlyph: CGFloat = 11
+        /// The app icon in the Settings version row.
+        public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.
         public static let emptyState: CGFloat = 28
         /// Program mark in a pane header.

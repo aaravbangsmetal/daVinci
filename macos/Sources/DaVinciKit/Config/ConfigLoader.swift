@@ -47,26 +47,59 @@ public enum ConfigLoader {
     # setting, and turning it off leaves no new files behind.
     history.save = true
 
+    # Open a window when daVinci starts (default true). Set false to start
+    # with sessions running in the background; File > New Window opens one.
+    window.showOnLaunch = true
+
+    # Copy text to the clipboard as soon as a mouse selection ends
+    # (default false), for people used to X11-style selection.
+    terminal.copyOnSelect = false
+
+    # Show diagnostics in Settings > Developer (default false).
+    developer.mode = false
+
     # Shortcuts are named actions, not key positions from one keyboard layout.
     # Write modifiers and the key that a US keyboard prints there; the binding
     # follows the physical key on every layout. Each action can be rebound once.
     # Conflicting chords are rejected with both action names, and "none" frees
-    # a chord so the program receives it again.
+    # a chord so the program receives it again. Settings > Shortcuts lists
+    # every action.
     #
+    # shortcut.finder = "cmd+k"
+    # shortcut.settings = "cmd+,"
+    # shortcut.help = "cmd+shift+/"
+    # shortcut.check-for-updates = "none"
+    # shortcut.new-window = "cmd+shift+n"
+    # shortcut.close-window = "cmd+w"
+    # shortcut.minimize-window = "cmd+m"
+    # shortcut.toggle-full-screen = "cmd+ctrl+f"
     # shortcut.new-tab = "cmd+t"
-    # shortcut.new-window = "cmd+n"
+    # shortcut.close-session = "cmd+shift+w"
+    # shortcut.rename-session = "none"
+    # shortcut.next-tab = "ctrl+tab"
+    # shortcut.previous-tab = "ctrl+shift+tab"
+    # shortcut.go-to-directory = "cmd+shift+g"
+    # shortcut.add-remote-host = "none"
     # shortcut.split-right = "cmd+d"
     # shortcut.split-down = "cmd+shift+d"
-    # shortcut.close-pane = "cmd+shift+w"
+    # shortcut.close-pane = "cmd+opt+w"
+    # shortcut.reopen-closed-pane = "cmd+shift+t"
+    # shortcut.zoom-pane = "cmd+shift+return"
+    # shortcut.equalize-panes = "cmd+ctrl+="
     # shortcut.focus-left = "cmd+opt+left"
     # shortcut.focus-right = "cmd+opt+right"
     # shortcut.focus-up = "cmd+opt+up"
     # shortcut.focus-down = "cmd+opt+down"
-    # shortcut.next-tab = "ctrl+tab"
-    # shortcut.previous-tab = "ctrl+shift+tab"
+    # shortcut.focus-next-pane = "cmd+]"
+    # shortcut.focus-previous-pane = "cmd+["
+    # shortcut.resize-pane-left = "cmd+ctrl+left"
+    # shortcut.resize-pane-right = "cmd+ctrl+right"
+    # shortcut.resize-pane-up = "cmd+ctrl+up"
+    # shortcut.resize-pane-down = "cmd+ctrl+down"
     # shortcut.find = "cmd+f"
-    # shortcut.finder = "cmd+k"
-    # shortcut.toggle-full-screen = "ctrl+cmd+f"
+    # shortcut.increase-font-size = "cmd+="
+    # shortcut.decrease-font-size = "cmd+-"
+    # shortcut.reset-font-size = "cmd+0"
 
     """ + "\n"
 
@@ -157,6 +190,15 @@ public enum ConfigLoader {
 
             case "history.save":
                 config.historySave = try boolean(value, key: key, line: lineNumber)
+
+            case "window.showOnLaunch":
+                config.showWindowOnLaunch = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.copyOnSelect":
+                config.copyOnSelect = try boolean(value, key: key, line: lineNumber)
+
+            case "developer.mode":
+                config.developerMode = try boolean(value, key: key, line: lineNumber)
 
             default:
                 guard key.hasPrefix("shortcut.") else {

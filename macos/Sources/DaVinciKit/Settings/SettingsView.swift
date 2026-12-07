@@ -1,11 +1,10 @@
 import AppKit
 import SwiftUI
-import TerminalView
 
-/// The settings window: a searchable sidebar of panes and an inset grouped
-/// form for the selected pane. All validation and merging lives in
-/// `SettingsModel` and `ConfigWriter`; SwiftUI is used only for settings and
-/// secondary views, as the architecture allows.
+/// The settings window content: a searchable sidebar of sections and a
+/// grouped form for the selected one. The `Settings` scene owns the window,
+/// so the sidebar and toolbar take the system materials. All validation and
+/// merging lives in `SettingsModel` and `ConfigWriter`.
 public struct SettingsView: View {
     @ObservedObject private var model: SettingsModel
     @State private var selection: SettingsPane? = .general
@@ -13,11 +12,19 @@ public struct SettingsView: View {
     @State private var back: [SettingsPane] = []
     @State private var forward: [SettingsPane] = []
     @State private var navigating = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: SettingsModel) {
         self.model = model
     }
+
+    /// Opens on the section with this raw name, for visual checks.
+    public init(model: SettingsModel, section: String) {
+        self.model = model
+        _selection = State(initialValue: SettingsPane(rawValue: section) ?? .general)
+    }
+
+    /// Every section's raw name, in sidebar order.
+    public static var sectionNames: [String] { SettingsPane.allCases.map(\.rawValue) }
 
     public var body: some View {
         NavigationSplitView {
@@ -26,9 +33,8 @@ public struct SettingsView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 700, minHeight: 500)
-        .navigationTitle((selection ?? .general).title)
-        .background(WindowTitle(title: (selection ?? .general).title))
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 700, idealWidth: 880, minHeight: 500, idealHeight: 720)
         .onChange(of: selection) { old, new in
             guard !navigating, let old, old != new else { return }
             back.append(old)
@@ -69,35 +75,30 @@ public struct SettingsView: View {
         return Group {
             switch pane {
             case .general: GeneralPane(model: model)
-            case .appearance: AppearancePane(model: model)
+            case .machines: MachinesPane()
+            case .interface: InterfacePane(model: model)
+            case .themes: ThemesPane(model: model)
             case .terminal: TerminalPane(model: model)
             case .shortcuts: ShortcutsPane(model: model)
             case .notifications: NotificationsPane()
-            case .machines: MachinesPane()
-            case .advanced: AdvancedPane(model: model)
+            case .developer: DeveloperPane(model: model)
             }
         }
         .id(pane)
-        .transition(.opacity)
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: DesignTokens.Motion.overlay.duration),
-            value: pane
-        )
+        .navigationTitle(pane.title)
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
+            ToolbarItem(placement: .navigation) {
                 ControlGroup {
                     Button { go(back: true) } label: {
-                        Image(systemName: "chevron.backward")
+                        Label("Back", systemImage: "chevron.backward")
                     }
                     .disabled(back.isEmpty)
                     .help("Back")
-                    .accessibilityLabel("Back")
                     Button { go(back: false) } label: {
-                        Image(systemName: "chevron.forward")
+                        Label("Forward", systemImage: "chevron.forward")
                     }
                     .disabled(forward.isEmpty)
                     .help("Forward")
-                    .accessibilityLabel("Forward")
                 }
                 .controlGroupStyle(.navigation)
             }
@@ -123,25 +124,9 @@ public struct SettingsView: View {
 
 // MARK: - Shared pieces
 
-/// Keeps the AppKit window title in step with the pane, so the toolbar title,
-/// the Window menu and VoiceOver all name the visible pane. Kept alongside
-/// `.navigationTitle`: in a window hosted by `NSHostingController` the
-/// navigation title has not been shown to update the window title reliably
-/// on every pane change, and nothing here can verify it without a UI test.
-private struct WindowTitle: NSViewRepresentable {
-    let title: String
-
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let title = self.title
-        DispatchQueue.main.async { view.window?.title = title }
-    }
-}
-
-/// Every pane uses the same inset grouped form and shows the last save or
-/// file error at the bottom, so a rejected edit is never silent.
-private struct PaneForm<Content: View>: View {
+/// Every pane uses the same grouped form and shows the last save or file
+/// error at the bottom, so a rejected edit is never silent.
+struct PaneForm<Content: View>: View {
     @ObservedObject var model: SettingsModel
     @ViewBuilder var content: Content
 
@@ -161,7 +146,8 @@ private struct PaneForm<Content: View>: View {
     }
 }
 
-private struct RowLabel: View {
+/// A row title with an optional one-line explanation beneath it.
+struct RowLabel: View {
     let title: String
     let detail: String?
 
@@ -171,7 +157,7 @@ private struct RowLabel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
             Text(title)
             if let detail {
                 Text(detail)
@@ -180,6 +166,42 @@ private struct RowLabel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// A section footer note in the form's secondary style.
+struct FooterNote: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A toggle bound to one of the plain on/off settings; flipping it saves.
+struct SettingToggle: View {
+    @ObservedObject var model: SettingsModel
+    let flag: BoolSetting
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { model[keyPath: flag.model] },
+            set: { model[keyPath: flag.model] = $0; model.commit(flag) }
+        )) {
+            RowLabel(title, detail: detail)
+        }
+        .toggleStyle(.switch)
     }
 }
 
@@ -199,283 +221,17 @@ struct SettingsEmptyState: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.title)
-                .fontWeight(.semibold)
+                .font(.headline)
             Text(caption)
-                .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonBorderShape(.capsule)
-                    .controlSize(.large)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignTokens.Space.xxxl)
-    }
-}
-
-// MARK: - Panes
-
-private struct GeneralPane: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PaneForm(model: model) {
-            Section("Windows") {
-                Toggle(isOn: commit(\.restoreWindowFrames) { model.commitRestoreWindowFrames() }) {
-                    RowLabel(
-                        "Restore window size and position",
-                        detail: "Sessions always survive in the daemon; this only remembers window frames."
-                    )
-                }
-            }
-            Section("History") {
-                Toggle(isOn: commit(\.historySave) { model.commitHistorySave() }) {
-                    RowLabel(
-                        "Save terminal history",
-                        detail: "Restores screen and scrollback after relaunch. Private windows never save."
-                    )
-                }
-            }
-        }
-    }
-
-    private func commit(
-        _ key: ReferenceWritableKeyPath<SettingsModel, Bool>,
-        _ action: @escaping () -> Void
-    ) -> Binding<Bool> {
-        Binding(get: { model[keyPath: key] }, set: { model[keyPath: key] = $0; action() })
-    }
-}
-
-private struct AppearancePane: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PaneForm(model: model) {
-            Section("Theme") {
-                Picker("Appearance", selection: binding) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        Text(mode.settingsTitle).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                ThemePreview(variant: ThemePreviewResolver.variant(for: model.appearance))
-                    .frame(height: 104)
-                    .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
-                    .accessibilityLabel("Terminal palette preview")
-                Text("System follows macOS. The preview uses the terminal's palette.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var binding: Binding<AppearanceMode> {
-        Binding(get: { model.appearance }, set: { model.appearance = $0; model.commitAppearance() })
-    }
-}
-
-private struct TerminalPane: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PaneForm(model: model) {
-            Section("Font") {
-                Picker("Family", selection: familyBinding) {
-                    Text("Built-in").tag("")
-                    Divider()
-                    ForEach(families, id: \.self) { family in
-                        Text(family).tag(family)
-                    }
-                }
-                LabeledContent("Size") {
-                    HStack(spacing: DesignTokens.Space.s) {
-                        Text(sizeText)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Stepper("Size", value: sizeBinding, in: 8...72, step: 1)
-                            .labelsHidden()
-                    }
-                }
-                Text("daVinci \u{2014} The quick brown fox jumps over the lazy dog 0123")
-                    .font(previewFont)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("Font preview")
-            }
-        }
-    }
-
-    private var families: [String] {
-        var list = MonospacedFamilies.all
-        let current = model.fontFamily
-        if !current.isEmpty, !list.contains(current) { list.insert(current, at: 0) }
-        return list
-    }
-
-    private var previewFont: Font {
-        let size = min(model.fontSize, 22)
-        if model.fontFamily.isEmpty { return .system(size: size, design: .monospaced) }
-        return .custom(model.fontFamily, size: size)
-    }
-
-    private var familyBinding: Binding<String> {
-        Binding(get: { model.fontFamily }, set: { model.fontFamily = $0; model.commitFontFamily() })
-    }
-
-    private var sizeBinding: Binding<Double> {
-        Binding(get: { model.fontSize }, set: { model.fontSize = $0; model.commitFontSize() })
-    }
-
-    private var sizeText: String {
-        model.fontSize.rounded() == model.fontSize
-            ? "\(Int(model.fontSize)) pt"
-            : String(format: "%.1f pt", model.fontSize)
-    }
-}
-
-/// Installed fixed-pitch families, read once. The terminal grid needs equal
-/// advances, so proportional families are not offered.
-@MainActor
-enum MonospacedFamilies {
-    static let all: [String] = NSFontManager.shared.availableFontFamilies.filter { family in
-        guard !family.hasPrefix("."),
-              let font = NSFont(name: family, size: 13)
-                ?? NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 13)
-        else { return false }
-        return font.isFixedPitch
-    }
-}
-
-private struct ShortcutsPane: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PaneForm(model: model) {
-            Section {
-                ForEach(ShortcutAction.allCases) { action in
-                    LabeledContent {
-                        HStack(spacing: DesignTokens.Space.s) {
-                            ShortcutRecorder(
-                                title: action.title,
-                                binding: model.currentShortcut(for: action)
-                            ) { binding in
-                                model.setShortcut(action, to: binding)
-                            }
-                            .fixedSize()
-                            Button {
-                                model.restoreDefaultShortcut(action)
-                            } label: {
-                                Image(systemName: "arrow.uturn.backward")
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(model.currentShortcut(for: action) == model.defaultShortcut(for: action))
-                            .help("Restore the default shortcut")
-                            .accessibilityLabel("Restore default for \(action.title)")
-                        }
-                    } label: {
-                        RowLabel(action.title, detail: action.detail)
-                    }
-                }
-            } footer: {
-                Text("Click a shortcut and press a new key chord. Escape cancels; Delete gives the chord back to the program.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private struct NotificationsPane: View {
-    @State private var permission: NotificationPermission?
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent {
-                    Text(statusText).foregroundStyle(.secondary)
-                } label: {
-                    RowLabel(
-                        "Command finished alerts",
-                        detail: "daVinci posts an alert when a long command finishes in a pane you aren't watching."
-                    )
-                }
-                if permission == .notDetermined {
-                    LabeledContent("Permission") {
-                        Button("Allow Notifications\u{2026}") {
-                            Task { permission = await SystemNotificationPermission().requestPermission() }
-                        }
-                    }
-                } else {
-                    LabeledContent("Alert style and sounds") {
-                        Button("Open System Settings\u{2026}") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .task { permission = await SystemNotificationPermission().permission() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { permission = await SystemNotificationPermission().permission() }
-        }
-    }
-
-    private var statusText: String {
-        switch permission {
-        case .allowed: "On"
-        case .denied: "Off in System Settings"
-        case .notDetermined: "Not set up"
-        case nil: ""
-        }
-    }
-}
-
-private struct AdvancedPane: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        PaneForm(model: model) {
-            Section {
-                LabeledContent("Location") {
-                    Text(displayPath)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                LabeledContent {
-                    HStack {
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([model.fileURL])
-                        }
-                        Button("Open") {
-                            NSWorkspace.shared.open(model.fileURL)
-                        }
-                    }
-                } label: {
-                    RowLabel(
-                        "Configuration file",
-                        detail: "Hand edits apply live. A line that can't be used is reported here."
-                    )
-                }
-            } header: {
-                Text("config.toml")
-            }
-        }
-    }
-
-    private var displayPath: String {
-        (model.fileURL.path as NSString).abbreviatingWithTildeInPath
     }
 }
 
@@ -485,6 +241,14 @@ extension AppearanceMode {
         case .system: "System"
         case .light: "Light"
         case .dark: "Dark"
+        }
+    }
+
+    var settingsSymbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
         }
     }
 }

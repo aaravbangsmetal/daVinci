@@ -3,14 +3,17 @@ import CDavinci
 import Darwin
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate,
+    ObservableObject
+{
     private var window: NSWindow?
     private var configStore: ConfigStore?
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
     private var windowMenuController: WindowMenuController?
     private var shortcuts: ShortcutDispatcher?
-    private var settingsWindow: SettingsWindowController?
+    /// The Settings scene's model, made once the config file has loaded.
+    @Published public private(set) var settingsModel: SettingsModel?
     private var machines: MachineWorkspaceController?
     private var launchAgent: LaunchAgentController?
     private var terminalSession: TerminalWindowSession?
@@ -26,6 +29,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     public private(set) var version = ""
 
     public override init() {
+        quitsAfterLaunch = CommandLine.arguments.contains("--smoke-test")
         super.init()
     }
 
@@ -38,6 +42,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             fail("davinci_client_version() returned an empty string")
         }
 
+        DaVinciApplication.installMainMenu(delegate: self)
         startConfig()
         startLaunchAgent()
 
@@ -100,11 +105,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         restoration.restore()
         self.restoration = restoration
 
-        window.makeKeyAndOrderFront(nil)
+        // A first run always shows its welcome; otherwise the user may start
+        // with sessions running and no window until File > New Window.
+        let showsWindow = quitsAfterLaunch || firstRunGate.isFirstRun
+            || (configStore?.config.showWindowOnLaunch ?? true)
+        if showsWindow {
+            window.makeKeyAndOrderFront(nil)
+        }
         self.window = window
         startTheme(for: window)
         applyChromeConfig(configStore?.config ?? .default)
-        NSApp.activate()
+        if showsWindow {
+            NSApp.activate()
+        }
         if !quitsAfterLaunch {
             // The welcome keeps focus so Return starts the shell rather than
             // typing into a terminal that is not connected yet.
@@ -124,6 +137,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
     }
 
+    /// Clicking the Dock icon brings back the main window when none is
+    /// showing, including after a launch with `window.showOnLaunch = false`.
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows, let window {
+            window.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // The red button hides a window and its programs keep running. Quit is
         // an explicit Command-Q, never the side effect of putting a window away.
@@ -139,12 +161,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     @objc public func showSettings(_ sender: Any?) {
-        guard let store = configStore else { return }
-        if settingsWindow == nil {
-            let model = SettingsModel(url: store.fileURL, config: store.config)
-            settingsWindow = SettingsWindowController(model: model)
-        }
-        settingsWindow?.show()
+        DaVinciApplication.openSettings()
     }
 
     // MARK: - Menus
@@ -494,6 +511,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
     }
 
+    /// Runs a bound shortcut through the same path as its menu item, so a
+    /// rebinding and the menu can never disagree about what an action does.
+    private func run(_ action: ShortcutAction) {
+        switch action {
+        case .commandPalette: perform(.finder)
+        case .settings: perform(.settings)
+        case .help: perform(.help)
+        case .checkForUpdates: perform(.checkForUpdates)
+        case .newWindow: perform(.newWindow)
+        case .closeWindow: perform(.closeWindow)
+        case .minimizeWindow: activeWindow?.performMiniaturize(nil)
+        case .toggleFullScreen: perform(.toggleFullScreen)
+        case .newTab: perform(.newTab)
+        case .closeSession: perform(.closeSession)
+        case .renameSession: perform(.renameSession)
+        case .nextTab: perform(.nextTab)
+        case .previousTab: perform(.previousTab)
+        case .goToDirectory: perform(.goToDirectory)
+        case .addRemoteHost: perform(.addRemoteHost)
+        case .reopenClosedPane: perform(.reopen)
+        case .zoomPane: perform(.zoomPane)
+        case .equalizePanes: perform(.equalizePanes)
+        case .find: perform(.find)
+        case .increaseFontSize: perform(.increaseFont)
+        case .decreaseFontSize: perform(.decreaseFont)
+        case .resetFontSize: perform(.resetFont)
+        case .splitRight, .splitDown, .closePane, .focusLeft, .focusRight, .focusUp, .focusDown,
+             .focusNextPane, .focusPreviousPane, .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
+            NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
+        }
+    }
+
     private func reportConfigError(_ message: String) {
         // The line and reason are safe to print; values are not.
         FileHandle.standardError.write(Data("daVinci: config \(message)\n".utf8))
@@ -503,16 +552,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let store = ConfigStore(url: ConfigFile.defaultURL())
         let dispatcher = ShortcutDispatcher(registry: store.config.shortcuts)
         dispatcher.handler = { [weak self] action in
-            // The monitor consumes Command-T and Command-N before the menu
-            // sees them, so route them through the same path as the menu.
-            switch action {
-            case .newTab:
-                self?.perform(.newTab)
-            case .newWindow:
-                self?.perform(.newWindow)
-            default:
-                NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
-            }
+            self?.run(action)
+        }
+        // Shortcuts act on terminal windows. In Settings or a sheet the chord
+        // falls through to the menu and text fields, so Command-W closes the
+        // window in front and typing in a field is never swallowed.
+        dispatcher.isActive = { [weak self] in
+            guard let self, let key = NSApp.keyWindow, key.attachedSheet == nil else { return false }
+            return key === self.window || self.extraWindows.contains(key)
+                || self.machines?.session(for: key) != nil
         }
         dispatcher.start()
         shortcuts = dispatcher
@@ -521,17 +569,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.appearance = config.appearance.nsAppearance
             self?.shortcuts?.registry = config.shortcuts
             FinderPanelController.shared.shortcuts = config.shortcuts
-            self?.settingsWindow?.applyExternal(config)
+            self?.settingsModel?.applyExternal(config)
             self?.applyChromeConfig(config)
         }
         store.onError = { [weak self] error in
-            self?.settingsWindow?.applyExternalError(error)
+            self?.settingsModel?.applyExternalError(error)
             guard let error else { return }
             // The line is the useful part. Never print setting values, which
             // may become passwords or tokens in a later format.
             FileHandle.standardError.write(Data("daVinci: config \(error.description)\n".utf8))
         }
         configStore = store
+        settingsModel = SettingsModel(url: store.fileURL, config: store.config)
         store.start()
     }
 

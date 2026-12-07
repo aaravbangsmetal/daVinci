@@ -33,6 +33,9 @@ enum ConfigChecks {
                 "terminal.font.family",
                 "terminal.font.size",
                 "history.save",
+                "window.showOnLaunch",
+                "terminal.copyOnSelect",
+                "developer.mode",
             ]
         )
     }

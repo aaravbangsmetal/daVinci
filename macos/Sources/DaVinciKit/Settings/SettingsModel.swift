@@ -31,6 +31,9 @@ public final class SettingsModel: ObservableObject {
     @Published public var appearance: AppearanceMode
     @Published public var restoreWindowFrames: Bool
     @Published public var historySave: Bool
+    @Published public var showWindowOnLaunch: Bool
+    @Published public var copyOnSelect: Bool
+    @Published public var developerMode: Bool
     @Published public var shortcutText: [ShortcutAction: String]
 
     @Published public private(set) var saveError: String?
@@ -59,6 +62,9 @@ public final class SettingsModel: ObservableObject {
         self.appearance = config.appearance
         self.restoreWindowFrames = config.restoreWindowFrames
         self.historySave = config.historySave
+        self.showWindowOnLaunch = config.showWindowOnLaunch
+        self.copyOnSelect = config.copyOnSelect
+        self.developerMode = config.developerMode
         self.shortcutText = Self.texts(for: config.shortcuts)
     }
 
@@ -74,6 +80,9 @@ public final class SettingsModel: ObservableObject {
             restoreWindowFrames = next.restoreWindowFrames
         }
         if historySave == previous.historySave { historySave = next.historySave }
+        for flag in BoolSetting.allCases where self[keyPath: flag.model] == previous[keyPath: flag.config] {
+            self[keyPath: flag.model] = next[keyPath: flag.config]
+        }
 
         let oldTexts = Self.texts(for: previous.shortcuts)
         let newTexts = Self.texts(for: next.shortcuts)
@@ -144,6 +153,15 @@ public final class SettingsModel: ObservableObject {
         save([.boolean("history.save", enabled)], updated: updated)
     }
 
+    /// Saves one of the plain on/off settings that need no validation.
+    public func commit(_ flag: BoolSetting) {
+        let value = self[keyPath: flag.model]
+        guard value != lastSaved[keyPath: flag.config] else { return }
+        var updated = lastSaved
+        updated[keyPath: flag.config] = value
+        save([.boolean(flag.key, value)], updated: updated)
+    }
+
     public func commitShortcut(_ action: ShortcutAction) {
         let typed = shortcutText[action] ?? "none"
         let binding: ShortcutBinding?
@@ -172,6 +190,23 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.shortcuts = load.registry
         save([.shortcut(action, binding)], updated: updated)
+    }
+
+    /// Every binding back to the shipped defaults, as one save.
+    public func restoreAllDefaultShortcuts() {
+        var edits: [ConfigEdit] = []
+        for action in ShortcutAction.allCases
+        where lastSaved.shortcuts.binding(for: action) != defaultShortcut(for: action) {
+            edits.append(.shortcut(action, defaultShortcut(for: action)))
+        }
+        guard !edits.isEmpty else { return }
+        var updated = lastSaved
+        updated.shortcuts = .defaults
+        save(edits, updated: updated)
+    }
+
+    public var hasCustomShortcuts: Bool {
+        lastSaved.shortcuts != .defaults
     }
 
     /// The binding a recorder records or clears. `nil` gives the chord back to
@@ -220,6 +255,9 @@ public final class SettingsModel: ObservableObject {
                     self.appearance = previous.appearance
                     self.restoreWindowFrames = previous.restoreWindowFrames
                     self.historySave = previous.historySave
+                    for flag in BoolSetting.allCases {
+                        self[keyPath: flag.model] = previous[keyPath: flag.config]
+                    }
                     self.shortcutText = Self.texts(for: previous.shortcuts)
                 }
             }
@@ -245,5 +283,38 @@ public final class SettingsModel: ObservableObject {
 
     private static func text(for binding: ShortcutBinding?) -> String {
         binding?.description ?? "none"
+    }
+}
+
+/// The on/off settings that share one save path. Each names its file key,
+/// the model field the form edits and the config field it saves to.
+public enum BoolSetting: CaseIterable, Sendable {
+    case showWindowOnLaunch
+    case copyOnSelect
+    case developerMode
+
+    public var key: String {
+        switch self {
+        case .showWindowOnLaunch: "window.showOnLaunch"
+        case .copyOnSelect: "terminal.copyOnSelect"
+        case .developerMode: "developer.mode"
+        }
+    }
+
+    @MainActor
+    var model: ReferenceWritableKeyPath<SettingsModel, Bool> {
+        switch self {
+        case .showWindowOnLaunch: \.showWindowOnLaunch
+        case .copyOnSelect: \.copyOnSelect
+        case .developerMode: \.developerMode
+        }
+    }
+
+    var config: WritableKeyPath<AppConfig, Bool> {
+        switch self {
+        case .showWindowOnLaunch: \.showWindowOnLaunch
+        case .copyOnSelect: \.copyOnSelect
+        case .developerMode: \.developerMode
+        }
     }
 }

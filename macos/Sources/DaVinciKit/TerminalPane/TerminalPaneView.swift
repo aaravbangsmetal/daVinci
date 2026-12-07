@@ -133,6 +133,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     // MARK: - Clipboard
 
+    /// `terminal.copyOnSelect`: finishing a mouse selection also copies it.
+    public var copiesOnSelect = false
+
     /// Edit > Copy. The selection text is computed from retained rows, so it
     /// stays exact across soft wraps and wide cells.
     @objc public func copy(_ sender: Any?) {
@@ -218,6 +221,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
         selection.endDrag()
         updateSelectionHighlights()
+        if copiesOnSelect {
+            copy(nil)
+        }
     }
 
     private func selectionText() -> String? {

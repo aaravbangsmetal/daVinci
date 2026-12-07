@@ -4,55 +4,77 @@ import SwiftUI
 /// app actually reads, so search terms come from those controls.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case general
-    case appearance
+    case machines
+    case interface
+    case themes
     case terminal
     case shortcuts
     case notifications
-    case machines
-    case advanced
+    case developer
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
-        case .appearance: "Appearance"
+        case .machines: "Remote Hosts"
+        case .interface: "Interface"
+        case .themes: "Themes"
         case .terminal: "Terminal"
-        case .shortcuts: "Keys"
+        case .shortcuts: "Shortcuts"
         case .notifications: "Notifications"
-        case .machines: "Hosts"
-        case .advanced: "Advanced"
+        case .developer: "Developer"
         }
     }
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .appearance: "circle.lefthalf.filled"
-        case .terminal: "apple.terminal"
-        case .shortcuts: "keyboard"
-        case .notifications: "bell.badge"
-        case .machines: "server.rack"
-        case .advanced: "slider.horizontal.3"
+        case .general: "gearshape.fill"
+        case .machines: "globe"
+        case .interface: "macwindow"
+        case .themes: "paintpalette.fill"
+        case .terminal: "apple.terminal.fill"
+        case .shortcuts: "command"
+        case .notifications: "bell.badge.fill"
+        case .developer: "hammer.fill"
+        }
+    }
+
+    /// The tile colour behind the symbol, from the system palette so it
+    /// adapts to light, dark and Increase Contrast.
+    var tint: Color {
+        switch self {
+        case .general: .gray
+        case .machines: .purple
+        case .interface: .indigo
+        case .themes: .pink
+        case .terminal: .green
+        case .shortcuts: .gray
+        case .notifications: .red
+        case .developer: .blue
         }
     }
 
     /// Sidebar groups, separated by a gap as in System Settings.
     static let groups: [[SettingsPane]] = [
-        [.general, .appearance],
+        [.general, .machines],
+        [.interface, .themes],
         [.terminal, .shortcuts, .notifications],
-        [.machines, .advanced],
+        [.developer],
     ]
 
     private var keywords: [String] {
         switch self {
-        case .general: ["window", "restore", "position", "size", "history", "save", "scrollback"]
-        case .appearance: ["theme", "light", "dark", "system", "mode", "colors"]
-        case .terminal: ["font", "family", "size", "monospaced", "text"]
-        case .shortcuts: ["keyboard", "keys", "shortcuts", "binding", "chord", "record"] + ShortcutAction.allCases.map(\.title)
-        case .notifications: ["alerts", "finished", "permission"]
-        case .machines: ["ssh", "remote", "machines", "server", "identity", "key"]
-        case .advanced: ["config", "toml", "file", "finder", "errors"]
+        case .general: ["version", "update", "check", "launch", "window", "start"]
+        case .machines: ["ssh", "remote", "machines", "server", "host", "identity", "key"]
+        case .interface: ["appearance", "light", "dark", "system", "mode", "window", "restore", "position", "size"]
+        case .themes: ["theme", "palette", "colors", "colours", "light", "dark"]
+        case .terminal: ["font", "family", "size", "monospaced", "text", "copy", "selection", "history", "scrollback"]
+        case .shortcuts:
+            ["keyboard", "keys", "binding", "chord", "record"]
+                + ShortcutAction.allCases.map(\.title)
+        case .notifications: ["alerts", "finished", "permission", "sound"]
+        case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug"]
         }
     }
 
@@ -63,14 +85,20 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// The sidebar icon: a monochrome symbol in the secondary label colour.
+/// The sidebar icon: a white symbol on a rounded tile of the pane's system
+/// colour, the convention of the macOS Settings sidebar.
 struct SettingsSidebarIcon: View {
     let pane: SettingsPane
 
     var body: some View {
         Image(systemName: pane.symbol)
-            .font(.system(size: DesignTokens.Icon.sidebar))
-            .foregroundStyle(Color(nsColor: DesignTokens.Text.secondary))
+            .font(.system(size: DesignTokens.Icon.settingsGlyph, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: DesignTokens.Icon.settingsTile, height: DesignTokens.Icon.settingsTile)
+            .background(
+                pane.tint.gradient,
+                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.settingsTile, style: .continuous)
+            )
             .accessibilityHidden(true)
     }
 }

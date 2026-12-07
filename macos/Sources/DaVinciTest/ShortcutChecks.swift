@@ -21,8 +21,19 @@ enum ShortcutChecks {
     private static func defaultChecks(_ check: (String, Bool) -> Void) {
         let registry = ShortcutRegistry.defaults
         for action in ShortcutAction.allCases {
-            check("shortcut: \(action.rawValue) has a default", registry.binding(for: action) != nil)
+            check(
+                "shortcut: \(action.rawValue) default matches the catalog",
+                registry.binding(for: action) == action.defaultBinding
+            )
         }
+        check(
+            "shortcut: every group lists at least one action",
+            ShortcutAction.Group.allCases.allSatisfy { !$0.actions.isEmpty }
+        )
+        check(
+            "shortcut: the catalog covers window, session, pane and font actions",
+            ShortcutAction.allCases.count >= 30
+        )
 
         let bindings = ShortcutAction.allCases.compactMap { registry.binding(for: $0) }
         check("shortcut: defaults are unique", Set(bindings).count == bindings.count)
@@ -144,7 +155,7 @@ enum ShortcutChecks {
             ShortcutOverride(
                 line: 6,
                 action: .closePane,
-                binding: try? ShortcutBinding.parse("cmd+shift+w")
+                binding: try? ShortcutBinding.parse("cmd+shift+y")
             )
         ])
         check("shortcut: rebinding one action does not disturb others", gentle.errors.isEmpty)
@@ -167,7 +178,7 @@ enum ShortcutChecks {
         check("shortcut: conflict is reported", clash.errors.count == 1)
         let message = clash.errors.first?.description ?? ""
         check("shortcut: conflict names the line", message.contains("line 9"))
-        check("shortcut: conflict names the action", message.contains("New Tab"))
+        check("shortcut: conflict names the action", message.contains("New Session"))
         check("shortcut: conflict names the other action", message.contains("Split Right"))
         check("shortcut: conflict names the chord", message.contains("\u{2318}D"))
         check(
@@ -300,7 +311,7 @@ enum ShortcutChecks {
         } catch let error as ConfigError {
             check(
                 "shortcut config: conflict names both actions",
-                error.reason.contains("New Tab") && error.reason.contains("Split Right")
+                error.reason.contains("New Session") && error.reason.contains("Split Right")
             )
         } catch {
             check("shortcut config: conflict is rejected", false)
@@ -343,7 +354,7 @@ enum ShortcutChecks {
                 else {
                     return false
                 }
-                return item.shortcut == action.defaultBinding.finderShortcut
+                return item.shortcut == action.defaultBinding?.finderShortcut
             }
         )
         check(

@@ -50,7 +50,7 @@ struct ShortcutRecorder: NSViewRepresentable {
 
         func refresh() {
             guard let button else { return }
-            let text = isRecording ? "Type Shortcut" : (binding?.display ?? "None")
+            let text = isRecording ? "Type Shortcut" : (binding?.display ?? "Record Shortcut")
             button.title = text
             button.state = isRecording ? .on : .off
             button.setAccessibilityLabel("\(actionTitle) shortcut")

@@ -26,6 +26,9 @@ public struct AppConfig: Equatable, Sendable {
     public var terminalFontFamily: String
     public var terminalFontSize: Double
     public var historySave: Bool
+    public var showWindowOnLaunch: Bool
+    public var copyOnSelect: Bool
+    public var developerMode: Bool
     public var shortcuts: ShortcutRegistry
 
     public static let `default` = AppConfig(
@@ -34,6 +37,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontFamily: "",
         terminalFontSize: 13,
         historySave: true,
+        showWindowOnLaunch: true,
+        copyOnSelect: false,
+        developerMode: false,
         shortcuts: .defaults
     )
 
@@ -43,6 +49,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontFamily: String = "",
         terminalFontSize: Double = 13,
         historySave: Bool = true,
+        showWindowOnLaunch: Bool = true,
+        copyOnSelect: Bool = false,
+        developerMode: Bool = false,
         shortcuts: ShortcutRegistry = .defaults
     ) {
         self.appearance = appearance
@@ -50,6 +59,9 @@ public struct AppConfig: Equatable, Sendable {
         self.terminalFontFamily = terminalFontFamily
         self.terminalFontSize = terminalFontSize
         self.historySave = historySave
+        self.showWindowOnLaunch = showWindowOnLaunch
+        self.copyOnSelect = copyOnSelect
+        self.developerMode = developerMode
         self.shortcuts = shortcuts
     }
 }
