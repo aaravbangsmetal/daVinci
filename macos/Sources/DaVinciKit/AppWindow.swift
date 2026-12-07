@@ -20,7 +20,9 @@ public enum AppWindow {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 640, height: 420)
+        // The content view is full-size, so its minimum is the window minimum;
+        // AppKit would otherwise add the toolbar height to a frame minimum.
+        window.contentMinSize = NSSize(width: 640, height: 420)
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed
