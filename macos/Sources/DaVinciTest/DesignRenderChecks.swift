@@ -33,34 +33,23 @@ enum DesignRenderChecks {
             }
         }
 
-        // `--broken-strip` renders a 0 pt strip through the real assertions,
-        // to show what a regression looks like. It always fails.
-        let broken = arguments.contains("--broken-strip")
-
         for appearance in Appearance.allCases {
-            for width in [900, 1470] as [CGFloat] {
-                let shot = renderStrip(width: width, height: broken ? 0 : 52, appearance: appearance)
-                save(shot, "tabstrip-\(Int(width))-\(appearance.name)", in: out)
-                report("tab strip \(Int(width)) \(appearance.name) draws tabs", bandProblems(shot, appearance))
-                report("tab strip \(Int(width)) \(appearance.name) tab is 28 pt", tabHeightProblems(shot, appearance))
-                report(
-                    "tab strip \(Int(width)) \(appearance.name) has no accent chrome",
-                    accentProblems(shot, allowed: selectedMarkRect)
-                )
-            }
-
             for focused in [true, false] {
                 let state = focused ? "focused" : "unfocused"
-                let shot = renderPane(focused: focused, appearance: appearance)
+                let (shot, card) = renderPane(focused: focused, appearance: appearance)
                 save(shot, "pane-\(state)-\(appearance.name)", in: out)
                 report("pane \(state) \(appearance.name) edge is recessed", edgeProblems(shot, appearance))
                 if !focused {
                     report(
                         "pane unfocused \(appearance.name) fill is paneDimmed",
-                        dimmedProblems(shot, appearance)
+                        fillProblems(card, want: DesignTokens.Surface.paneDimmed, appearance: appearance)
                     )
                 }
                 report("pane \(state) \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
+                report(
+                    "pane \(state) \(appearance.name) header matches the spec",
+                    headerProblems(card, focused: focused)
+                )
             }
 
             if let shot = renderPalette(appearance: appearance) {
@@ -69,17 +58,6 @@ enum DesignRenderChecks {
             } else {
                 print("skip: palette \(appearance.name): content could not be instantiated")
             }
-        }
-
-        if !broken {
-            // The assertions must reject a strip that drew nothing, and say where.
-            let shot = renderStrip(width: 900, height: 0, appearance: .dark)
-            let problems = bandProblems(shot, .dark) + tabHeightProblems(shot, .dark)
-            let named = problems.contains { $0.contains("px (") && $0.contains("#") }
-            report(
-                "a 0 pt tab strip fails with a pixel and coordinate",
-                named ? [] : ["got \(problems)"]
-            )
         }
         return failures
     }
@@ -117,26 +95,10 @@ enum DesignRenderChecks {
 
     // MARK: Rendering
 
-    /// The strip on the title-bar band. The band is `frame`, standing in for
-    /// the toolbar material, so "non-background" means the strip drew.
-    private static let selectedMarkRect = NSRect(x: 8, y: 18, width: 16, height: 16)
-
-    static func renderStrip(width: CGFloat, height: CGFloat, appearance: Appearance) -> Shot {
-        let band = NSRect(x: 0, y: 0, width: width, height: 52)
-        let container = backdrop(band, appearance: appearance)
-        let strip = TabStripView(frame: NSRect(x: 0, y: (52 - height) / 2, width: width, height: height))
-        container.addSubview(strip)
-        strip.reload(
-            items: [
-                TabStripItem(id: TabID(), title: "zsh"),
-                TabStripItem(id: TabID(), title: "vim notes.md"),
-            ],
-            selectedIndex: 0
-        )
-        return snapshot(container, appearance: appearance)
-    }
-
-    static func renderPane(focused: Bool, appearance: Appearance) -> Shot {
+    static func renderPane(
+        focused: Bool,
+        appearance: Appearance
+    ) -> (Shot, WorkspacePaneCardView) {
         let size = NSRect(x: 0, y: 0, width: 600, height: 400)
         let container = backdrop(size, appearance: appearance)
         let card = WorkspacePaneCardView(
@@ -144,10 +106,12 @@ enum DesignRenderChecks {
             style: WorkspacePaneCardStyle.standard
         )
         card.frame = size
+        card.reservesTrafficLights = true
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
         card.setFocus(focused, showsFocus: true, animated: false)
-        return snapshot(container, appearance: appearance)
+        card.layoutSubtreeIfNeeded()
+        return (snapshot(container, appearance: appearance), card)
     }
 
     /// The palette's content view, taken from a panel that is never shown.
@@ -239,41 +203,34 @@ enum DesignRenderChecks {
 
     // MARK: Assertions
 
-    /// At least 400 device pixels of the band differ from the band colour.
-    static func bandProblems(_ shot: Shot, _ appearance: Appearance) -> [String] {
-        let background = appearance.resolve(DesignTokens.Surface.frame)
-        var count = 0
-        for y in 0..<shot.height {
-            for x in 0..<shot.width where shot[x, y].distance(to: background) > 2 {
-                count += 1
-            }
+    /// The header is 35 pt, its title is 13 pt and its program mark is 14 pt.
+    /// Controls are visible on the focused pane and hidden otherwise.
+    static func headerProblems(
+        _ card: WorkspacePaneCardView,
+        focused: Bool
+    ) -> [String] {
+        let chrome = WorkspaceChrome.current
+        var problems: [String] = []
+        if abs(card.headerFrameHeight - DesignTokens.Height.paneHeader) > 1 {
+            problems.append(
+                "header is \(card.headerFrameHeight) pt, want \(DesignTokens.Height.paneHeader) ± 1"
+            )
         }
-        guard count < 400 else { return [] }
-        let x = Int(selectedMarkRect.midX * scale)
-        let y = shot.height / 2
-        return [
-            "\(count) non-background pixels in the band, want >= 400; "
-                + "px (\(x), \(y)) is \(shot[x, y].hex), band is \(background.hex)",
-        ]
-    }
-
-    /// Height of the selected fill in a column left of the first mark, where
-    /// the fill has no corner and nothing is drawn over it.
-    static func tabHeightProblems(_ shot: Shot, _ appearance: Appearance) -> [String] {
-        let raised = appearance.resolve(DesignTokens.Surface.raised)
-        let x = Int(7 * scale)
-        var rows = 0
-        for y in 0..<shot.height where shot[x, y].distance(to: raised) <= 2 {
-            rows += 1
+        if abs(chrome.headerFont.pointSize - 13) > 0.5 {
+            problems.append("title font is \(chrome.headerFont.pointSize) pt, want 13")
         }
-        let points = CGFloat(rows) / scale
-        let want = DesignTokens.Height.tab
-        guard abs(points - want) > 1 else { return [] }
-        let y = shot.height / 2
-        return [
-            "selected fill is \(points) pt tall in column px x=\(x), want \(want) ± 1; "
-                + "px (\(x), \(y)) is \(shot[x, y].hex), want raised \(raised.hex)",
-        ]
+        if abs(chrome.headerIconSize - DesignTokens.Icon.paneHeader) > 0.5 {
+            problems.append("icon is \(chrome.headerIconSize) pt, want \(DesignTokens.Icon.paneHeader)")
+        }
+        if abs(card.contentTop - (DesignTokens.Height.paneHeader + DesignTokens.Space.paneContentGap)) > 1 {
+            problems.append("content starts \(card.contentTop) pt down, want header plus 6")
+        }
+        if card.areControlsVisible != focused {
+            problems.append(
+                "controls visible is \(card.areControlsVisible), want \(focused)"
+            )
+        }
+        return problems
     }
 
     /// The pane edge is darker than the pane fill (a recess, not an outline),
@@ -306,14 +263,24 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// The unfocused pane body reads as the `paneDimmed` token, ± 2.
-    static func dimmedProblems(_ shot: Shot, _ appearance: Appearance) -> [String] {
-        let want = appearance.resolve(DesignTokens.Surface.paneDimmed)
-        let x = shot.width / 2
-        let y = shot.height / 2
-        let got = shot[x, y]
-        guard got.distance(to: want) > 2 else { return [] }
-        return ["px (\(x), \(y)) is \(got.hex), want paneDimmed \(want.hex) ± 2"]
+    /// The unfocused card fill is the `paneDimmed` token, ± 2. The fill is
+    /// read from the card layer so the motion veil does not change the token.
+    static func fillProblems(
+        _ card: WorkspacePaneCardView,
+        want: NSColor,
+        appearance: Appearance
+    ) -> [String] {
+        let expected = appearance.resolve(want)
+        guard let cg = card.layer?.backgroundColor,
+              let color = NSColor(cgColor: cg)?.usingColorSpace(.sRGB)
+        else { return ["card has no fill"] }
+        let got = RGB(
+            Int((color.redComponent * 255).rounded()),
+            Int((color.greenComponent * 255).rounded()),
+            Int((color.blueComponent * 255).rounded())
+        )
+        guard got.distance(to: expected) > 2 else { return [] }
+        return ["fill is \(got.hex), want paneDimmed \(expected.hex) ± 2"]
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is

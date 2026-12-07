@@ -852,11 +852,15 @@ struct WorkspaceTestsMain {
             reporter.check("chrome: cards exist", false)
             return
         }
-        reporter.check("chrome: header is 22 pt", abs(focused.bodyRect.minY - 22) <= 1, "\(focused.bodyRect.minY)")
+        reporter.check(
+            "chrome: header plus content gap is 41 pt",
+            abs(focused.bodyRect.minY - 41) <= 1,
+            "\(focused.bodyRect.minY)"
+        )
         reporter.check("chrome: focused pane shows controls", focused.areControlsVisible)
         reporter.check("chrome: unfocused pane hides controls", !other.areControlsVisible)
-        let minimum = WorkspacePaneCardStyle().bodyRect(in: CGSize(width: 56, height: 56 - 6))
-        reporter.check("chrome: a 56 pt pane keeps a body", minimum.height > 0 && minimum.width > 0)
+        let minimum = WorkspacePaneCardStyle().bodyRect(in: CGSize(width: 80, height: 80))
+        reporter.check("chrome: an 80 pt pane keeps a body", minimum.height > 0 && minimum.width > 0)
 
         let scale: CGFloat = 2
         let width = Int(size.width * scale)

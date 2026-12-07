@@ -242,7 +242,7 @@ enum SettingsChecks {
         withTemporaryConfig { url in
             _ = ConfigWriter.write([], to: url)
             let model = SettingsModel(url: url, config: .default)
-            model.shortcutText[.newTab] = "cmd+n"
+            model.shortcutText[.newTab] = "cmd+d"
             model.commitShortcut(.newTab)
             _ = waitUntil(1) { !model.isSaving }
             check(

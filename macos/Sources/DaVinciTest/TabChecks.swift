@@ -9,12 +9,56 @@ enum TabChecks {
         activityChecks(check)
         workspaceChecks(check)
         hundredTabChecks(check)
-        layoutChecks(check)
         daemonLayoutChecks(check)
-        keyChecks(check)
-        viewChecks(check)
-        mouseChecks(check)
-        renderChecks(check)
+        sessionNameChecks(check)
+    }
+
+    private static func sessionNameChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "sessions: candidate names are one lowercase word",
+            SessionNames.candidates.allSatisfy {
+                !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isLowercase && $0.isLetter }
+            }
+        )
+        check(
+            "sessions: candidate names are unique",
+            Set(SessionNames.candidates).count == SessionNames.candidates.count
+        )
+
+        let tabA = "test-\(UUID().uuidString)"
+        let tabB = "test-\(UUID().uuidString)"
+        defer {
+            UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabA))
+            UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabB))
+        }
+        let first = SessionNames.name(for: tabA, taken: [])
+        check("sessions: the first name comes from the list", SessionNames.candidates.contains(first))
+        check("sessions: the name is stable", SessionNames.name(for: tabA, taken: []) == first)
+        check(
+            "sessions: a taken name is skipped",
+            SessionNames.name(for: tabB, taken: [first]) != first
+        )
+
+        check(
+            "sessions: one lowercase word validates",
+            SessionNames.validate("orion", taken: []).isSuccess
+        )
+        check(
+            "sessions: uppercase is rejected",
+            SessionNames.validate("Orion", taken: []).isFailure
+        )
+        check(
+            "sessions: two words are rejected",
+            SessionNames.validate("big dipper", taken: []).isFailure
+        )
+        check(
+            "sessions: digits are rejected",
+            SessionNames.validate("orion2", taken: []).isFailure
+        )
+        check(
+            "sessions: a duplicate is rejected",
+            SessionNames.validate("orion", taken: ["orion"]).isFailure
+        )
     }
 
     private static func titleChecks(_ check: (String, Bool) -> Void) {
@@ -313,148 +357,6 @@ enum TabChecks {
         check("tabs: closing all 100 removes both windows", workspace.windows.isEmpty)
     }
 
-    private static func layoutChecks(_ check: (String, Bool) -> Void) {
-        let one = TabStripLayout(
-            items: [TabStripItem(id: TabID(), title: "shell")],
-            width: 900
-        )
-        let oneWidth = one.frame(at: 0)?.width ?? 0
-        check("tabs-layout: one tab uses a natural width", oneWidth >= TabStripMetrics.minTabWidth)
-        check("tabs-layout: natural width is capped", oneWidth <= TabStripMetrics.maxTabWidth)
-        check("tabs-layout: one tab does not scroll", one.offset == 0)
-
-        let items = (0..<100).map {
-            TabStripItem(id: TabID(), title: "tab \($0)")
-        }
-        let layout = TabStripLayout(items: items, width: 900)
-        check("tabs-layout: 100 slots", layout.slots.count == 100)
-        check("tabs-layout: 100 tabs compress to the minimum", layout.slots.allSatisfy {
-            abs($0.frame.width - TabStripMetrics.minTabWidth) < 0.001
-        })
-        check("tabs-layout: 100 tabs need scrolling", layout.contentWidth > 900)
-        var ordered = true
-        for index in 1..<layout.slots.count {
-            if layout.slots[index].frame.minX
-                < layout.slots[index - 1].frame.maxX
-            {
-                ordered = false
-                break
-            }
-        }
-        check("tabs-layout: frames never overlap or reorder", ordered)
-        check("tabs-layout: close control stays inside its tab", layout.slots.allSatisfy {
-            $0.frame.contains($0.closeFrame)
-        })
-
-        var everyTabVisible = true
-        for index in 0..<100 {
-            let offset = TabStripLayout.visibilityOffset(
-                for: index,
-                items: items,
-                width: 900,
-                currentOffset: 0
-            )
-            let shifted = TabStripLayout(items: items, width: 900, offset: offset)
-            guard let frame = shifted.frame(at: index) else {
-                everyTabVisible = false
-                break
-            }
-            let left = TabStripMetrics.leadingInset
-            let right = 900 - TabStripMetrics.trailingInset
-            if frame.minX < left - 0.001 || frame.maxX > right + 0.001 {
-                everyTabVisible = false
-                break
-            }
-        }
-        check("tabs-layout: every one of 100 tabs can be scrolled into view", everyTabVisible)
-
-        let lastOffset = TabStripLayout.visibilityOffset(
-            for: 99,
-            items: items,
-            width: 900,
-            currentOffset: 0
-        )
-        check("tabs-layout: last tab reaches the end", lastOffset > 0)
-        check(
-            "tabs-layout: offset is clamped to the content",
-            lastOffset <= layout.contentWidth - 900 + 0.001
-        )
-
-        if let firstFrame = layout.frame(at: 0) {
-            check(
-                "tabs-layout: hit testing finds a tab",
-                layout.index(at: CGPoint(x: firstFrame.midX, y: firstFrame.midY)) == 0
-            )
-            check(
-                "tabs-layout: close hit testing finds its tab",
-                layout.closeIndex(at: CGPoint(
-                    x: layout.closeFrame(at: 0)!.midX,
-                    y: layout.closeFrame(at: 0)!.midY
-                )) == 0
-            )
-        }
-        check(
-            "tabs-layout: click outside is no tab",
-            layout.index(at: CGPoint(x: -10, y: 10)) == nil
-        )
-
-        check("tabs-layout: drag right inserts at the end", layout.insertionIndex(atX: layout.contentWidth + 100, movingFrom: 0) == 99)
-        check("tabs-layout: drag left inserts at the front", layout.insertionIndex(atX: -10_000, movingFrom: 99) == 0)
-
-        let reserved = TabStripLayout(items: items, width: 900, reservedTrailing: 30)
-        check("tabs-layout: trailing control reduces the tab viewport", reserved.contentWidth == layout.contentWidth)
-        check(
-            "tabs-layout: reserved trailing is recorded",
-            reserved.reservedTrailing == 30
-        )
-
-        let adjacent = TabStripLayout(items: Array(items.prefix(3)), width: 900)
-        check(
-            "tabs-layout: adjacent tabs touch with no gap",
-            adjacent.frame(at: 0)?.maxX == adjacent.frame(at: 1)?.minX
-        )
-        check(
-            "tabs-layout: tabs are the token height",
-            adjacent.slots.allSatisfy { $0.frame.height == DesignTokens.Height.tab }
-        )
-        check(
-            "tabs-mark: an app-bundle executable shows its bundle",
-            TabMark.forExecutable("/Applications/Example.app/Contents/MacOS/Example")
-                == .application(bundlePath: "/Applications/Example.app")
-        )
-        check(
-            "tabs-mark: a plain executable shows the terminal glyph",
-            TabMark.forExecutable("/bin/zsh") == .terminal
-                && TabMark.forExecutable(nil) == .terminal
-                && TabMark.forExecutable("relative/Example.app/x") == .terminal
-        )
-
-        var spring = TabSpring(0)
-        spring.target = 100
-        var frames = 0
-        var overshot = false
-        while !spring.isSettled, frames < 600 {
-            spring.step(1.0 / 60.0)
-            if spring.value > 100 { overshot = true }
-            frames += 1
-        }
-        check("tabs-motion: a spring settles on its target", abs(spring.value - 100) < 0.05)
-        check("tabs-motion: a spring settles within half a second", frames <= 30)
-        check("tabs-motion: a spring has a small springy overshoot", overshot)
-        spring.target = 0
-        spring.step(1.0 / 60.0)
-        let redirected = spring.value
-        check("tabs-motion: a new target redirects without a jump", redirected > 90 && redirected <= 100)
-
-        let empty = TabStripLayout(items: [], width: 900)
-        check("tabs-layout: empty strip has no slots", empty.slots.isEmpty)
-        check("tabs-layout: zero width does not trap", TabStripLayout(items: items, width: 0).slots.count == 100)
-        check(
-            "tabs-layout: narrow strips still scroll",
-            TabStripLayout(items: items, width: 0).offset == 0
-        )
-    }
-
     private static func daemonLayoutChecks(_ check: (String, Bool) -> Void) {
         let windowID = String(repeating: "1", count: 32)
         let tabID = String(repeating: "2", count: 32)
@@ -539,360 +441,13 @@ enum TabChecks {
         check("tabs-daemon: an unknown preferred pane falls back", preferred?.windowID == windowID)
     }
 
-    private static func keyChecks(_ check: (String, Bool) -> Void) {
-        func command(
-            _ characters: String,
-            _ keyCode: UInt16,
-            command: Bool = false,
-            shift: Bool = false,
-            control: Bool = false,
-            tabs: Int = 10
-        ) -> TabStripCommand? {
-            TabStripKeyMapper.command(
-                for: TabStripKeyInput(
-                    characters: characters,
-                    keyCode: keyCode,
-                    command: command,
-                    shift: shift,
-                    control: control
-                ),
-                tabCount: tabs
-            )
-        }
+}
 
-        check("tabs-key: control-tab is next", command("\t", 48, control: true) == .selectNext)
-        check(
-            "tabs-key: control-shift-tab is previous",
-            command("\t", 48, shift: true, control: true) == .selectPrevious
-        )
-        check("tabs-key: command-t is new", command("t", 17, command: true) == .newTab)
-        check("tabs-key: command-w is close", command("w", 13, command: true) == .close)
-        check("tabs-key: command-[ is previous", command("[", 33, command: true) == .selectPrevious)
-        check("tabs-key: command-] is next", command("]", 30, command: true) == .selectNext)
-        check("tabs-key: command-shift-[ is previous", command("{", 33, command: true, shift: true) == .selectPrevious)
-        check("tabs-key: command-shift-] is next", command("}", 30, command: true, shift: true) == .selectNext)
-        check("tabs-key: command-left is first", command("", 123, command: true) == .selectFirst)
-        check("tabs-key: command-right is last", command("", 124, command: true) == .selectLast)
-        check("tabs-key: command-shift-left moves left", command("", 123, command: true, shift: true) == .moveLeft)
-        check("tabs-key: command-shift-right moves right", command("", 124, command: true, shift: true) == .moveRight)
-        check("tabs-key: left arrow is previous", command("", 123) == .selectPrevious)
-        check("tabs-key: right arrow is next", command("", 124) == .selectNext)
-        check("tabs-key: tab is next", command("\t", 48) == .selectNext)
-        check("tabs-key: shift-tab is previous", command("\t", 48, shift: true) == .selectPrevious)
-        check("tabs-key: home is first", command("", 115) == .selectFirst)
-        check("tabs-key: end is last", command("", 119) == .selectLast)
-        check("tabs-key: return renames", command("\r", 36) == .rename)
-        check("tabs-key: escape is unbound", command("\u{1b}", 53) == nil)
-        check("tabs-key: command-1 selects the first", command("1", 18, command: true) == .select(index: 0))
-        check("tabs-key: command-8 selects the eighth", command("8", 28, command: true) == .select(index: 7))
-        check("tabs-key: command-9 selects the last", command("9", 25, command: true, tabs: 100) == .select(index: 99))
-        check("tabs-key: command-8 past the end does nothing", command("8", 28, command: true, tabs: 5) == nil)
-        check("tabs-key: command-t works with no tabs", command("t", 17, command: true, tabs: 0) == .newTab)
-        check("tabs-key: arrows do nothing with no tabs", command("", 123, tabs: 0) == nil)
+private extension Result {
+    var isSuccess: Bool {
+        if case .success = self { return true }
+        return false
     }
 
-    private static func viewChecks(_ check: (String, Bool) -> Void) {
-        let items = (0..<100).map {
-            TabStripItem(
-                id: TabID(),
-                title: "tab \($0)",
-                hasUnseenOutput: $0 == 7,
-                hasBell: $0 == 9
-            )
-        }
-        let view = TabStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 30))
-        var selected: [Int] = []
-        var closed: [Int] = []
-        var moved: [(Int, Int)] = []
-        var newTabs = 0
-        view.onSelect = { selected.append($0) }
-        view.onClose = { closed.append($0) }
-        view.onMove = { moved.append(($0, $1)) }
-        view.onNewTab = { newTabs += 1 }
-
-        view.reload(items: items, selectedIndex: 0)
-        check("tabs-view: reload keeps 100 items", view.items.count == 100)
-        check("tabs-view: reload keeps selection", view.selectedIndex == 0)
-        check(
-            "tabs-view: reload clamps a stale selection",
-            {
-                view.reload(items: items, selectedIndex: 999)
-                return view.selectedIndex == 99
-            }()
-        )
-        view.reload(items: items, selectedIndex: 0)
-
-        check("tabs-view: selection command applies", view.perform(.select(index: 50)))
-        check("tabs-view: selection index changes", view.selectedIndex == 50)
-        check("tabs-view: selection notifies once", selected == [50])
-
-        check("tabs-view: next moves forward", view.perform(.selectNext))
-        check("tabs-view: next index", view.selectedIndex == 51)
-        view.reload(items: items, selectedIndex: 99)
-        check("tabs-view: next wraps from the end", view.perform(.selectNext))
-        check("tabs-view: wrapped to zero", view.selectedIndex == 0)
-        check("tabs-view: previous wraps backwards", view.perform(.selectPrevious))
-        check("tabs-view: wrapped to 99", view.selectedIndex == 99)
-
-        check("tabs-view: close emits its index", view.perform(.close))
-        check("tabs-view: close index is selected", closed == [99])
-        check("tabs-view: move left emits", view.perform(.moveLeft))
-        check("tabs-view: move pair is final positions", moved.last?.0 == 99 && moved.last?.1 == 98)
-        check("tabs-view: move left at the front fails", {
-            view.reload(items: items, selectedIndex: 0)
-            return !view.perform(.moveLeft)
-        }())
-        check("tabs-view: move right at the end fails", {
-            view.reload(items: items, selectedIndex: 99)
-            return !view.perform(.moveRight)
-        }())
-        check("tabs-view: new tab command", view.perform(.newTab))
-        check("tabs-view: new tab callback ran", newTabs == 1)
-
-        check("tabs-view: rename opens an editor", view.perform(.rename))
-        let editor = view.subviews.compactMap { $0 as? NSTextField }.last
-        check("tabs-view: rename field is installed", editor != nil)
-        check("tabs-view: rename field has the current title", editor?.stringValue == "tab 99")
-        check("tabs-view: rename field is labelled", editor?.accessibilityLabel() == "Rename tab")
-
-        view.reload(items: [], selectedIndex: 0)
-        check("tabs-view: empty reload is safe", view.items.isEmpty && view.selectedIndex == 0)
-        check("tabs-view: empty close does nothing", !view.perform(.close))
-        check("tabs-view: empty strip still exposes keyboard help", view.accessibilityHelp()?.contains("Command-T") == true)
-
-        view.reload(items: items, selectedIndex: 9)
-        check("tabs-view: tab group role", view.accessibilityRole() == .tabGroup)
-        check("tabs-view: tab group label", view.accessibilityLabel() == "Tabs")
-        check("tabs-view: selected title is the value", view.accessibilityValue() as? String == "tab 9")
-        let children = (view.accessibilityChildren() ?? []).filter {
-            ($0 as? NSAccessibilityElement)?.accessibilityRole() == .radioButton
-        }
-        check("tabs-view: each tab is an accessibility child", children.count == 100)
-        check(
-            "tabs-view: the strip exposes only tabs; the machine control is a toolbar item",
-            (view.accessibilityChildren() ?? []).count == 100
-        )
-        if let first = children.first as? NSAccessibilityElement {
-            check("tabs-view: tab element is a radio button", first.accessibilityRole() == .radioButton)
-            check("tabs-view: tab element has a label", first.accessibilityLabel() == "tab 0")
-            check("tabs-view: unselected tab value is off", first.accessibilityValue() as? Int == 0)
-        }
-        if children.count > 9, let ninth = children[9] as? NSAccessibilityElement {
-            check("tabs-view: selected tab value is on", ninth.accessibilityValue() as? Int == 1)
-            check("tabs-view: bell is in help", ninth.accessibilityHelp() == "Bell")
-        }
-        if children.count > 7, let seventh = children[7] as? NSAccessibilityElement {
-            check("tabs-view: unseen output is in help", seventh.accessibilityHelp() == "New output")
-        }
-    }
-
-    private static func mouseChecks(_ check: (String, Bool) -> Void) {
-        let items = (0..<5).map {
-            TabStripItem(id: TabID(), title: "tab \($0)")
-        }
-        let view = TabStripView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
-        let window = AppWindow.make(version: "test")
-        let container = NSView(frame: window.contentLayoutRect)
-        container.addSubview(view)
-        view.frame = NSRect(
-            x: 0,
-            y: max(0, container.bounds.height - 30),
-            width: 420,
-            height: 30
-        )
-        window.contentView = container
-        window.makeKeyAndOrderFront(nil)
-        container.layoutSubtreeIfNeeded()
-        view.layoutSubtreeIfNeeded()
-
-        var selected: [Int] = []
-        var closed: [Int] = []
-        var moved: [(Int, Int)] = []
-        var newTabs = 0
-        view.onSelect = { selected.append($0) }
-        view.onClose = { closed.append($0) }
-        view.onMove = { moved.append(($0, $1)) }
-        view.onNewTab = { newTabs += 1 }
-        view.reload(items: items, selectedIndex: 0)
-
-        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
-            let windowPoint = view.convert(point, to: nil)
-            return NSEvent.mouseEvent(
-                with: type,
-                location: windowPoint,
-                modifierFlags: [],
-                timestamp: 0,
-                windowNumber: window.windowNumber,
-                context: nil,
-                eventNumber: 0,
-                clickCount: 1,
-                pressure: 1
-            )
-        }
-
-        func click(_ point: NSPoint) {
-            if let down = event(.leftMouseDown, at: point) {
-                view.mouseDown(with: down)
-            }
-            if let up = event(.leftMouseUp, at: point) {
-                view.mouseUp(with: up)
-            }
-        }
-
-        guard let third = view.frameForTab(at: 2) else {
-            check("tabs-view: third tab has a frame", false)
-            window.orderOut(nil)
-            return
-        }
-        click(NSPoint(x: third.midX, y: third.midY))
-        check("tabs-view: clicking a tab selects it", selected.last == 2)
-        check("tabs-view: clicked tab becomes selected", view.selectedIndex == 2)
-
-        guard let firstClose = view.closeFrameForTab(at: 0) else {
-            check("tabs-view: close control has a frame", false)
-            window.orderOut(nil)
-            return
-        }
-        click(NSPoint(x: firstClose.midX, y: firstClose.midY))
-        check("tabs-view: clicking the close control closes its tab", closed.last == 0)
-
-        let toolbar = TabToolbar(strip: view)
-        let plusItem = toolbar.toolbar(
-            toolbar.toolbar,
-            itemForItemIdentifier: TabToolbar.newTabIdentifier,
-            willBeInsertedIntoToolbar: true
-        )
-        if let plusItem, let action = plusItem.action {
-            NSApp.sendAction(action, to: plusItem.target, from: plusItem)
-        }
-        check("tabs-view: the plus toolbar item opens a tab", newTabs == 1)
-
-        view.closeTabUnderPointer(at: NSPoint(x: third.midX, y: third.midY))
-        check("tabs-view: middle-click path closes the tab under the pointer", closed.last == 2)
-
-        guard let first = view.frameForTab(at: 0),
-              let last = view.frameForTab(at: 4)
-        else {
-            check("tabs-view: drag endpoints have frames", false)
-            window.orderOut(nil)
-            return
-        }
-        if let down = event(.leftMouseDown, at: NSPoint(x: first.midX, y: first.midY)) {
-            view.mouseDown(with: down)
-        }
-        if let drag = event(.leftMouseDragged, at: NSPoint(x: last.maxX + 12, y: last.midY)) {
-            view.mouseDragged(with: drag)
-        }
-        if let up = event(.leftMouseUp, at: NSPoint(x: last.maxX + 12, y: last.midY)) {
-            view.mouseUp(with: up)
-        }
-        check("tabs-view: a drag maps to the final index", moved.last?.0 == 0 && moved.last?.1 == 4)
-
-        let many = (0..<100).map {
-            TabStripItem(id: TabID(), title: "tab \($0)")
-        }
-        view.reload(items: many, selectedIndex: 99)
-        check("tabs-view: an overflowing strip scrolls", view.scrollOffset > 0)
-        if let lastFrame = view.frameForTab(at: 99) {
-            let rightEdge = view.bounds.width
-            check(
-                "tabs-view: the selected tab is scrolled into view",
-                lastFrame.minX >= TabStripMetrics.leadingInset - 0.001
-                    && lastFrame.maxX <= rightEdge + 0.001
-            )
-        } else {
-            check("tabs-view: the selected tab has a frame", false)
-        }
-        check(
-            "tabs-view: overflow still lays out every tab",
-            (0..<100).allSatisfy { view.frameForTab(at: $0) != nil }
-        )
-
-        window.orderOut(nil)
-    }
-
-    /// Renders `view` at 2x into a clear bitmap and counts pixels that are
-    /// not transparent. The strip paints no backdrop, so every counted pixel
-    /// is a tab fill, mark, separator or title.
-    private static func inkedPixels(in view: NSView) -> Int {
-        let size = view.bounds.size
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width * 2),
-            pixelsHigh: Int(size.height * 2),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else { return 0 }
-        rep.size = size
-        view.cacheDisplay(in: view.bounds, to: rep)
-        var count = 0
-        for y in 0..<rep.pixelsHigh {
-            for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.02 {
-                count += 1
-            }
-        }
-        return count
-    }
-
-    private static func renderChecks(_ check: (String, Bool) -> Void) {        let names = ["build", "server", "tests", "logs"]
-        var items: [TabStripItem] = []
-        for index in 0..<12 {
-            let title: String = names[index % names.count] + " " + String(index)
-            items.append(
-                TabStripItem(
-                    id: TabID(),
-                    title: title,
-                    hasUnseenOutput: index == 4,
-                    hasBell: index == 6
-                )
-            )
-        }
-        let view = TabStripView(frame: NSRect(x: 0, y: 0, width: 760, height: 30))
-        view.reload(items: items, selectedIndex: 2)
-
-        let snapshots = ProcessInfo.processInfo.environment["DAVINCI_TAB_SNAPSHOT_DIR"]
-            .map { URL(fileURLWithPath: $0, isDirectory: true) }
-
-        for (name, appearance) in [
-            ("light", NSAppearance.Name.aqua),
-            ("dark", NSAppearance.Name.darkAqua),
-        ] {
-            guard let appearance = NSAppearance(named: appearance) else {
-                check("tabs-view: \(name) appearance exists", false)
-                continue
-            }
-            view.appearance = appearance
-            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                check("tabs-view: \(name) render creates a bitmap", false)
-                continue
-            }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            check(
-                "tabs-view: \(name) render produces pixels",
-                rep.pixelsWide > 0 && rep.pixelsHigh > 0
-            )
-            let inked = inkedPixels(in: view)
-            print("tabs-view: \(name) 2x render has \(inked) non-background pixels")
-            check("tabs-view: \(name) 2x render has at least 400 non-background pixels", inked >= 400)
-            if let snapshots,
-               let data = rep.representation(using: .png, properties: [:])
-            {
-                try? FileManager.default.createDirectory(
-                    at: snapshots,
-                    withIntermediateDirectories: true
-                )
-                let url = snapshots.appendingPathComponent("tabs-\(name).png")
-                check(
-                    "tabs-view: \(name) snapshot written",
-                    (try? data.write(to: url)) != nil
-                )
-            }
-        }
-        view.appearance = nil
-    }
+    var isFailure: Bool { !isSuccess }
 }

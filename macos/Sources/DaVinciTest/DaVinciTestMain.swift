@@ -65,25 +65,30 @@ struct DaVinciTestMain {
         )
 
         let fileMenu = menu.items.first { $0.submenu?.title == "File" }?.submenu
-        let closeTab = fileMenu?.items.first {
-            $0.representedObject as? String == MenuCommand.closeTab.rawValue
+        let newSession = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.newSession.rawValue
         }
-        check("file menu closes a tab on Command-W", closeTab?.keyEquivalent == "w")
-        let nextTab = fileMenu?.items.first {
-            $0.representedObject as? String == MenuCommand.nextTab.rawValue
+        check("file menu opens a session on Command-N", newSession?.keyEquivalent == "n")
+        let newWindow = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.newWindow.rawValue
         }
         check(
-            "file menu selects the next tab on Control-Tab",
-            nextTab?.keyEquivalent == "\t"
-                && nextTab?.keyEquivalentModifierMask == [.control]
+            "file menu opens a window on Shift-Command-N",
+            newWindow?.keyEquivalent == "n"
+                && newWindow?.keyEquivalentModifierMask == [.command, .shift]
         )
-        let previousTab = fileMenu?.items.first {
-            $0.representedObject as? String == MenuCommand.previousTab.rawValue
+        let closeSession = fileMenu?.items.first {
+            $0.representedObject as? String == MenuCommand.closeSession.rawValue
         }
         check(
-            "file menu selects the previous tab on Control-Shift-Tab",
-            previousTab?.keyEquivalent == "\t"
-                && previousTab?.keyEquivalentModifierMask == [.control, .shift]
+            "file menu closes a session on Shift-Command-W",
+            closeSession?.keyEquivalent == "w"
+                && closeSession?.keyEquivalentModifierMask == [.command, .shift]
+        )
+        check(
+            "file menu has the session list and rename commands",
+            fileMenu?.items.contains { $0.title == "Open Session" } == true
+                && fileMenu?.items.contains { $0.title == "Rename Session\u{2026}" } == true
         )
 
         let editMenu = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
@@ -110,9 +115,9 @@ struct DaVinciTestMain {
                 && splitRight?.keyEquivalentModifierMask == [.command]
         )
         check(
-            "View menu closes a pane with Shift-Command-W",
+            "View menu closes a pane with Option-Command-W",
             closePane?.keyEquivalent == "w"
-                && closePane?.keyEquivalentModifierMask == [.command, .shift]
+                && closePane?.keyEquivalentModifierMask == [.command, .option]
         )
         check(
             "View menu focuses down with Option-Command-Down",
@@ -139,7 +144,6 @@ struct DaVinciTestMain {
         FailureChecks.run(check)
         RestoreChecks.run(check)
         TabChecks.run(check)
-        TabControlChecks.run(check)
         BrowserIsolationChecks.run(check)
         BrowserLoadingChecks.run(check)
         DragDropChecks.run(check)
