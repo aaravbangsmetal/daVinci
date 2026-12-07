@@ -168,7 +168,8 @@ Full screen drops the pane inset to **0**.
 - There is no title-bar band. `WindowChrome` hides the empty titlebar
   container and moves the real `standardWindowButton` views into the
   top-left pane's header row; the header's text starts after them. They are
-  never drawn.
+  never drawn. The container's class name is the only private AppKit handle
+  this uses; if it is absent the buttons stay in place rather than break.
 - Dragging the header moves the window. Double-clicking it zooms the pane.
 - Full screen: the cards drop their outer inset, and AppKit takes the
   buttons back into the titlebar so the system reveals them with the menu
