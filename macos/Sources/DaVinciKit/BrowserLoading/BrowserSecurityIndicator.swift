@@ -17,7 +17,7 @@ public final class BrowserSecurityIndicator: NSView {
         label = NSTextField(labelWithString: "")
         super.init(frame: .zero)
 
-        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.font = NSFont.preferredFont(forTextStyle: .subheadline)
         label.textColor = .systemOrange
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
