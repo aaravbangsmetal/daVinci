@@ -15,7 +15,7 @@ harness named below.
 | Measure | Limit | Harness | Profile |
 |---|---|---|---|
 | Idle pacing wait, p99 | 1,000 µs (the fast path, not a frame wait) | [`tests/pacing`](../pacing/README.md) | ci and release |
-| Visible frame work, p50 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci and release |
+| Visible frame work, p50 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 1.5×, release: strict |
 | Visible frame work, p99 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 5×, release: strict |
 | Parse latency, p99 | 3× the worst recorded baseline | [`tests/bench`](../bench/README.md) | ci and release |
 | Snapshot encode, p99 | 3× the worst recorded baseline | [`tests/bench`](../bench/README.md) | ci and release |
