@@ -15,6 +15,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | Exit without draining | Present at 400 ms; gone at 700 ms | Always drain promptly |
 | PTY + process events | `kqueue` reported both | Use `kqueue` |
 | `exec` handoff | One shell and PTY remained usable; parent could still reap it | Upgrade path is possible |
+| Toolchain, 2026-12-07 | macOS 27.2.1, Xcode 27.2, SDK 27.2. SwiftPM 6.4 wrote `sdk 14.0` into `LC_BUILD_VERSION`; `scripts/bundle` rewrote it to 27.2 with `vtool` before signing, and the app then used the current design (16 pt traffic lights, new settings search layout). The headers-only `CDavinci` target needed one empty translation unit under SwiftPM 6.4. | Verify the SDK field on the built bundle, not the compiler invocation |
 | App work without full Xcode | With Command Line Tools: SwiftPM built; a test binary linked and ran AppKit, WebKit, Metal and ServiceManagement; runtime shader compilation and ad hoc signing worked. `xctest`, `actool` and `metal` were missing; SDK was 15.5 | Xcode is optional; see toolchain rows below |
 | Single-thread daemon probe, nine flooding panes | Key→PTY→daemon→mirror p50 0.11, p99 0.23 ms; 1,000 keys; floods drained ~210 MB/s total at ~99% of one core | Keep one thread; per-turn budget of 4–64 KiB made little difference |
 | Same probe, no flood | p50 0.04, p99 0.24, max 5.1 ms | Find the cause of rare outliers |

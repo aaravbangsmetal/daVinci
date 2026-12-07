@@ -207,9 +207,13 @@ A daemon that matches neither bundled build is not disconnected. Connection-leve
 
 **Accepted for v0.** Pane title lines show the running program's display name, not a full path. The daemon already samples the foreground process group leader for fallback metadata; `pane.info` exposes that sample (name, executable path, cwd) and the latest program-set title on request. It does no file reads beyond the process lookup and keeps no new state per pane except the last title. The client derives a display name: for a local machine it walks up from the executable to an app bundle (its display name) or a package manifest (its display name or name), and otherwise shows the process name unchanged, so shells read as `zsh`. A program-set title is used only when the name is unknown. Nothing is hardcoded per program, and a remote machine's paths are never read locally. Polling is the client's choice and is bounded to focus changes and a slow timer; revisit if a pushed event is needed.
 
-## D34 — Build the app with Xcode 26 and the macOS 26 SDK
+## D34 — Build the app with Xcode 26 or later and its macOS SDK
 
-**Accepted.** The target look is the system's Liquid Glass design, which macOS applies only to binaries built with SDK 26 or later. The app therefore builds with Xcode 26 and the macOS 26 SDK, which supersedes the "Xcode optional" part of D11; SwiftPM and the bundle script stay. Until the toolchain is installed locally and in CI, UI work uses `NSVisualEffectView` and no SDK-26 API. Revisit only if that toolchain becomes unavailable.
+**Accepted.** The target look is the system's current design, which macOS applies only to binaries that declare a linked SDK of 26 or later. The app therefore builds with Xcode 26 or later — currently Xcode 27.2 and SDK 27.2 — which supersedes the "Xcode optional" part of D11; SwiftPM and the bundle script stay.
+
+SwiftPM 6.4 records the deployment target in `LC_BUILD_VERSION` instead of the SDK, so `scripts/bundle` rewrites that field with `vtool` to the SDK that actually compiled the app, before signing. Without it the app declares SDK 14 and macOS keeps the legacy design even though the code was built against 27. `macos/Sources/CDavinci/target.c` gives the headers-only C target the object SwiftPM now expects.
+
+`NSGlassEffectView` sits behind an availability check, so macOS 14–15 still runs the app with `NSVisualEffectView`. Revisit the minimum OS when the fallback cost outweighs the reach.
 
 ## D35 — Design tokens are the only source of UI constants
 

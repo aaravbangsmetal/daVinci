@@ -148,6 +148,22 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$app" "$bundle/Contents/MacOS/$exe"
 chmod 755 "$bundle/Contents/MacOS/$exe"
 
+# SwiftPM records the deployment target in the linked-SDK field. macOS chooses
+# the system design language from that field, so record the SDK that actually
+# compiled the app. The bundle is signed below, after this edit.
+sdk_version=$(xcrun --show-sdk-version 2>/dev/null || true)
+if [ -n "$sdk_version" ]; then
+  patched="$bundle/Contents/MacOS/.$exe.sdk"
+  if vtool -set-build-version macos 14.0 "$sdk_version" -replace \
+      -output "$patched" "$bundle/Contents/MacOS/$exe" >/dev/null 2>&1; then
+    mv "$patched" "$bundle/Contents/MacOS/$exe"
+    chmod 755 "$bundle/Contents/MacOS/$exe"
+  else
+    rm -f "$patched"
+    die "could not record the SDK version in $exe"
+  fi
+fi
+
 if [ -n "$daemon" ]; then
   [ -x "$daemon" ] || die "daemon is not executable: $daemon"
   cp "$daemon" "$bundle/Contents/MacOS/davincid"
