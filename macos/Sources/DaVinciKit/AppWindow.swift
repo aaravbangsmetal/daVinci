@@ -2,7 +2,7 @@ import AppKit
 
 /// Creates the shell window.
 ///
-/// There is no title-bar band and no toolbar: `.fullSizeContentView` with a
+/// There is no visible title-bar band: `.fullSizeContentView` with a
 /// transparent title bar lets the workspace start at the window's top edge.
 /// The title stays hidden but set, because the Window menu, Mission Control
 /// and VoiceOver still read it. The session replaces it with its name.
@@ -24,6 +24,15 @@ public enum AppWindow {
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed
+        // An empty unified toolbar gives the title bar the height of the
+        // first pane header row, so AppKit itself places the window buttons
+        // centred on that row at the standard inset. In full screen the
+        // system hides them and reveals them when the pointer reaches the top.
+        let toolbar = NSToolbar(identifier: "davinci.window")
+        toolbar.showsBaselineSeparator = false
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.center()
         return window
     }

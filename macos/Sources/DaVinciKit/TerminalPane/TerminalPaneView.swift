@@ -451,8 +451,6 @@ extension WorkspaceChrome {
             headerIconSize: tokens.Icon.paneHeader,
             headerIconLeading: tokens.Space.paneHeaderIcon,
             headerTitleLeading: tokens.Space.paneHeaderTitle,
-            trafficIconCentre: tokens.Space.paneTrafficIconCentre,
-            trafficTitleLeading: tokens.Space.paneTrafficTitle,
             controlSize: tokens.Height.paneControl,
             controlSymbolSize: tokens.Icon.paneControl,
             controlSpacing: tokens.Space.paneControlSpacing,

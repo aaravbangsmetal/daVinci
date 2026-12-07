@@ -82,9 +82,6 @@ public enum DesignTokens {
         public static let paneHeaderIcon: CGFloat = 18
         public static let paneHeaderTitle: CGFloat = 30
         public static let paneHeaderTextGap: CGFloat = s
-        /// The first pane's header clears the traffic lights.
-        public static let paneTrafficIconCentre: CGFloat = 99
-        public static let paneTrafficTitle: CGFloat = 146
         /// Controls are 24 pt boxes, so zero space puts their centres 24 pt
         /// apart.
         public static let paneControlSpacing: CGFloat = 0

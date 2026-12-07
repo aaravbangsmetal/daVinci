@@ -41,8 +41,8 @@ enum DesignRenderChecks {
                 report("pane \(state) \(appearance.name) edge is recessed", edgeProblems(shot, appearance))
                 if !focused {
                     report(
-                        "pane unfocused \(appearance.name) fill is paneDimmed",
-                        fillProblems(card, want: DesignTokens.Surface.paneDimmed, appearance: appearance)
+                        "pane unfocused \(appearance.name) fill is the pane surface",
+                        fillProblems(card, want: DesignTokens.Surface.pane, appearance: appearance)
                     )
                 }
                 report("pane \(state) \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
@@ -263,7 +263,8 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// The unfocused card fill is the `paneDimmed` token, ± 2. The fill is
+    /// The unfocused card fill is the same `pane` token as the terminal
+    /// paper, ± 2, so no band shows around the grid. The fill is
     /// read from the card layer so the motion veil does not change the token.
     static func fillProblems(
         _ card: WorkspacePaneCardView,
@@ -280,7 +281,7 @@ enum DesignRenderChecks {
             Int((color.blueComponent * 255).rounded())
         )
         guard got.distance(to: expected) > 2 else { return [] }
-        return ["fill is \(got.hex), want paneDimmed \(expected.hex) ± 2"]
+        return ["fill is \(got.hex), want \(expected.hex) ± 2"]
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is

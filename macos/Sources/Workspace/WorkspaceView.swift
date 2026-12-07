@@ -772,7 +772,7 @@ private final class WorkspaceDividerView: NSView {
     weak var workspace: SplitWorkspaceView?
     /// Kept for the host's two modes; both draw the same line.
     var isSlim = false
-    /// A 1 px separator at rest; a capsule along the whole split on hover
+    /// Invisible at rest; a capsule along the whole split on hover
     /// or drag. No grab handle.
     private let line = CALayer()
     private var isHot = false {
@@ -848,7 +848,9 @@ private final class WorkspaceDividerView: NSView {
         line.frame = rect
         line.cornerRadius = isHot ? width / 2 : 0
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            line.backgroundColor = (isHot ? NSColor.tertiaryLabelColor : NSColor.separatorColor).cgColor
+            // At rest the gap alone separates panes; the capsule shows only
+            // under the pointer or during a drag.
+            line.backgroundColor = (isHot ? NSColor.tertiaryLabelColor : NSColor.clear).cgColor
         }
         CATransaction.commit()
     }
