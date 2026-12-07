@@ -22,8 +22,6 @@ macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:font-size
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:font-size
 macos/Sources/DaVinciKit/Failure/PaneFailureOverlay.swift:nsview-subclass
 macos/Sources/DaVinciKit/Find/FindBarController.swift:font-size
-macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
-macos/Sources/DaVinciKit/Machines/AddSSHHostSheet.swift:font-size
 macos/Sources/DaVinciKit/TerminalPane/OverlayTransition.swift:border-width
 macos/Sources/DaVinciKit/TerminalPane/TerminalStatusOverlay.swift:font-size
 macos/Sources/DaVinciKit/TerminalPane/TerminalStatusOverlay.swift:font-size

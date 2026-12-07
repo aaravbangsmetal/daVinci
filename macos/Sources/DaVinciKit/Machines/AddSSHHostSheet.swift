@@ -1,187 +1,131 @@
 import AppKit
+import SwiftUI
 
-/// The "Add SSH Host…" sheet: host, user, port and an optional identity key
-/// chosen with the standard open panel. Add stays disabled until the fields
-/// form a destination the SSH transport accepts.
+/// The "Add SSH Host…" sheet: one destination field (`user@host:port` or an
+/// `ssh://` URL) in a grouped form with Cancel / Add. Keys and other options
+/// come from the user's SSH config. Add stays disabled until the text forms a
+/// destination the SSH transport accepts.
 @MainActor
-public final class AddSSHHostSheet: NSObject, NSTextFieldDelegate {
-    private let panel: NSPanel
-    private let hostField = NSTextField()
-    private let userField = NSTextField()
-    private let portField = NSTextField()
-    private let identityField = NSTextField()
-    private let addButton = NSButton(title: "Add", target: nil, action: nil)
+public final class AddSSHHostSheet: NSObject {
+    private let model = AddSSHHostModel()
+    private let window: NSWindow
     private var completion: ((SavedMachine?) -> Void)?
     private static var active: AddSSHHostSheet?
 
-    /// Shows the sheet on `window`, or as a modal panel without one.
+    /// Shows the sheet on `window`, or as a standalone panel without one.
     public static func present(on window: NSWindow?, completion: @escaping (SavedMachine?) -> Void) {
         let sheet = AddSSHHostSheet()
         sheet.completion = completion
         active = sheet
         if let window {
-            window.beginSheet(sheet.panel)
+            window.beginSheet(sheet.window)
         } else {
-            sheet.panel.center()
-            sheet.panel.makeKeyAndOrderFront(nil)
+            sheet.window.center()
+            sheet.window.makeKeyAndOrderFront(nil)
         }
     }
 
-    /// Exposed for tests: the value the current fields would save.
-    public var pendingMachine: SavedMachine? {
-        SavedMachine.make(
-            address: hostField.stringValue,
-            user: userField.stringValue,
-            port: portField.stringValue,
-            identityFile: identityField.stringValue
-        )
+    /// Parses what a user types: `host`, `user@host`, `user@host:port`,
+    /// `user@[v6]:port`, optionally as an `ssh://` URL.
+    public static func machine(fromDestination text: String) -> SavedMachine? {
+        var raw = text.trimmingCharacters(in: .whitespaces)
+        if raw.lowercased().hasPrefix("ssh://") { raw = String(raw.dropFirst("ssh://".count)) }
+        if raw.hasSuffix("/") { raw.removeLast() }
+        guard let host = MachineHost(rawValue: raw),
+              RemoteSSHHost(host.sshDestination) != nil
+        else { return nil }
+        return SavedMachine(host: host, identityFile: nil)
     }
 
-    override init() {
-        panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 250),
-            styleMask: [.titled, .docModalWindow],
-            backing: .buffered,
-            defer: true
-        )
+    /// Exposed for tests: the value the current field would save.
+    public var pendingMachine: SavedMachine? { model.machine }
+
+    /// Exposed for tests: types `text` as the user would.
+    public func enter(_ text: String) { model.destination = text }
+
+    /// Exposed for tests.
+    public var canAdd: Bool { model.machine != nil }
+    public var contentView: NSView? { window.contentView }
+    public var contentSize: NSSize { window.contentView?.fittingSize ?? .zero }
+
+    override public init() {
+        let hosting = NSHostingController(rootView: AnyView(EmptyView()))
+        hosting.sizingOptions = .preferredContentSize
+        window = NSWindow(contentViewController: hosting)
+        window.styleMask = [.titled]
+        window.isReleasedWhenClosed = false
         super.init()
-        build()
-    }
-
-    private func build() {
-        let title = NSTextField(labelWithString: "Add SSH Host")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
-        let subtitle = NSTextField(wrappingLabelWithString:
-            "daVinci connects with the system ssh client. The host needs Remote Login enabled.")
-        subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        subtitle.textColor = .secondaryLabelColor
-
-        configure(hostField, placeholder: "server.example.com", label: "Host")
-        configure(userField, placeholder: NSUserName(), label: "User")
-        configure(portField, placeholder: "22", label: "Port")
-        configure(identityField, placeholder: "Use SSH config and agent", label: "Identity file")
-        portField.widthAnchor.constraint(equalToConstant: 72).isActive = true
-
-        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseIdentity))
-        choose.bezelStyle = .push
-        choose.controlSize = .regular
-        let identityRow = NSStackView(views: [identityField, choose])
-        identityRow.spacing = 8
-
-        let grid = NSGridView(views: [
-            [label("Host:"), hostField],
-            [label("User:"), userField],
-            [label("Port:"), portField],
-            [label("Identity File:"), identityRow],
-        ])
-        grid.rowSpacing = 10
-        grid.columnSpacing = 8
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
-        hostField.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        userField.widthAnchor.constraint(equalToConstant: 280).isActive = true
-
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
-        cancel.keyEquivalent = "\u{1b}"
-        addButton.target = self
-        addButton.action = #selector(add)
-        addButton.keyEquivalent = "\r"
-        addButton.isEnabled = false
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let buttons = NSStackView(views: [spacer, cancel, addButton])
-        buttons.spacing = 12
-        cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        addButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-
-        let header = NSStackView(views: [title, subtitle])
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 4
-
-        let stack = NSStackView(views: [header, grid, buttons])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 18
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        stack.setCustomSpacing(20, after: grid)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-
-        let content = NSView()
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            buttons.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
-            buttons.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -20),
-            subtitle.widthAnchor.constraint(equalTo: grid.widthAnchor),
-        ])
-        panel.contentView = content
-        panel.initialFirstResponder = hostField
-        panel.setContentSize(content.fittingSize)
-    }
-
-    private func label(_ text: String) -> NSTextField {
-        let field = NSTextField(labelWithString: text)
-        field.alignment = .right
-        return field
-    }
-
-    private func configure(_ field: NSTextField, placeholder: String, label: String) {
-        field.placeholderString = placeholder
-        field.bezelStyle = .roundedBezel
-        field.delegate = self
-        field.setAccessibilityLabel(label)
-        field.lineBreakMode = .byTruncatingMiddle
-        field.usesSingleLineMode = true
-    }
-
-    public func controlTextDidChange(_ notification: Notification) {
-        addButton.isEnabled = pendingMachine != nil
-    }
-
-    @objc private func chooseIdentity() {
-        let open = NSOpenPanel()
-        open.title = "Choose an Identity File"
-        open.prompt = "Choose"
-        open.canChooseFiles = true
-        open.canChooseDirectories = false
-        open.allowsMultipleSelection = false
-        open.showsHiddenFiles = true
-        open.directoryURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh")
-        open.beginSheetModal(for: panel) { [weak self] response in
-            guard response == .OK, let url = open.url, let self else { return }
-            let home = NSHomeDirectory()
-            let path = url.path
-            self.identityField.stringValue = path.hasPrefix(home + "/")
-                ? "~" + path.dropFirst(home.count)
-                : path
-            self.addButton.isEnabled = self.pendingMachine != nil
-        }
-    }
-
-    @objc private func cancel() { finish(nil) }
-
-    @objc private func add() {
-        guard let machine = pendingMachine else {
-            NSSound.beep()
-            return
-        }
-        finish(machine)
+        hosting.rootView = AnyView(AddSSHHostForm(
+            model: model,
+            cancel: { [weak self] in self?.finish(nil) },
+            add: { [weak self] in self?.finish(self?.model.machine) }
+        ))
+        window.setContentSize(hosting.view.fittingSize)
     }
 
     private func finish(_ machine: SavedMachine?) {
-        if let parent = panel.sheetParent {
-            parent.endSheet(panel)
+        if let parent = window.sheetParent {
+            parent.endSheet(window)
         } else {
-            panel.orderOut(nil)
+            window.orderOut(nil)
         }
         let completion = completion
         self.completion = nil
         Self.active = nil
         completion?(machine)
+    }
+}
+
+@MainActor
+final class AddSSHHostModel: ObservableObject {
+    @Published var destination = ""
+    var machine: SavedMachine? { AddSSHHostSheet.machine(fromDestination: destination) }
+}
+
+private struct AddSSHHostForm: View {
+    @ObservedObject var model: AddSSHHostModel
+    let cancel: () -> Void
+    let add: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("Destination", text: $model.destination, prompt: Text("user@host:port"))
+                        .textContentType(.URL)
+                        .autocorrectionDisabled()
+                        .onSubmit { if model.machine != nil { add() } }
+                } header: {
+                    Text("Add SSH Host")
+                } footer: {
+                    Text("A host, user@host, or ssh:// address. Keys come from your SSH config.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .scrollContentBackground(.hidden)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Add", action: add)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.machine == nil)
+            }
+            .padding([.horizontal, .bottom])
+        }
+        .frame(minWidth: Self.fieldWidth)
+    }
+
+    /// Wide enough for a typical destination, measured in the system font so
+    /// it follows the user's text size rather than a fixed point width.
+    private static var fieldWidth: CGFloat {
+        let sample = "deploy@build-server.example.com:2222" as NSString
+        let text = sample.size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .body)])
+        return (text.width * 1.5).rounded()
     }
 }

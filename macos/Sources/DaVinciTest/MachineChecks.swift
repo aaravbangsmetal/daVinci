@@ -13,6 +13,28 @@ enum MachineChecks {
         windowChecks(check)
         remoteWindowChecks(check)
         savedMachineChecks(check)
+        addHostSheetChecks(check)
+    }
+
+    private static func addHostSheetChecks(_ check: (String, Bool) -> Void) {
+        let parse = AddSSHHostSheet.machine(fromDestination:)
+        let full = parse("deploy@build.example:2222")
+        check("add host: destination forms a host", full?.host.sshDestination == "deploy@build.example")
+        check("add host: port is kept", full?.host.port == 2222)
+        check("add host: ssh URL is accepted", parse("ssh://me@a.example/")?.host.sshDestination == "me@a.example")
+        check("add host: IPv6 is accepted", parse("me@[fe80::1]:2200")?.host.address == "fe80::1")
+        check("add host: option-like host is rejected", parse("-oProxyCommand=x") == nil)
+        check("add host: bad port is rejected", parse("a.example:70000") == nil)
+        check("add host: empty is rejected", parse("  ") == nil)
+
+        let sheet = AddSSHHostSheet()
+        check("add host: Add starts disabled", !sheet.canAdd)
+        sheet.enter("a.example")
+        check("add host: valid text enables Add", sheet.canAdd)
+        sheet.enter("bad host")
+        check("add host: invalid text disables Add", !sheet.canAdd)
+        let size = sheet.contentSize
+        check("add host: sheet stays compact (\(Int(size.width))x\(Int(size.height)))", size.width <= 480 && size.height <= 240)
     }
 
     private static func savedMachineChecks(_ check: (String, Bool) -> Void) {
