@@ -891,8 +891,9 @@ private final class WorkspaceDividerView: NSView {
     }
 }
 
+/// Internal rather than private so the design render checks can show it.
 @MainActor
-private final class WorkspacePanePlaceholderView: NSView {
+final class WorkspacePanePlaceholderView: NSView {
     let pane: WorkspacePane
 
     init(pane: WorkspacePane) {
@@ -902,6 +903,25 @@ private final class WorkspacePanePlaceholderView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Pane \(pane.id.shortPrefix)")
         setAccessibilityHelp("\(pane.kind.rawValue) pane")
+        wantsLayer = true
+        let label = NSTextField(labelWithString: "Pane \(pane.id.shortPrefix)")
+        let callout = NSFont.preferredFont(forTextStyle: .callout)
+        label.font = callout.fontDescriptor.withDesign(.monospaced)
+            .flatMap { NSFont(descriptor: $0, size: 0) } ?? callout
+        label.textColor = .secondaryLabelColor
+        label.setAccessibilityElement(false)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
     }
 
     @available(*, unavailable)
@@ -909,24 +929,6 @@ private final class WorkspacePanePlaceholderView: NSView {
         nil
     }
 
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
-        NSBezierPath(rect: bounds).fill()
-
-        let text = "Pane \(pane.id.shortPrefix)" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-        let size = text.size(withAttributes: attributes)
-        let origin = NSPoint(
-            x: max(8, (bounds.width - size.width) / 2),
-            y: max(8, (bounds.height - size.height) / 2)
-        )
-        text.draw(at: origin, withAttributes: attributes)
-    }
 }
 
 @MainActor

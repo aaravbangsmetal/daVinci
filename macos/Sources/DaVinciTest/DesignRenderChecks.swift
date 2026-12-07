@@ -1,4 +1,5 @@
 import AppKit
+@testable import BrowserPane
 @testable import DaVinciKit
 @testable import Workspace
 
@@ -62,6 +63,20 @@ enum DesignRenderChecks {
                 report("palette \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
             } else {
                 print("skip: palette \(appearance.name): content could not be instantiated")
+            }
+
+            let surfaces: [(String, Shot)] = [
+                ("first-run", renderFirstRun(appearance: appearance)),
+                ("failure-banner", renderFailure(.exited(.exited(code: 0)), appearance: appearance)),
+                ("failure-full", renderFailure(.daemonLost, appearance: appearance)),
+                ("undo-toast", renderUndoToast(appearance: appearance)),
+                ("terminal-status", renderTerminalStatus(appearance: appearance)),
+                ("pane-placeholder", renderPanePlaceholder(appearance: appearance)),
+                ("browser-chrome", renderBrowserChrome(appearance: appearance)),
+                ("browser-security", renderBrowserSecurity(appearance: appearance)),
+            ]
+            for (name, shot) in surfaces {
+                save(shot, "\(name)-\(appearance.name)", in: out)
             }
         }
         return failures
@@ -145,6 +160,122 @@ enum DesignRenderChecks {
         content.frame = size
         container.addSubview(content)
         return snapshot(container, appearance: appearance)
+    }
+
+    static func renderFirstRun(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 520, height: 320)
+        let container = surface(size, appearance: appearance, fill: .windowBackgroundColor)
+        let view = FirstRunView()
+        view.frame = container.bounds
+        container.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderFailure(_ state: PaneFailureState, appearance: Appearance) -> Shot {
+        let size = state.presentation == .banner
+            ? NSRect(x: 0, y: 0, width: 640, height: 128)
+            : NSRect(x: 0, y: 0, width: 640, height: 400)
+        let container = surface(size, appearance: appearance, fill: .textBackgroundColor)
+        let overlay = PaneFailureOverlay()
+        container.addSubview(overlay)
+        overlay.apply(state)
+        overlay.frame = overlay.frameForSuperview(bounds: container.bounds)
+        overlay.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderUndoToast(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 480, height: 120)
+        let container = surface(size, appearance: appearance, fill: .textBackgroundColor)
+        let toast = UndoToastView()
+        toast.install(over: container)
+        let item = ClosedItem(
+            id: UUID(),
+            scope: .pane,
+            title: "build",
+            sequence: 1,
+            closedAt: 0
+        )
+        toast.apply(UndoToast(item: item, at: 8))
+        toast.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderTerminalStatus(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 640, height: 400)
+        let container = surface(size, appearance: appearance, fill: .textBackgroundColor)
+        let overlay = TerminalStatusOverlay()
+        overlay.frame = container.bounds
+        overlay.autoresizingMask = [.width, .height]
+        overlay.show(
+            title: "daVinci is not running",
+            detail: "The background daemon stopped, so this window cannot reach its sessions.",
+            actionTitle: "Start daVinci"
+        )
+        container.addSubview(overlay)
+        overlay.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderPanePlaceholder(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 480, height: 320)
+        let container = surface(size, appearance: appearance, fill: .windowBackgroundColor)
+        let placeholder = WorkspacePanePlaceholderView(
+            pane: WorkspacePane(id: WorkspaceID(high: 0, low: 1))
+        )
+        placeholder.frame = container.bounds
+        container.addSubview(placeholder)
+        placeholder.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderBrowserChrome(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 780, height: 460)
+        let container = surface(size, appearance: appearance, fill: .windowBackgroundColor)
+        let view = BrowserPaneView()
+        view.frame = container.bounds
+        view.apply(BrowserPaneUIState(
+            addressText: "example.com",
+            canGoBack: true,
+            canGoForward: true,
+            isLoading: true,
+            findVisible: true,
+            hasAddress: true,
+            limitsVisible: true,
+            downloadsVisible: true,
+            downloadsDestination: "~/Downloads",
+            downloadsSummary: "notes.pdf"
+        ))
+        view.setFindStatus("2 of 14")
+        container.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderBrowserSecurity(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 140, height: 28)
+        let container = surface(size, appearance: appearance, fill: .windowBackgroundColor)
+        let indicator = BrowserSecurityIndicator()
+        indicator.frame = container.bounds.insetBy(dx: 8, dy: 4)
+        indicator.apply(.notSecure)
+        container.addSubview(indicator)
+        indicator.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    private static func surface(
+        _ rect: NSRect,
+        appearance: Appearance,
+        fill: NSColor
+    ) -> NSView {
+        let view = NSView(frame: rect)
+        view.appearance = appearance.appearance
+        view.wantsLayer = true
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            view.layer?.backgroundColor = fill.cgColor
+        }
+        return view
     }
 
     private static func backdrop(_ rect: NSRect, appearance: Appearance) -> NSView {
