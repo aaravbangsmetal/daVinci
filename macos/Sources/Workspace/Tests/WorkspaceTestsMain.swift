@@ -889,11 +889,12 @@ struct WorkspaceTestsMain {
         let gutter = pixel(1, 100)
         let windowColor = rgb(.windowBackgroundColor, in: appearance)
         reporter.check("chrome: gap is the window surface", gutter.distance(to: windowColor) <= 2, gutter.text)
-        let frame = focused.frame
+        let frame = focused.convert(focused.bounds, to: view)
         let body = pixel(frame.midX, frame.midY)
         let paperColor = rgb(paper, in: appearance)
         reporter.check("chrome: focused pane is the paper", body.distance(to: paperColor) <= 2, body.text)
-        let unfocused = pixel(other.frame.midX, other.frame.midY)
+        let otherFrame = other.convert(other.bounds, to: view)
+        let unfocused = pixel(otherFrame.midX, otherFrame.midY)
         reporter.check(
             "chrome: unfocused pane is the same flat tone",
             unfocused.distance(to: paperColor) <= 2,
@@ -908,6 +909,25 @@ struct WorkspaceTestsMain {
         }
         reporter.check("chrome: pane edge is one hairline", uniform, edge.text)
         reporter.check("chrome: the hairline is visible against the pane", edge.distance(to: body) > 2, edge.text)
+
+        view.setZoom(true)
+        view.layoutSubtreeIfNeeded()
+        let zoomed = focused.convert(focused.bounds, to: view)
+        let inset = WorkspacePaneCardStyle().outerInset
+        reporter.check(
+            "chrome: zoom fills the workspace",
+            abs(zoomed.minX - inset) <= 1
+                && abs(zoomed.minY - inset) <= 1
+                && abs(zoomed.maxX - (size.width - inset)) <= 1
+                && abs(zoomed.maxY - (size.height - inset)) <= 1,
+            "\(zoomed)"
+        )
+        view.setZoom(false)
+        view.layoutSubtreeIfNeeded()
+        reporter.check(
+            "chrome: unzoom returns the card to its split",
+            focused.convert(focused.bounds, to: view) == frame
+        )
         print("chrome pixels: gap \(gutter.text) pane \(body.text) edge \(edge.text)")
     }
 }

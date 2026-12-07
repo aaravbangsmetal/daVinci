@@ -13,9 +13,9 @@ The reasons are recorded in [decisions](decisions.md) D34 and D35.
    SwiftUI `Form`/`List`/`LabeledContent`/`Toggle`. Reach for a custom `NSView`
    only when AppKit has no public control for the job.
 2. **Custom drawing is allowed only for surfaces AppKit does not provide:**
-   the terminal grid and the split layout the daemon owns. Those must still
-   use system materials, semantic colours, the type scale below, and tokens
-   for every number.
+   the terminal grid. Splits are a real `NSSplitView` tree, not a custom
+   layout. It must use system materials, semantic colours, the type scale
+   below, and tokens for every number.
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
@@ -127,8 +127,6 @@ Full screen drops the pane inset to **0**.
 | Token | Value | Use |
 |---|---|---|
 | `Line.paneEdge` | 0.5 | pane hairline in `separatorColor` |
-| `Line.dividerHover` | 3 | divider capsule on hover |
-| `Line.dividerHitArea` | 9 | divider hit area |
 | `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
 
 ### Icons
@@ -214,11 +212,17 @@ Full screen drops the pane inset to **0**.
   hollow.
 - Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
 
-### Divider
+### Splits
 
-- The gap between cards is the divider; no line at rest.
-- 3 pt `tertiaryLabelColor` capsule on hover, 9 pt hit area.
-- No grab handle, no 36 pt bar.
+- One `NSSplitView` per split in the daemon's tree; its divider is the 9 pt
+  gap between cards. Nothing is drawn in it, at rest or on hover.
+- AppKit owns the drag, the resize cursor and the splitter's accessibility.
+  The model ratio follows the divider and is reported to the daemon through
+  the same coalescing path as the pane sizes.
+- Collapsing a subview by double-clicking a divider is disabled; panes close
+  through the header or the menu.
+- A zoomed pane is moved into a full-size host above the split tree, so its
+  card keeps one frame and the other panes stay laid out underneath.
 
 ### Terminal
 
