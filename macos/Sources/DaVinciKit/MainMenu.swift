@@ -85,39 +85,56 @@ public enum MainMenuBuilder {
         let menu = NSMenu(title: "File")
         addCommand(
             to: menu,
-            title: "New Window",
-            command: .newWindow,
+            title: "New Session",
+            command: .newSession,
             keyEquivalent: "n",
             target: commandTarget
         )
         addCommand(
             to: menu,
-            title: "New Tab",
-            command: .newTab,
-            keyEquivalent: "t",
+            title: "New Window",
+            command: .newWindow,
+            keyEquivalent: "n",
+            modifiers: [.command, .shift],
             target: commandTarget
         )
         addCommand(
             to: menu,
-            title: "Close Tab",
-            command: .closeTab,
+            title: "Add Remote Host…",
+            command: .addRemoteHost,
+            keyEquivalent: "",
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Go to Directory…",
+            command: .goToDirectory,
+            keyEquivalent: "g",
+            modifiers: [.command, .shift],
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+
+        let open = NSMenuItem(title: "Open Session", action: nil, keyEquivalent: "")
+        let sessions = NSMenu(title: "Open Session")
+        sessions.autoenablesItems = false
+        sessions.delegate = commandTarget as? NSMenuDelegate
+        open.submenu = sessions
+        menu.addItem(open)
+
+        addCommand(
+            to: menu,
+            title: "Rename Session…",
+            command: .renameSession,
+            keyEquivalent: "",
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Close Session",
+            command: .closeSession,
             keyEquivalent: "w",
-            target: commandTarget
-        )
-        addCommand(
-            to: menu,
-            title: "Next Tab",
-            command: .nextTab,
-            keyEquivalent: "\t",
-            modifiers: [.control],
-            target: commandTarget
-        )
-        addCommand(
-            to: menu,
-            title: "Previous Tab",
-            command: .previousTab,
-            keyEquivalent: "\t",
-            modifiers: [.control, .shift],
+            modifiers: [.command, .shift],
             target: commandTarget
         )
         menu.addItem(.separator())
@@ -126,7 +143,6 @@ public enum MainMenuBuilder {
             title: "Close Window",
             command: .closeWindow,
             keyEquivalent: "w",
-            modifiers: [.command, .option],
             target: commandTarget
         )
         addCommand(
@@ -199,7 +215,7 @@ public enum MainMenuBuilder {
             title: "Close Pane",
             command: .closePane,
             keyEquivalent: "w",
-            modifiers: [.command, .shift],
+            modifiers: [.command, .option],
             target: commandTarget
         )
         menu.addItem(.separator())

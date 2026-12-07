@@ -53,11 +53,6 @@ public struct TabWorkspace: Equatable, Sendable {
         return windows[location.window]
     }
 
-    public func tabStripItems(in windowID: UUID) -> [TabStripItem] {
-        guard let window = window(windowID) else { return [] }
-        return window.tabs.map(\.stripItem)
-    }
-
     private func location(of id: TabID) -> (window: Int, tab: Int)? {
         for (windowIndex, window) in windows.enumerated() {
             if let tabIndex = window.index(of: id) {

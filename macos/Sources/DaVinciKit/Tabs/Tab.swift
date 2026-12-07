@@ -36,16 +36,6 @@ public struct Tab: Identifiable, Equatable, Sendable {
     }
 
     public var hasActivity: Bool { hasUnseenOutput || hasBell }
-
-    /// A flat value the strip can draw without holding the live model.
-    public var stripItem: TabStripItem {
-        TabStripItem(
-            id: id,
-            title: title.display,
-            hasUnseenOutput: hasUnseenOutput,
-            hasBell: hasBell
-        )
-    }
 }
 
 /// A window's ordered tabs and the selected one.
