@@ -389,11 +389,11 @@ enum FinderChecks {
                 && window?.hidesOnDeactivate == true
         )
         check("palette: panel can take key focus", window?.canBecomeKey == true)
-        let effect = window?.contentView as? NSVisualEffectView
+        let surface = window?.contentView as? GlassSurface
         check(
-            "palette: popover material with panel radius",
-            effect?.material == .popover
-                && effect?.layer?.cornerRadius == DesignTokens.Radius.panel
+            "palette: glass surface with panel radius",
+            surface?.style == .regular
+                && surface?.cornerRadius == DesignTokens.Radius.panel
         )
         let table = window?.contentView.flatMap { firstTable(in: $0) }
         check(

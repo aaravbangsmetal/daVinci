@@ -71,6 +71,33 @@ enum DesignRenderChecks {
             }
         }
 
+        if #available(macOS 26.0, *) {
+            let palette = FinderPanelController()
+            if let content = palette.window?.contentView {
+                content.frame = NSRect(
+                    x: 0,
+                    y: 0,
+                    width: DesignTokens.Palette.width,
+                    height: DesignTokens.Palette.height
+                )
+                content.layoutSubtreeIfNeeded()
+                if let glass = firstGlass(in: content) {
+                    print(
+                        "design: glass \(type(of: glass)) frame \(glass.frame) "
+                            + "content \(glass.contentView?.frame ?? .zero)"
+                    )
+                    report("palette uses the system glass view", [])
+                } else {
+                    report(
+                        "palette uses the system glass view",
+                        ["no NSGlassEffectView in the palette hierarchy"]
+                    )
+                }
+            } else {
+                report("palette uses the system glass view", ["no palette content view"])
+            }
+        }
+
         if !broken {
             // The assertions must reject a strip that drew nothing, and say where.
             let shot = renderStrip(width: 900, height: 0, appearance: .dark)
@@ -82,6 +109,15 @@ enum DesignRenderChecks {
             )
         }
         return failures
+    }
+
+    @available(macOS 26.0, *)
+    private static func firstGlass(in view: NSView) -> NSGlassEffectView? {
+        if let glass = view as? NSGlassEffectView { return glass }
+        for subview in view.subviews {
+            if let glass = firstGlass(in: subview) { return glass }
+        }
+        return nil
     }
 
     private static func outputDirectory(_ arguments: [String]) -> URL {
