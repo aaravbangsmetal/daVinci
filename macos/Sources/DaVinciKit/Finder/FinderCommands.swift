@@ -74,7 +74,7 @@ public enum FinderCommand: String, CaseIterable, Sendable {
     /// chord table.
     public var shortcut: FinderShortcut {
         shortcut(using: .defaults)
-            ?? ShortcutAction(rawValue: rawValue)?.defaultBinding.finderShortcut
+            ?? ShortcutAction(rawValue: rawValue)?.defaultBinding?.finderShortcut
             ?? FinderShortcut("", .command)
     }
 

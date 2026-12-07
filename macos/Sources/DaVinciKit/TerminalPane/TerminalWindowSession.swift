@@ -275,6 +275,7 @@ public final class TerminalWindowSession: NSObject {
     private func applyAppearance(to view: TerminalPaneView) {
         let dark = theme == .dark
         if let config {
+            view.copiesOnSelect = config.copyOnSelect
             view.apply(
                 fontFamily: config.terminalFontFamily,
                 fontSize: config.terminalFontSize,
@@ -855,7 +856,45 @@ public final class TerminalWindowSession: NSObject {
         case .focusRight: focusDirection(.right)
         case .focusUp: focusDirection(.up)
         case .focusDown: focusDirection(.down)
+        case .focusNextPane: focusAdjacentPane(1)
+        case .focusPreviousPane: focusAdjacentPane(-1)
+        case .resizeLeft: moveDivider(.horizontal, by: -Self.dividerStep)
+        case .resizeRight: moveDivider(.horizontal, by: Self.dividerStep)
+        case .resizeUp: moveDivider(.vertical, by: -Self.dividerStep)
+        case .resizeDown: moveDivider(.vertical, by: Self.dividerStep)
         default: break
+        }
+    }
+
+    /// One keyboard divider move, as a share of the split. Small enough to
+    /// fine-tune, large enough that a few presses make a visible change.
+    private static let dividerStep = 0.05
+
+    /// Cycles focus through the panes in reading order, wrapping at the ends.
+    private func focusAdjacentPane(_ offset: Int) {
+        guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else { return }
+        let panes = workspace.view.splitLayout.visiblePaneIDs
+        guard panes.count > 1,
+              let index = panes.firstIndex(of: workspace.view.focusedPaneID)
+        else { return }
+        let next = panes[(index + offset + panes.count) % panes.count]
+        focusPane(next.description)
+    }
+
+    /// Moves the divider of the nearest enclosing split on `axis`. Right and
+    /// down grow the first child, matching where the divider travels.
+    private func moveDivider(_ axis: WorkspaceAxis, by delta: Double) {
+        guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else { return }
+        let layout = workspace.view.splitLayout
+        var node = workspace.view.focusedPaneID
+        while let parent = layout.parentSplit(of: node) {
+            if parent.axis == axis {
+                workspace.view.previewDividerRatio(parent.id, ratio: parent.ratio + delta)
+                workspace.view.flushResizes()
+                notifyUpdate()
+                return
+            }
+            node = parent.id
         }
     }
 

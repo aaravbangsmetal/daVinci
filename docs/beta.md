@@ -27,8 +27,10 @@ accidental bump cannot ship unnoticed.
 
 `config.toml` carries no version field; the schema number is a source constant
 because the file must keep working when it is absent or hand-edited. The drift
-test also pins the five active keys (`appearance`, `window.restoreFrames`,
-`terminal.font.family`, `terminal.font.size`, `history.save`). Adding, removing
+test also pins the eight active keys (`appearance`, `window.restoreFrames`,
+`terminal.font.family`, `terminal.font.size`, `history.save`,
+`window.showOnLaunch`, `terminal.copyOnSelect`, `developer.mode`). The last
+three are additive: an older file without them still loads. Adding, removing
 or redefining a setting therefore fails the app-shell test until
 `ConfigLoader.schemaVersion` and this table are updated together. Deleting the
 file still restores every default.

@@ -91,6 +91,7 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 | Token | Value |
 |---|---|
 | `control` | 6 |
+| `settingsTile` | 5 |
 | `pane` | 10 |
 | `panel` | 14 |
 | `capsule` | height / 2, pills only |
@@ -136,7 +137,10 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 | Token | Value | Use |
 |---|---|---|
-| `Icon.sidebar` | 16 | Settings sidebar symbol |
+| `Icon.sidebar` | 16 | sidebar symbol |
+| `Icon.settingsTile` | 20 | Settings sidebar icon tile |
+| `Icon.settingsGlyph` | 11 | symbol inside a Settings tile |
+| `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 
 ### Command palette
@@ -240,18 +244,24 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 ### Settings
 
-- SwiftUI `NavigationSplitView`, `List(.sidebar)`, `.searchable`,
-  `Form(.grouped)`. Do not hide the form background.
-- Back/forward: keep `ControlGroup(.navigation)` — on SDK 26 it renders as the
-  system capsule. Verify after the SDK switch.
-- Sidebar icons: monochrome SF Symbols, 16 pt, `textSecondary` — or real
-  artwork. No flat gradient tiles.
+- The SwiftUI `Settings` scene owns the window. Content is
+  `NavigationSplitView` with `List(.sidebar)`, `.searchable` in the sidebar
+  and `Form(.grouped)` panes. Do not hide the form background or set a window
+  colour: the sidebar and content materials give the two tones and the SDK
+  supplies the glass.
+- Back/forward: `ControlGroup(.navigation)` in the toolbar; the pane name is
+  the navigation title.
+- Sidebar icons: a white SF Symbol (`Icon.settingsGlyph`) on a
+  `Icon.settingsTile` tile with `Radius.settingsTile`, filled with a system
+  colour (`Color.gradient`). Groups are separated by list sections.
 - Selection and switches: system accent.
-- Sections: General, Appearance, Terminal, Keys, Notifications, Hosts,
-  Advanced. Every control reads and writes `config.toml`.
-- Shortcuts: recorder `NSButton` showing `⇧⌘D`; click to record, Escape
+- Sections: General, Remote Hosts, Interface, Themes, Terminal, Shortcuts,
+  Notifications, Developer. Every control reads and writes `config.toml` or
+  opens a system panel.
+- Shortcuts: grouped list of every action with a filter field; recorder
+  `NSButton` showing `⇧⌘D` or "Record Shortcut"; click to record, Escape
   cancels, Delete clears. No text fields with `cmd+shift+d`.
-- Empty states: SF Symbol 28 pt, title1, one caption, one capsule button.
+- Empty states: SF Symbol 28 pt, headline, one caption, one capsule button.
 
 ### Sheets
 

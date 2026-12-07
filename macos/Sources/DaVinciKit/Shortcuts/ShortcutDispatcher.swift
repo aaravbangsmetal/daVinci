@@ -14,6 +14,10 @@ public final class ShortcutDispatcher {
     /// not fire the action repeatedly.
     public var handler: ((ShortcutAction) -> Void)?
 
+    /// When this returns false every chord passes through untouched, for
+    /// windows where shortcuts do not apply. `nil` means always active.
+    public var isActive: (() -> Bool)?
+
     nonisolated(unsafe) private var monitor: Any?
     private var pressedKeyCodes: Set<UInt16> = []
 
@@ -52,7 +56,7 @@ public final class ShortcutDispatcher {
     public func handle(_ event: NSEvent) -> Bool {
         switch event.type {
         case .keyDown:
-            guard !isComposing() else { return false }
+            guard isActive?() ?? true, !isComposing() else { return false }
             guard let binding = ShortcutBinding(event: event),
                   let action = registry.action(for: binding)
             else {

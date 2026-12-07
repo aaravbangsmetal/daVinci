@@ -1,9 +1,11 @@
 import DaVinciKit
+import SwiftUI
 
 @main
-struct DaVinciMain {
-    @MainActor
-    static func main() {
-        DaVinciApplication.run()
+struct DaVinciMain: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        DaVinciSettingsScene(delegate: delegate)
     }
 }

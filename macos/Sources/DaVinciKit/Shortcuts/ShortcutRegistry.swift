@@ -13,7 +13,9 @@ public struct ShortcutRegistry: Equatable, Sendable {
 
     public static let defaults = ShortcutRegistry(
         bindings: Dictionary(
-            uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.defaultBinding) }
+            uniqueKeysWithValues: ShortcutAction.allCases.compactMap { action in
+                action.defaultBinding.map { (action, $0) }
+            }
         )
     )
 
