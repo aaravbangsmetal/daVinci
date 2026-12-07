@@ -164,6 +164,8 @@ public final class TerminalWindowSession: NSObject {
     /// daemon window, so New Window never mirrors an existing session.
     private let forceNewWindow: Bool
     private weak var window: NSWindow?
+    /// Keeps the standard window buttons on the first pane header row.
+    public private(set) var chrome: WindowChrome?
     private let setupQueue = DispatchQueue(label: "davinci.terminal-setup", qos: .userInitiated)
     private let controlQueue = DispatchQueue(label: "davinci.terminal-control", qos: .userInitiated)
     private var started = false
@@ -233,6 +235,12 @@ public final class TerminalWindowSession: NSObject {
             child.autoresizingMask = [.width, .height]
         }
         containerView.layoutSubtreeIfNeeded()
+        if chrome == nil {
+            chrome = WindowChrome(window: window)
+        }
+        if let workspace = selectedWorkspaceView {
+            chrome?.attach(to: workspace.trafficLightsHost)
+        }
     }
 
     /// Show the first-run explanation instead of connecting straight away. The
@@ -989,6 +997,7 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
+        chrome?.attach(to: view.trafficLightsHost)
         return workspace
     }
 

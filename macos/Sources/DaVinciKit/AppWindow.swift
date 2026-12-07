@@ -4,8 +4,10 @@ import AppKit
 ///
 /// There is no visible title-bar band: `.fullSizeContentView` with a
 /// transparent title bar lets the workspace start at the window's top edge.
-/// The title stays hidden but set, because the Window menu, Mission Control
-/// and VoiceOver still read it. The session replaces it with its name.
+/// The window buttons are real `NSWindow` standard buttons; `WindowChrome`
+/// moves them onto the first pane header row and lets the system take them
+/// back in full screen. The title stays hidden but set, because the Window
+/// menu, Mission Control and VoiceOver still read it.
 @MainActor
 public enum AppWindow {
     public static func make(version: String, title: String? = nil) -> NSWindow {
@@ -20,21 +22,13 @@ public enum AppWindow {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = false
+        window.backgroundColor = DesignTokens.Surface.window
         // The content view is full-size, so its minimum is the window minimum;
         // AppKit would otherwise add the toolbar height to a frame minimum.
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed
-        // An empty unified toolbar gives the title bar the height of the
-        // first pane header row, so AppKit itself places the window buttons
-        // centred on that row at the standard inset. In full screen the
-        // system hides them and reveals them when the pointer reaches the top.
-        let toolbar = NSToolbar(identifier: "davinci.window")
-        toolbar.showsBaselineSeparator = false
-        toolbar.allowsUserCustomization = false
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
         window.center()
         return window
     }

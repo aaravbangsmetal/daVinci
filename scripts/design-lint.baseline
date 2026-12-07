@@ -35,7 +35,6 @@ macos/Sources/TerminalView/TerminalView.swift:font-size
 macos/Sources/TerminalView/TerminalView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass
-macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspaceView.swift:border-width
 macos/Sources/Workspace/WorkspaceView.swift:custom-drawing
 macos/Sources/Workspace/WorkspaceView.swift:font-size

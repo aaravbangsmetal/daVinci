@@ -785,39 +785,36 @@ struct WorkspaceTestsMain {
 
     // MARK: - Chrome pixels
 
-    /// Token values from docs/design.md, dark appearance.
-    private static func hex(_ value: UInt32) -> NSColor {
-        NSColor(cgColor: CGColor(
-            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
-            green: CGFloat((value >> 8) & 0xFF) / 255,
-            blue: CGFloat(value & 0xFF) / 255,
-            alpha: 1
-        ))!
-    }
-
     private struct Pixel {
         var r: Int, g: Int, b: Int
-        var luminance: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
-        func near(_ value: UInt32, _ tolerance: Int) -> Bool {
-            abs(r - Int((value >> 16) & 0xFF)) <= tolerance
-                && abs(g - Int((value >> 8) & 0xFF)) <= tolerance
-                && abs(b - Int(value & 0xFF)) <= tolerance
+        func distance(to other: Pixel) -> Int {
+            max(abs(r - other.r), abs(g - other.g), abs(b - other.b))
         }
         var text: String { String(format: "#%02X%02X%02X", r, g, b) }
+    }
+
+    @MainActor
+    private static func rgb(_ color: NSColor, in appearance: NSAppearance) -> Pixel {
+        var pixel = Pixel(r: 0, g: 0, b: 0)
+        appearance.performAsCurrentDrawingAppearance {
+            guard let resolved = color.usingColorSpace(.sRGB) else { return }
+            pixel = Pixel(
+                r: Int((resolved.redComponent * 255).rounded()),
+                g: Int((resolved.greenComponent * 255).rounded()),
+                b: Int((resolved.blueComponent * 255).rounded())
+            )
+        }
+        return pixel
     }
 
     @MainActor
     private static func chromePixelChecks(_ reporter: Reporter) {
         let saved = WorkspaceChrome.current
         defer { WorkspaceChrome.current = saved }
-        var chrome = WorkspaceChrome.fallback
-        chrome.frame = hex(0x2A2A2A)
-        chrome.pane = hex(0x1D1D1D)
-        chrome.paneDimmed = hex(0x1A1A1A)
-        chrome.recess = hex(0x0C0C0C)
-        chrome.highlight = hex(0x282828)
-        WorkspaceChrome.current = chrome
+        WorkspaceChrome.current = .fallback
 
+        let appearance = NSAppearance(named: .darkAqua)!
+        let paper = NSColor.textBackgroundColor
         let a = id(1)
         let b = id(2)
         var layout = SplitLayout(pane: a)
@@ -825,14 +822,14 @@ struct WorkspaceTestsMain {
         try! layout.focus(a)
         let size = NSSize(width: 400, height: 200)
         let view = SplitWorkspaceView(frame: NSRect(origin: .zero, size: size), splitLayout: layout)
-        view.appearance = NSAppearance(named: .darkAqua)
+        view.appearance = appearance
         view.isAutomaticResizeDraining = false
-        view.paneBackgroundColor = chrome.pane
+        view.paneBackgroundColor = paper
         view.cardStyle = WorkspacePaneCardStyle()
         for pane in [a, b] {
             let body = NSView()
             body.wantsLayer = true
-            body.layer?.backgroundColor = chrome.pane.cgColor
+            body.layer?.backgroundColor = paper.cgColor
             view.setContentView(body, for: pane)
         }
         let window = NSWindow(
@@ -842,7 +839,7 @@ struct WorkspaceTestsMain {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.appearance = view.appearance
+        window.appearance = appearance
         window.contentView = view
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
@@ -890,24 +887,27 @@ struct WorkspaceTestsMain {
         }
 
         let gutter = pixel(1, 100)
-        reporter.check("chrome: gutter equals frame", gutter.near(0x2A2A2A, 1), gutter.text)
+        let windowColor = rgb(.windowBackgroundColor, in: appearance)
+        reporter.check("chrome: gap is the window surface", gutter.distance(to: windowColor) <= 2, gutter.text)
         let frame = focused.frame
         let body = pixel(frame.midX, frame.midY)
-        reporter.check("chrome: focused pane equals pane", body.near(0x1D1D1D, 1), body.text)
-        let dimmed = pixel(other.frame.midX, other.frame.midY)
-        reporter.check("chrome: unfocused pane is paneDimmed ± 2", dimmed.near(0x1A1A1A, 2), dimmed.text)
+        let paperColor = rgb(paper, in: appearance)
+        reporter.check("chrome: focused pane is the paper", body.distance(to: paperColor) <= 2, body.text)
+        let unfocused = pixel(other.frame.midX, other.frame.midY)
+        reporter.check(
+            "chrome: unfocused pane is the same flat tone",
+            unfocused.distance(to: paperColor) <= 2,
+            unfocused.text
+        )
 
-        var brightest = Pixel(r: 0, g: 0, b: 0)
-        var darkerEdge = true
-        for y in stride(from: frame.minY + 12, to: frame.maxY - 12, by: 4) {
-            let edge = pixel(frame.minX, y)
-            if edge.luminance > brightest.luminance { brightest = edge }
-            if edge.luminance >= body.luminance { darkerEdge = false }
-            let inner = pixel(frame.minX + 1, y)
-            if inner.luminance > brightest.luminance { brightest = inner }
+        let edge = pixel(frame.minX, frame.midY)
+        var uniform = true
+        for y in stride(from: frame.minY + 12, to: frame.maxY - 12, by: 4) where
+            pixel(frame.minX, y).distance(to: edge) > 2 {
+            uniform = false
         }
-        reporter.check("chrome: pane edge is darker than the pane", darkerEdge)
-        reporter.check("chrome: no edge pixel above #3A3A3A", brightest.r <= 0x3A && brightest.g <= 0x3A && brightest.b <= 0x3A, brightest.text)
-        print("chrome pixels: gutter \(gutter.text) pane \(body.text) dimmed \(dimmed.text) edge max \(brightest.text)")
+        reporter.check("chrome: pane edge is one hairline", uniform, edge.text)
+        reporter.check("chrome: the hairline is visible against the pane", edge.distance(to: body) > 2, edge.text)
+        print("chrome pixels: gap \(gutter.text) pane \(body.text) edge \(edge.text)")
     }
 }

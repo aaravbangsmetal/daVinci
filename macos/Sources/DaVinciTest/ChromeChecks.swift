@@ -267,10 +267,8 @@ enum ChromeChecks {
                 && window.standardWindowButton(.zoomButton) != nil
         )
         check(
-            "chrome: the window sizes its title bar from an empty unified toolbar",
-            window.toolbar != nil
-                && window.toolbarStyle == .unified
-                && window.toolbar?.showsBaselineSeparator == false
+            "chrome: the window has no toolbar",
+            window.toolbar == nil
         )
         check(
             "chrome: the window has no titlebar separator",

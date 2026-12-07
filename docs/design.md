@@ -42,17 +42,20 @@ The reasons are recorded in [decisions](decisions.md) D34 and D35.
 
 ## 2. Tokens
 
-### Surfaces (dark / light)
+### Surfaces
 
-| Token | Dark | Light | Use |
-|---|---|---|---|
-| `frame` | `#131313` | `#E9E7E3` | window edge and the gap between panes |
-| `pane` | `#202020` | `#F7F6F3` | focused pane, terminal background |
-| `paneDimmed` | `#1A1A1A` | `#F2F1EE` | unfocused pane |
-| `raised` | `#242424` | `#FFFFFF` | hover, selected row |
-| `recess` | `#0C0C0C` | `#D6D3CE` | pane edge, divider at rest |
-| `highlight` | `#2C2C2C` | `#FFFFFF` | focused-pane inner highlight |
-| `overlay` | `#1C1C1C` | `#FBFBF9` | popover/panel base |
+Chrome uses the system surface colours, so light and dark, Increase Contrast,
+the accent and key-window state apply without a token per appearance.
+
+| Token | Colour | Use |
+|---|---|---|
+| `Surface.window` | `NSColor.windowBackgroundColor` | window edge and the gap between panes |
+| `Surface.pane` | `NSColor.textBackgroundColor` | a pane card before its program supplies a paper colour |
+| `Surface.raised` | `NSColor.controlBackgroundColor` | hover, selected row |
+| `Surface.overlay` | `NSColor.windowBackgroundColor` | popover/panel base |
+
+The terminal's own palette supplies the pane paper, so the header and the grid
+read as one surface.
 
 ### Text
 
@@ -85,6 +88,7 @@ the only exception.
 `2, 4, 6, 8, 9, 12, 16, 20, 24, 32`. Standard gap is **8**.
 Pane inset from the window: **8**. Gap between panes: **9**.
 Pane inner padding: **10** at the sides and bottom; **6** below the header.
+Full screen drops the pane inset to **0**.
 
 ### Radii
 
@@ -111,27 +115,21 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 | Token | Value | Use |
 |---|---|---|
-| `Space.paneHeaderIcon` | 18 | program icon leading |
-| `Space.paneHeaderTitle` | 30 | title leading |
-| `Space.paneHeaderTextGap` | 6 | title to path |
-| `Space.paneTrafficIconCentre` | 99 | first pane's icon centre |
-| `Space.paneTrafficTitle` | 146 | first pane's title |
-| `Space.paneControlTrailing` | 18 | last control's centre from the trailing edge |
-| `Space.paneControlSpacing` | 0 | 24 pt boxes give 24 pt centre spacing |
-| `Icon.paneHeader` | 14 | program mark |
+| `Space.panePadding` | 10 | leading and trailing inset |
+| `Space.s` | 6 | icon to title, title to path, traffic lights to content |
+| `Height.paneControl` | 24 | square control box |
+| `Icon.paneHeader` | 14 | program mark, scaled with the title font |
 | `Icon.paneControl` | 14 | control glyph |
+| `Height.paneHeader` | 35 | header row; the window buttons are centred on it |
 
 ### Lines and alpha
 
 | Token | Value | Use |
 |---|---|---|
-| `Line.paneEdge` | 0.5 | pane edge in `recess` |
-| `Line.paneHighlight` | 1 | inner pane highlight in `highlight` |
+| `Line.paneEdge` | 0.5 | pane hairline in `separatorColor` |
 | `Line.dividerHover` | 3 | divider capsule on hover |
-| `Line.dividerHitArea` | 8 | divider hit area |
+| `Line.dividerHitArea` | 9 | divider hit area |
 | `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
-| `Alpha.veilDark` | 0.06 | unfocused veil, black, dark |
-| `Alpha.veilLight` | 0.02 | unfocused veil, black, light |
 
 ### Icons
 
@@ -167,10 +165,19 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 - `.titled`, `.closable`, `.miniaturizable`, `.resizable`,
   `.fullSizeContentView`; transparent title bar, hidden title, no toolbar,
   `titlebarSeparatorStyle = .none`. Content starts at the window's top edge.
+- There is no title-bar band. `WindowChrome` hides the empty titlebar
+  container and moves the real `standardWindowButton` views into the
+  top-left pane's header row; the header's text starts after them. They are
+  never drawn. The container's class name is the only private AppKit handle
+  this uses; if it is absent the buttons stay in place rather than break.
+- Dragging the header moves the window. Double-clicking it zooms the pane.
+- Full screen: the cards drop their outer inset, and AppKit takes the
+  buttons back into the titlebar so the system reveals them with the menu
+  bar on hover.
 - Default 1440 × 860, minimum 640 × 420.
 - One window shows one session. The title is hidden but set, because the
   Window menu, Mission Control and VoiceOver still read it.
-- `window.backgroundColor` = `Surface.frame` (no flash on theme switch).
+- `window.backgroundColor` = `Surface.window` (no flash on theme switch).
 
 ### Sessions
 
@@ -185,29 +192,32 @@ Pane inner padding: **10** at the sides and bottom; **6** below the header.
 
 ### Panes
 
-- The 8 pt outer inset and the 9 pt gaps are `frame`.
-- No light border. Edge = 0.5 pt `recess`; only the focused pane adds a 1 pt
-  `highlight` inside.
-- Radius 10.
-- Header 35 pt, same fill as the pane, no separator:
-  - Program icon 14 pt at 18 pt leading; title at 30.
+- The 8 pt outer inset and the 9 pt gaps are the window surface; no divider
+  line at rest. Full screen has a 0 pt inset.
+- One hairline: 0.5 pt `separatorColor`. No inner highlight, no second edge.
+- Radius 10, continuous corners.
+- Header 35 pt, the same fill as the pane, no separator:
+  - Program mark 14 pt at 10 pt leading; scrolled with the title's font so
+    both share a baseline.
   - Title 13 medium `textPrimary`; path 13 regular `textSecondary`, 6 pt after
     the title.
-  - The first (top-left) pane reserves the traffic lights: icon centre 99,
-    title 146.
-  - Controls 14 pt glyphs in 24 pt boxes, `contentTintColor = textSecondary`,
-    centres 24 pt apart, last centre 18 pt from the trailing edge. Visible on
-    the focused pane and on hover only. Split right, split down, zoom, close.
-- Unfocused: veil `black @ 0.06` (dark) / `black @ 0.02` (light). Text is not
-  dimmed by the veil.
+  - The top-left pane hosts the window buttons; its text starts 6 pt after
+    them. Every other header lines up with the title's leading edge.
+  - Controls 14 pt glyphs in 24 pt boxes, `contentTintColor =
+    secondaryLabelColor`, flush with the padding. Visible on the focused pane
+    and on hover only. Split right, split down, new window, zoom, close.
+  - Hover uses the system button's rounded fill; a zoomed pane shows its
+    toggle on.
+- Unfocused panes are the same flat tone with the same text colour. Only the
+  controls hide, so there is no double shading or inner band.
 - Cursor: solid block in every pane; blinking only in the focused pane. Never
   hollow.
 - Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
 
 ### Divider
 
-- 1 px `separatorColor` at rest; 3 pt capsule `textTertiary` on hover.
-- Hit area 8 pt.
+- The gap between cards is the divider; no line at rest.
+- 3 pt `tertiaryLabelColor` capsule on hover, 9 pt hit area.
 - No grab handle, no 36 pt bar.
 
 ### Terminal
@@ -323,12 +333,13 @@ work that adds them updates this section and [testing](testing.md).
   runs it.
 - `scripts/design-shot` — launches the dev build, sets the window frame, takes
   light/dark captures into `.context/design-shots/<branch>/`.
-- `davinci-app-test --design` — renders the focused and unfocused pane card
-  (with its header) and the palette offscreen at 2× and asserts:
-  - the pane edge is darker than the pane;
-  - the unfocused fill is `paneDimmed`;
+- `davinci-app-test --design` — renders the window, the focused and unfocused
+  pane card (with its header) and the palette offscreen at 2× and asserts:
+  - the pane edge is one uniform separator hairline;
+  - focused and unfocused cards share one flat fill;
   - the header is 35 pt, the title 13 pt and the program mark 14 pt;
   - controls are visible on the focused pane and hidden otherwise;
-  - no chrome pixel exceeds `#3A3A3A` except text/glyphs.
+  - the window capture shows the standard buttons on the first header row,
+    centred on it, with the title starting after them.
 
 A PR that changes chrome without these artefacts is not ready.
