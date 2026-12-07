@@ -180,21 +180,37 @@ public final class CoreTextTerminalRenderer {
     public private(set) var font: TerminalFont
     public var palette: TerminalPalette
     public private(set) var metrics: TerminalMetrics
+    /// Backing pixels per point. Cell edges round to this grid, so a window
+    /// moved to another display must report its new scale.
+    public private(set) var displayScale: CGFloat
 
     public init(
         font: TerminalFont = TerminalFont(),
-        palette: TerminalPalette = .reference
+        palette: TerminalPalette = .reference,
+        displayScale: CGFloat = 2
     ) {
         self.font = font
         self.palette = palette
-        self.metrics = TerminalMetrics(font: font)
+        self.displayScale = max(1, displayScale)
+        self.metrics = TerminalMetrics(font: font, displayScale: self.displayScale)
     }
 
     /// Replace the measured face and cell geometry. The caller invalidates the
     /// view after this, because every cached row depends on the old metrics.
     public func setFont(_ font: TerminalFont) {
         self.font = font
-        self.metrics = TerminalMetrics(font: font)
+        self.metrics = TerminalMetrics(font: font, displayScale: displayScale)
+    }
+
+    /// Re-measure for a new backing scale. Returns true when the cell grid
+    /// changed, so the caller can invalidate and report a new pane size.
+    @discardableResult
+    public func setDisplayScale(_ scale: CGFloat) -> Bool {
+        let scale = max(1, scale)
+        guard scale != displayScale else { return false }
+        displayScale = scale
+        metrics = TerminalMetrics(font: font, displayScale: scale)
+        return true
     }
 
     public func plan(

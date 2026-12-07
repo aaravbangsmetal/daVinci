@@ -44,6 +44,8 @@ public struct TerminalPalette: Equatable, Sendable {
     public var background: RGBAColor
     public var cursor: RGBAColor
     public var cursorText: RGBAColor
+    /// Selection fill, blended over the drawn grid (see `selectionBlendsDarker`).
+    public var selection: RGBAColor
     public var ansi: [RGBAColor]
 
     public init(
@@ -51,6 +53,7 @@ public struct TerminalPalette: Equatable, Sendable {
         background: RGBAColor,
         cursor: RGBAColor,
         cursorText: RGBAColor,
+        selection: RGBAColor? = nil,
         ansi: [RGBAColor]
     ) {
         precondition(ansi.count == 16, "the reference palette has 16 ANSI entries")
@@ -58,7 +61,14 @@ public struct TerminalPalette: Equatable, Sendable {
         self.background = background
         self.cursor = cursor
         self.cursorText = cursorText
+        self.selection = selection ?? cursor
         self.ansi = ansi
+    }
+
+    /// A light background keeps the darker of selection and grid so text
+    /// stays dark; a dark one keeps the lighter so text stays light.
+    public var selectionBlendsDarker: Bool {
+        ThemeContrast.relativeLuminance(background) > 0.5
     }
 
     /// An original neutral palette used by the reference renderer and its

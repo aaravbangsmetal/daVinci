@@ -66,7 +66,7 @@ enum DrawChecks {
         runRowCacheChecks(reference: reference, catalog: catalog, check: check)
         runShapingChecks(reference: reference, catalog: catalog, check: check)
         runInstanceKindChecks(reference: reference, catalog: catalog, check: check)
-        runPixelChecks(reference: reference, catalog: catalog, check: check)
+        runPixelChecks(check: check)
     }
 
     // MARK: - Row cache
@@ -293,20 +293,27 @@ enum DrawChecks {
     // MARK: - Pixel comparison
 
     private static func runPixelChecks(
-        reference: CoreTextTerminalRenderer,
-        catalog: FontCatalog,
         check: (String, Bool, String) -> Void
     ) {
-        let metrics = reference.metrics
-        let bounds = CGRect(
-            x: 0,
-            y: 0,
-            width: 14 * metrics.cellWidth,
-            height: 3 * metrics.cellHeight
-        )
         let frame = comparisonFrame()
 
         for scale in [CGFloat(1), CGFloat(2)] {
+            // Cell edges round to the backing grid, so each scale gets its own
+            // reference renderer; reusing a 2x measurement at 1x would put a
+            // row boundary on a half pixel.
+            let reference = CoreTextTerminalRenderer(
+                font: TerminalFont(family: "Menlo", size: 13),
+                palette: .reference,
+                displayScale: scale
+            )
+            let catalog = FontCatalog(primaryFamily: "Menlo", size: 13)
+            let metrics = reference.metrics
+            let bounds = CGRect(
+                x: 0,
+                y: 0,
+                width: 14 * metrics.cellWidth,
+                height: 3 * metrics.cellHeight
+            )
             let atlas = GlyphAtlas(rasterizer: CoreTextGlyphRasterizer(catalog: catalog))
             guard let metal = MetalTerminalRenderer(
                 reference: reference,

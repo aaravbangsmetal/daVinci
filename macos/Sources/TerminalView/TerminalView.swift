@@ -239,8 +239,8 @@ public final class TerminalView: NSView {
                 PaintedRect(
                     rect: rect,
                     color: highlight.isCurrent
-                        ? TerminalView.currentFindHighlightColor
-                        : TerminalView.findHighlightColor
+                        ? currentFindHighlightColor
+                        : findHighlightColor
                 )
             )
         }
@@ -274,7 +274,7 @@ public final class TerminalView: NSView {
                         width: length,
                         in: area
                     ),
-                    color: TerminalView.selectionHighlightColor
+                    color: renderer.palette.selection
                 )
             )
         }
@@ -286,10 +286,17 @@ public final class TerminalView: NSView {
         in context: CGContext,
         bounds: CGRect
     ) {
-        for painted in selectionHighlightRects(for: frame, in: bounds) {
+        let rects = selectionHighlightRects(for: frame, in: bounds)
+        guard !rects.isEmpty else { return }
+        // The system selection colour is opaque; blending keeps the glyphs
+        // drawn beneath it readable.
+        context.saveGState()
+        context.setBlendMode(renderer.palette.selectionBlendsDarker ? .darken : .lighten)
+        for painted in rects {
             context.setFillColor(painted.color.cgColor)
             context.fill(painted.rect)
         }
+        context.restoreGState()
     }
 
     private func drawFindHighlights(
@@ -303,24 +310,25 @@ public final class TerminalView: NSView {
         }
     }
 
-    private static let findHighlightColor = RGBAColor(
-        red: 1.0,
-        green: 0.84,
-        blue: 0.24,
-        alpha: 0.32
-    )
-    private static let currentFindHighlightColor = RGBAColor(
-        red: 1.0,
-        green: 0.58,
-        blue: 0.16,
-        alpha: 0.55
-    )
-    private static let selectionHighlightColor = RGBAColor(
-        red: 0.32,
-        green: 0.56,
-        blue: 1.0,
-        alpha: 0.30
-    )
+    /// Find matches tint the accent so the highlight follows the system
+    /// accent like every other selection colour.
+    private var findHighlightColor: RGBAColor {
+        tintedAccent(alpha: 0.25)
+    }
+
+    private var currentFindHighlightColor: RGBAColor {
+        tintedAccent(alpha: 0.5)
+    }
+
+    private func tintedAccent(alpha: CGFloat) -> RGBAColor {
+        let accent = renderer.palette.cursor
+        return RGBAColor(
+            red: accent.red,
+            green: accent.green,
+            blue: accent.blue,
+            alpha: alpha
+        )
+    }
 
     private func drawScrollIndicator(in context: CGContext) {
         guard let fraction = scrollIndicatorFraction, fraction.isFinite else { return }
@@ -344,7 +352,10 @@ public final class TerminalView: NSView {
         )
         context.saveGState()
         defer { context.restoreGState() }
-        context.setFillColor(RGBAColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 0.22).cgColor)
+        let ink = renderer.palette.foreground
+        context.setFillColor(
+            RGBAColor(red: ink.red, green: ink.green, blue: ink.blue, alpha: 0.22).cgColor
+        )
         let path = CGPath(
             roundedRect: thumb,
             cornerWidth: thumb.width / 2,
@@ -432,6 +443,7 @@ public final class TerminalView: NSView {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents = true
+        updateDisplayScale()
         if window != nil {
             installDisplayLinkIfNeeded()
         }
@@ -439,6 +451,26 @@ public final class TerminalView: NSView {
         refreshVisibility()
         if window != nil {
             imageCache.startMemoryPressureMonitoring()
+        }
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateDisplayScale()
+    }
+
+    /// Cell edges round to the window's backing grid. A new scale re-measures
+    /// the cells, so the host is asked to lay out and report the pane size.
+    private func updateDisplayScale() {
+        guard let scale = window?.backingScaleFactor else { return }
+        guard renderer.setDisplayScale(scale) else { return }
+        invalidateFrame()
+        // The surface sits inside a container, so mark every host up to the
+        // pane; only the pane re-measures and reports the new grid to the daemon.
+        var host = superview
+        while let view = host {
+            view.needsLayout = true
+            host = view.superview
         }
     }
 
