@@ -8,12 +8,15 @@ public enum DesignTokens {
     /// One neutral ramp with no hue shift, so window, gutter, pane and
     /// overlay read as steps of the same material.
     public enum Surface {
-        public static let frame = dynamic("frame", dark: 0x2A2A2A, light: 0xE9E7E3)
-        public static let pane = dynamic("pane", dark: 0x1D1D1D, light: 0xF7F6F3)
+        /// The window edge and the gap between panes.
+        public static let frame = dynamic("frame", dark: 0x131313, light: 0xE9E7E3)
+        /// The focused pane. The terminal paints its own paper on the same
+        /// step of the ramp.
+        public static let pane = dynamic("pane", dark: 0x202020, light: 0xF7F6F3)
         public static let paneDimmed = dynamic("paneDimmed", dark: 0x1A1A1A, light: 0xF2F1EE)
         public static let raised = dynamic("raised", dark: 0x242424, light: 0xFFFFFF)
         public static let recess = dynamic("recess", dark: 0x0C0C0C, light: 0xD6D3CE)
-        public static let highlight = dynamic("highlight", dark: 0x282828, light: 0xFFFFFF)
+        public static let highlight = dynamic("highlight", dark: 0x2C2C2C, light: 0xFFFFFF)
         public static let overlay = dynamic("overlay", dark: 0x1C1C1C, light: 0xFBFBF9)
     }
 
@@ -36,6 +39,8 @@ public enum DesignTokens {
         public static var title1: NSFont { NSFont.preferredFont(forTextStyle: .title1) }
         public static var title3: NSFont { NSFont.preferredFont(forTextStyle: .title3) }
         public static var headline: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .semibold) }
+        /// A pane header's program name: body size, medium weight.
+        public static var paneTitle: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .medium) }
         public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
         public static var callout: NSFont { NSFont.preferredFont(forTextStyle: .callout) }
         public static var caption1: NSFont { NSFont.preferredFont(forTextStyle: .subheadline) }
@@ -65,8 +70,26 @@ public enum DesignTokens {
         public static let huge: CGFloat = 32
 
         public static let gap: CGFloat = m
-        public static let paneInset: CGFloat = s
-        public static let panePadding: CGFloat = m
+        /// Inset from the window edge to the first pane card.
+        public static let paneInset: CGFloat = m
+        /// Space between two pane cards.
+        public static let paneGap: CGFloat = 9
+        public static let panePadding: CGFloat = 10
+        /// Space between the pane header and its terminal grid.
+        public static let paneContentGap: CGFloat = s
+
+        // Pane header metrics, all measured from the pane's leading edge.
+        public static let paneHeaderIcon: CGFloat = 18
+        public static let paneHeaderTitle: CGFloat = 30
+        public static let paneHeaderTextGap: CGFloat = s
+        /// The first pane's header clears the traffic lights.
+        public static let paneTrafficIconCentre: CGFloat = 99
+        public static let paneTrafficTitle: CGFloat = 146
+        /// Controls are 24 pt boxes, so zero space puts their centres 24 pt
+        /// apart.
+        public static let paneControlSpacing: CGFloat = 0
+        /// The last control's centre is this far from the trailing edge.
+        public static let paneControlTrailing: CGFloat = 18
     }
 
     // MARK: Radii
@@ -74,8 +97,8 @@ public enum DesignTokens {
     public enum Radius {
         public static let control: CGFloat = 6
         public static let window: CGFloat = 16
-        /// Concentric with the window: window radius minus the pane inset.
-        public static let pane: CGFloat = window - Space.paneInset
+        /// Pane corner, concentric with the window at the measured inset.
+        public static let pane: CGFloat = 10
         public static let panel: CGFloat = 14
         /// Pills only.
         public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
@@ -83,34 +106,17 @@ public enum DesignTokens {
 
     // MARK: Heights
 
-    /// The titlebar has no token: the system's unified toolbar sets it.
+    /// The titlebar has no token: `.fullSizeContentView` and a transparent
+    /// title bar put the workspace at the window's top edge.
     public enum Height {
-        public static let tab: CGFloat = 28
-        public static let toolbarControl: CGFloat = 24
-        public static let paneHeader: CGFloat = 22
+        /// The control box; the glyph inside is `Icon.paneControl`.
+        public static let paneControl: CGFloat = 24
+        public static let paneHeader: CGFloat = 35
         public static let row: CGFloat = 28
         public static let paletteRow: CGFloat = 28
         public static let toast: CGFloat = 32
-        /// Header, a 24 pt body and padding must fit.
-        public static let paneMinimum: CGFloat = 56
-    }
-
-    // MARK: Tabs
-
-    /// The title-bar tab strip. See the Tabs recipe in `docs/design.md`.
-    public enum Tab {
-        /// Program mark: a circle behind a glyph, or the app's own icon.
-        public static let markSize: CGFloat = 16
-        public static let markGlyph: CGFloat = 10
-        public static let markFillAlpha: CGFloat = 0.10
-        /// Unseen-output or bell dot on the mark's trailing top edge.
-        public static let activityDot: CGFloat = 6
-        public static let closeGlyph: CGFloat = 14
-        public static let closeHitTarget: CGFloat = 16
-        /// Hover shows `Surface.raised` at this opacity.
-        public static let hoverAlpha: CGFloat = 0.60
-        public static let minWidth: CGFloat = 112
-        public static let maxWidth: CGFloat = 240
+        /// Header, the content gap, one text row and the padding must fit.
+        public static let paneMinimum: CGFloat = 80
     }
 
     // MARK: Lines and alpha
@@ -123,7 +129,7 @@ public enum DesignTokens {
         /// Divider capsule under the pointer.
         public static let dividerHover: CGFloat = 3
         /// Divider hit area across the split.
-        public static let dividerHitArea: CGFloat = Space.m
+        public static let dividerHitArea: CGFloat = Space.paneGap
         /// Inner rim of a floating panel such as the command palette.
         public static let panelRim: CGFloat = 1
     }
@@ -135,6 +141,10 @@ public enum DesignTokens {
         public static let sidebar: CGFloat = 16
         /// Symbol above an empty-state title.
         public static let emptyState: CGFloat = 28
+        /// Program mark in a pane header.
+        public static let paneHeader: CGFloat = 14
+        /// Glyph inside a pane header control.
+        public static let paneControl: CGFloat = 14
     }
 
     // MARK: Command palette

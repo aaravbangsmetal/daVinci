@@ -11,15 +11,22 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var recess: NSColor
     public var highlight: NSColor
     public var headerFont: NSFont
+    public var subtitleFont: NSFont
     /// Veil over an unfocused pane, per appearance.
     public var veilAlphaDark: CGFloat
     public var veilAlphaLight: CGFloat
     public var edgeWidth: CGFloat
     public var highlightWidth: CGFloat
     public var textGap: CGFloat
+    public var headerIconSize: CGFloat
+    public var headerIconLeading: CGFloat
+    public var headerTitleLeading: CGFloat
+    public var trafficIconCentre: CGFloat
+    public var trafficTitleLeading: CGFloat
     public var controlSize: CGFloat
     public var controlSymbolSize: CGFloat
     public var controlSpacing: CGFloat
+    public var controlTrailing: CGFloat
     public var dividerHitArea: CGFloat
     public var dividerHoverWidth: CGFloat
     public var hoverDuration: TimeInterval
@@ -31,14 +38,21 @@ public struct WorkspaceChrome: @unchecked Sendable {
         recess: NSColor,
         highlight: NSColor,
         headerFont: NSFont,
+        subtitleFont: NSFont,
         veilAlphaDark: CGFloat,
         veilAlphaLight: CGFloat,
         edgeWidth: CGFloat,
         highlightWidth: CGFloat,
         textGap: CGFloat,
+        headerIconSize: CGFloat,
+        headerIconLeading: CGFloat,
+        headerTitleLeading: CGFloat,
+        trafficIconCentre: CGFloat,
+        trafficTitleLeading: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
         controlSpacing: CGFloat,
+        controlTrailing: CGFloat,
         dividerHitArea: CGFloat,
         dividerHoverWidth: CGFloat,
         hoverDuration: TimeInterval
@@ -49,14 +63,21 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.recess = recess
         self.highlight = highlight
         self.headerFont = headerFont
+        self.subtitleFont = subtitleFont
         self.veilAlphaDark = veilAlphaDark
         self.veilAlphaLight = veilAlphaLight
         self.edgeWidth = edgeWidth
         self.highlightWidth = highlightWidth
         self.textGap = textGap
+        self.headerIconSize = headerIconSize
+        self.headerIconLeading = headerIconLeading
+        self.headerTitleLeading = headerTitleLeading
+        self.trafficIconCentre = trafficIconCentre
+        self.trafficTitleLeading = trafficTitleLeading
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
         self.controlSpacing = controlSpacing
+        self.controlTrailing = controlTrailing
         self.dividerHitArea = dividerHitArea
         self.dividerHoverWidth = dividerHoverWidth
         self.hoverDuration = hoverDuration
@@ -71,15 +92,22 @@ public struct WorkspaceChrome: @unchecked Sendable {
         recess: .separatorColor,
         highlight: .textBackgroundColor,
         headerFont: NSFont.preferredFont(forTextStyle: .body),
+        subtitleFont: NSFont.preferredFont(forTextStyle: .body),
         veilAlphaDark: 0.06,
         veilAlphaLight: 0.02,
         edgeWidth: 0.5,
         highlightWidth: 1,
-        textGap: 8,
+        textGap: 6,
+        headerIconSize: 14,
+        headerIconLeading: 18,
+        headerTitleLeading: 30,
+        trafficIconCentre: 99,
+        trafficTitleLeading: 146,
         controlSize: 24,
-        controlSymbolSize: 13,
-        controlSpacing: 8,
-        dividerHitArea: 8,
+        controlSymbolSize: 14,
+        controlSpacing: 0,
+        controlTrailing: 18,
+        dividerHitArea: 9,
         dividerHoverWidth: 3,
         hoverDuration: 0.12
     )
@@ -90,33 +118,43 @@ public struct WorkspaceChrome: @unchecked Sendable {
 /// Spacing and shape for panes drawn as cards. A workspace without a style
 /// tiles its content edge to edge, which is what the geometry tests expect.
 public struct WorkspacePaneCardStyle: Equatable, Sendable {
-    public var gutter: CGFloat
+    /// Inset from the window edge to the first pane card.
+    public var outerInset: CGFloat
+    /// Space between two pane cards.
+    public var gap: CGFloat
     public var cornerRadius: CGFloat
     public var headerHeight: CGFloat
     /// Space between the card edge and the terminal grid at the sides and
     /// bottom, so text never touches the rounded edge.
     public var padding: CGFloat
+    /// Space between the header and the grid.
+    public var contentTopGap: CGFloat
 
     public init(
-        gutter: CGFloat = 6,
+        outerInset: CGFloat = 8,
+        gap: CGFloat = 9,
         cornerRadius: CGFloat = 10,
-        headerHeight: CGFloat = 22,
-        padding: CGFloat = 8
+        headerHeight: CGFloat = 35,
+        padding: CGFloat = 10,
+        contentTopGap: CGFloat = 6
     ) {
-        self.gutter = gutter
+        self.outerInset = outerInset
+        self.gap = gap
         self.cornerRadius = cornerRadius
         self.headerHeight = headerHeight
         self.padding = padding
+        self.contentTopGap = contentTopGap
     }
 
     /// The content rectangle inside a card of `size`, in the card's flipped
     /// coordinates. The split host sizes programs from the same rectangle.
     public func bodyRect(in size: CGSize) -> CGRect {
-        CGRect(
+        let top = headerHeight + contentTopGap
+        return CGRect(
             x: padding,
-            y: headerHeight,
+            y: top,
             width: max(0, size.width - padding * 2),
-            height: max(0, size.height - headerHeight - padding)
+            height: max(0, size.height - top - padding)
         )
     }
 
@@ -205,6 +243,15 @@ final class WorkspacePaneCardView: NSView {
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
     private let overlay = WorkspacePaneOverlayView()
+    /// The top-left pane sits under the window's traffic lights, so its
+    /// header starts after them instead of at the usual title inset.
+    var reservesTrafficLights = false {
+        didSet {
+            guard reservesTrafficLights != oldValue else { return }
+            header.reservesTrafficLights = reservesTrafficLights
+            needsLayout = true
+        }
+    }
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
@@ -277,10 +324,16 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: min(style.headerHeight, bounds.height))
-        header.leadingInset = style.padding
+        header.reservesTrafficLights = reservesTrafficLights
         body?.frame = bodyRect
         overlay.frame = bounds
     }
+
+    /// The header's height, for render checks.
+    var headerFrameHeight: CGFloat { header.frame.height }
+    /// The pane's content inset, so a check can confirm the grid clears the
+    /// header.
+    var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
 
     func apply(header model: WorkspacePaneHeader, zoomed: Bool) {
         header.apply(model, zoomed: zoomed)
@@ -292,8 +345,9 @@ final class WorkspacePaneCardView: NSView {
         guard focused != isFocused || showsFocus != self.showsFocus else { return }
         isFocused = focused
         self.showsFocus = showsFocus
+        applyStyle()
         header.setActive(isActive, animated: animated)
-        overlay.update(dimmed: !isActive, animated: animated)
+        overlay.update(dimmed: !isActive, focused: isActive, animated: animated)
         (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
     }
 
@@ -318,14 +372,15 @@ final class WorkspacePaneCardView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStyle()
-        overlay.update(dimmed: !isActive, animated: false)
+        overlay.update(dimmed: !isActive, focused: isActive, animated: false)
     }
 
     private func applyStyle() {
         layer?.cornerRadius = style.cornerRadius
+        let fillColor = isActive ? paneBackgroundColor : WorkspaceChrome.current.paneDimmed
         var fill = NSColor.black.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            fill = paneBackgroundColor.cgColor
+            fill = fillColor.cgColor
         }
         layer?.backgroundColor = fill
         overlay.cornerRadius = style.cornerRadius
@@ -396,7 +451,7 @@ private final class WorkspacePaneOverlayView: NSView {
         highlight.borderWidth = chrome.highlightWidth
     }
 
-    func update(dimmed: Bool, animated: Bool) {
+    func update(dimmed: Bool, focused: Bool, animated: Bool) {
         let chrome = WorkspaceChrome.current
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let wash: NSColor = dark
@@ -415,6 +470,9 @@ private final class WorkspacePaneOverlayView: NSView {
             CATransaction.setDisableActions(true)
         }
         veil.backgroundColor = color
+        // Only the focused pane carries the inner highlight; unfocused panes
+        // have no light outline at all.
+        highlight.borderWidth = focused ? chrome.highlightWidth : 0
         CATransaction.commit()
     }
 
@@ -427,10 +485,11 @@ private final class WorkspacePaneOverlayView: NSView {
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
-    var leadingInset: CGFloat = 8 {
-        didSet { if leadingInset != oldValue { needsLayout = true } }
+    var reservesTrafficLights = false {
+        didSet { if reservesTrafficLights != oldValue { needsLayout = true } }
     }
 
+    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let controls = NSStackView()
@@ -449,11 +508,14 @@ private final class WorkspacePaneHeaderView: NSView {
         super.init(frame: .zero)
 
         let chrome = WorkspaceChrome.current
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.contentTintColor = .secondaryLabelColor
+        iconView.setAccessibilityElement(false)
         titleLabel.font = chrome.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        subtitleLabel.font = chrome.headerFont
+        subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingHead
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
@@ -472,7 +534,7 @@ private final class WorkspacePaneHeaderView: NSView {
         controls.spacing = chrome.controlSpacing
         controls.wantsLayer = true
 
-        for view in [titleLabel, subtitleLabel, controls] as [NSView] {
+        for view in [iconView, titleLabel, subtitleLabel, controls] as [NSView] {
             addSubview(view)
         }
         updateControls(animated: false)
@@ -509,6 +571,11 @@ private final class WorkspacePaneHeaderView: NSView {
     override var isFlipped: Bool { true }
 
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
+        let chrome = WorkspaceChrome.current
+        let symbol = NSImage(systemSymbolName: model.symbolName, accessibilityDescription: nil)
+        iconView.image = symbol?.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: chrome.headerIconSize, weight: .regular)
+        )
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle ?? ""
         let zoomSymbol = zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
@@ -549,23 +616,38 @@ private final class WorkspacePaneHeaderView: NSView {
         let chrome = WorkspaceChrome.current
         let midY = bounds.height / 2
         let controlsSize = controls.fittingSize
-        // The trailing control lines up with the grid's trailing padding.
-        let trailing = max(0, leadingInset - (chrome.controlSize - chrome.controlSymbolSize) / 2)
+        // The last control's centre sits a fixed distance from the trailing
+        // edge; the box stays inside the header.
+        let controlsTrailing = chrome.controlTrailing - chrome.controlSize / 2
         controls.frame = NSRect(
-            x: bounds.width - controlsSize.width - trailing,
+            x: bounds.width - controlsSize.width - controlsTrailing,
             y: midY - controlsSize.height / 2,
             width: controlsSize.width,
             height: controlsSize.height
         )
+
+        let iconCentre = reservesTrafficLights
+            ? chrome.trafficIconCentre
+            : chrome.headerIconLeading + chrome.headerIconSize / 2
+        let titleX = reservesTrafficLights ? chrome.trafficTitleLeading : chrome.headerTitleLeading
+        iconView.frame = NSRect(
+            x: iconCentre - chrome.headerIconSize / 2,
+            y: midY - chrome.headerIconSize / 2,
+            width: chrome.headerIconSize,
+            height: chrome.headerIconSize
+        )
+
         // Labels may run under hidden controls; shown controls keep their room.
-        let textLimit = controlsVisible ? controls.frame.minX - chrome.textGap : bounds.width - leadingInset
-        let lineHeight = ceil(titleLabel.intrinsicContentSize.height)
+        let textLimit = controlsVisible
+            ? controls.frame.minX - chrome.textGap
+            : bounds.width - chrome.headerIconLeading
+        let lineHeight = ceil(max(titleLabel.intrinsicContentSize.height, subtitleLabel.intrinsicContentSize.height))
         let textY = (midY - lineHeight / 2).rounded()
         let titleWidth = min(
             ceil(titleLabel.intrinsicContentSize.width),
-            max(0, textLimit - leadingInset)
+            max(0, textLimit - titleX)
         )
-        titleLabel.frame = NSRect(x: leadingInset, y: textY, width: titleWidth, height: lineHeight)
+        titleLabel.frame = NSRect(x: titleX, y: textY, width: titleWidth, height: lineHeight)
         let subtitleX = titleLabel.frame.maxX + chrome.textGap
         subtitleLabel.frame = NSRect(
             x: subtitleX,

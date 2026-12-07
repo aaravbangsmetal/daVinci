@@ -498,7 +498,7 @@ public final class SplitWorkspaceView: NSView {
         // The hit area spans the gutter between cards, at least the chrome's
         // hit width so the thin line is easy to grab.
         let hitArea = WorkspaceChrome.current.dividerHitArea
-        let thickness: CGFloat = cardStyle.map { max($0.gutter, hitArea) } ?? hitArea
+        let thickness: CGFloat = cardStyle.map { max($0.gap, hitArea) } ?? hitArea
         let region = divider.splitBounds
         switch divider.axis {
         case .horizontal:
@@ -614,11 +614,11 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
-        let half = style.gutter / 2
-        let left = rect.x <= 0 ? style.gutter : half
-        let top = rect.y <= 0 ? style.gutter : half
-        let right = rect.maxX >= viewport.width ? style.gutter : half
-        let bottom = rect.maxY >= viewport.height ? style.gutter : half
+        let half = style.gap / 2
+        let left = rect.x <= 0 ? style.outerInset : half
+        let top = rect.y <= 0 ? style.outerInset : half
+        let right = rect.maxX >= viewport.width ? style.outerInset : half
+        let bottom = rect.maxY >= viewport.height ? style.outerInset : half
         return NSRect(
             x: CGFloat(rect.x) + left,
             y: CGFloat(rect.y) + top,
@@ -653,6 +653,9 @@ public final class SplitWorkspaceView: NSView {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
             let card = card(for: pane)
             if card.style != style { card.style = style }
+            // The top-left pane overlaps the traffic lights, so only it
+            // reserves their space in the header.
+            card.reservesTrafficLights = placement.rect.x <= 0 && placement.rect.y <= 0
             _ = contentView(for: pane)
             let target = cardFrame(placement.rect, style: style)
             if card.isHidden {
