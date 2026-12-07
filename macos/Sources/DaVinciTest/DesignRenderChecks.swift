@@ -34,15 +34,21 @@ enum DesignRenderChecks {
         }
 
         for appearance in Appearance.allCases {
+            if let rep = renderWindow(appearance: appearance) {
+                save(rep, "window-\(appearance.name)", in: out)
+                print("ok: window \(appearance.name) rendered")
+            } else {
+                print("skip: window \(appearance.name) could not be rendered")
+            }
             for focused in [true, false] {
                 let state = focused ? "focused" : "unfocused"
                 let (shot, card) = renderPane(focused: focused, appearance: appearance)
                 save(shot, "pane-\(state)-\(appearance.name)", in: out)
-                report("pane \(state) \(appearance.name) edge is recessed", edgeProblems(shot, appearance))
+                report("pane \(state) \(appearance.name) edge is the separator hairline", edgeProblems(shot, card: card))
                 if !focused {
                     report(
                         "pane unfocused \(appearance.name) fill is the pane surface",
-                        fillProblems(card, want: DesignTokens.Surface.pane, appearance: appearance)
+                        fillProblems(card, want: card.paneBackgroundColor, appearance: appearance)
                     )
                 }
                 report("pane \(state) \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
@@ -111,7 +117,7 @@ enum DesignRenderChecks {
             style: WorkspacePaneCardStyle.standard
         )
         card.frame = size
-        card.reservesTrafficLights = true
+        card.attachTrafficLights(NSView(frame: NSRect(x: 0, y: 0, width: 60, height: 14)))
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
         card.setFocus(focused, showsFocus: true, animated: false)
@@ -136,6 +142,99 @@ enum DesignRenderChecks {
         return snapshot(container, appearance: appearance)
     }
 
+    /// A whole window: the real standard window buttons on the first pane
+    /// header row, three pane cards and the system surfaces around them.
+    /// `cacheDisplay` draws the titlebar hierarchy, which `layer.render`
+    /// cannot, so the buttons appear exactly as AppKit draws them.
+    static func renderWindow(appearance: Appearance) -> NSBitmapImageRep? {
+        var layout = SplitLayout(pane: WorkspaceID(high: 0, low: 1))
+        let right = WorkspaceID(high: 0, low: 2)
+        let lower = WorkspaceID(high: 0, low: 3)
+        guard let rightSplit = try? layout.split(
+            WorkspaceID(high: 0, low: 1),
+            direction: .right,
+            newPane: right,
+            splitID: WorkspaceID(high: 0, low: 101)
+        ), (try? layout.split(rightSplit, direction: .down, newPane: lower, splitID: WorkspaceID(high: 0, low: 102))) != nil
+        else { return nil }
+        try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
+        try? layout.setRatio(WorkspaceID(high: 0, low: 102), ratio: 0.5)
+        try? layout.focus(WorkspaceID(high: 0, low: 1))
+
+        let window = AppWindow.make(version: "dev")
+        window.appearance = appearance.appearance
+        let size = NSSize(width: 1100, height: 620)
+        window.setContentSize(size)
+        // Keep the test window away from the pointer so hover does not show
+        // an unfocused pane's controls, and away from the display.
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let workspace = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: size),
+            splitLayout: layout
+        )
+        workspace.cardStyle = .standard
+        workspace.paneBackgroundColor = .textBackgroundColor
+        let headers: [WorkspaceID: WorkspacePaneHeader] = [
+            WorkspaceID(high: 0, low: 1): WorkspacePaneHeader(title: "zsh", subtitle: "~"),
+            WorkspaceID(high: 0, low: 2): WorkspacePaneHeader(title: "make", subtitle: "~/src"),
+            WorkspaceID(high: 0, low: 3): WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
+        ]
+        workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
+        for pane in layout.paneIDs {
+            let body = NSView()
+            body.wantsLayer = true
+            appearance.appearance.performAsCurrentDrawingAppearance {
+                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            }
+            workspace.setContentView(body, for: pane)
+        }
+        window.contentView = workspace
+        workspace.layoutSubtreeIfNeeded()
+        let chrome = WindowChrome(window: window)
+        chrome.attach(to: workspace.trafficLightsHost)
+        workspace.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        // Let the header re-layout and the control fade settle before the
+        // pixels are read.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        guard let theme = workspace.superview,
+              let rep = theme.bitmapImageRepForCachingDisplay(in: theme.bounds)
+        else { return nil }
+        theme.cacheDisplay(in: theme.bounds, to: rep)
+        reportWindowButtons(window: window, workspace: workspace, rep: rep)
+        window.contentView = nil
+        window.close()
+        return rep
+    }
+
+    /// The window buttons sit inside the first card's header row and the
+    /// header's text starts after them.
+    private static func reportWindowButtons(
+        window: NSWindow,
+        workspace: SplitWorkspaceView,
+        rep: NSBitmapImageRep
+    ) {
+        guard let close = window.standardWindowButton(.closeButton), let zoom = window.standardWindowButton(.zoomButton) else {
+            print("FAIL: window: standard buttons are missing")
+            return
+        }
+        let host = workspace.trafficLightsHost
+        guard close.superview === host, zoom.superview === host else {
+            print("FAIL: window: the buttons did not move into the header host")
+            return
+        }
+        let midY = close.convert(NSRect(x: 0, y: 0, width: close.frame.width, height: close.frame.height), to: workspace).midY
+        let card = workspace.paneCard(workspace.focusedPaneID)
+        let headerCentre = (card?.frame.minY ?? 0) + DesignTokens.Height.paneHeader / 2
+        if abs(midY - headerCentre) > 3 {
+            print("FAIL: window: buttons centre at \(midY), want \(headerCentre) ± 3")
+        } else {
+            print("ok: window: buttons are centred on the header row")
+        }
+        print("window: render \(rep.pixelsWide)×\(rep.pixelsHigh), buttons at \(host.frame)")
+    }
+
     static func renderPalette(appearance: Appearance) -> Shot? {
         let controller = FinderPanelController()
         guard let content = controller.window?.contentView else { return nil }
@@ -152,7 +251,7 @@ enum DesignRenderChecks {
         view.appearance = appearance.appearance
         view.wantsLayer = true
         appearance.appearance.performAsCurrentDrawingAppearance {
-            view.layer?.backgroundColor = DesignTokens.Surface.frame.cgColor
+            view.layer?.backgroundColor = DesignTokens.Surface.window.cgColor
         }
         return view
     }
@@ -208,8 +307,18 @@ enum DesignRenderChecks {
         for sublayer in layer.sublayers ?? [] { prepare(sublayer) }
     }
 
-    private static func save(_ shot: Shot, _ name: String, in directory: URL) {
+    private static func save(_ rep: NSBitmapImageRep, _ name: String, in directory: URL) {
         let url = directory.appendingPathComponent("\(name).png")
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        do {
+            try data.write(to: url)
+            print("design: \(url.path)")
+        } catch {
+            print("design: cannot write \(url.path): \(error.localizedDescription)")
+        }
+    }
+
+    private static func save(_ shot: Shot, _ name: String, in directory: URL) {        let url = directory.appendingPathComponent("\(name).png")
         guard let image = shot.cgImage else { return }
         let rep = NSBitmapImageRep(cgImage: image)
         rep.size = NSSize(width: CGFloat(shot.width) / scale, height: CGFloat(shot.height) / scale)
@@ -254,13 +363,11 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// The pane edge is darker than the pane fill (a recess, not an outline),
-    /// and in dark mode no edge pixel is brighter than #3A3A3A.
-    static func edgeProblems(_ shot: Shot, _ appearance: Appearance) -> [String] {
+    /// The pane edge is one uniform hairline around the card and is visibly
+    /// different from the pane fill. The colour comes from the system
+    /// separator (asserted by the design lint, not a pixel literal).
+    static func edgeProblems(_ shot: Shot, card: WorkspacePaneCardView) -> [String] {
         var problems: [String] = []
-        let midY = shot.height / 2
-        let fillPoint = (Int(40 * scale), midY)
-        let fill = shot[fillPoint.0, fillPoint.1]
         // Straight runs of the outer device pixel on all four sides.
         let corner = Int((DesignTokens.Radius.pane + 2) * scale)
         var edge: [(Int, Int)] = []
@@ -272,14 +379,14 @@ enum DesignRenderChecks {
             edge.append((x, 0))
             edge.append((x, shot.height - 1))
         }
-        if let (x, y) = edge.first(where: { shot[$0.0, $0.1].luminance >= fill.luminance }) {
-            problems.append(
-                "edge px (\(x), \(y)) is \(shot[x, y].hex), not darker than the fill "
-                    + "\(fill.hex) at px (\(fillPoint.0), \(fillPoint.1))"
-            )
+        guard let first = edge.first else { return ["no edge pixels sampled"] }
+        let want = shot[first.0, first.1]
+        if let (x, y) = edge.first(where: { shot[$0.0, $0.1].distance(to: want) > 2 }) {
+            problems.append("edge px (\(x), \(y)) is \(shot[x, y].hex), not the same hairline as \(want.hex)")
         }
-        if appearance == .dark, let (x, y) = edge.first(where: { shot[$0.0, $0.1].maxChannel > 0x3A }) {
-            problems.append("edge px (\(x), \(y)) is \(shot[x, y].hex), brighter than #3A3A3A")
+        let fill = shot[Int(40 * scale), shot.height / 2]
+        if want.distance(to: fill) <= 2 {
+            problems.append("no hairline: edge \(want.hex) matches the fill \(fill.hex)")
         }
         return problems
     }

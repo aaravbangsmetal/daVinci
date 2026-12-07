@@ -2,22 +2,24 @@ import AppKit
 
 /// The only source of UI constants. See `docs/design.md` section 2.
 /// A missing value is added here and in the contract in the same change.
+///
+/// Chrome surfaces are semantic system colours. They follow light and dark,
+/// Increase Contrast, the accent and key-window state without a token per
+/// appearance; only genuinely app-specific metrics live here as numbers.
 public enum DesignTokens {
     // MARK: Surfaces
 
-    /// One neutral ramp with no hue shift, so window, gutter, pane and
-    /// overlay read as steps of the same material.
+    /// Semantic system surfaces. The window, pane edges and overlays take
+    /// their tone from AppKit, so a theme switch is one appearance change.
     public enum Surface {
-        /// The window edge and the gap between panes.
-        public static let frame = dynamic("frame", dark: 0x131313, light: 0xE9E7E3)
-        /// The focused pane. The terminal paints its own paper on the same
-        /// step of the ramp.
-        public static let pane = dynamic("pane", dark: 0x202020, light: 0xF7F6F3)
-        public static let paneDimmed = dynamic("paneDimmed", dark: 0x1A1A1A, light: 0xF2F1EE)
-        public static let raised = dynamic("raised", dark: 0x242424, light: 0xFFFFFF)
-        public static let recess = dynamic("recess", dark: 0x0C0C0C, light: 0xD6D3CE)
-        public static let highlight = dynamic("highlight", dark: 0x2C2C2C, light: 0xFFFFFF)
-        public static let overlay = dynamic("overlay", dark: 0x1C1C1C, light: 0xFBFBF9)
+        /// The window behind the pane cards and the gap between them.
+        public static var window: NSColor { .windowBackgroundColor }
+        /// A pane card when its program has not supplied a paper colour.
+        public static var pane: NSColor { .textBackgroundColor }
+        /// Hover and selected rows.
+        public static var raised: NSColor { .controlBackgroundColor }
+        /// Panels and popovers.
+        public static var overlay: NSColor { .windowBackgroundColor }
     }
 
     // MARK: Text colour
@@ -77,16 +79,6 @@ public enum DesignTokens {
         public static let panePadding: CGFloat = 10
         /// Space between the pane header and its terminal grid.
         public static let paneContentGap: CGFloat = s
-
-        // Pane header metrics, all measured from the pane's leading edge.
-        public static let paneHeaderIcon: CGFloat = 18
-        public static let paneHeaderTitle: CGFloat = 30
-        public static let paneHeaderTextGap: CGFloat = s
-        /// Controls are 24 pt boxes, so zero space puts their centres 24 pt
-        /// apart.
-        public static let paneControlSpacing: CGFloat = 0
-        /// The last control's centre is this far from the trailing edge.
-        public static let paneControlTrailing: CGFloat = 18
     }
 
     // MARK: Radii
@@ -96,7 +88,7 @@ public enum DesignTokens {
         /// A Settings sidebar icon tile.
         public static let settingsTile: CGFloat = 5
         public static let window: CGFloat = 16
-        /// Pane corner, concentric with the window at the measured inset.
+        /// Pane corner, concentric with the window at the pane inset.
         public static let pane: CGFloat = 10
         public static let panel: CGFloat = 14
         /// Pills only.
@@ -105,8 +97,8 @@ public enum DesignTokens {
 
     // MARK: Heights
 
-    /// The titlebar has no token: `.fullSizeContentView` and a transparent
-    /// title bar put the workspace at the window's top edge.
+    /// The window buttons sit on the first pane header row, so there is no
+    /// title-bar height token.
     public enum Height {
         /// The control box; the glyph inside is `Icon.paneControl`.
         public static let paneControl: CGFloat = 24
@@ -121,10 +113,8 @@ public enum DesignTokens {
     // MARK: Lines and alpha
 
     public enum Line {
-        /// Pane edge in `Surface.recess`.
+        /// Pane hairline in `separatorColor`.
         public static let paneEdge: CGFloat = 0.5
-        /// Inner pane highlight in `Surface.highlight`.
-        public static let paneHighlight: CGFloat = 1
         /// Divider capsule under the pointer.
         public static let dividerHover: CGFloat = 3
         /// Divider hit area across the split.
@@ -160,12 +150,6 @@ public enum DesignTokens {
         public static let topOffset: CGFloat = 60
     }
 
-    public enum Alpha {
-        /// Unfocused pane veil: black in dark, white in light.
-        public static let veilDark: CGFloat = 0.06
-        public static let veilLight: CGFloat = 0.02
-    }
-
     // MARK: Motion
 
     public struct Motion: Sendable {
@@ -186,6 +170,18 @@ public enum DesignTokens {
 
     // MARK: Helpers
 
+    /// One hairline around a pane card, in the system separator colour. It
+    /// never re-alphas the dynamic colour, so Increase Contrast still works.
+    /// Resolve it again when the appearance changes.
+    @MainActor
+    public static func applyPaneEdge(to view: NSView) {
+        view.wantsLayer = true
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            view.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+        view.layer?.borderWidth = Line.paneEdge
+    }
+
     /// Draws the panel rim. Resolves the dynamic colour in the layer's own
     /// appearance, so call it again when the appearance changes.
     @MainActor
@@ -195,28 +191,5 @@ public enum DesignTokens {
             view.layer?.borderColor = NSColor.separatorColor.cgColor
         }
         view.layer?.borderWidth = Line.panelRim
-    }
-
-    private static func dynamic(_ name: String, dark: UInt32, light: UInt32) -> NSColor {
-        NSColor(name: NSColor.Name("davinci.\(name)")) { appearance in
-            rgb(appearance.isDarkVariant ? dark : light)
-        }
-    }
-
-    private static func rgb(_ hex: UInt32) -> NSColor {
-        NSColor(
-            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-            green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255,
-            alpha: 1
-        )
-    }
-}
-
-extension NSAppearance {
-    /// True for every dark variant, including high-contrast and vibrant dark.
-    public var isDarkVariant: Bool {
-        bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
-            .map { $0 == .darkAqua || $0 == .accessibilityHighContrastDarkAqua } ?? false
     }
 }

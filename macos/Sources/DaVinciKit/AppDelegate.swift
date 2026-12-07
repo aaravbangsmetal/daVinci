@@ -418,7 +418,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @discardableResult
     private func openWindow() -> NSWindow {
         let newWindow = AppWindow.make(version: version)
-        newWindow.backgroundColor = DesignTokens.Surface.frame
+        newWindow.backgroundColor = DesignTokens.Surface.window
         let hide = WindowHideDelegate()
         hide.onHide = { [weak self] _ in
             self?.windowMenuController?.refresh()
@@ -645,7 +645,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func apply(theme: SystemTheme, to window: NSWindow) {
         // The window fills with the gap surface so a theme switch is one
         // redraw rather than a flash between two colours.
-        window.backgroundColor = DesignTokens.Surface.frame
+        window.backgroundColor = DesignTokens.Surface.window
         window.contentView?.needsDisplay = true
         terminalSession?.apply(theme: theme)
     }

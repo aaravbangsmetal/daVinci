@@ -442,25 +442,14 @@ extension WorkspaceChrome {
         installed = true
         let tokens = DesignTokens.self
         current = WorkspaceChrome(
-            frame: tokens.Surface.frame,
-            pane: tokens.Surface.pane,
-            paneDimmed: tokens.Surface.paneDimmed,
-            recess: tokens.Surface.recess,
-            highlight: tokens.Surface.highlight,
+            separator: .separatorColor,
             headerFont: tokens.Font.paneTitle,
             subtitleFont: tokens.Font.body,
-            veilAlphaDark: tokens.Alpha.veilDark,
-            veilAlphaLight: tokens.Alpha.veilLight,
             edgeWidth: tokens.Line.paneEdge,
-            highlightWidth: tokens.Line.paneHighlight,
-            textGap: tokens.Space.paneHeaderTextGap,
+            textGap: tokens.Space.s,
             headerIconSize: tokens.Icon.paneHeader,
-            headerIconLeading: tokens.Space.paneHeaderIcon,
-            headerTitleLeading: tokens.Space.paneHeaderTitle,
             controlSize: tokens.Height.paneControl,
             controlSymbolSize: tokens.Icon.paneControl,
-            controlSpacing: tokens.Space.paneControlSpacing,
-            controlTrailing: tokens.Space.paneControlTrailing,
             dividerHitArea: tokens.Line.dividerHitArea,
             dividerHoverWidth: tokens.Line.dividerHover,
             hoverDuration: tokens.Motion.hover.duration

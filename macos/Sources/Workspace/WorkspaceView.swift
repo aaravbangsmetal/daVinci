@@ -54,6 +54,11 @@ public final class SplitWorkspaceView: NSView {
     /// command, after focusing the pane.
     public var onHeaderCommand: ((WorkspaceID, WorkspacePaneHeaderCommand) -> Void)?
 
+    /// The real window buttons live here while the window is windowed. The
+    /// workspace moves the host onto whichever card sits at the top-left, so
+    /// the buttons always share the first header row.
+    public let trafficLightsHost = NSView(frame: NSRect(x: 0, y: 0, width: 60, height: 14))
+
     private let coalescer: PaneResizeCoalescer
     private let focusRing = WorkspaceFocusRingView()
     private var contentViews: [WorkspaceID: NSView] = [:]
@@ -65,6 +70,8 @@ public final class SplitWorkspaceView: NSView {
     private var cards: [WorkspaceID: WorkspacePaneCardView] = [:]
     private var isDraggingDivider = false
     private var hasLaidOutCards = false
+    private var trafficLightsPane: WorkspaceID?
+    private var isFullScreen = false
 
     public init(
         frame: NSRect = .zero,
@@ -91,12 +98,37 @@ public final class SplitWorkspaceView: NSView {
         applyGutterColor()
     }
 
-    /// The gutter between cards is the window's frame surface, one step on
-    /// the same neutral ramp as the panes.
+    /// The gutter behind the cards is the window's own surface, so the pane
+    /// gaps read as one continuous background.
     private func applyGutterColor() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = WorkspaceChrome.current.frame.cgColor
+            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         }
+    }
+
+    /// Full screen has no window edge, so the cards sit flush with the
+    /// screen and the system owns the window buttons again.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
+        guard let window else { return }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowFullScreenChanged(_:)), name: name, object: window
+            )
+        }
+        setFullScreen(window.styleMask.contains(.fullScreen))
+    }
+
+    @objc private func windowFullScreenChanged(_ note: Notification) {
+        setFullScreen(window?.styleMask.contains(.fullScreen) ?? false)
+    }
+
+    private func setFullScreen(_ fullScreen: Bool) {
+        guard fullScreen != isFullScreen else { return }
+        isFullScreen = fullScreen
+        updateFrames()
     }
 
     @available(*, unavailable)
@@ -119,6 +151,8 @@ public final class SplitWorkspaceView: NSView {
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             stopResizeTimer()
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -404,7 +438,7 @@ public final class SplitWorkspaceView: NSView {
         let placements = WorkspaceGeometry.panes(of: splitLayout, in: size)
         let visible = Set(placements.map(\.pane))
 
-        if let style = cardStyle {
+        if let style = effectiveCardStyle {
             updateCards(placements, style: style, animated: animated)
             finishUpdate(placements, size: size, sizeRect: { [self] placement in
                 cardBodyRect(placement.rect, style: style)
@@ -540,6 +574,14 @@ public final class SplitWorkspaceView: NSView {
         window != nil && !inLiveResize && !isDraggingDivider && hasLaidOutCards
     }
 
+    /// Full screen drops the window edge inset so the cards reach the screen
+    /// at the top, matching the system's full-screen titlebar reveal.
+    private var effectiveCardStyle: WorkspacePaneCardStyle? {
+        guard var style = cardStyle else { return nil }
+        if isFullScreen { style.outerInset = 0 }
+        return style
+    }
+
     /// The card for a pane, for offscreen chrome checks.
     func paneCard(_ pane: WorkspaceID) -> WorkspacePaneCardView? {
         cards[pane]
@@ -653,9 +695,6 @@ public final class SplitWorkspaceView: NSView {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
             let card = card(for: pane)
             if card.style != style { card.style = style }
-            // The top-left pane overlaps the traffic lights, so only it
-            // reserves their space in the header.
-            card.reservesTrafficLights = placement.rect.x <= 0 && placement.rect.y <= 0
             _ = contentView(for: pane)
             let target = cardFrame(placement.rect, style: style)
             if card.isHidden {
@@ -706,6 +745,24 @@ public final class SplitWorkspaceView: NSView {
         }
         if window != nil && !placements.isEmpty {
             hasLaidOutCards = true
+        }
+        updateTrafficLightsHost(placements)
+    }
+
+    /// The buttons belong on the card whose rectangle starts at the window's
+    /// top-left. In full screen the system owns them, so the host is detached
+    /// until the window returns to its normal size.
+    private func updateTrafficLightsHost(_ placements: [WorkspacePanePlacement]) {
+        let topLeft = isFullScreen ? nil : placements.first { $0.rect.x <= 0 && $0.rect.y <= 0 }?.pane
+        guard topLeft != trafficLightsPane else { return }
+        if let previous = trafficLightsPane, let card = cards[previous] {
+            card.detachTrafficLights(trafficLightsHost)
+        }
+        trafficLightsPane = topLeft
+        if let topLeft, let card = cards[topLeft] {
+            card.attachTrafficLights(trafficLightsHost)
+        } else if trafficLightsHost.superview != nil {
+            trafficLightsHost.removeFromSuperview()
         }
     }
 

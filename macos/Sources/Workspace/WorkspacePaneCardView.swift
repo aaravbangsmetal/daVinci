@@ -5,73 +5,40 @@ import AppKit
 /// because the tokens live in a module that depends on this one. The
 /// fallback keeps the standalone tests and previews close to the contract.
 public struct WorkspaceChrome: @unchecked Sendable {
-    public var frame: NSColor
-    public var pane: NSColor
-    public var paneDimmed: NSColor
-    public var recess: NSColor
-    public var highlight: NSColor
+    /// The pane hairline, in the system separator colour.
+    public var separator: NSColor
     public var headerFont: NSFont
     public var subtitleFont: NSFont
-    /// Veil over an unfocused pane, per appearance.
-    public var veilAlphaDark: CGFloat
-    public var veilAlphaLight: CGFloat
     public var edgeWidth: CGFloat
-    public var highlightWidth: CGFloat
     public var textGap: CGFloat
     public var headerIconSize: CGFloat
-    public var headerIconLeading: CGFloat
-    public var headerTitleLeading: CGFloat
     public var controlSize: CGFloat
     public var controlSymbolSize: CGFloat
-    public var controlSpacing: CGFloat
-    public var controlTrailing: CGFloat
     public var dividerHitArea: CGFloat
     public var dividerHoverWidth: CGFloat
     public var hoverDuration: TimeInterval
 
     public init(
-        frame: NSColor,
-        pane: NSColor,
-        paneDimmed: NSColor,
-        recess: NSColor,
-        highlight: NSColor,
+        separator: NSColor,
         headerFont: NSFont,
         subtitleFont: NSFont,
-        veilAlphaDark: CGFloat,
-        veilAlphaLight: CGFloat,
         edgeWidth: CGFloat,
-        highlightWidth: CGFloat,
         textGap: CGFloat,
         headerIconSize: CGFloat,
-        headerIconLeading: CGFloat,
-        headerTitleLeading: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
-        controlSpacing: CGFloat,
-        controlTrailing: CGFloat,
         dividerHitArea: CGFloat,
         dividerHoverWidth: CGFloat,
         hoverDuration: TimeInterval
     ) {
-        self.frame = frame
-        self.pane = pane
-        self.paneDimmed = paneDimmed
-        self.recess = recess
-        self.highlight = highlight
+        self.separator = separator
         self.headerFont = headerFont
         self.subtitleFont = subtitleFont
-        self.veilAlphaDark = veilAlphaDark
-        self.veilAlphaLight = veilAlphaLight
         self.edgeWidth = edgeWidth
-        self.highlightWidth = highlightWidth
         self.textGap = textGap
         self.headerIconSize = headerIconSize
-        self.headerIconLeading = headerIconLeading
-        self.headerTitleLeading = headerTitleLeading
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
-        self.controlSpacing = controlSpacing
-        self.controlTrailing = controlTrailing
         self.dividerHitArea = dividerHitArea
         self.dividerHoverWidth = dividerHoverWidth
         self.hoverDuration = hoverDuration
@@ -80,31 +47,31 @@ public struct WorkspaceChrome: @unchecked Sendable {
     /// Semantic system colours stand in for the token ramp until the app
     /// installs it.
     public static let fallback = WorkspaceChrome(
-        frame: .windowBackgroundColor,
-        pane: .textBackgroundColor,
-        paneDimmed: .textBackgroundColor,
-        recess: .separatorColor,
-        highlight: .textBackgroundColor,
+        separator: .separatorColor,
         headerFont: NSFont.preferredFont(forTextStyle: .body),
         subtitleFont: NSFont.preferredFont(forTextStyle: .body),
-        veilAlphaDark: 0.06,
-        veilAlphaLight: 0.02,
         edgeWidth: 0.5,
-        highlightWidth: 1,
         textGap: 6,
         headerIconSize: 14,
-        headerIconLeading: 18,
-        headerTitleLeading: 30,
         controlSize: 24,
         controlSymbolSize: 14,
-        controlSpacing: 0,
-        controlTrailing: 18,
         dividerHitArea: 9,
         dividerHoverWidth: 3,
         hoverDuration: 0.12
     )
 
     @MainActor public static var current = WorkspaceChrome.fallback
+
+    /// One hairline around a pane card. It never re-alphas the dynamic
+    /// separator colour, so Increase Contrast still applies.
+    @MainActor func applyEdge(to view: NSView) {
+        view.wantsLayer = true
+        guard let edge = view.layer else { return }
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            edge.borderColor = separator.cgColor
+        }
+        edge.borderWidth = edgeWidth
+    }
 }
 
 /// Spacing and shape for panes drawn as cards. A workspace without a style
@@ -217,9 +184,8 @@ public protocol WorkspacePaneFocusable: AnyObject {
 }
 
 /// One pane drawn as a continuous-corner card: a title line on the pane's
-/// own surface, then the content. The edge is a dark hairline with a faint
-/// inner highlight, never a light border. Unfocused panes sit under a faint
-/// veil; their text keeps its colour.
+/// own surface, then the content. Focus is shown by the cursor and the
+/// header controls, not by a tint: every card is one flat tone.
 @MainActor
 final class WorkspacePaneCardView: NSView {
     let pane: WorkspaceID
@@ -229,22 +195,12 @@ final class WorkspacePaneCardView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
     /// The pane surface, which the terminal background matches.
-    var paneBackgroundColor: NSColor = WorkspaceChrome.current.pane {
+    var paneBackgroundColor: NSColor = .textBackgroundColor {
         didSet { applyStyle() }
     }
 
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
-    private let overlay = WorkspacePaneOverlayView()
-    /// The top-left pane sits under the window's traffic lights, so its
-    /// header starts after them instead of at the usual title inset.
-    var reservesTrafficLights = false {
-        didSet {
-            guard reservesTrafficLights != oldValue else { return }
-            header.reservesTrafficLights = reservesTrafficLights
-            needsLayout = true
-        }
-    }
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
@@ -259,7 +215,6 @@ final class WorkspacePaneCardView: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         addSubview(header)
-        addSubview(overlay)
         header.onCommand = { [weak self] command in
             self?.onCommand?(command)
         }
@@ -268,6 +223,7 @@ final class WorkspacePaneCardView: NSView {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        header.padding = style.padding
         applyStyle()
     }
 
@@ -298,6 +254,16 @@ final class WorkspacePaneCardView: NSView {
         body = nil
     }
 
+    /// Puts the real window buttons on this card's header row. The workspace
+    /// moves one host view between cards, so the buttons never leave it.
+    func attachTrafficLights(_ view: NSView) {
+        header.attachTrafficLights(view)
+    }
+
+    func detachTrafficLights(_ view: NSView) {
+        header.detachTrafficLights(view)
+    }
+
     /// The content area in the card's own coordinates.
     var bodyRect: NSRect {
         style.bodyRect(in: bounds.size)
@@ -317,9 +283,8 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: min(style.headerHeight, bounds.height))
-        header.reservesTrafficLights = reservesTrafficLights
+        header.padding = style.padding
         body?.frame = bodyRect
-        overlay.frame = bounds
     }
 
     /// The header's height, for render checks.
@@ -338,9 +303,7 @@ final class WorkspacePaneCardView: NSView {
         guard focused != isFocused || showsFocus != self.showsFocus else { return }
         isFocused = focused
         self.showsFocus = showsFocus
-        applyStyle()
         header.setActive(isActive, animated: animated)
-        overlay.update(dimmed: !isActive, focused: isActive, animated: animated)
         (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
     }
 
@@ -365,11 +328,11 @@ final class WorkspacePaneCardView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStyle()
-        overlay.update(dimmed: !isActive, focused: isActive, animated: false)
     }
 
     private func applyStyle() {
         layer?.cornerRadius = style.cornerRadius
+        layer?.cornerCurve = .continuous
         // One fill for every pane, matching the terminal paper; a different
         // card tone would show as a band around an unfocused grid.
         let fillColor = paneBackgroundColor
@@ -378,100 +341,9 @@ final class WorkspacePaneCardView: NSView {
             fill = fillColor.cgColor
         }
         layer?.backgroundColor = fill
-        overlay.cornerRadius = style.cornerRadius
+        WorkspaceChrome.current.applyEdge(to: self)
         needsLayout = true
     }
-}
-
-/// Above the content: the unfocused veil and the pane edge. It never takes
-/// a click.
-@MainActor
-private final class WorkspacePaneOverlayView: NSView {
-    var cornerRadius: CGFloat = 0 {
-        didSet { needsLayout = true }
-    }
-
-    private let veil = CALayer()
-    private let recess = CALayer()
-    private let highlight = CALayer()
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        for sublayer in [veil, highlight, recess] {
-            sublayer.cornerCurve = .continuous
-            layer?.addSublayer(sublayer)
-        }
-        setAccessibilityElement(false)
-        applyEdge()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    override func layout() {
-        super.layout()
-        let chrome = WorkspaceChrome.current
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        veil.frame = bounds
-        veil.cornerRadius = cornerRadius
-        recess.frame = bounds
-        recess.cornerRadius = cornerRadius
-        // The highlight sits just inside the hairline, concentric with it.
-        let inset = chrome.edgeWidth
-        highlight.frame = bounds.insetBy(dx: inset, dy: inset)
-        highlight.cornerRadius = max(0, cornerRadius - inset)
-        CATransaction.commit()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyEdge()
-    }
-
-    private func applyEdge() {
-        let chrome = WorkspaceChrome.current
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            recess.borderColor = chrome.recess.cgColor
-            highlight.borderColor = chrome.highlight.cgColor
-        }
-        recess.borderWidth = chrome.edgeWidth
-        highlight.borderWidth = chrome.highlightWidth
-    }
-
-    func update(dimmed: Bool, focused: Bool, animated: Bool) {
-        let chrome = WorkspaceChrome.current
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let wash: NSColor = dark
-            ? NSColor.black.withAlphaComponent(chrome.veilAlphaDark)
-            : NSColor.black.withAlphaComponent(chrome.veilAlphaLight)
-        let color = dimmed ? wash.cgColor : NSColor.clear.cgColor
-        CATransaction.begin()
-        if animated && !WorkspaceMotion.reduceMotion {
-            let animation = CABasicAnimation(keyPath: "backgroundColor")
-            animation.fromValue = veil.presentation()?.backgroundColor ?? veil.backgroundColor
-            animation.toValue = color
-            animation.duration = WorkspaceMotion.shortDuration
-            animation.timingFunction = WorkspaceMotion.spring
-            veil.add(animation, forKey: "backgroundColor")
-        } else {
-            CATransaction.setDisableActions(true)
-        }
-        veil.backgroundColor = color
-        // Only the focused pane carries the inner highlight; unfocused panes
-        // have no light outline at all.
-        highlight.borderWidth = focused ? chrome.highlightWidth : 0
-        CATransaction.commit()
-    }
-
-    var veilColor: CGColor? { veil.backgroundColor }
 }
 
 /// The title line: program name and folder. Controls show on the active
@@ -480,8 +352,8 @@ private final class WorkspacePaneOverlayView: NSView {
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
-    var reservesTrafficLights = false {
-        didSet { if reservesTrafficLights != oldValue { needsLayout = true } }
+    var padding: CGFloat = 10 {
+        didSet { if padding != oldValue { needsLayout = true } }
     }
 
     private let iconView = NSImageView()
@@ -494,6 +366,7 @@ private final class WorkspacePaneHeaderView: NSView {
     private let newWindowButton: NSButton
     private let zoomButton: NSButton
     private let closeButton: NSButton
+    private var trafficLights: NSView?
     private var isHovering = false
     private var isActive = true
 
@@ -541,7 +414,7 @@ private final class WorkspacePaneHeaderView: NSView {
             controls.addArrangedSubview(button)
         }
         controls.orientation = .horizontal
-        controls.spacing = chrome.controlSpacing
+        controls.spacing = 0
         controls.wantsLayer = true
 
         zoomButton.setButtonType(.pushOnPushOff)
@@ -598,7 +471,7 @@ private final class WorkspacePaneHeaderView: NSView {
         needsLayout = true
     }
 
-    /// Text keeps its colour on an unfocused pane; only the veil marks it.
+    /// Text keeps its colour on an unfocused pane; the controls hide.
     func setActive(_ active: Bool, animated: Bool) {
         isActive = active
         updateControls(animated: animated)
@@ -614,7 +487,7 @@ private final class WorkspacePaneHeaderView: NSView {
 
     private func updateControls(animated: Bool) {
         let alpha: CGFloat = controlsVisible ? 1 : 0
-        if animated && !WorkspaceMotion.reduceMotion {
+        if animated && window?.isVisible == true && !WorkspaceMotion.reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = WorkspaceChrome.current.hoverDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -626,80 +499,81 @@ private final class WorkspacePaneHeaderView: NSView {
         needsLayout = true
     }
 
+    /// The standard window buttons live in this host while the window is
+    /// windowed. The header reserves room for it and the title starts after.
+    func attachTrafficLights(_ view: NSView) {
+        guard trafficLights !== view else { return }
+        detachTrafficLights(trafficLights)
+        trafficLights = view
+        addSubview(view)
+        needsLayout = true
+    }
+
+    func detachTrafficLights(_ view: NSView?) {
+        guard let view, trafficLights === view else { return }
+        view.removeFromSuperview()
+        trafficLights = nil
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let chrome = WorkspaceChrome.current
         let midY = bounds.height / 2
         let controlsSize = controls.fittingSize
-        // The last control's centre sits a fixed distance from the trailing
-        // edge; the box stays inside the header.
-        let controlsTrailing = chrome.controlTrailing - chrome.controlSize / 2
+        // The controls end at the pane padding, the same inset as the text.
         controls.frame = NSRect(
-            x: bounds.width - controlsSize.width - controlsTrailing,
+            x: max(0, bounds.width - controlsSize.width - padding),
             y: midY - controlsSize.height / 2,
             width: controlsSize.width,
             height: controlsSize.height
         )
 
-        let leading = trafficLightsTrailing().map { $0 + chrome.headerIconLeading }
-            ?? chrome.headerIconLeading
+        if let trafficLights {
+            let size = trafficLights.frame.size
+            trafficLights.frame.origin = NSPoint(
+                x: padding,
+                y: midY - size.height / 2
+            )
+        }
+
+        let trafficTrailing = trafficLights.map { $0.frame.maxX + chrome.textGap } ?? padding
         // Labels may run under hidden controls; shown controls keep their room.
         let textLimit = controlsVisible
             ? controls.frame.minX - chrome.textGap
-            : bounds.width - chrome.headerIconLeading
+            : bounds.width - padding
         let lineSize = titleLine.fittingSize
         titleLine.frame = NSRect(
-            x: leading,
+            x: trafficTrailing,
             y: (midY - lineSize.height / 2).rounded(),
-            width: max(0, min(lineSize.width, textLimit - leading)),
+            width: max(0, min(lineSize.width, textLimit - trafficTrailing)),
             height: lineSize.height
         )
-    }
-
-    /// The trailing edge of the window's own zoom button in this view, when
-    /// this header shares the row with it. Full screen hides the buttons, so
-    /// the header then starts at its usual inset.
-    private func trafficLightsTrailing() -> CGFloat? {
-        guard reservesTrafficLights,
-              let window,
-              !window.styleMask.contains(.fullScreen),
-              let zoom = window.standardWindowButton(.zoomButton),
-              let host = zoom.superview,
-              !zoom.isHidden
-        else { return nil }
-        return convert(zoom.frame, from: host).maxX
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
-        guard let window else { return }
-        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(windowFullScreenChanged(_:)), name: name, object: window
-            )
-        }
-    }
-
-    @objc private func windowFullScreenChanged(_ note: Notification) {
-        needsLayout = true
     }
 
     override func mouseDown(with event: NSEvent) {
         onActivate?()
         if event.clickCount == 2 {
             onCommand?(.toggleZoom)
+        } else {
+            // There is no title-bar band: dragging the header moves the
+            // window, exactly as the system title bar would.
+            window?.performDrag(with: event)
         }
     }
 
     // Hidden controls stay reachable for VoiceOver and keyboard users; only
-    // the pointer reveal depends on hover.
+    // the pointer reveal depends on hover. The labels and the empty header
+    // belong to the header itself so a drag there moves the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        if !controlsVisible, let hit, hit.isDescendant(of: controls) {
-            return self
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit.isDescendant(of: controls) {
+            return controlsVisible ? hit : self
         }
-        return hit
+        if let trafficLights, hit === trafficLights || hit.isDescendant(of: trafficLights) {
+            return hit
+        }
+        return self
     }
 
     @objc private func splitRight(_ sender: Any?) { onCommand?(.splitRight) }
