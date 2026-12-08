@@ -205,40 +205,102 @@ func atLeast(_ value: Int, _ minimum: Int, _ label: String, _ failures: inout [S
     }
 }
 
+func median(_ values: [Double]) -> Double {
+    guard !values.isEmpty else { return .nan }
+    let sorted = values.sorted()
+    let middle = sorted.count / 2
+    if sorted.count % 2 == 0 {
+        return (sorted[middle - 1] + sorted[middle]) / 2
+    }
+    return sorted[middle]
+}
+
+// The gate runs the pacing harness several times and checks the median of each
+// case's frame work. One scheduler stall or one loaded run among the three
+// cannot decide the result; the sample-count and idle fast-path checks still
+// apply to every run.
 func evaluatePacing(
-    _ report: PacingReport,
+    _ reports: [PacingReport],
     baseline: Baseline,
     scale: Double,
     p50Scale: Double
 ) -> [String] {
     var failures: [String] = []
-    if report.schema != "davinci.pacing.v1" {
-        failures.append("pacing: unexpected schema \(report.schema)")
+    if reports.isEmpty {
+        failures.append("pacing: no reports")
+        return failures
     }
     let frameLimit = baseline.pacing.frameWorkTargetUs * scale
     let frameP50Limit = baseline.pacing.frameWorkTargetUs * p50Scale
-    var idleRates = Set<Int>()
-    for item in report.cases {
-        let rate = Int(item.hz.rounded())
-        let prefix = "pacing \(rate)Hz \(item.scenario)"
-        atLeast(item.wait.samples, baseline.pacing.minSamples, "\(prefix) wait", &failures)
-        atLeast(item.present.samples, baseline.pacing.minSamples, "\(prefix) present", &failures)
-        if item.scenario == "idle" {
-            idleRates.insert(rate)
-            // The idle fast path presents immediately; a display-link wait
-            // here means the link kept ticking while nothing changed.
-            atMost(
-                item.wait.p99,
-                baseline.pacing.idleWaitP99MaxUs,
-                "\(prefix) wait p99 us",
-                &failures
-            )
-        }
-        atMost(item.present.p50, frameP50Limit, "\(prefix) frame work p50 us", &failures)
-        atMost(item.present.p99, frameLimit, "\(prefix) frame work p99 us", &failures)
+
+    struct Key: Hashable {
+        let rate: Int
+        let scenario: String
     }
-    for rate in [60, 120] where !idleRates.contains(rate) {
-        failures.append("pacing: missing \(rate)Hz idle case")
+    var caseSets: [Set<Key>] = []
+    var presentP50: [Key: [Double]] = [:]
+    var presentP99: [Key: [Double]] = [:]
+
+    for report in reports {
+        if report.schema != "davinci.pacing.v1" {
+            failures.append("pacing: unexpected schema \(report.schema)")
+        }
+        var cases = Set<Key>()
+        var idleRates = Set<Int>()
+        for item in report.cases {
+            let rate = Int(item.hz.rounded())
+            let key = Key(rate: rate, scenario: item.scenario)
+            let prefix = "pacing \(rate)Hz \(item.scenario)"
+            cases.insert(key)
+            atLeast(item.wait.samples, baseline.pacing.minSamples, "\(prefix) wait", &failures)
+            atLeast(item.present.samples, baseline.pacing.minSamples, "\(prefix) present", &failures)
+            if item.scenario == "idle" {
+                idleRates.insert(rate)
+                // The idle fast path presents immediately; a display-link wait
+                // here means the link kept ticking while nothing changed.
+                atMost(
+                    item.wait.p99,
+                    baseline.pacing.idleWaitP99MaxUs,
+                    "\(prefix) wait p99 us",
+                    &failures
+                )
+            }
+            presentP50[key, default: []].append(item.present.p50)
+            presentP99[key, default: []].append(item.present.p99)
+        }
+        for rate in [60, 120] where !idleRates.contains(rate) {
+            failures.append("pacing: missing \(rate)Hz idle case")
+        }
+        caseSets.append(cases)
+    }
+
+    if let first = caseSets.first, caseSets.contains(where: { $0 != first }) {
+        failures.append("pacing: every run must contain the same cases")
+    }
+
+    let keys = caseSets.first ?? []
+    for key in keys.sorted(by: {
+        ($0.rate, $0.scenario) < ($1.rate, $1.scenario)
+    }) {
+        let prefix = "pacing \(key.rate)Hz \(key.scenario)"
+        guard let p50 = presentP50[key], let p99 = presentP99[key],
+              p50.count == reports.count, p99.count == reports.count
+        else {
+            failures.append("pacing: \(key.scenario) is missing from a run")
+            continue
+        }
+        atMost(
+            median(p50),
+            frameP50Limit,
+            "\(prefix) frame work p50 us (median of \(reports.count) runs)",
+            &failures
+        )
+        atMost(
+            median(p99),
+            frameLimit,
+            "\(prefix) frame work p99 us (median of \(reports.count) runs)",
+            &failures
+        )
     }
     return failures
 }
@@ -346,7 +408,7 @@ func selfTest(baseline: Baseline) -> Int {
             makePacingCase(60, "saturated", wait: 700, present: 3500),
         ]
     )
-    expect(evaluatePacing(goodPacing, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty, "good pacing passes", &failures)
+    expect(evaluatePacing([goodPacing], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty, "good pacing passes", &failures)
 
     let waitingIdle = PacingReport(
         schema: "davinci.pacing.v1",
@@ -356,7 +418,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(waitingIdle, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        !evaluatePacing([waitingIdle], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "idle display-link wait fails",
         &failures
     )
@@ -370,7 +432,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(slowFrame, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        !evaluatePacing([slowFrame], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "over-budget frame work fails",
         &failures
     )
@@ -390,7 +452,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(slowMedian, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        !evaluatePacing([slowMedian], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "over-budget median frame work fails",
         &failures
     )
@@ -404,7 +466,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        evaluatePacing(singleStall, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        evaluatePacing([singleStall], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "a single 200 ms stall passes",
         &failures
     )
@@ -418,8 +480,56 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(thinReport, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        !evaluatePacing([thinReport], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "too few samples fails even when p99 is clean",
+        &failures
+    )
+    expect(
+        !evaluatePacing(
+            [goodPacing, thinReport, goodPacing],
+            baseline: baseline,
+            scale: scale,
+            p50Scale: p50Scale
+        ).isEmpty,
+        "one thin run of three fails even when the median is clean",
+        &failures
+    )
+
+    let stalledRun = PacingReport(
+        schema: "davinci.pacing.v1",
+        cases: [
+            makePacingCase(60, "idle", wait: 0, present: 4000),
+            makePacingCase(120, "idle", wait: 0, present: 4000),
+            makePacingCase(60, "saturated", wait: 700, present: 200_000),
+        ]
+    )
+    expect(
+        evaluatePacing(
+            [goodPacing, stalledRun, goodPacing],
+            baseline: baseline,
+            scale: scale,
+            p50Scale: p50Scale
+        ).isEmpty,
+        "one stalled run of three passes on the median",
+        &failures
+    )
+
+    let slowRun = PacingReport(
+        schema: "davinci.pacing.v1",
+        cases: [
+            makePacingCase(60, "idle", wait: 0, present: 4000),
+            makePacingCase(120, "idle", wait: 0, present: 4000),
+            makePacingCase(60, "saturated", wait: 700, present: frameLimit + 1),
+        ]
+    )
+    expect(
+        !evaluatePacing(
+            [goodPacing, slowRun, slowRun],
+            baseline: baseline,
+            scale: scale,
+            p50Scale: p50Scale
+        ).isEmpty,
+        "two over-budget runs of three fail on the median",
         &failures
     )
 
@@ -438,7 +548,7 @@ func selfTest(baseline: Baseline) -> Int {
         ]
     )
     expect(
-        !evaluatePacing(twiceTarget, baseline: baseline, scale: 1, p50Scale: 1).isEmpty,
+        !evaluatePacing([twiceTarget, twiceTarget, twiceTarget], baseline: baseline, scale: 1, p50Scale: 1).isEmpty,
         "twice the frame target fails the release profile",
         &failures
     )
@@ -448,7 +558,7 @@ func selfTest(baseline: Baseline) -> Int {
         cases: [makePacingCase(60, "saturated", wait: 700, present: 3500)]
     )
     expect(
-        !evaluatePacing(missingIdle, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        !evaluatePacing([missingIdle], baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "missing idle case fails",
         &failures
     )
@@ -536,7 +646,7 @@ func usage() {
     print("""
     usage: BudgetCheck --baselines FILE [--profile ci|release] [--self-test]
            BudgetCheck --baselines FILE [--profile PROFILE] \\
-             [--pacing FILE] [--terminal FILE] [--power FILE] [--memory FILE]
+             [--pacing FILE]... [--terminal FILE] [--power FILE] [--memory FILE]
     """)
 }
 
@@ -546,7 +656,7 @@ struct BudgetCheck {
         let arguments = Array(CommandLine.arguments.dropFirst())
         var baselinePath: String?
         var profileName = "release"
-        var pacingPath: String?
+        var pacingPaths: [String] = []
         var terminalPath: String?
         var powerPath: String?
         var memoryPath: String?
@@ -566,7 +676,9 @@ struct BudgetCheck {
             case "--profile":
                 profileName = value() ?? profileName
             case "--pacing":
-                pacingPath = value()
+                if let path = value() {
+                    pacingPaths.append(path)
+                }
             case "--terminal":
                 terminalPath = value()
             case "--power":
@@ -624,17 +736,24 @@ struct BudgetCheck {
             }
         }
 
-        if let pacingPath {
+        if !pacingPaths.isEmpty {
             reportCount += 1
-            if let report = load(pacingPath, as: PacingReport.self, name: "pacing") {
+            var reports: [PacingReport] = []
+            for path in pacingPaths {
+                if let report = load(path, as: PacingReport.self, name: "pacing") {
+                    reports.append(report)
+                }
+            }
+            if reports.count == pacingPaths.count {
                 let result = evaluatePacing(
-                    report,
+                    reports,
                     baseline: baseline,
                     scale: profile.timingScale,
                     p50Scale: profile.p50Scale
                 )
                 if result.isEmpty {
-                    print("budget: pacing ok (\(report.cases.count) cases, \(profileName) profile)")
+                    let runs = reports.count == 1 ? "1 run" : "\(reports.count) runs, median"
+                    print("budget: pacing ok (\(reports[0].cases.count) cases, \(runs), \(profileName) profile)")
                 } else {
                     print("budget: pacing FAIL")
                     failures.append(contentsOf: result)
