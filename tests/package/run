@@ -57,6 +57,7 @@ mkdir -p "$tmp/icon-probe"
 if xcrun --find actool >/dev/null 2>&1 &&
    xcrun actool "$root/brand/AppIcon.icon" --compile "$tmp/icon-probe" \
      --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon \
+     --output-partial-info-plist "$tmp/icon-probe.plist" \
      --target-device mac --enable-on-demand-resources NO >/dev/null 2>&1 &&
    [ -f "$tmp/icon-probe/Assets.car" ] &&
    [ -f "$tmp/icon-probe/AppIcon.icns" ]; then
