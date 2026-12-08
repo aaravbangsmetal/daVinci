@@ -25,6 +25,10 @@ enum DesignRenderChecks {
         }
         print("design: writing PNGs to \(out.path)")
         WorkspaceChrome.installDesignTokens()
+        // The offscreen evidence shows the Glass design even on a runner that
+        // turns Reduce Transparency on. The fallback has its own check below.
+        WorkspaceMotion.reduceTransparencyOverride = false
+        defer { WorkspaceMotion.reduceTransparencyOverride = nil }
 
         var failures = 0
         func report(_ name: String, _ problems: [String]) {
@@ -114,7 +118,7 @@ enum DesignRenderChecks {
                     ? []
                     : ["alpha is \(reduced.card.paperAlpha)"]
             )
-            WorkspaceMotion.reduceTransparencyOverride = nil
+            WorkspaceMotion.reduceTransparencyOverride = false
             if appearance == .dark {
                 report(
                     "two pane cards \(appearance.name): the unfocused card is darker",
