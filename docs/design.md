@@ -363,6 +363,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
   - The path follows `Space.titleToPath` later, in the body style and
     `secondaryLabelColor`, truncated in the middle. Its tooltip shows the
     full path.
+  - While a foreground program is actively producing output, a small native
+    activity spinner (`NSProgressIndicator`, `.spinning`, `.small`,
+    `isDisplayedWhenStopped = false`) sits before the title,
+    `Space.headerControls / 4` from it. The title line reserves the spinner's
+    intrinsic width, so starting or stopping work never moves the title. A
+    single output frame, such as one shell prompt, never starts it: the
+    spinner appears only after about 250 ms of continuing frames and stops
+    after about 400 ms with no output. Selection, find, scroll, resize and
+    font changes are not program activity. The spinner's accessibility label
+    is "Program running"; it leaves the VoiceOver tree while stopped, and the
+    pane's name stays the accessible title.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.
@@ -699,6 +710,8 @@ Every UI change is checked in:
   - the pane edge is one uniform separator hairline with Increase Contrast and
     absent at rest;
   - the header is 35 pt with a 13 pt medium title and a 13 pt regular path;
+  - the header's native activity spinner shows while the program is busy,
+    hides when idle and never moves the title;
   - the header capsule is 26 pt with 13 pt symbols, visible on the focused
     pane and on hover, and filled with the header-control tokens;
   - Settings uses the 240 pt sidebar, 38 pt rows, 10 pt cards and the grey

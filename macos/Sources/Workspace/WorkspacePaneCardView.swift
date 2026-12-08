@@ -241,6 +241,9 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
     public var subtitle: String?
     /// The untruncated path for the path label's tooltip.
     public var fullPath: String?
+    /// True while the foreground program is actively producing output. The
+    /// header shows a small native spinner before the title.
+    public var isBusy: Bool
     /// The display form of a bound shortcut, per command. A command without
     /// an entry shows no chord.
     public var shortcuts: [WorkspacePaneHeaderCommand: String]
@@ -249,12 +252,14 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         title: String,
         subtitle: String? = nil,
         fullPath: String? = nil,
-        shortcuts: [WorkspacePaneHeaderCommand: String] = [:]
+        shortcuts: [WorkspacePaneHeaderCommand: String] = [:],
+        isBusy: Bool = false
     ) {
         self.title = title
         self.subtitle = subtitle
         self.fullPath = fullPath
         self.shortcuts = shortcuts
+        self.isBusy = isBusy
     }
 }
 
@@ -921,6 +926,7 @@ private final class WorkspacePaneHeaderView: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
+    private let activity = NSProgressIndicator()
     private let controlStack: NSStackView
     /// The rounded control surface around the stack. It is a plain view with a
     /// layer fill, never glass.
@@ -929,14 +935,18 @@ private final class WorkspacePaneHeaderView: NSView {
     private let buttons: [NSButton]
     private var isHovering = false
     private var isActive = true
+    private var showsActivity = false
     private var zoomed = false
     private let clusterWidth: CGFloat
     private var textLeading: NSLayoutConstraint?
+    private var textAfterActivity: NSLayoutConstraint?
     private var controlsLeading: NSLayoutConstraint?
     private var controlsTrailing: NSLayoutConstraint?
     private var textCentre: NSLayoutConstraint?
     private var controlsCentre: NSLayoutConstraint?
+    private var activityCentre: NSLayoutConstraint?
     private var usesTrailingAnchor = true
+    private var reservesActivity = true
 
     private lazy var moreMenu: NSMenu = makeMoreMenu()
 
@@ -1030,6 +1040,19 @@ private final class WorkspacePaneHeaderView: NSView {
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(subtitleLabel)
 
+        // A native spinner before the title. It keeps its intrinsic width
+        // while stopped, so showing or hiding it never shifts the title.
+        // AppKit draws the small spinner in its standard secondary chrome
+        // tone; NSProgressIndicator has no tint property.
+        activity.style = .spinning
+        activity.controlSize = .small
+        activity.isDisplayedWhenStopped = false
+        activity.translatesAutoresizingMaskIntoConstraints = false
+        activity.setAccessibilityLabel("Program running")
+        activity.setAccessibilityIdentifier("pane.header.activity")
+        activity.setAccessibilityElement(false)
+
+        addSubview(activity)
         addSubview(textStack)
         addSubview(controlsHost)
 
@@ -1047,6 +1070,14 @@ private final class WorkspacePaneHeaderView: NSView {
             equalTo: leadingAnchor,
             constant: padding
         )
+        let activityLeading = activity.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: padding
+        )
+        let textAfterActivity = textStack.leadingAnchor.constraint(
+            equalTo: activity.trailingAnchor,
+            constant: chrome.headerControls / 4
+        )
         let controlsLeading = controlsHost.leadingAnchor.constraint(
             equalTo: leadingAnchor,
             constant: padding
@@ -1055,8 +1086,10 @@ private final class WorkspacePaneHeaderView: NSView {
             equalTo: trailingAnchor,
             constant: -padding
         )
-        textLeading.isActive = true
+        activityLeading.isActive = true
+        textAfterActivity.isActive = true
         self.textLeading = textLeading
+        self.textAfterActivity = textAfterActivity
         self.controlsLeading = controlsLeading
         self.controlsTrailing = controlsTrailing
 
@@ -1074,10 +1107,13 @@ private final class WorkspacePaneHeaderView: NSView {
 
         let textCentre = textStack.centerYAnchor.constraint(equalTo: centerYAnchor)
         let controlsCentre = controlsHost.centerYAnchor.constraint(equalTo: centerYAnchor)
+        let activityCentre = activity.centerYAnchor.constraint(equalTo: centerYAnchor)
         textCentre.isActive = true
         controlsCentre.isActive = true
+        activityCentre.isActive = true
         self.textCentre = textCentre
         self.controlsCentre = controlsCentre
+        self.activityCentre = activityCentre
 
         updateControlAnchors(force: true)
         updateControls(animated: false)
@@ -1143,6 +1179,7 @@ private final class WorkspacePaneHeaderView: NSView {
         let offset = centre - bounds.height / 2
         textCentre?.constant = offset
         controlsCentre?.constant = offset
+        activityCentre?.constant = offset
         textLeading?.constant = padding
         controlsLeading?.constant = padding
         controlsTrailing?.constant = -padding
@@ -1160,10 +1197,18 @@ private final class WorkspacePaneHeaderView: NSView {
     /// never spills over the neighbouring pane. Split Right stays reachable.
     private func updateControlAnchors(force: Bool = false) {
         let fits = bounds.width >= padding * 2 + clusterWidth
-        guard force || fits != usesTrailingAnchor else { return }
+        let activityWidth = activity.intrinsicContentSize.width
+        let activityGap = WorkspaceChrome.current.headerControls / 4
+        let reserves = fits
+            && bounds.width >= padding * 2 + activityWidth + activityGap + clusterWidth
+        guard force || fits != usesTrailingAnchor || reserves != reservesActivity else { return }
         usesTrailingAnchor = fits
+        reservesActivity = reserves
         controlsTrailing?.isActive = fits
         controlsLeading?.isActive = !fits
+        activity.isHidden = !reserves
+        textAfterActivity?.isActive = reserves
+        textLeading?.isActive = !reserves
     }
 
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
@@ -1171,6 +1216,15 @@ private final class WorkspacePaneHeaderView: NSView {
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         subtitleLabel.toolTip = model.fullPath ?? model.subtitle
+        if model.isBusy != showsActivity {
+            showsActivity = model.isBusy
+            activity.setAccessibilityElement(showsActivity)
+            if showsActivity {
+                activity.startAnimation(nil)
+            } else {
+                activity.stopAnimation(nil)
+            }
+        }
         self.zoomed = zoomed
         moreMenu.item(at: 0)?.state = zoomed ? .on : .off
         for (button, command, label) in [

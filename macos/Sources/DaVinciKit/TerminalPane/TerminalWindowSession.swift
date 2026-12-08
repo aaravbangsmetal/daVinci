@@ -713,6 +713,9 @@ public final class TerminalWindowSession: NSObject {
         view.onFocus = { [weak self] in
             self?.paneDidBecomeFocused(newPane)
         }
+        view.onBusyChange = { [weak self] in
+            self?.paneActivityChanged()
+        }
         client.setWakeHandler { [weak view] in
             view?.refresh()
         }
@@ -1113,6 +1116,9 @@ public final class TerminalWindowSession: NSObject {
             view.onFocus = { [weak self] in
                 self?.paneDidBecomeFocused(paneID)
             }
+            view.onBusyChange = { [weak self] in
+                self?.paneActivityChanged()
+            }
             view.client.setWakeHandler { [weak view] in
                 view?.refresh()
             }
@@ -1269,6 +1275,14 @@ public final class TerminalWindowSession: NSObject {
         onUpdate?()
     }
 
+    /// A pane's output started or stopped. Only the header changes, so the
+    /// session refreshes the titles rather than the whole layout.
+    private func paneActivityChanged() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.refreshHeaders()
+        }
+    }
+
     /// A pane's title line: an explicit rename, the program's display name,
     /// the directory name or the neutral starting state. The directory is the
     /// subtitle when it differs. A program that has exited leaves no name, so
@@ -1286,7 +1300,8 @@ public final class TerminalWindowSession: NSObject {
             title: title.title,
             subtitle: title.directory,
             fullPath: title.fullPath,
-            shortcuts: headerShortcuts()
+            shortcuts: headerShortcuts(),
+            isBusy: paneViews[paneID]?.isBusy ?? false
         )
     }
 
