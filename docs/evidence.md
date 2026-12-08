@@ -378,8 +378,8 @@ re-run once app terminal attachment (P11.6) lands.
 
 Measured 9 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, arm64), macOS 27.2.1
 (26B131), on AC power with Low Power Mode off. The harness ran five times on
-`a929fff` (the commit before the chrome changes in the report window) and five
-times on `40e67cb` (main at the time), with no other build running.
+`a929fff` (the earlier commit named in the issue) and five times on `40e67cb`
+(main at the time), with no other build running.
 
 | Rate | Scenario | `a929fff` p50 | `40e67cb` p50 | `a929fff` p99 | `40e67cb` p99 | `a929fff` max range | `40e67cb` max range |
 |---:|---|---:|---:|---:|---:|---:|---:|
@@ -409,7 +409,9 @@ frames in every case (600 idle, about 700 saturated, about 810 mixed) and the
 gate requires that minimum. At 600 frames p99 is the sixth-worst frame and at
 700 the seventh-worst, so a single stall moves `max` only. The self-test checks
 that a clean report with one 200 ms stall passes and that the old 92-sample
-report fails the sample-count requirement.
+report fails the sample-count requirement. Five runs of the new harness found
+one 50.2 ms frame in the 60 Hz saturated case; p99 in that run was 15.1 ms and
+the median p99 across the five runs was 6.6 ms.
 
 ## P15.6 idle power baseline
 
