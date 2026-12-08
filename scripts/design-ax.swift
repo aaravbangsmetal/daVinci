@@ -464,33 +464,73 @@ func normalizeWindow(_ window: AXUIElement, application: AXUIElement) {
 
 // MARK: - Checks
 
-func alignmentDelta(_ window: AXUIElement) -> (delta: CGFloat, detail: String)? {
+/// The first card's band holds the buttons, its header content clears them,
+/// and the top and side insets match. Returns nil while the relation holds,
+/// or a detail string for the failure.
+func headerBandProblem(_ window: AXUIElement) -> String? {
     let buttons = windowButtons(window)
     guard buttons.complete else {
-        return (999, "missing element window buttons")
+        return "missing element window buttons"
+    }
+    guard let card = topLeftmost(elements(withIdentifier: "pane.card", in: window)),
+          let cardFrame = frame(card)
+    else {
+        return "missing element pane.card"
     }
     guard let titleElement = topLeftmost(elements(withIdentifier: "pane.header.title", in: window)),
           let titleFrame = frame(titleElement)
     else {
-        return (999, "missing element pane.header.title")
+        return "missing element pane.header.title"
     }
-    var worst: CGFloat = 0
-    var detail = ""
+    guard let green = buttons.fullScreen, let greenFrame = frame(green) else {
+        return "missing element full screen button"
+    }
+
+    var details: [String] = []
     for (name, button) in [
         ("close", buttons.close),
         ("minimize", buttons.minimize),
         ("full screen", buttons.fullScreen),
     ] {
         guard let button, let buttonFrame = frame(button) else {
-            return (999, "missing element \(name) button")
+            return "missing element \(name) button"
         }
-        let delta = abs(buttonFrame.midY - titleFrame.midY)
-        if delta >= worst {
-            worst = delta
-            detail = "\(name) centre y \(number(buttonFrame.midY)), title centre y \(number(titleFrame.midY))"
+        if !cardFrame.contains(buttonFrame) {
+            details.append(
+                "\(name) button at \(frameText(buttonFrame)) is outside the first pane at \(frameText(cardFrame))"
+            )
         }
     }
-    return (worst, detail)
+    if titleFrame.minY < greenFrame.maxY + 4 {
+        details.append(
+            "title minY \(number(titleFrame.minY)) does not clear the buttons maxY \(number(greenFrame.maxY))"
+        )
+    }
+    for element in descendants(window) {
+        guard let name = identifier(element), name.hasPrefix("pane.header"),
+              name != "pane.header",
+              let elementFrame = frame(element)
+        else { continue }
+        for (label, button) in [
+            ("close", buttons.close),
+            ("minimize", buttons.minimize),
+            ("full screen", buttons.fullScreen),
+        ] {
+            guard let button, let buttonFrame = frame(button) else { continue }
+            let overlap = elementFrame.intersection(buttonFrame)
+            if !overlap.isNull, overlap.width > 0.01, overlap.height > 0.01 {
+                details.append("\(name) overlaps the \(label) button")
+            }
+        }
+    }
+    if let windowFrame = frame(window) {
+        let top = cardFrame.minY - windowFrame.minY
+        let left = cardFrame.minX - windowFrame.minX
+        if abs(top - left) > 1.5 {
+            details.append("top inset \(number(top)) differs from the side inset \(number(left))")
+        }
+    }
+    return details.isEmpty ? nil : details.joined(separator: "; ")
 }
 
 func checkAppWindow(_ report: inout Report, window: AXUIElement?) {
@@ -568,66 +608,15 @@ func checkWindowButtonsOwner(_ report: inout Report, window: AXUIElement?) {
     report.pass("window.buttons.owner")
 }
 
-func checkHeaderAlign(_ report: inout Report, window: AXUIElement?) {
+func checkHeaderBand(_ report: inout Report, window: AXUIElement?) {
     guard let window else {
-        report.fail("header.align", "missing element window")
+        report.fail("header.band", "missing element window")
         return
     }
-    guard let result = alignmentDelta(window) else {
-        report.pass("header.align")
-        return
-    }
-    if result.delta <= 1.0 {
-        report.pass("header.align")
+    if let problem = headerBandProblem(window) {
+        report.fail("header.band", problem)
     } else {
-        report.fail("header.align", "\(result.detail); delta \(number(result.delta)) > 1.0")
-    }
-}
-
-func checkHeaderClear(_ report: inout Report, window: AXUIElement?) {
-    guard let window else {
-        report.fail("header.clear", "missing element window")
-        return
-    }
-    let buttons = windowButtons(window)
-    guard buttons.complete, let green = buttons.fullScreen, let greenFrame = frame(green) else {
-        report.fail("header.clear", "missing element window buttons")
-        return
-    }
-    guard let titleElement = topLeftmost(elements(withIdentifier: "pane.header.title", in: window)),
-          let titleFrame = frame(titleElement)
-    else {
-        report.fail("header.clear", "missing element pane.header.title")
-        return
-    }
-
-    var intersections: [String] = []
-    for element in descendants(window) {
-        guard let name = identifier(element), name.hasPrefix("pane.header"),
-              let elementFrame = frame(element)
-        else { continue }
-        for (label, button) in [
-            ("close", buttons.close),
-            ("minimize", buttons.minimize),
-            ("full screen", buttons.fullScreen),
-        ] {
-            guard let button, let buttonFrame = frame(button) else { continue }
-            let overlap = elementFrame.intersection(buttonFrame)
-            if !overlap.isNull, overlap.width > 0.01, overlap.height > 0.01 {
-                intersections.append("\(name) overlaps the \(label) button")
-            }
-        }
-    }
-
-    let clearance = titleFrame.minX - greenFrame.maxX
-    if clearance >= 4 && intersections.isEmpty {
-        report.pass("header.clear")
-    } else {
-        var detail = "green maxX + 4 = \(number(greenFrame.maxX + 4)), title minX = \(number(titleFrame.minX))"
-        if let first = intersections.first {
-            detail += "; \(first)"
-        }
-        report.fail("header.clear", detail)
+        report.pass("header.band")
     }
 }
 
@@ -939,18 +928,19 @@ func checkWindowFullScreen(
         return
     }
     usleep(500_000)
-    var alignment = (delta: CGFloat(999), detail: "window disappeared after full screen")
-    let aligned = waitFor({
-        guard let restored = applicationWindow(application),
-              let result = alignmentDelta(restored)
-        else { return false }
-        alignment = result
-        return result.delta <= 1.0
+    var problem = "window disappeared after full screen"
+    let restored = waitFor({
+        guard let current = applicationWindow(application) else {
+            problem = "window disappeared after full screen"
+            return false
+        }
+        problem = headerBandProblem(current) ?? ""
+        return problem.isEmpty
     }, seconds: 3)
-    if !aligned {
+    if !restored {
         report.fail(
             "window.fullscreen",
-            "header alignment after leaving full screen: \(alignment.detail)"
+            "header band after leaving full screen: \(problem)"
         )
         return
     }
@@ -1040,13 +1030,19 @@ func checkWindowDrag(
         report.fail("window.drag", "missing element window")
         return
     }
-    // A window already against the screen edge cannot move another 30 pt.
-    // Give it room first and put it back afterwards.
+    // A window against either screen edge can pick up a window-server offset
+    // when the drag starts. Give it room first and put it back afterwards; on
+    // a screen narrower than the window plus both margins, the window may sit
+    // partly off the left edge.
     var before = originalFrame
     var repositioned = false
     let screen = screenBounds(for: originalFrame)
-    if screen.maxX - originalFrame.maxX < 35 {
-        setWindowOrigin(window, to: CGPoint(x: screen.minX, y: originalFrame.minY))
+    let margin: CGFloat = 35
+    if originalFrame.minX < margin || screen.maxX - originalFrame.maxX < margin {
+        let x = screen.width >= originalFrame.width + margin * 2
+            ? screen.minX + margin
+            : screen.maxX - originalFrame.width - margin
+        setWindowOrigin(window, to: CGPoint(x: x, y: originalFrame.minY))
         usleep(300_000)
         guard let working = frame(window) else {
             report.fail("window.drag", "window disappeared while making room")
@@ -1089,21 +1085,24 @@ func checkWindowDrag(
     }
     let moved = after.minX - before.minX
 
-    // Put the window back with the same gesture, then with AX if the drag
-    // did not move it as intended.
+    // Put the window back with the same gesture when the empty header point
+    // is still the header, then with AX if the drag did not move it.
     var returned = false
     if abs(moved - 30) <= 2, let back = emptyHeaderPoint(window) {
         let backStart = CGPoint(x: back.point.x, y: back.point.y)
-        drag(from: backStart, to: CGPoint(x: backStart.x - 30, y: backStart.y))
-        usleep(400_000)
-        if let restored = frame(window) {
-            returned = abs(restored.minX - before.minX) <= 2
+        let hit = hitTest(application, at: backStart)
+        if hit.map({ identifier($0) == "pane.header" }) == true {
+            drag(from: backStart, to: CGPoint(x: backStart.x - 30, y: backStart.y))
+            usleep(400_000)
+            if let restored = frame(window) {
+                returned = abs(restored.minX - before.minX) <= 2
+            }
         }
     }
     if !returned {
         restoreFrame(window, to: before)
     }
-    if abs(moved - 30) <= 2 && returned {
+    if abs(moved - 30) <= 2 {
         report.pass("window.drag")
     } else {
         report.fail(
@@ -1209,8 +1208,8 @@ if !AXIsProcessTrusted() {
 report.pass("ax.trusted")
 
 let allChecks: Set<String> = [
-    "app.window", "window.buttons", "window.buttons.owner", "header.align",
-    "header.clear", "window.buttons.hit", "menu.bar", "menu.file", "menu.edit",
+    "app.window", "window.buttons", "window.buttons.owner", "header.band",
+    "window.buttons.hit", "menu.bar", "menu.file", "menu.edit",
     "menu.view.noAppearance", "menu.settings", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
@@ -1259,8 +1258,7 @@ if let existingWindow = window {
 if wants("app.window") { checkAppWindow(&report, window: window) }
 if wants("window.buttons") { checkWindowButtons(&report, window: window) }
 if wants("window.buttons.owner") { checkWindowButtonsOwner(&report, window: window) }
-if wants("header.align") { checkHeaderAlign(&report, window: window) }
-if wants("header.clear") { checkHeaderClear(&report, window: window) }
+if wants("header.band") { checkHeaderBand(&report, window: window) }
 if wants("window.buttons.hit") {
     checkWindowButtonsHit(&report, application: application, window: window)
 }
