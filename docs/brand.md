@@ -81,21 +81,29 @@ paper `#F1ECE2` is a deeper variant of the Daylight background.
 
 | File | Role |
 |---|---|
-| `brand/icon.svg` | Editable source |
+| `brand/AppIcon.icon/` | Editable Icon Composer document; the app icon source |
+| `brand/icon.svg` | Flat source art the layers are derived from |
 | `brand/davinci-icon-1024.png` | Raster master for the site and store listings |
 
-The app bundle ships no icon: macOS shows its default application icon in the
-Dock and About panel. `tests/package` fails if `CFBundleIconFile` or an `.icns`
-returns. The SVG and PNG are for the site only. Do not add the Leonardo
-likeness, another owner's mark or a film/video motif.
+The bundle ships the icon through the macOS 26 pipeline (D34). The `.icon`
+document carries the background fill and three foreground layers: the mint
+arm, the paper arm and the cursor block. It has no baked rounded square, rim
+or background plate because the system applies the shape, glass and the dark
+and tinted variants.
 
 ### Icon pipeline
 
-The `V` above is retired as an app icon and no placeholder icon ships. A future
-app icon is a separate design task and follows the macOS 26 pipeline (D34): an
-Icon Composer `.icon` source, compiled by `actool` into `Assets.car` and named
-by `CFBundleIconName`. An `.icns` is only a fallback for systems before macOS
-26. Adding either updates `tests/package` in the same change.
+`scripts/bundle` compiles `brand/AppIcon.icon` with `actool` into `Assets.car`
+for macOS 26 and later and `AppIcon.icns` for macOS 14-15, then sets
+`CFBundleIconName` and `CFBundleIconFile` in `Info.plist`. A toolchain without
+`actool` prints one warning and builds the bundle without an icon, so the
+build never depends on Xcode. `tests/package` checks the compiled resources
+when `actool` is available.
+
+`ictool` from Icon Composer exports a PNG preview:
+`ictool brand/AppIcon.icon --export-image --output-file icon.png --platform
+macOS --rendition Default --width 1024 --height 1024 --scale 2`. Do not add the
+Leonardo likeness, another owner's mark or a film/video motif.
 
 ## Site
 
