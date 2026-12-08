@@ -52,14 +52,21 @@ plutil -extract LSApplicationCategoryType raw -o - "$plist" >/dev/null ||
 if plutil -extract LSEnvironment xml1 -o - "$plist" >/dev/null 2>&1; then
   fail "release bundle leaks a dev environment"
 fi
-# The bundle carries the compiled layered icon when actool is available.
-if xcrun --find actool >/dev/null 2>&1; then
+# The bundle carries the compiled layered icon when this actool accepts it.
+mkdir -p "$tmp/icon-probe"
+if xcrun --find actool >/dev/null 2>&1 &&
+   xcrun actool "$root/brand/AppIcon.icon" --compile "$tmp/icon-probe" \
+     --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon \
+     --target-device mac --enable-on-demand-resources NO >/dev/null 2>&1; then
   [ "$(plutil -extract CFBundleIconName raw -o - "$plist")" = AppIcon ] ||
     fail "bundle has no app icon name"
   [ "$(plutil -extract CFBundleIconFile raw -o - "$plist")" = AppIcon ] ||
     fail "bundle has no app icon file"
   [ -f "$bundle/Contents/Resources/Assets.car" ] || fail "bundle has no Assets.car"
   [ -f "$bundle/Contents/Resources/AppIcon.icns" ] || fail "bundle has no AppIcon.icns"
+else
+  ! plutil -extract CFBundleIconName raw -o - "$plist" >/dev/null 2>&1 ||
+    fail "bundle sets an icon name without compiling an icon"
 fi
 [ -f "$bundle/Contents/Resources/LICENSE" ] || fail "LICENSE is missing"
 [ -f "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ] || fail "notices are missing"
