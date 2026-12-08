@@ -5,7 +5,8 @@
   "notes": [
     "Targets come from docs/testing.md; limits start from the recorded baselines in docs/evidence.md.",
     "The ci profile gives the median frame work a 2x allowance and the p99 a 6x allowance for shared-host scheduling spikes. The release profile uses the target for both.",
-    "Structural guarantees such as the idle pacing fast path are never scaled.",
+    "Every pacing case must present at least 500 frames so the nearest-rank p99 excludes a single scheduler stall; at 50 samples p99 was the maximum frame.",
+    "Structural guarantees such as the idle pacing fast path and the pacing sample counts are never scaled.",
     "A change that misses a limit updates the baseline in the same PR only with a recorded measurement and reviewer agreement; never weaken a target there."
   ],
   "profiles": {
@@ -24,7 +25,7 @@
     "evidence": "docs/evidence.md#p84-pacing",
     "idle_wait_p99_max_us": 1000,
     "frame_work_target_us": 8000,
-    "min_samples": 50
+    "min_samples": 500
   },
   "terminal": {
     "evidence": "docs/evidence.md#p06-terminal-baselines",

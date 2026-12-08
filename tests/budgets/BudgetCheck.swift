@@ -78,6 +78,7 @@ struct PacingReport: Decodable {
         let samples: Int
         let p50: Double
         let p99: Double
+        let max: Double
     }
 
     struct Case: Decodable {
@@ -310,15 +311,17 @@ func makePacingCase(
     _ hz: Double,
     _ scenario: String,
     wait: Double,
+    samples: Int = 700,
     p50: Double? = nil,
-    present: Double
+    present: Double,
+    max: Double? = nil
 ) -> PacingReport.Case {
     PacingReport.Case(
         hz: hz,
         scenario: scenario,
-        wait: .init(samples: 400, p50: wait, p99: wait),
-        present: .init(samples: 400, p50: p50 ?? present, p99: present),
-        inputToPresent: .init(samples: 400, p50: wait + present, p99: wait + present)
+        wait: .init(samples: samples, p50: wait, p99: wait, max: wait),
+        present: .init(samples: samples, p50: p50 ?? present, p99: present, max: max ?? present),
+        inputToPresent: .init(samples: samples, p50: wait + present, p99: wait + present, max: wait + present)
     )
 }
 
@@ -389,6 +392,54 @@ func selfTest(baseline: Baseline) -> Int {
     expect(
         !evaluatePacing(slowMedian, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
         "over-budget median frame work fails",
+        &failures
+    )
+
+    let singleStall = PacingReport(
+        schema: "davinci.pacing.v1",
+        cases: [
+            makePacingCase(60, "idle", wait: 0, present: 4000),
+            makePacingCase(120, "idle", wait: 0, present: 4000),
+            makePacingCase(60, "saturated", wait: 700, present: 3500, max: 200_000),
+        ]
+    )
+    expect(
+        evaluatePacing(singleStall, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        "a single 200 ms stall passes",
+        &failures
+    )
+
+    let thinReport = PacingReport(
+        schema: "davinci.pacing.v1",
+        cases: [
+            makePacingCase(60, "idle", wait: 0, samples: 92, present: 4000),
+            makePacingCase(120, "idle", wait: 0, samples: 92, present: 4000),
+            makePacingCase(60, "saturated", wait: 700, samples: 92, present: 3500),
+        ]
+    )
+    expect(
+        !evaluatePacing(thinReport, baseline: baseline, scale: scale, p50Scale: p50Scale).isEmpty,
+        "too few samples fails even when p99 is clean",
+        &failures
+    )
+
+    let twiceTarget = PacingReport(
+        schema: "davinci.pacing.v1",
+        cases: [
+            makePacingCase(60, "idle", wait: 0, present: 4000),
+            makePacingCase(120, "idle", wait: 0, present: 4000),
+            makePacingCase(
+                60,
+                "saturated",
+                wait: 700,
+                p50: baseline.pacing.frameWorkTargetUs * 2,
+                present: baseline.pacing.frameWorkTargetUs * 2
+            ),
+        ]
+    )
+    expect(
+        !evaluatePacing(twiceTarget, baseline: baseline, scale: 1, p50Scale: 1).isEmpty,
+        "twice the frame target fails the release profile",
         &failures
     )
 

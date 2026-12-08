@@ -36,6 +36,12 @@ sample-count requirement are never scaled. The release profile uses the target i
 taken under high host load; they catch order-of-magnitude regressions rather
 than normal variation.
 
+Every pacing case must present at least 500 frames. The harness presents 600
+frames idle, about 700 saturated and about 810 mixed, so the nearest-rank p99
+is one of the six or seven worst frames. This follows issue #390: with the old
+50-frame minimum the saturated p99 was the single worst frame, and one 175 ms
+scheduler stall failed the gate while the same commit passed on a re-run.
+
 The parser also requires the expected schema and sample counts, so an empty,
 truncated or wrong report fails instead of passing.
 
