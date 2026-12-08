@@ -236,6 +236,7 @@ public final class TerminalWindowSession: NSObject {
         }
         containerView.layoutSubtreeIfNeeded()
         window.layoutIfNeeded()
+        applyWindowBase()
         if chrome == nil {
             let chrome = WindowChrome(window: window)
             chrome.onChange = { [weak self] in self?.updateWindowChromeLayout() }
@@ -275,6 +276,7 @@ public final class TerminalWindowSession: NSObject {
     public func apply(config: AppConfig, theme: SystemTheme) {
         self.config = config
         self.theme = theme
+        applyWindowBase()
         applyAppearance(to: paneView)
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
@@ -283,10 +285,19 @@ public final class TerminalWindowSession: NSObject {
 
     public func apply(theme: SystemTheme) {
         self.theme = theme
+        applyWindowBase()
         applyAppearance(to: paneView)
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
         }
+    }
+
+    /// The window base is the behind-window material in the workspace, so the
+    /// window itself stays clear even when the app applies a theme colour.
+    private func applyWindowBase() {
+        guard let window else { return }
+        window.isOpaque = false
+        window.backgroundColor = .clear
     }
 
     private func applyAppearance(to view: TerminalPaneView) {
