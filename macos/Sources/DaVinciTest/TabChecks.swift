@@ -62,7 +62,8 @@ enum TabChecks {
     }
 
     private static func titleChecks(_ check: (String, Bool) -> Void) {
-        check("tabs: default title", TabTitle().display == "Terminal")
+        check("tabs: default title", TabTitle().display == "Session")
+        check("tabs: the session fallback is not a program name", TabTitle.fallback != "Terminal")
         check(
             "tabs: program title beats directory",
             TabTitle(programTitle: "vim notes.txt", directory: "/Users/me/code").display
@@ -99,7 +100,7 @@ enum TabChecks {
         title.setProgramTitle(nil)
         check("tabs: cleared program falls back to directory", title.display == "project")
         title.setDirectory("")
-        check("tabs: cleared directory falls back", title.display == "Terminal")
+        check("tabs: cleared directory falls back", title.display == "Session")
 
         check(
             "tabs: control characters become one space",

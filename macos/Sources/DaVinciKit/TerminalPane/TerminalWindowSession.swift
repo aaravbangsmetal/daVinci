@@ -1027,7 +1027,7 @@ public final class TerminalWindowSession: NSObject {
         let tabID = tab.daemonTabID
         view.headerProvider = { [weak self] pane in
             self?.paneHeader(tabID: tabID, paneID: pane.description)
-                ?? WorkspacePaneHeader(title: TabTitle.fallback)
+                ?? WorkspacePaneHeader(title: PaneTitle.starting)
         }
         view.onHeaderCommand = { [weak self] _, command in
             self?.performHeaderCommand(command)
@@ -1242,25 +1242,23 @@ public final class TerminalWindowSession: NSObject {
         onUpdate?()
     }
 
-    /// A pane's title line: the program's display name and its directory,
-    /// from `pane.info`. Before the first answer, or from a daemon without
-    /// the method, the tab's title stands in.
+    /// A pane's title line: an explicit rename, the program's display name,
+    /// the directory name or the neutral starting state. The directory is the
+    /// subtitle when it differs. A program that has exited leaves no name, so
+    /// the directory or starting state shows again.
     private func paneHeader(tabID: String, paneID: String) -> WorkspacePaneHeader {
         let tab = tabs.first(where: { $0.daemonTabID == tabID })
         let info = paneInfo[paneID]
         let name = info.flatMap { programNamer.displayName(for: $0, readsFiles: endpoint == .local) }
-        let title = name
-            ?? tab.map { $0.tab.title.programTitle ?? $0.tab.title.display }
-            ?? TabTitle.fallback
-        let path = info?.cwd ?? tab?.tab.title.directory
-        let directory = path.map { path in
-            let home = NSHomeDirectory()
-            return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-        }
+        let title = PaneTitle(
+            explicitName: tab?.tab.title.explicitName,
+            programName: name,
+            cwd: info?.cwd ?? tab?.tab.title.directory
+        )
         return WorkspacePaneHeader(
-            title: title,
-            subtitle: directory == title ? nil : directory,
-            fullPath: path,
+            title: title.title,
+            subtitle: title.directory,
+            fullPath: title.fullPath,
             shortcuts: headerShortcuts()
         )
     }
