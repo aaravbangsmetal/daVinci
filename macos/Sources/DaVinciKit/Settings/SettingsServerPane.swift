@@ -155,7 +155,7 @@ struct ServerPane: View {
                         title: "Process",
                         detail: "Instance \(status.shortID)"
                     ) {
-                        Text("PID \(status.pid)")
+                        Text(verbatim: "PID \(status.pid)")
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
@@ -163,7 +163,7 @@ struct ServerPane: View {
                         title: "Sessions",
                         detail: "Panes and clients attached to this daemon."
                     ) {
-                        Text("\(status.panes) panes, \(status.clients) clients")
+                        Text(verbatim: sessionsText(status))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -224,6 +224,12 @@ struct ServerPane: View {
     private var statusText: String {
         guard daemon.isRunning else { return "Not running" }
         return daemon.status?.phaseLabel ?? "Running"
+    }
+
+    private func sessionsText(_ status: DaemonStatusFile) -> String {
+        let panes = "\(status.panes) " + (status.panes == 1 ? "pane" : "panes")
+        let clients = "\(status.clients) " + (status.clients == 1 ? "client" : "clients")
+        return "\(panes), \(clients)"
     }
 
     private var statusDetail: String {

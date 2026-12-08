@@ -877,11 +877,14 @@ func checkSettingsRemoteHosts(
     application: AXUIElement,
     allowClick: Bool
 ) {
-    guard let appMenu = menuBarItems(application).first,
-          let item = menuItems(of: appMenu).first(where: { title($0).hasPrefix("Settings") })
-    else {
+    let (parent, items) = settingsItems(in: application)
+    guard let item = items.first(where: { title($0).hasPrefix("Settings") }) else {
         report.fail("settings.remoteHosts", "missing Settings\u{2026} in the app menu")
         return
+    }
+    if let parent {
+        _ = AXUIElementPerformAction(parent, kAXPressAction as CFString)
+        usleep(200_000)
     }
     _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
     let opened = waitFor({

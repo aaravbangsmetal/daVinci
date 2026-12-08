@@ -77,7 +77,7 @@ struct NotificationsPane: View {
     }
 
     private func request() {
-        guard !requesting else { return }
+        guard !requesting, Bundle.main.bundleIdentifier != nil else { return }
         requesting = true
         Task {
             let result = await SystemNotificationPermission().requestPermission()
