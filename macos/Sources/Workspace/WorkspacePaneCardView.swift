@@ -7,11 +7,16 @@ import AppKit
 public struct WorkspaceChrome: @unchecked Sendable {
     public var headerFont: NSFont
     public var subtitleFont: NSFont
+    /// Space between the title and the path.
+    public var titleToPath: CGFloat
+    /// Space between the text and the control cluster.
     public var textGap: CGFloat
-    public var headerIconSize: CGFloat
+    /// Space between two header controls.
+    public var headerControls: CGFloat
     public var controlSize: CGFloat
-    public var controlSymbolSize: CGFloat
-    public var hoverDuration: TimeInterval
+    /// Wraps the header's control stack in the system glass on macOS 26+.
+    /// The fallback returns the stack itself, so older systems show it alone.
+    public var makeGlassCapsule: @MainActor (NSView, CGFloat) -> NSView
     /// Gap between the standard window buttons and the first header's content.
     public var windowButtonGap: CGFloat
     public var paneInset: CGFloat
@@ -34,11 +39,11 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public init(
         headerFont: NSFont,
         subtitleFont: NSFont,
+        titleToPath: CGFloat,
         textGap: CGFloat,
-        headerIconSize: CGFloat,
+        headerControls: CGFloat,
         controlSize: CGFloat,
-        controlSymbolSize: CGFloat,
-        hoverDuration: TimeInterval,
+        makeGlassCapsule: @escaping @MainActor (NSView, CGFloat) -> NSView,
         windowButtonGap: CGFloat,
         paneInset: CGFloat,
         paneGap: CGFloat,
@@ -55,11 +60,11 @@ public struct WorkspaceChrome: @unchecked Sendable {
     ) {
         self.headerFont = headerFont
         self.subtitleFont = subtitleFont
+        self.titleToPath = titleToPath
         self.textGap = textGap
-        self.headerIconSize = headerIconSize
+        self.headerControls = headerControls
         self.controlSize = controlSize
-        self.controlSymbolSize = controlSymbolSize
-        self.hoverDuration = hoverDuration
+        self.makeGlassCapsule = makeGlassCapsule
         self.windowButtonGap = windowButtonGap
         self.paneInset = paneInset
         self.paneGap = paneGap
@@ -80,11 +85,11 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public static let fallback = WorkspaceChrome(
         headerFont: NSFont.preferredFont(forTextStyle: .body),
         subtitleFont: NSFont.preferredFont(forTextStyle: .body),
+        titleToPath: 6,
         textGap: 6,
-        headerIconSize: 14,
+        headerControls: 4,
         controlSize: 24,
-        controlSymbolSize: 14,
-        hoverDuration: 0.12,
+        makeGlassCapsule: { content, _ in content },
         windowButtonGap: 10,
         paneInset: 8,
         paneGap: 8,
@@ -176,20 +181,29 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
 
 /// What a pane header shows. The host owns the facts; the card only draws them.
 public struct WorkspacePaneHeader: Equatable, Sendable {
-    public var symbolName: String
     public var title: String
+    /// The path as shown beside the title, with the home directory shortened.
     public var subtitle: String?
+    /// The untruncated path for the path label's tooltip.
+    public var fullPath: String?
+    /// The display form of a bound shortcut, per command. A command without
+    /// an entry shows no chord.
+    public var shortcuts: [WorkspacePaneHeaderCommand: String]
 
-    /// `symbolName` is kept for hosts that pass one; the title line shows
-    /// text only, since a program icon would be guessed rather than known.
-    public init(symbolName: String = "apple.terminal", title: String, subtitle: String? = nil) {
-        self.symbolName = symbolName
+    public init(
+        title: String,
+        subtitle: String? = nil,
+        fullPath: String? = nil,
+        shortcuts: [WorkspacePaneHeaderCommand: String] = [:]
+    ) {
         self.title = title
         self.subtitle = subtitle
+        self.fullPath = fullPath
+        self.shortcuts = shortcuts
     }
 }
 
-public enum WorkspacePaneHeaderCommand: Equatable, Sendable {
+public enum WorkspacePaneHeaderCommand: Hashable, Sendable {
     case splitRight
     case splitDown
     case newWindow
@@ -542,6 +556,22 @@ final class WorkspacePaneCardView: NSView {
     override func mouseExited(with event: NSEvent) { header.setHovering(false) }
 
     var areControlsVisible: Bool { header.controlsVisible }
+    /// The header's controls, for checks.
+    var headerControlButtons: [NSButton] { header.controlButtons }
+    /// The controls' frames in the card's coordinates, for checks.
+    var headerControlFrames: [NSRect] {
+        header.controlFrames.map { convert($0, from: header) }
+    }
+    /// The header's More menu, for checks.
+    var headerMoreMenu: NSMenu { header.moreMenuForTesting }
+    /// The path label's tooltip, for checks.
+    var headerPathToolTip: String? { header.pathToolTip }
+    /// The path label's frame in the card's coordinates, for checks.
+    var headerPathFrame: NSRect { convert(header.pathFrame, from: header) }
+    /// Code-level hover for the offscreen evidence renders.
+    func setHeaderHoveredForCheck(_ hovered: Bool) {
+        header.setHoverPreviewForCheck(hovered)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -664,87 +694,213 @@ final class PaneFocusVeil: NSView {
     }
 }
 
+
 /// A pane header control acts on the first click in an inactive window, as a
-/// title-bar control does, instead of only activating the window.
+/// title-bar control does, instead of only activating the window. While the
+/// pointer is inside, the glyph steps up from tertiary to secondary text.
 @MainActor
 private final class HeaderButton: NSButton {
+    private var hoverTracking: NSTrackingArea?
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        hoverTracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    func setHovering(_ hovering: Bool) {
+        contentTintColor = hovering ? .secondaryLabelColor : .tertiaryLabelColor
+    }
 }
 
-/// The title line: program name and folder. Controls show on the active
-/// pane and while the pointer is over the pane. Everything is placed by
-/// frame; the chrome never engages Auto Layout, which would pin the window
-/// through the split view.
+/// The title line: program name and folder, then the control cluster. The
+/// title and path share a horizontal stack; the cluster sits at the trailing
+/// edge. Auto Layout decides how much text fits, so the controls never overlap
+/// it, and the header view itself stays frame-placed by the card.
+///
+/// Controls show on the active pane and while the pointer is over the pane.
 @MainActor
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
     var padding: CGFloat = 10 {
-        didSet { if padding != oldValue { needsLayout = true } }
+        didSet {
+            guard padding != oldValue else { return }
+            updateControlAnchors()
+            needsUpdateConstraints = true
+        }
     }
     /// Only the top row's headers act as the title bar.
     var isTitleBarRow = false
     /// The content line in the header's coordinates, when it must meet the
     /// standard window buttons instead of the header's own centre.
     var contentCentre: CGFloat? {
-        didSet { if contentCentre != oldValue { needsLayout = true } }
+        didSet {
+            guard contentCentre != oldValue else { return }
+            needsUpdateConstraints = true
+        }
     }
 
-    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
+    private let textStack = NSStackView()
+    private let controlStack: NSStackView
+    private let controlsHost: NSView
     private let buttons: [NSButton]
     private var isHovering = false
     private var isActive = true
+    private var zoomed = false
+    private let clusterWidth: CGFloat
+    private var textLeading: NSLayoutConstraint?
+    private var controlsLeading: NSLayoutConstraint?
+    private var controlsTrailing: NSLayoutConstraint?
+    private var textCentre: NSLayoutConstraint?
+    private var controlsCentre: NSLayoutConstraint?
+    private var usesTrailingAnchor = true
+
+    private lazy var moreMenu: NSMenu = makeMoreMenu()
 
     init() {
-        buttons = [
-            Self.makeButton(symbol: "rectangle.split.2x1", label: "Split Right"),
-            Self.makeButton(symbol: "rectangle.split.1x2", label: "Split Down"),
-            Self.makeButton(symbol: "square.on.square", label: "New Window"),
-            Self.makeButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Zoom Pane"),
-            Self.makeButton(symbol: "xmark", label: "Close Pane"),
-        ]
+        let chrome = WorkspaceChrome.current
+        let splitRight = Self.makeButton(
+            symbol: "rectangle.split.2x1",
+            label: "Split Right",
+            identifier: "pane.header.splitRight"
+        )
+        let splitDown = Self.makeButton(
+            symbol: "rectangle.split.1x2",
+            label: "Split Down",
+            identifier: "pane.header.splitDown"
+        )
+        let close = Self.makeButton(
+            symbol: "xmark",
+            label: "Close",
+            identifier: "pane.header.close"
+        )
+        let more = Self.makeButton(
+            symbol: "ellipsis",
+            label: "More",
+            identifier: "pane.header.more"
+        )
+        let allButtons = [splitRight, splitDown, close, more]
+        buttons = allButtons
+        clusterWidth = CGFloat(allButtons.count) * chrome.controlSize
+            + CGFloat(allButtons.count - 1) * chrome.headerControls
+
+        controlStack = NSStackView(views: allButtons)
+        controlStack.orientation = .horizontal
+        controlStack.alignment = .centerY
+        controlStack.spacing = chrome.headerControls
+        controlStack.detachesHiddenViews = true
+        controlStack.translatesAutoresizingMaskIntoConstraints = false
+        controlStack.setContentHuggingPriority(.required, for: .horizontal)
+        controlStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        controlStack.setAccessibilityElement(false)
+
+        controlsHost = chrome.makeGlassCapsule(
+            controlStack,
+            chrome.controlSize / 2
+        )
+        controlsHost.translatesAutoresizingMaskIntoConstraints = false
+        controlsHost.setAccessibilityElement(false)
+
         super.init(frame: .zero)
+
         // A title row is one group for the live-window checks and VoiceOver.
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        setAccessibilityIdentifier("pane.header")
 
-        let chrome = WorkspaceChrome.current
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.contentTintColor = .secondaryLabelColor
-        iconView.setAccessibilityElement(false)
         titleLabel.font = chrome.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
         titleLabel.setAccessibilityIdentifier("pane.header.title")
+        titleLabel.setContentCompressionResistancePriority(
+            NSLayoutConstraint.Priority(rawValue: 251),
+            for: .horizontal
+        )
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
         subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.lineBreakMode = .byTruncatingHead
+        subtitleLabel.lineBreakMode = .byTruncatingMiddle
+        subtitleLabel.maximumNumberOfLines = 1
         subtitleLabel.setAccessibilityIdentifier("pane.header.path")
-        setAccessibilityIdentifier("pane.header")
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let actions = [
-            #selector(splitRight(_:)),
-            #selector(splitDown(_:)),
-            #selector(newWindow(_:)),
-            #selector(toggleZoom(_:)),
-            #selector(close(_:)),
-        ]
-        for (button, action) in zip(buttons, actions) {
+        textStack.orientation = .horizontal
+        textStack.alignment = .centerY
+        textStack.spacing = chrome.titleToPath
+        textStack.detachesHiddenViews = true
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+
+        addSubview(textStack)
+        addSubview(controlsHost)
+
+        for (button, action) in [
+            (splitRight, #selector(splitRightPressed(_:))),
+            (splitDown, #selector(splitDownPressed(_:))),
+            (close, #selector(closePressed(_:))),
+            (more, #selector(showMoreMenu(_:))),
+        ] {
             button.target = self
             button.action = action
-            addSubview(button)
         }
-        buttons[0].setAccessibilityIdentifier("pane.header.splitRight")
-        buttons[1].setAccessibilityIdentifier("pane.header.splitDown")
-        buttons[2].setAccessibilityIdentifier("pane.header.newWindow")
-        buttons[3].setAccessibilityIdentifier("pane.header.zoom")
-        buttons[4].setAccessibilityIdentifier("pane.header.close")
-        buttons[3].setButtonType(.pushOnPushOff)
-        addSubview(iconView)
-        addSubview(titleLabel)
-        addSubview(subtitleLabel)
+
+        let textLeading = textStack.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: padding
+        )
+        let controlsLeading = controlsHost.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: padding
+        )
+        let controlsTrailing = controlsHost.trailingAnchor.constraint(
+            equalTo: trailingAnchor,
+            constant: -padding
+        )
+        textLeading.isActive = true
+        self.textLeading = textLeading
+        self.controlsLeading = controlsLeading
+        self.controlsTrailing = controlsTrailing
+
+        // The text yields to the cluster, so the two never overlap. The
+        // cluster keeps its button count, control size and spacing exactly.
+        let textTrailing = textStack.trailingAnchor.constraint(
+            lessThanOrEqualTo: controlsHost.leadingAnchor,
+            constant: -chrome.textGap
+        )
+        textTrailing.priority = NSLayoutConstraint.Priority(rawValue: 999)
+        textTrailing.isActive = true
+
+        controlsHost.widthAnchor.constraint(equalToConstant: clusterWidth).isActive = true
+        controlsHost.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
+
+        let textCentre = textStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        let controlsCentre = controlsHost.centerYAnchor.constraint(equalTo: centerYAnchor)
+        textCentre.isActive = true
+        controlsCentre.isActive = true
+        self.textCentre = textCentre
+        self.controlsCentre = controlsCentre
+
+        updateControlAnchors(force: true)
         updateControls(animated: false)
     }
 
@@ -753,46 +909,100 @@ private final class WorkspacePaneHeaderView: NSView {
         nil
     }
 
-    private static func makeButton(symbol: String, label: String) -> NSButton {
+    private static func makeButton(symbol: String, label: String, identifier: String) -> HeaderButton {
         let chrome = WorkspaceChrome.current
-        let button = HeaderButton(frame: NSRect(
-            x: 0,
-            y: 0,
-            width: chrome.controlSize,
-            height: chrome.controlSize
-        ))
+        let fallback = NSImage(size: NSSize(width: chrome.controlSize, height: chrome.controlSize))
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? fallback
+        let button = HeaderButton(image: image, target: nil, action: nil)
         button.bezelStyle = .accessoryBarAction
         button.showsBorderOnlyWhileMouseInside = true
+        button.controlSize = .small
+        button.symbolConfiguration = .init(scale: .small)
+        button.contentTintColor = .tertiaryLabelColor
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = .init(pointSize: chrome.controlSymbolSize, weight: .regular)
-        button.contentTintColor = .secondaryLabelColor
-        setSymbol(button, symbol: symbol, label: label)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.setAccessibilityIdentifier(identifier)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
+        button.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            button.borderShape = .circle
+        }
+        #endif
         return button
     }
 
-    private static func setSymbol(_ button: NSButton, symbol: String, label: String) {
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
+    private static func tooltip(_ label: String, _ shortcut: String?) -> String {
+        guard let shortcut, !shortcut.isEmpty else { return label }
+        return "\(label) (\(shortcut))"
+    }
+
+    private func makeMoreMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let zoom = NSMenuItem(
+            title: "Zoom Pane",
+            action: #selector(toggleZoomFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        zoom.target = self
+        let newWindow = NSMenuItem(
+            title: "New Window",
+            action: #selector(newWindowFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        newWindow.target = self
+        menu.addItem(zoom)
+        menu.addItem(newWindow)
+        return menu
     }
 
     override var isFlipped: Bool { true }
 
+    override func updateConstraints() {
+        let centre = contentCentre ?? bounds.height / 2
+        let offset = centre - bounds.height / 2
+        textCentre?.constant = offset
+        controlsCentre?.constant = offset
+        textLeading?.constant = padding
+        controlsLeading?.constant = padding
+        controlsTrailing?.constant = -padding
+        super.updateConstraints()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateControlAnchors()
+        needsUpdateConstraints = true
+    }
+
+    /// The cluster follows the trailing edge while it fits beside the padding.
+    /// Below that it starts at the leading edge and clips at the card, so it
+    /// never spills over the neighbouring pane. Split Right stays reachable.
+    private func updateControlAnchors(force: Bool = false) {
+        let fits = bounds.width >= padding * 2 + clusterWidth
+        guard force || fits != usesTrailingAnchor else { return }
+        usesTrailingAnchor = fits
+        controlsTrailing?.isActive = fits
+        controlsLeading?.isActive = !fits
+    }
+
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
-        let chrome = WorkspaceChrome.current
-        let symbol = NSImage(systemSymbolName: model.symbolName, accessibilityDescription: nil)
-        // The symbol scales with the title's font, so both share a baseline.
-        iconView.image = symbol?.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: chrome.headerFont.pointSize, weight: .regular)
-        )
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
-        // A zoomed pane shows its toggle on, with the selected bezel.
-        let zoomButton = buttons[3]
-        zoomButton.state = zoomed ? .on : .off
-        let zoomSymbol = zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-        Self.setSymbol(zoomButton, symbol: zoomSymbol, label: zoomed ? "Restore Pane" : "Zoom Pane")
+        subtitleLabel.toolTip = model.fullPath ?? model.subtitle
+        self.zoomed = zoomed
+        moreMenu.item(at: 0)?.state = zoomed ? .on : .off
+        for (button, command, label) in [
+            (buttons[0], WorkspacePaneHeaderCommand.splitRight, "Split Right"),
+            (buttons[1], .splitDown, "Split Down"),
+            (buttons[2], .close, "Close"),
+        ] {
+            button.toolTip = Self.tooltip(label, model.shortcuts[command])
+        }
         needsLayout = true
     }
 
@@ -808,69 +1018,44 @@ private final class WorkspacePaneHeaderView: NSView {
         updateControls(animated: true)
     }
 
+    /// Code-level hover for the offscreen evidence renders. The mouse-owned
+    /// tracking areas call the same tint change.
+    func setHoverPreviewForCheck(_ hovered: Bool) {
+        setHovering(hovered)
+        for button in buttons {
+            (button as? HeaderButton)?.setHovering(hovered)
+        }
+    }
+
     var controlsVisible: Bool { isActive || isHovering }
+
+    /// The title label's frame, for checks.
+    var titleFrame: NSRect { convert(titleLabel.bounds, from: titleLabel) }
+    /// The path label's frame, for checks.
+    var pathFrame: NSRect { convert(subtitleLabel.bounds, from: subtitleLabel) }
+    /// The path label's tooltip, for checks.
+    var pathToolTip: String? { subtitleLabel.toolTip }
+    /// The four controls, for checks.
+    var controlButtons: [NSButton] { buttons }
+    /// The controls' frames in the header's coordinates, for checks.
+    var controlFrames: [NSRect] {
+        buttons.map { convert($0.bounds, from: $0) }
+    }
+    /// The More menu, for checks.
+    var moreMenuForTesting: NSMenu { moreMenu }
 
     private func updateControls(animated: Bool) {
         let alpha: CGFloat = controlsVisible ? 1 : 0
         if animated && window?.isVisible == true && !WorkspaceMotion.reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = WorkspaceChrome.current.hoverDuration
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                for button in buttons { button.animator().alphaValue = alpha }
+                context.duration = WorkspaceChrome.current.focusDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                controlsHost.animator().alphaValue = alpha
             }
         } else {
-            for button in buttons { button.alphaValue = alpha }
+            controlsHost.alphaValue = alpha
         }
         needsLayout = true
-    }
-
-    /// The title label's frame, for checks.
-    var titleFrame: NSRect { titleLabel.frame }
-
-    override func layout() {
-        super.layout()
-        let chrome = WorkspaceChrome.current
-        let midY = contentCentre ?? bounds.height / 2
-
-        let buttonSize = chrome.controlSize
-        let controlsLeft = max(0, bounds.width - padding - CGFloat(buttons.count) * buttonSize)
-        for (index, button) in buttons.enumerated() {
-            button.frame = NSRect(
-                x: controlsLeft + CGFloat(index) * buttonSize,
-                y: midY - buttonSize / 2,
-                width: buttonSize,
-                height: buttonSize
-            )
-        }
-
-        let iconSize = chrome.headerIconSize
-        iconView.frame = NSRect(
-            x: padding,
-            y: midY - iconSize / 2,
-            width: iconSize,
-            height: iconSize
-        )
-
-        // One line height for both labels keeps their baselines together.
-        let titleSize = titleLabel.fittingSize
-        let subtitleSize = subtitleLabel.isHidden ? .zero : subtitleLabel.fittingSize
-        let lineHeight = max(titleSize.height, subtitleSize.height)
-        let lineY = midY - lineHeight / 2
-        let textLimit = controlsVisible ? controlsLeft - chrome.textGap : bounds.width - padding
-        let iconTrailing = iconView.frame.maxX + chrome.textGap
-        let titleWidth = max(0, min(titleSize.width, textLimit - iconTrailing))
-        titleLabel.frame = NSRect(x: iconTrailing, y: lineY, width: titleWidth, height: lineHeight)
-        if subtitleLabel.isHidden {
-            subtitleLabel.frame = .zero
-        } else {
-            let subtitleX = titleLabel.frame.maxX + chrome.textGap
-            subtitleLabel.frame = NSRect(
-                x: subtitleX,
-                y: lineY,
-                width: max(0, min(subtitleSize.width, textLimit - subtitleX)),
-                height: lineHeight
-            )
-        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -885,6 +1070,17 @@ private final class WorkspacePaneHeaderView: NSView {
         }
     }
 
+    /// The group covers its controls, so the default hit test would answer
+    /// with the header itself. Answer with the control under the point in
+    /// screen coordinates; the rest of the empty row stays the header for
+    /// drags.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        if let button = buttons.first(where: { $0.accessibilityFrame().contains(point) }) {
+            return button
+        }
+        return super.accessibilityHitTest(point)
+    }
+
     private var doubleClickAction: TitleBarDoubleClickAction {
         TitleBarDoubleClickAction(
             preference: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
@@ -896,15 +1092,29 @@ private final class WorkspacePaneHeaderView: NSView {
     // belong to the header itself so a drag there moves the window.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
+        guard controlsVisible else { return self }
         if buttons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
-            return controlsVisible ? hit : self
+            return hit
         }
         return self
     }
 
-    @objc private func splitRight(_ sender: Any?) { onCommand?(.splitRight) }
-    @objc private func splitDown(_ sender: Any?) { onCommand?(.splitDown) }
-    @objc private func newWindow(_ sender: Any?) { onCommand?(.newWindow) }
-    @objc private func toggleZoom(_ sender: Any?) { onCommand?(.toggleZoom) }
-    @objc private func close(_ sender: Any?) { onCommand?(.close) }
+    @objc private func showMoreMenu(_ sender: NSButton) {
+        moreMenu.item(at: 0)?.state = zoomed ? .on : .off
+        if let event = NSApp.currentEvent {
+            NSMenu.popUpContextMenu(moreMenu, with: event, for: sender)
+        } else {
+            let point = NSPoint(
+                x: 0,
+                y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY
+            )
+            moreMenu.popUp(positioning: nil, at: point, in: sender)
+        }
+    }
+
+    @objc private func splitRightPressed(_ sender: Any?) { onCommand?(.splitRight) }
+    @objc private func splitDownPressed(_ sender: Any?) { onCommand?(.splitDown) }
+    @objc private func closePressed(_ sender: Any?) { onCommand?(.close) }
+    @objc private func toggleZoomFromMenu(_ sender: Any?) { onCommand?(.toggleZoom) }
+    @objc private func newWindowFromMenu(_ sender: Any?) { onCommand?(.newWindow) }
 }

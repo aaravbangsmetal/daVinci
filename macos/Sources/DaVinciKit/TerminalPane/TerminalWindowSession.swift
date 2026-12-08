@@ -281,6 +281,9 @@ public final class TerminalWindowSession: NSObject {
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
         }
+        for workspace in tabWorkspaces.values {
+            workspace.view.refreshHeaders()
+        }
     }
 
     public func apply(theme: SystemTheme) {
@@ -1240,10 +1243,27 @@ public final class TerminalWindowSession: NSObject {
             return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
         }
         return WorkspacePaneHeader(
-            symbolName: "apple.terminal",
             title: title,
-            subtitle: directory == title ? nil : directory
+            subtitle: directory == title ? nil : directory,
+            fullPath: path,
+            shortcuts: headerShortcuts()
         )
+    }
+
+    /// The header's tooltips show the live bindings, so a rebound chord reads
+    /// the same here as in the menu bar.
+    private func headerShortcuts() -> [WorkspacePaneHeaderCommand: String] {
+        let registry = config?.shortcuts ?? .defaults
+        let actions: [(WorkspacePaneHeaderCommand, ShortcutAction)] = [
+            (.splitRight, .splitRight),
+            (.splitDown, .splitDown),
+            (.close, .closePane),
+        ]
+        var labels: [WorkspacePaneHeaderCommand: String] = [:]
+        for (command, action) in actions {
+            labels[command] = registry.binding(for: action)?.display
+        }
+        return labels
     }
 
     // MARK: - Program names
