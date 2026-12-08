@@ -437,7 +437,7 @@ enum DesignRenderChecks {
         )
         workspace.cardStyle = .standard
         workspace.titlebarBand = DesignTokens.Height.titlebarBand
-        workspace.paneBackgroundColor = .textBackgroundColor
+        workspace.paneBackgroundColor = DesignTokens.Surface.pane
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
             right: WorkspacePaneHeader(title: "make", subtitle: "~/src", isBusy: true),
@@ -615,7 +615,7 @@ enum DesignRenderChecks {
         style.outerInset = 0
         let workspace = SplitWorkspaceView(frame: size, splitLayout: layout)
         workspace.cardStyle = style
-        workspace.paneBackgroundColor = .textBackgroundColor
+        workspace.paneBackgroundColor = DesignTokens.Surface.pane
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
             right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
@@ -626,7 +626,7 @@ enum DesignRenderChecks {
             let body = NSView()
             body.wantsLayer = true
             appearance.appearance.performAsCurrentDrawingAppearance {
-                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+                body.layer?.backgroundColor = DesignTokens.Surface.pane.cgColor
             }
             workspace.setContentView(body, for: pane)
         }
