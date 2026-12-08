@@ -241,6 +241,12 @@ This gives up exact pixel control of the buttons. The header follows AppKit's me
   a system material, and text stays opaque. Paper is the opaque alternative.
   Reduce Transparency falls back to paper. No hand-drawn gradient, rim,
   highlight or shadow.
+- **Tone.** The dark appearance sits one step deeper than the system surfaces:
+  `Tone.darkModeScale` (0.9) darkens the window and pane paper, the terminal
+  paper, its selection and its ANSI palette. Light, the accent and the system
+  label colours do not move, and the dark ANSI palette keeps the 4.5:1 AA
+  floor. The scale lives in `TerminalTheme.swift` because the terminal module
+  cannot see the chrome tokens.
 - **Focus.** The focused pane has its own paper, `Surface.paneFocused`, built
   from `textBackgroundColor` and `labelColor`, so it reads as a raised sheet.
   Inactive panes draw `Focus.veil` at `Focus.inactiveDim` (0.2) when two or

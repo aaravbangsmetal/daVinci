@@ -191,6 +191,10 @@ enum DesignRenderChecks {
                 "tokens: the terminal mono face is 13 pt",
                 DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
             )
+            report(
+                "tone \(appearance.name) matches the contract",
+                toneProblems(appearance)
+            )
 
             if let render = renderFullScreen(appearance: appearance) {
                 save(render.shot, "window-fullscreen-1470-\(appearance.name)", in: out)
@@ -433,7 +437,7 @@ enum DesignRenderChecks {
         )
         workspace.cardStyle = .standard
         workspace.titlebarBand = DesignTokens.Height.titlebarBand
-        workspace.paneBackgroundColor = .textBackgroundColor
+        workspace.paneBackgroundColor = DesignTokens.Surface.pane
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
             right: WorkspacePaneHeader(title: "make", subtitle: "~/src", isBusy: true),
@@ -611,7 +615,7 @@ enum DesignRenderChecks {
         style.outerInset = 0
         let workspace = SplitWorkspaceView(frame: size, splitLayout: layout)
         workspace.cardStyle = style
-        workspace.paneBackgroundColor = .textBackgroundColor
+        workspace.paneBackgroundColor = DesignTokens.Surface.pane
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
             right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
@@ -622,7 +626,7 @@ enum DesignRenderChecks {
             let body = NSView()
             body.wantsLayer = true
             appearance.appearance.performAsCurrentDrawingAppearance {
-                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+                body.layer?.backgroundColor = DesignTokens.Surface.pane.cgColor
             }
             workspace.setContentView(body, for: pane)
         }
@@ -976,10 +980,10 @@ enum DesignRenderChecks {
 
     // MARK: Terminal
 
-    /// A terminal capture of the paint a program can ask for: a 256-colour
-    /// band, a truecolour band, a reverse-video row and a default paper row.
-    /// The four rows share a fixed grid, so a missing fill reads as a gap in
-    /// the band rather than as a font difference.
+    /// A terminal capture of the paint a program can ask for: two ANSI
+    /// bands, a 256-colour band, a truecolour band, a reverse-video row and a
+    /// default paper row. The rows share a fixed grid, so a missing fill reads
+    /// as a gap in the band rather than as a font difference.
     static func renderTerminalBand(appearance: Appearance) -> (shot: Shot, problems: [String])? {
         let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
         let renderer = CoreTextTerminalRenderer(
@@ -988,7 +992,7 @@ enum DesignRenderChecks {
             displayScale: scale
         )
         let columns = 28
-        let rows = 4
+        let rows = 6
         let metrics = renderer.metrics
         let size = NSRect(
             x: 0,
@@ -1016,23 +1020,33 @@ enum DesignRenderChecks {
         }
         let palette = renderer.palette
         let expected: [(row: Int, name: String, color: RGB)] = [
-            (0, "256-colour", rgb(palette.resolve(
+            (0, "ANSI green", rgb(palette.resolve(
+                .indexed(10),
+                frameForeground: .defaultForeground,
+                frameBackground: .defaultBackground
+            ))),
+            (1, "ANSI red", rgb(palette.resolve(
+                .indexed(9),
+                frameForeground: .defaultForeground,
+                frameBackground: .defaultBackground
+            ))),
+            (2, "256-colour", rgb(palette.resolve(
                 .indexed(236),
                 frameForeground: .defaultForeground,
                 frameBackground: .defaultBackground
             ))),
-            (1, "truecolour", rgb(palette.resolve(
+            (3, "truecolour", rgb(palette.resolve(
                 .rgb(r: 200, g: 60, b: 30),
                 frameForeground: .defaultForeground,
                 frameBackground: .defaultBackground
             ))),
-            (2, "reverse-video", rgb(palette.foreground, over: palette.background)),
-            (3, "default paper", rgb(palette.background)),
+            (4, "reverse-video", rgb(palette.foreground, over: palette.background)),
+            (5, "default paper", rgb(palette.background)),
         ]
 
         var problems: [String] = []
-        if plan.backgrounds.count < 3 * columns {
-            problems.append("the plan paints \(plan.backgrounds.count) fills, want \(3 * columns)")
+        if plan.backgrounds.count < 5 * columns {
+            problems.append("the plan paints \(plan.backgrounds.count) fills, want \(5 * columns)")
         }
         // The last two columns of every row are spaces, clear of the glyphs.
         let column = columns - 2
@@ -1067,8 +1081,10 @@ enum DesignRenderChecks {
         }
         return TerminalFrame(
             columns: columns,
-            rows: 4,
+            rows: 6,
             screenRows: [
+                band(.indexed(10), text: "ANSI green"),
+                band(.indexed(9), text: "ANSI red"),
                 band(.indexed(236), text: "256-colour band"),
                 band(.rgb(r: 200, g: 60, b: 30), text: "truecolour band"),
                 TerminalRow(cells: reverse),
@@ -1636,6 +1652,65 @@ enum DesignRenderChecks {
             "translucency: Reduce Transparency makes the terminal paper opaque",
             abs((terminal.layer?.backgroundColor?.alpha ?? 0) - 1) < 0.01
         )
+    }
+
+    /// The dark appearance is one `Tone` step deeper than the system paper;
+    /// the light appearance and the accent are unchanged, and the dark palette
+    /// keeps AA.
+    static func toneProblems(_ appearance: Appearance) -> [String] {
+        var problems: [String] = []
+        let scale = Double(Tone.darkModeScale)
+        func scaled(_ rgb: RGB) -> RGB {
+            RGB(
+                Int((Double(rgb.r) * scale).rounded()),
+                Int((Double(rgb.g) * scale).rounded()),
+                Int((Double(rgb.b) * scale).rounded())
+            )
+        }
+        let surfaces = [
+            ("window", appearance.resolve(DesignTokens.Surface.window), appearance.resolve(.windowBackgroundColor)),
+            ("pane", appearance.resolve(DesignTokens.Surface.pane), appearance.resolve(.textBackgroundColor)),
+        ]
+        for (name, actual, system) in surfaces {
+            if appearance == .dark {
+                let want = scaled(system)
+                if actual.distance(to: want) > 2 {
+                    problems.append("\(name) is \(actual.hex), want \(want.hex)")
+                }
+            } else if actual != system {
+                problems.append("\(name) is \(actual.hex), want \(system.hex)")
+            }
+        }
+        let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
+        let palette = TerminalTheme.palette(for: variant)
+        let terminalPaper = RGB(
+            Int((palette.background.red * 255).rounded()),
+            Int((palette.background.green * 255).rounded()),
+            Int((palette.background.blue * 255).rounded())
+        )
+        let pane = appearance.resolve(DesignTokens.Surface.pane)
+        if pane.distance(to: terminalPaper) > 1 {
+            problems.append(
+                "the terminal paper \(terminalPaper.hex) does not match the pane \(pane.hex)"
+            )
+        }
+        if appearance == .dark {
+            let text = ThemeContrast.ratio(palette.foreground, palette.background)
+            if text < 7 {
+                problems.append(String(format: "text contrast is %.2f:1, want 7:1", text))
+            }
+            for (index, color) in palette.ansi.enumerated()
+            where ThemeContrast.ratio(color, palette.background) < Tone.minimumTextContrast {
+                let ratio = ThemeContrast.ratio(color, palette.background)
+                problems.append(
+                    String(
+                        format: "ANSI %d contrast is %.2f:1, want %.1f:1",
+                        index, ratio, Tone.minimumTextContrast
+                    )
+                )
+            }
+        }
+        return problems
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is

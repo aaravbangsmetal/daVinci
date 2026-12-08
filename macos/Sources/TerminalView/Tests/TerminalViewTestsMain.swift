@@ -1027,6 +1027,72 @@ struct TerminalViewTestsMain {
         view.layer?.backgroundColor = sentinel
         view.apply(theme: .dark)
         reporter.check("repeating the active palette touches nothing", view.layer?.backgroundColor == sentinel)
+
+        runToneTests(reporter: reporter)
+    }
+
+    /// The dark appearance is one scale deeper than the system paper; the
+    /// light palette and the accent do not move. The ANSI entries keep AA.
+    @MainActor
+    private static func runToneTests(reporter: Reporter) {
+        func resolve(_ color: NSColor, _ name: NSAppearance.Name) -> RGBAColor {
+            var resolved = RGBAColor(gray: 0)
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                let srgb = color.usingColorSpace(.sRGB) ?? color
+                resolved = RGBAColor(
+                    red: srgb.redComponent,
+                    green: srgb.greenComponent,
+                    blue: srgb.blueComponent,
+                    alpha: srgb.alphaComponent
+                )
+            }
+            return resolved
+        }
+        func near(_ first: RGBAColor, _ second: RGBAColor) -> Bool {
+            abs(first.red - second.red) < 1.0 / 255
+                && abs(first.green - second.green) < 1.0 / 255
+                && abs(first.blue - second.blue) < 1.0 / 255
+                && abs(first.alpha - second.alpha) < 1.0 / 255
+        }
+
+        let systemDark = resolve(.textBackgroundColor, .darkAqua)
+        let midnight = TerminalTheme.midnight
+        reporter.check(
+            "dark paper is exactly one tone step deeper",
+            near(midnight.background, Tone.scaled(systemDark)),
+            "\(midnight.background) vs \(Tone.scaled(systemDark))"
+        )
+        reporter.check(
+            "the dark step is ten percent",
+            abs(midnight.background.red / systemDark.red - Tone.darkModeScale) < 0.01
+        )
+        let systemLight = resolve(.textBackgroundColor, .aqua)
+        reporter.check(
+            "light paper does not move",
+            near(TerminalTheme.daylight.background, systemLight)
+        )
+        reporter.check(
+            "light ANSI does not move",
+            near(
+                TerminalTheme.daylight.ansi[10],
+                RGBAColor(red: 0x34 / 255, green: 0x77 / 255, blue: 0x34 / 255)
+            )
+        )
+        let oldGreen = RGBAColor(red: 0xA8 / 255, green: 0xE6 / 255, blue: 0x92 / 255)
+        reporter.check(
+            "a dark ANSI sample takes the tone step",
+            near(midnight.ansi[10], Tone.scaled(oldGreen)),
+            "\(midnight.ansi[10]) vs \(Tone.scaled(oldGreen))"
+        )
+        reporter.check(
+            "the darkest ANSI entry still keeps AA",
+            ThemeContrast.ratio(midnight.ansi[8], midnight.background)
+                >= Tone.minimumTextContrast
+        )
+        reporter.check(
+            "the accent is unchanged",
+            near(midnight.cursor, resolve(.controlAccentColor, .darkAqua))
+        )
     }
 
     @MainActor

@@ -1,4 +1,5 @@
 import AppKit
+import TerminalView
 
 /// The only source of UI constants. See `docs/design.md` section 2.
 /// A missing value is added here and in the contract in the same change.
@@ -6,16 +7,18 @@ import AppKit
 /// Chrome surfaces are semantic system colours. They follow light and dark,
 /// Increase Contrast, the accent and key-window state without a token per
 /// appearance; only genuinely app-specific metrics live here as numbers.
+/// The dark appearance takes one documented step deeper through `Tone`.
 public enum DesignTokens {
     // MARK: Surfaces
 
     /// Semantic system surfaces. The window, pane edges and overlays take
     /// their tone from AppKit, so a theme switch is one appearance change.
+    /// In dark they are one `Tone.darkModeScale` deeper; light does not move.
     public enum Surface {
         /// The window behind the pane cards and the gap between them.
-        public static var window: NSColor { .windowBackgroundColor }
+        public static var window: NSColor { Tone.darkened(.windowBackgroundColor) }
         /// A pane's paper when it is not focused, and the base of Paper.
-        public static var pane: NSColor { .textBackgroundColor }
+        public static var pane: NSColor { Tone.darkened(.textBackgroundColor) }
         /// The focused pane's paper. It reads as a raised sheet: a little
         /// lighter in dark and a little warmer in light. It is built only
         /// from the semantic text background and label colours, so light and
@@ -25,20 +28,20 @@ public enum DesignTokens {
             NSColor(name: nil) { appearance in
                 var paper = NSColor.textBackgroundColor
                 appearance.performAsCurrentDrawingAppearance {
-                    let mix: CGFloat =
+                    let dark =
                         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                        ? 0.06
-                        : 0.04
-                    paper = NSColor.textBackgroundColor.blended(
+                    let base = dark ? Tone.deeper(.textBackgroundColor) : .textBackgroundColor
+                    let mix: CGFloat = dark ? 0.06 : 0.04
+                    paper = base.blended(
                         withFraction: mix,
                         of: NSColor.labelColor
-                    ) ?? NSColor.textBackgroundColor
+                    ) ?? base
                 }
                 return paper
             }
         }
         /// Panels and popovers.
-        public static var overlay: NSColor { .windowBackgroundColor }
+        public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
         /// The pane paper's alpha over the system material when the pane
         /// material is Glass. Glyphs stay fully opaque; Paper draws at 1.
         public static let paneGlassAlpha: CGFloat = 0.82

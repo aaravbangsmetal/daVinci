@@ -41,11 +41,88 @@ public enum TerminalColorScheme: UInt8, Sendable {
     }
 }
 
+/// The one tone scale shared by the chrome and the terminal. The dark
+/// appearance sits one step deeper: surface colours and the ANSI palette are
+/// multiplied toward black in sRGB, while the system label colours, the accent
+/// and the light appearance stay as they are. The scale lives here because the
+/// terminal module cannot see the chrome tokens; `DesignTokens.Surface` uses
+/// the same value through `darkened`.
+public enum Tone {
+    /// The dark appearance's depth: a ten percent step toward black.
+    public static let darkModeScale: CGFloat = 0.9
+
+    /// The WCAG AA floor for body text on the terminal paper.
+    public static let minimumTextContrast: Double = 4.5
+
+    /// A semantic colour, one scale deeper in the dark appearance only. The
+    /// result stays dynamic; resolve it inside
+    /// `performAsCurrentDrawingAppearance`.
+    public static func darkened(_ color: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
+                    return
+                }
+                resolved = deeper(color)
+            }
+            return resolved
+        }
+    }
+
+    /// The concrete one-step-deeper form of a colour already resolved for the
+    /// current drawing appearance.
+    public static func deeper(_ color: NSColor) -> NSColor {
+        color.blended(withFraction: 1 - darkModeScale, of: .black) ?? color
+    }
+
+    /// One palette entry at the dark scale. The alpha is preserved.
+    public static func scaled(_ color: RGBAColor) -> RGBAColor {
+        RGBAColor(
+            red: color.red * darkModeScale,
+            green: color.green * darkModeScale,
+            blue: color.blue * darkModeScale,
+            alpha: color.alpha
+        )
+    }
+
+    /// A scaled entry, lifted toward white just enough to keep
+    /// `minimumTextContrast` against `background`. The two dimmest ANSI entries
+    /// need it once the paper is deeper; the rest stay at the scale.
+    public static func keepingTextContrast(
+        _ color: RGBAColor,
+        against background: RGBAColor,
+        minimum: Double = minimumTextContrast
+    ) -> RGBAColor {
+        guard ThemeContrast.ratio(color, background) < minimum else { return color }
+        func lifted(_ fraction: CGFloat) -> RGBAColor {
+            RGBAColor(
+                red: color.red + (1 - color.red) * fraction,
+                green: color.green + (1 - color.green) * fraction,
+                blue: color.blue + (1 - color.blue) * fraction,
+                alpha: color.alpha
+            )
+        }
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        for _ in 0..<20 {
+            let middle = (low + high) / 2
+            if ThemeContrast.ratio(lifted(middle), background) >= minimum {
+                high = middle
+            } else {
+                low = middle
+            }
+        }
+        return lifted(high)
+    }
+}
+
 /// Light and dark palettes. Surface, text, cursor and selection resolve from
 /// system colours so the grid blends with the pane material and follows the
 /// accent colour and Increase Contrast. ANSI entries have no system equivalent
 /// that stays readable on both surfaces, so they are original values checked
-/// for contrast by the theme tests.
+/// for contrast by the theme tests. The dark palette takes the one `Tone` step;
+/// the light palette does not move.
 public enum TerminalTheme {
     public static var daylight: TerminalPalette { palette(for: .light) }
     public static var midnight: TerminalPalette { palette(for: .dark) }
@@ -66,20 +143,31 @@ public enum TerminalTheme {
             if let appearance { appearance.performAsCurrentDrawingAppearance(draw) } else { draw() }
             return resolved
         }
+        let dark = variant == .dark
+        let background = dark ? Tone.scaled(resolve(.textBackgroundColor)) : resolve(.textBackgroundColor)
         let cursor = resolve(.controlAccentColor)
         // Whichever system text colour reads best on the accent block.
         let inks = [resolve(.textColor), resolve(.textBackgroundColor)]
         let cursorText = inks.max {
             ThemeContrast.ratio($0, cursor) < ThemeContrast.ratio($1, cursor)
         } ?? inks[0]
+        let ansi = dark
+            ? midnightANSI.map {
+                Tone.keepingTextContrast(Tone.scaled($0), against: background)
+            }
+            : daylightANSI
         return TerminalPalette(
             foreground: resolve(.labelColor),
-            background: resolve(.textBackgroundColor),
+            background: background,
             cursor: cursor,
             cursorText: cursorText,
-            selection: resolve(.selectedTextBackgroundColor),
-            selectionInactive: resolve(.unemphasizedSelectedTextBackgroundColor),
-            ansi: variant == .dark ? midnightANSI : daylightANSI
+            selection: dark
+                ? Tone.scaled(resolve(.selectedTextBackgroundColor))
+                : resolve(.selectedTextBackgroundColor),
+            selectionInactive: dark
+                ? Tone.scaled(resolve(.unemphasizedSelectedTextBackgroundColor))
+                : resolve(.unemphasizedSelectedTextBackgroundColor),
+            ansi: ansi
         )
     }
 
@@ -96,8 +184,11 @@ public enum TerminalTheme {
     }
 
     /// A semantic panel background; a real `NSVisualEffectView` cannot be
-    /// composited inside the grid's bitmap.
-    public static var hoverPreviewBackground: NSColor { .windowBackgroundColor }
+    /// composited inside the grid's bitmap. It takes the same dark tone step
+    /// as the window material behind the panes.
+    public static var hoverPreviewBackground: NSColor {
+        Tone.darkened(.windowBackgroundColor)
+    }
 
     public static let hoverPreviewInset: CGFloat = 6
     public static let hoverPreviewCornerRadius: CGFloat = 4
