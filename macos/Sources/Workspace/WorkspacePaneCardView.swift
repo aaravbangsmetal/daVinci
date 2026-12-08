@@ -253,12 +253,20 @@ enum WorkspaceMotion {
         _ changes: () -> Void,
         completion: (@MainActor @Sendable () -> Void)? = nil
     ) {
+        let handler: (@Sendable () -> Void)?
+        if let completion {
+            handler = { @Sendable in
+                MainActor.assumeIsolated { completion() }
+            }
+        } else {
+            handler = nil
+        }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = reduceMotion ? 0 : duration
             context.timingFunction = timingFunction
             context.allowsImplicitAnimation = true
             changes()
-        }, completionHandler: completion.map { done in { MainActor.assumeIsolated { done() } } })
+        }, completionHandler: handler)
     }
 }
 
