@@ -190,13 +190,14 @@ extension FinderItem {
         )
     }
 
-    /// The always-present row that starts the connect flow from ⌘K.
+    /// The always-present row that starts the connect flow from ⌘K. It opens
+    /// the same quick-connect panel as File › Add Remote Host….
     public static func connectMachinePrompt() -> FinderItem {
         FinderItem(
             id: .connectMachine,
             kind: .machine,
-            title: "Connect to a Machine…",
-            detail: "Type user@host or pick a Mac you already use",
+            title: "Connect to a Host…",
+            detail: "Type user@host, ssh://user@host or pick a saved host",
             keywords: ["ssh", "remote", "host", "machine", "connect"],
             action: .promptConnectMachine
         )
