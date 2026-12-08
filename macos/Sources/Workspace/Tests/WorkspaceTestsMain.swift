@@ -51,6 +51,7 @@ struct WorkspaceTestsMain {
         coalescerChecks(reporter)
         viewChecks(reporter)
         viewGeometryChecks(reporter)
+        splitDividerChecks(reporter)
         windowChromeChecks(reporter)
         paneHeaderChecks(reporter)
         resizeStormChecks(reporter)
@@ -635,16 +636,36 @@ struct WorkspaceTestsMain {
         )
         twoPane.isAutomaticResizeDraining = false
         _ = try! twoPane.splitPane(a, direction: .right, newPane: b, splitID: id(201))
-        twoPane.minimumPaneSize = 200
+        twoPane.minimumPaneWidth = 200
+        twoPane.minimumPaneHeight = 120
         twoPane.previewDividerRatio(id(201), ratio: 0.01)
         reporter.check(
-            "divider drag keeps a left-side minimum",
+            "width clamp keeps a left-side minimum",
             twoPane.splitLayout.splitNode(id(201))?.ratio == 0.2
         )
         twoPane.previewDividerRatio(id(201), ratio: 0.99)
         reporter.check(
-            "divider drag keeps a right-side minimum",
+            "width clamp keeps a right-side minimum",
             twoPane.splitLayout.splitNode(id(201))?.ratio == 0.8
+        )
+
+        let vertical = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            splitLayout: SplitLayout(pane: a)
+        )
+        vertical.isAutomaticResizeDraining = false
+        _ = try! vertical.splitPane(a, direction: .down, newPane: b, splitID: id(203))
+        vertical.minimumPaneWidth = 200
+        vertical.minimumPaneHeight = 120
+        vertical.previewDividerRatio(id(203), ratio: 0.01)
+        reporter.check(
+            "height clamp keeps a top-side minimum",
+            approx(vertical.splitLayout.splitNode(id(203))?.ratio ?? 0, 0.2)
+        )
+        vertical.previewDividerRatio(id(203), ratio: 0.99)
+        reporter.check(
+            "height clamp keeps a bottom-side minimum",
+            approx(vertical.splitLayout.splitNode(id(203))?.ratio ?? 0, 0.8)
         )
 
         let cramped = SplitWorkspaceView(
@@ -653,11 +674,260 @@ struct WorkspaceTestsMain {
         )
         cramped.isAutomaticResizeDraining = false
         _ = try! cramped.splitPane(a, direction: .right, newPane: b, splitID: id(202))
-        cramped.minimumPaneSize = 200
+        cramped.minimumPaneWidth = 200
+        cramped.minimumPaneHeight = 120
         cramped.previewDividerRatio(id(202), ratio: 0.01)
         reporter.check(
             "a view too small for two minimums falls back to the model range",
             cramped.splitLayout.splitNode(id(202))?.ratio == WorkspaceLimits.minRatio
+        )
+    }
+
+    /// The model owns one ratio per split. Moving or equalizing one split must
+    /// leave its parent and its sibling's nested split untouched.
+    @MainActor
+    private static func splitDividerChecks(_ reporter: Reporter) {
+        do {
+            let fixture = try fourPaneFixture()
+            var layout = fixture.layout
+            try layout.setRatio(fixture.left, ratio: 0.8)
+            reporter.check(
+                "a nested split keeps its own ratio",
+                approx(layout.splitNode(fixture.left)?.ratio ?? 0, 0.8)
+            )
+            reporter.check(
+                "a nested split leaves its sibling's ratio alone",
+                layout.splitNode(fixture.right)?.ratio == 0.5
+            )
+            reporter.check(
+                "a nested split leaves the parent ratio alone",
+                layout.splitNode(id(101))?.ratio == 0.5
+            )
+            try layout.setRatio(fixture.right, ratio: 0.25)
+            reporter.check(
+                "the other nested split still keeps its ratio",
+                approx(layout.splitNode(fixture.left)?.ratio ?? 0, 0.8)
+            )
+            reporter.check(
+                "a nested split change leaves the parent ratio alone",
+                layout.splitNode(id(101))?.ratio == 0.5
+            )
+
+            var parent = fixture.layout
+            try parent.setRatio(id(101), ratio: 0.3)
+            reporter.check(
+                "a parent ratio change leaves both nested splits alone",
+                parent.splitNode(fixture.left)?.ratio == 0.5
+                    && parent.splitNode(fixture.right)?.ratio == 0.5
+            )
+
+            // Geometry clamps the drawn and reported placements without
+            // rewriting the model ratios.
+            var squeezed = fixture.layout
+            try squeezed.setRatio(id(101), ratio: WorkspaceLimits.minRatio)
+            try squeezed.setRatio(fixture.left, ratio: WorkspaceLimits.minRatio)
+            let minimum = WorkspacePaneMinimum(width: 280, height: 160)
+            let viewport = WorkspaceViewport(width: 1_000, height: 600)
+            let placements = WorkspaceGeometry.panes(
+                of: squeezed,
+                in: viewport,
+                minimum: minimum
+            )
+            reporter.check(
+                "clamped geometry keeps every pane width",
+                placements.allSatisfy { $0.rect.width >= 280 },
+                placements.map { "\($0.rect.width)" }.joined(separator: ",")
+            )
+            reporter.check(
+                "clamped geometry keeps every pane height",
+                placements.allSatisfy { $0.rect.height >= 160 },
+                placements.map { "\($0.rect.height)" }.joined(separator: ",")
+            )
+            let ratios = WorkspaceGeometry.clampedRatios(
+                of: squeezed,
+                in: viewport,
+                minimum: minimum
+            )
+            reporter.check(
+                "the clamped ratio is not written back to the model",
+                squeezed.splitNode(id(101))?.ratio == WorkspaceLimits.minRatio
+                    && squeezed.splitNode(fixture.left)?.ratio == WorkspaceLimits.minRatio
+            )
+            reporter.check(
+                "each split clamps against its own axis",
+                approx(ratios[fixture.left] ?? 0, 161.0 / 600.0, 0.001)
+                    && approx(ratios[fixture.right] ?? 0, 0.5, 0.001)
+                    && approx(ratios[id(101)] ?? 0, 281.0 / 1_000.0, 0.001)
+            )
+            let clampedDividers = WorkspaceGeometry.dividers(
+                of: squeezed,
+                in: viewport,
+                minimum: minimum
+            )
+            reporter.check(
+                "clamped dividers are still one per split",
+                clampedDividers.count == 3
+            )
+        } catch {
+            reporter.check("2x2 fixture builds", false, "\(error)")
+        }
+
+        // The real split views: dragging one column's row divider leaves the
+        // other column's row divider and the parent divider where they were.
+        let a = id(1)
+        let right = id(2)
+        let leftLower = id(3)
+        let rightLower = id(4)
+        var layout = SplitLayout(pane: a)
+        let c = try! layout.split(a, direction: .right, newPane: right, splitID: id(101))
+        _ = try! layout.split(a, direction: .down, newPane: leftLower, splitID: id(102))
+        _ = try! layout.split(c, direction: .down, newPane: rightLower, splitID: id(103))
+        try! layout.focus(a)
+
+        let size = NSSize(width: 1_200, height: 800)
+        let view = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: size),
+            splitLayout: layout
+        )
+        view.isAutomaticResizeDraining = false
+        view.cardStyle = .standard
+        view.minimumPaneWidth = 280
+        view.minimumPaneHeight = 160
+        view.headerProvider = { _ in WorkspacePaneHeader(title: "pane") }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        defer { window.close() }
+
+        guard let leftPos = view.dividerPositionForCheck(id(102)),
+              let rightPos = view.dividerPositionForCheck(id(103)),
+              let rootPos = view.dividerPositionForCheck(id(101)),
+              let leftExtent = view.splitExtentForCheck(id(102)),
+              let rightExtent = view.splitExtentForCheck(id(103)) else {
+            reporter.check("2x2 split views exist", false)
+            return
+        }
+        view.simulateDividerDragForCheck(id(102), to: leftExtent * 0.75)
+        view.layoutSubtreeIfNeeded()
+        let leftAfter = view.dividerPositionForCheck(id(102)) ?? -1
+        let rightAfter = view.dividerPositionForCheck(id(103)) ?? -1
+        let rootAfter = view.dividerPositionForCheck(id(101)) ?? -1
+        reporter.check(
+            "dragging the left row divider moves it",
+            leftAfter > leftPos + 10,
+            "left \(leftPos) -> \(leftAfter)"
+        )
+        reporter.check(
+            "dragging the left row divider leaves the right row divider alone",
+            abs(rightAfter - rightPos) <= 1,
+            "right \(rightPos) -> \(rightAfter) of \(rightExtent)"
+        )
+        reporter.check(
+            "dragging a nested divider leaves the parent divider alone",
+            abs(rootAfter - rootPos) <= 1,
+            "root \(rootPos) -> \(rootAfter)"
+        )
+        reporter.check(
+            "dragging a nested divider keeps the sibling nested ratio",
+            view.splitLayout.splitNode(id(103))?.ratio == 0.5
+        )
+        reporter.check(
+            "dragging a nested divider keeps the parent ratio",
+            view.splitLayout.splitNode(id(101))?.ratio == 0.5
+        )
+
+        // A nested ratio survives a parent resize. Only its pixel position
+        // scales with the parent; the value stays.
+        view.simulateDividerDragForCheck(id(103), to: rightExtent * 0.7)
+        let nestedBefore = view.splitLayout.splitNode(id(103))?.ratio ?? 0
+        let rightExtentBefore = view.splitExtentForCheck(id(103)) ?? 0
+        let rightPositionBefore = view.dividerPositionForCheck(id(103)) ?? 0
+        view.setFrameSize(NSSize(width: 1_500, height: 900))
+        view.layoutSubtreeIfNeeded()
+        let nestedAfter = view.splitLayout.splitNode(id(103))?.ratio ?? 0
+        let rightExtentAfter = view.splitExtentForCheck(id(103)) ?? 0
+        let rightPositionAfter = view.dividerPositionForCheck(id(103)) ?? 0
+        reporter.check(
+            "a parent resize keeps the nested model ratio",
+            approx(nestedAfter, nestedBefore),
+            "\(nestedBefore) -> \(nestedAfter)"
+        )
+        reporter.check(
+            "a parent resize scales the nested divider by its own ratio",
+            approx(
+                Double(rightPositionAfter / max(rightExtentAfter, 1)),
+                nestedBefore,
+                0.01
+            ),
+            "before \(rightPositionBefore)/\(rightExtentBefore) after \(rightPositionAfter)/\(rightExtentAfter)"
+        )
+        reporter.check(
+            "the resized divider stays within the height minimum",
+            rightPositionAfter >= 160 - 1
+        )
+
+        // Both axes clamp a real drag, not just the model helper.
+        view.setFrameSize(size)
+        view.layoutSubtreeIfNeeded()
+        let fullHeight = view.splitExtentForCheck(id(103)) ?? 0
+        view.simulateDividerDragForCheck(id(103), to: 0)
+        view.layoutSubtreeIfNeeded()
+        let topRatio = view.splitLayout.splitNode(id(103))?.ratio ?? 0
+        reporter.check(
+            "a real drag clamps at the height minimum",
+            approx(topRatio, 160.0 / Double(fullHeight), 0.01),
+            "\(topRatio) for \(fullHeight)"
+        )
+        let fullWidth = view.splitExtentForCheck(id(101)) ?? 0
+        view.simulateDividerDragForCheck(id(101), to: 0)
+        view.layoutSubtreeIfNeeded()
+        let columnRatio = view.splitLayout.splitNode(id(101))?.ratio ?? 0
+        reporter.check(
+            "a real drag clamps at the width minimum",
+            approx(columnRatio, 280.0 / Double(fullWidth), 0.01),
+            "\(columnRatio) for \(fullWidth)"
+        )
+
+        // The sizes sent to the daemon come from the same clamped geometry.
+        let recorder = ResizeRecorder()
+        view.resizeSink = { recorder.record($0) }
+        let clamped = view.panePlacements()
+        reporter.check(
+            "clamped placements keep the width minimum",
+            clamped.allSatisfy { $0.rect.width >= 280 || $0.rect.width == 0 },
+            clamped.map { "\($0.rect.width)" }.joined(separator: ",")
+        )
+        reporter.check(
+            "clamped placements keep the height minimum",
+            clamped.allSatisfy { $0.rect.height >= 160 || $0.rect.height == 0 },
+            clamped.map { "\($0.rect.height)" }.joined(separator: ",")
+        )
+        view.flushResizes()
+        reporter.check(
+            "the clamped geometry reaches the size sink",
+            recorder.counts.count == 4,
+            "\(recorder.counts.count) panes"
+        )
+
+        // A window too small for two minimums still drags.
+        let tiny = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 300, height: 200),
+            splitLayout: SplitLayout(pane: a)
+        )
+        tiny.isAutomaticResizeDraining = false
+        _ = try! tiny.splitPane(a, direction: .right, newPane: id(90), splitID: id(901))
+        tiny.minimumPaneWidth = 280
+        tiny.minimumPaneHeight = 160
+        tiny.previewDividerRatio(id(901), ratio: 0.2)
+        reporter.check(
+            "a small window keeps the model ratio range",
+            tiny.splitLayout.splitNode(id(901))?.ratio == 0.2
         )
     }
 
