@@ -94,6 +94,11 @@ public final class TerminalView: NSView {
     /// responder chain.
     public var scrollLinesHandler: ((Double) -> Void)?
 
+    /// True while the pane can scroll retained history. The alternate screen
+    /// has none, so its wheel goes back up the responder chain and the input
+    /// controller turns it into cursor keys.
+    public var scrollsHistory = true
+
     /// The unused part of a precise scroll, kept across momentum events so a
     /// slow trackpad gesture never loses motion.
     private var scrollLineRemainder = 0.0
@@ -833,7 +838,7 @@ public final class TerminalView: NSView {
     /// program. Otherwise the gesture moves the viewport through the pane's
     /// scroll model.
     public override func scrollWheel(with event: NSEvent) {
-        guard !mouseReportingEnabled, let scrollLinesHandler else {
+        guard !mouseReportingEnabled, scrollsHistory, let scrollLinesHandler else {
             super.scrollWheel(with: event)
             return
         }

@@ -519,6 +519,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private func apply(frame: TerminalFrame) {
         let next = TerminalFrameContent(frame: frame)
         mouse.alternateScreen = frame.screen == .alternate
+        surface.scrollsHistory = frame.screen != .alternate
         surface.mouseReportingEnabled = mouse.tracking.reportsButtons
         guard next != content else { return }
         content = next
@@ -543,6 +544,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         lastSentScroll = 0
         surface.selectionHighlights = []
         surface.findHighlights = []
+        surface.scrollsHistory = true
         findController?.hide()
     }
 

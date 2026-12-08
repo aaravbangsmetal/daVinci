@@ -118,6 +118,18 @@ enum ScrollChecks {
             received == [1],
             "got \(received)"
         )
+
+        received.removeAll()
+        view.scrollsHistory = false
+        if let wheel = wheelEvent(lines: 2) {
+            view.scrollWheel(with: wheel)
+        }
+        check(
+            "scroll: a screen without history keeps the wheel",
+            received.isEmpty,
+            "got \(received)"
+        )
+        view.scrollsHistory = true
     }
 
     private static func resizeChecks(_ check: (String, Bool, String) -> Void) {
