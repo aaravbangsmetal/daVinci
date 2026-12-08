@@ -1,11 +1,13 @@
 # CI workflows
 
-The workflows in `.github/workflows/` use GitHub-hosted `macos-15` arm64
-runners. This repository cannot allocate the `macos-14` arm64 configuration;
-GitHub rejects it before any step starts, so `macos-15` is the supported image.
-Each job has a timeout, read-only permissions by default, a pinned action or a
-repository script, and only `actions/*` actions. The existing `check.yml` runs
-`scripts/check`; `pr-labeler.yml` is covered by
+The workflows in `.github/workflows/` use GitHub-hosted arm64 runners.
+`check.yml` runs on `macos-26`, because [D34](decisions.md#d34--build-the-app-with-xcode-26-or-later-and-its-macos-sdk)
+requires the app to link SDK 26 or later and the older image cannot see the
+system glass symbols. The other macOS jobs stay on `macos-15`, which this
+repository can allocate; GitHub rejects the `macos-14` arm64 configuration
+before any step starts. Each job has a timeout, read-only permissions by
+default, a pinned action or a repository script, and only `actions/*` actions.
+`check.yml` runs `scripts/check`; `pr-labeler.yml` is covered by
 [decision D20](decisions.md#d20--pr-labels-from-file-paths).
 
 | Workflow | Trigger | What it proves | Timeout |
@@ -14,11 +16,20 @@ repository script, and only `actions/*` actions. The existing `check.yml` runs
 | [`soak.yml`](../.github/workflows/soak.yml) | nightly at 06:00 UTC, `workflow_dispatch` | The endurance soak and protocol fuzzer run for a bounded time and return their logs | 240 min |
 | [`budgets.yml`](../.github/workflows/budgets.yml) | push to `main`, `workflow_dispatch` | The pacing and terminal harnesses stay inside the margins recorded in [`tests/budgets/baselines.json`](../tests/budgets/baselines.json) | 60 min |
 | [`docs.yml`](../.github/workflows/docs.yml) | matching pull requests, push to `main`, `workflow_dispatch` | `docs/cli.md` is generated from the shipped help and `davinci --help` still fits one screen | 30 min |
-| [`check.yml`](../.github/workflows/check.yml) | every pull request and push to `main` | `scripts/check` passes on arm64 | 30 min |
+| [`check.yml`](../.github/workflows/check.yml) | every pull request and push to `main` | `scripts/check` passes on arm64 with SDK 26 or later | 60 min |
 
 Only `release.yml` asks for write access, and only in its final job after the
 build job has uploaded the artifacts. Everything else runs with
 `permissions: contents: read`.
+
+## Check
+
+`check.yml` installs the Zig pin, restores the Zig global cache, reports the
+Xcode, SDK and Swift versions, and restores the SwiftPM build cache in
+`macos/.build`. It then runs `scripts/check`, whose last step is
+`scripts/sdk-check` with `DAVINCI_REQUIRE_SDK26=1`: a job that links an older
+SDK fails instead of warning, so the macOS 26 image requirement is enforced by
+the log, not the label.
 
 ## Release
 

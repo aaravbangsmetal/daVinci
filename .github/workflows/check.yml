@@ -24,6 +24,9 @@ jobs:
       # https://ziglang.org/download/index.json for this tarball.
       ZIG_VERSION: 0.17.1
       ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+      # D34: fail if the app links an SDK older than 26. The macOS 26 runner
+      # ships one, so a green job proves the design targets the system glass.
+      DAVINCI_REQUIRE_SDK26: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +39,7 @@ jobs:
           swift --version
 
       - name: Cache the Swift build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.3.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: macos/.build
           key: swift-${{ runner.os }}-${{ hashFiles('macos/Package.swift') }}-${{ hashFiles('macos/Package.resolved') }}
