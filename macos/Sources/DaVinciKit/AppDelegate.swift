@@ -165,7 +165,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     @objc public func showSettings(_ sender: Any?) {
+        showSettings(section: nil)
+    }
+
+    /// Open Settings, optionally on one pane. A window that is already open
+    /// replaces its root view so the requested pane is shown immediately.
+    private func showSettings(section: String?) {
         guard let model = settingsModel else { return }
+        if let section {
+            if let controller = settingsWindowController {
+                controller.hosting.rootView = SettingsView(model: model, section: section)
+                controller.show()
+            } else {
+                let controller = SettingsWindowController(model: model, section: section)
+                settingsWindowController = controller
+                controller.show()
+            }
+            return
+        }
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(model: model)
         }
@@ -218,16 +235,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private var menuContext: MenuContext {
-        MenuContext(
+        let config = configStore?.config ?? .default
+        let session = activeTerminalSession
+        return MenuContext(
             hasWindow: activeWindow != nil,
-            hasPane: activeTerminalSession != nil,
+            hasPane: session?.selectedPaneView != nil,
             canPaste: NSPasteboard.general.string(forType: .string)?.isEmpty == false,
-            hasSelection: false,
-            canReopen: false,
-            isZoomed: false,
+            hasSelection: session?.selectedPaneView?.hasSelection ?? false,
+            canReopen: session != nil,
+            isZoomed: session?.selectedWorkspaceView?.splitLayout.zoomed ?? false,
             isFullScreen: activeWindow?.styleMask.contains(.fullScreen) ?? false,
-            appearance: configStore?.config.appearance ?? .system,
-            fontSize: configStore?.config.terminalFontSize ?? MenuValidation.defaultFontSize,
+            appearance: config.appearance,
+            paneDimInactive: config.paneDimInactive,
+            paneMaterial: config.paneMaterial,
+            paneHeaderControls: config.paneHeaderControls,
+            fontSize: config.terminalFontSize,
             hasUpdates: UpdateConfiguration.current() != nil
         )
     }
@@ -237,13 +259,42 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .about:
             showAbout()
         case .settings:
-            showSettings(nil)
+            showSettings(section: nil)
         case .checkForUpdates:
             UpdateMenuController.shared.checkForUpdates(nil)
+        case .showMainWindow:
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        case .hide:
+            NSApp.hide(nil)
+        case .hideOthers:
+            NSApp.hideOtherApplications(nil)
+        case .showAll:
+            NSApp.unhideAllApplications(nil)
+        case .quit:
+            NSApp.terminate(nil)
         case .help:
             showHelp()
         case .keyboardShortcuts:
-            showSettings(nil)
+            showSettings(section: ShortcutAction.settingsShortcuts.settingsSection)
+        case .diagnostics:
+            showSettings(section: ShortcutAction.settingsDeveloper.settingsSection)
+        case .settingsGeneral:
+            showSettings(section: ShortcutAction.settingsGeneral.settingsSection)
+        case .settingsInterface:
+            showSettings(section: ShortcutAction.settingsInterface.settingsSection)
+        case .settingsThemes:
+            showSettings(section: ShortcutAction.settingsThemes.settingsSection)
+        case .settingsTerminal:
+            showSettings(section: ShortcutAction.settingsTerminal.settingsSection)
+        case .settingsShortcuts:
+            showSettings(section: ShortcutAction.settingsShortcuts.settingsSection)
+        case .settingsNotifications:
+            showSettings(section: ShortcutAction.settingsNotifications.settingsSection)
+        case .settingsRemoteHosts:
+            showSettings(section: ShortcutAction.settingsRemoteHosts.settingsSection)
+        case .settingsDeveloper:
+            showSettings(section: ShortcutAction.settingsDeveloper.settingsSection)
         case .appearanceSystem:
             setAppearance(.system)
         case .appearanceLight:
@@ -258,32 +309,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             writeFontSize(MenuValidation.defaultFontSize)
         case .closeWindow:
             activeWindow?.performClose(nil)
+        case .minimizeWindow:
+            activeWindow?.performMiniaturize(nil)
+        case .zoomWindow:
+            activeWindow?.performZoom(nil)
+        case .toggleFullScreen:
+            activeWindow?.toggleFullScreen(nil)
+        case .bringAllToFront:
+            NSApp.arrangeInFront(nil)
+        case .minimizeAll:
+            for window in terminalWindows where window.isVisible {
+                window.performMiniaturize(nil)
+            }
+        case .nextWindow:
+            cycleWindow(by: 1)
+        case .previousWindow:
+            cycleWindow(by: -1)
         case .reopen:
-            NotificationCenter.default.post(name: .davinciReopenClosed, object: nil)
+            activeTerminalSession?.reopenClosedItem()
         case .find:
-            NotificationCenter.default.post(name: .davinciShowFind, object: nil)
+            NSApp.sendAction(#selector(FindBarController.showFind(_:)), to: nil, from: nil)
         case .newWindow:
-            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-                firstRun.start()
-                return
-            }
-            openWindow()
-        case .newSession:
-            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-                firstRun.start()
-            } else if let session = activeTerminalSession {
-                session.newTab()
-            } else {
-                openWindow()
-            }
-        case .newTab:
-            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-                firstRun.start()
-            } else if let session = activeTerminalSession {
-                session.newTab()
-            } else {
-                openWindow()
-            }
+            openMainWindow()
+        case .newSession, .newTab:
+            newSession()
         case .closeTab, .closeSession:
             activeTerminalSession?.closeSelectedTab()
         case .renameSession:
@@ -296,40 +345,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             selectRelativeSession(1)
         case .previousTab:
             selectRelativeSession(-1)
-        case .splitRight:
+        case .firstSession:
+            activeTerminalSession?.selectTab(at: 0)
+        case .lastSession:
+            if let session = activeTerminalSession, !session.tabs.isEmpty {
+                session.selectTab(at: session.tabs.count - 1)
+            }
+        case .splitRight, .splitDown, .splitLeft, .splitUp, .closePane,
+             .focusLeft, .focusRight, .focusUp, .focusDown,
+             .focusNextPane, .focusPreviousPane,
+             .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
             NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.splitRight
+                name: .davinciShortcutAction,
+                object: workspaceAction(for: command)
             )
-        case .splitDown:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.splitDown
-            )
-        case .closePane:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.closePane
-            )
-        case .focusLeft:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.focusLeft
-            )
-        case .focusRight:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.focusRight
-            )
-        case .focusUp:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.focusUp
-            )
-        case .focusDown:
-            NotificationCenter.default.post(
-                name: .davinciShortcutAction, object: ShortcutAction.focusDown
-            )
-        case .toggleFullScreen:
-            activeWindow?.toggleFullScreen(nil)
         case .zoomPane, .equalizePanes:
             NotificationCenter.default.post(
                 name: .davinciMenuCommand, object: command.rawValue
             )
+        case .toggleDimInactivePanes:
+            toggleDimInactivePanes()
+        case .toggleGlassPanes:
+            toggleGlassPanes()
+        case .togglePaneHeaderControls:
+            togglePaneHeaderControls()
         case .copy:
             NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
         case .paste:
@@ -340,19 +379,138 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
         case .redo:
             NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+        case .scrollToTop:
+            activeTerminalSession?.selectedPaneView?.scrollToTop()
+        case .scrollToBottom:
+            activeTerminalSession?.selectedPaneView?.scrollToBottom()
+        case .scrollPageUp:
+            activeTerminalSession?.selectedPaneView?.scrollPage(up: true)
+        case .scrollPageDown:
+            activeTerminalSession?.selectedPaneView?.scrollPage(up: false)
         case .finder:
             FinderPanelController.shared.showFinder(nil)
+        }
+    }
+
+    /// The shortcut action behind a pane menu command. The workspace observes
+    /// the same notification as the dispatcher, so a click and a chord cannot
+    /// diverge.
+    private func workspaceAction(for command: MenuCommand) -> ShortcutAction {
+        switch command {
+        case .splitRight: .splitRight
+        case .splitDown: .splitDown
+        case .splitLeft: .splitLeft
+        case .splitUp: .splitUp
+        case .closePane: .closePane
+        case .focusLeft: .focusLeft
+        case .focusRight: .focusRight
+        case .focusUp: .focusUp
+        case .focusDown: .focusDown
+        case .focusNextPane: .focusNextPane
+        case .focusPreviousPane: .focusPreviousPane
+        case .resizeLeft: .resizeLeft
+        case .resizeRight: .resizeRight
+        case .resizeUp: .resizeUp
+        case .resizeDown: .resizeDown
+        default: .splitRight
+        }
+    }
+
+    /// Every window that owns a terminal session. Settings and panels are
+    /// not part of the window cycle or Minimize All.
+    private var terminalWindows: [NSWindow] {
+        var result: [NSWindow] = []
+        func append(_ candidate: NSWindow?) {
+            guard let candidate, !result.contains(where: { $0 === candidate }) else { return }
+            result.append(candidate)
+        }
+        append(window)
+        for extra in extraWindows { append(extra) }
+        for candidate in NSApp.windows where machines?.session(for: candidate) != nil {
+            append(candidate)
+        }
+        return result
+    }
+
+    private func cycleWindow(by delta: Int) {
+        let windows = terminalWindows.filter(\.isVisible)
+        guard windows.count > 1, let key = NSApp.keyWindow,
+              let index = windows.firstIndex(where: { $0 === key })
+        else { return }
+        let next = windows[(index + delta + windows.count) % windows.count]
+        next.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    private func openMainWindow() {
+        if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+            firstRun.start()
+            return
+        }
+        openWindow()
+    }
+
+    private func newSession() {
+        if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
+            firstRun.start()
+        } else if let session = activeTerminalSession {
+            session.newTab()
+        } else {
+            openWindow()
+        }
+    }
+
+    private func selectSession(_ number: Int) {
+        guard number > 0, let session = activeTerminalSession,
+              number <= session.tabs.count
+        else { return }
+        session.selectTab(at: number - 1)
+        activeWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func toggleDimInactivePanes() {
+        guard let store = configStore else { return }
+        writeConfigValue(.boolean("pane.dimInactive", !store.config.paneDimInactive))
+    }
+
+    private func toggleGlassPanes() {
+        guard let store = configStore else { return }
+        let next: PaneMaterial = store.config.paneMaterial == .glass ? .paper : .glass
+        writeConfigValue(.string("pane.material", next.rawValue))
+    }
+
+    private func togglePaneHeaderControls() {
+        guard let store = configStore else { return }
+        let next: PaneHeaderControls = store.config.paneHeaderControls == .focused
+            ? .always : .focused
+        writeConfigValue(.string("pane.headerControls", next.rawValue))
+    }
+
+    private func writeConfigValue(_ edit: ConfigEdit) {
+        guard let store = configStore else { return }
+        configWrite.write([edit], to: store.fileURL) { [weak self] result in
+            Task { @MainActor [weak self] in
+                switch result {
+                case .success:
+                    self?.configStore?.reload()
+                case .failure(let error):
+                    self?.reportConfigError(error.description)
+                }
+            }
         }
     }
 
     // MARK: - Sessions
 
     /// Rebuild the open-session list from the key window's session. AppKit
-    /// calls this just before the menu appears, so no polling is needed.
+    /// calls this just before the menu appears, so no polling is needed. Each
+    /// item carries the live chord of its numbered action, so a rebind shows
+    /// here even though the list itself is rebuilt from session names.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu.title == "Open Session" else { return }
         menu.removeAllItems()
         guard let session = activeTerminalSession else { return }
+        let registry = configStore?.config.shortcuts ?? .defaults
         for (index, name) in session.sessionNames.enumerated() {
             let item = NSMenuItem(
                 title: name,
@@ -361,7 +519,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             )
             item.target = self
             item.representedObject = NSNumber(value: index)
+            if let action = ShortcutAction.openSession(at: index + 1) {
+                item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+                MainMenuBuilder.fixKeyEquivalent(
+                    of: item,
+                    binding: registry.binding(for: action)
+                )
+            }
             item.state = index == session.selectedTabIndex ? .on : .off
+            item.isEnabled = true
             menu.addItem(item)
         }
     }
@@ -522,38 +688,100 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// Runs a bound shortcut through the same path as its menu item, so a
     /// rebinding and the menu can never disagree about what an action does.
     private func run(_ action: ShortcutAction) {
+        if let number = action.sessionNumber {
+            selectSession(number)
+            return
+        }
         switch action {
-        case .commandPalette: perform(.finder)
-        case .settings: perform(.settings)
-        case .help: perform(.help)
-        case .checkForUpdates: perform(.checkForUpdates)
-        case .newWindow: perform(.newWindow)
-        case .closeWindow: perform(.closeWindow)
-        case .minimizeWindow: activeWindow?.performMiniaturize(nil)
-        case .toggleFullScreen: perform(.toggleFullScreen)
-        case .newTab: perform(.newTab)
-        case .closeSession: perform(.closeSession)
-        case .renameSession: perform(.renameSession)
-        case .nextTab: perform(.nextTab)
-        case .previousTab: perform(.previousTab)
-        case .goToDirectory: perform(.goToDirectory)
-        case .addRemoteHost: perform(.addRemoteHost)
-        case .reopenClosedPane: perform(.reopen)
-        case .zoomPane: perform(.zoomPane)
-        case .equalizePanes: perform(.equalizePanes)
-        case .find: perform(.find)
         case .findNext:
             NSApp.sendAction(#selector(TerminalPaneView.findNext(_:)), to: nil, from: nil)
         case .findPrevious:
             NSApp.sendAction(#selector(TerminalPaneView.findPrevious(_:)), to: nil, from: nil)
         case .useSelectionForFind:
             NSApp.sendAction(#selector(TerminalPaneView.useSelectionForFind(_:)), to: nil, from: nil)
-        case .increaseFontSize: perform(.increaseFont)
-        case .decreaseFontSize: perform(.decreaseFont)
-        case .resetFontSize: perform(.resetFont)
-        case .splitRight, .splitDown, .closePane, .focusLeft, .focusRight, .focusUp, .focusDown,
-             .focusNextPane, .focusPreviousPane, .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
-            NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
+        default:
+            perform(menuCommand(for: action))
+        }
+    }
+
+    /// The menu command behind a catalogue action. Keeping one mapping means
+    /// a chord and its menu item always take the same path.
+    private func menuCommand(for action: ShortcutAction) -> MenuCommand {
+        switch action {
+        case .about: .about
+        case .checkForUpdates: .checkForUpdates
+        case .settings: .settings
+        case .commandPalette: .finder
+        case .showMainWindow: .showMainWindow
+        case .hide: .hide
+        case .hideOthers: .hideOthers
+        case .showAll: .showAll
+        case .quit: .quit
+        case .newWindow: .newWindow
+        case .closeWindow: .closeWindow
+        case .minimizeWindow: .minimizeWindow
+        case .zoomWindow: .zoomWindow
+        case .toggleFullScreen: .toggleFullScreen
+        case .bringAllToFront: .bringAllToFront
+        case .nextWindow: .nextWindow
+        case .previousWindow: .previousWindow
+        case .minimizeAllWindows: .minimizeAll
+        case .newTab: .newTab
+        case .closeSession: .closeSession
+        case .renameSession: .renameSession
+        case .nextTab: .nextTab
+        case .previousTab: .previousTab
+        case .firstSession: .firstSession
+        case .lastSession: .lastSession
+        case .goToDirectory: .goToDirectory
+        case .splitRight: .splitRight
+        case .splitDown: .splitDown
+        case .splitLeft: .splitLeft
+        case .splitUp: .splitUp
+        case .closePane: .closePane
+        case .reopenClosedPane: .reopen
+        case .zoomPane: .zoomPane
+        case .equalizePanes: .equalizePanes
+        case .focusLeft: .focusLeft
+        case .focusRight: .focusRight
+        case .focusUp: .focusUp
+        case .focusDown: .focusDown
+        case .focusNextPane: .focusNextPane
+        case .focusPreviousPane: .focusPreviousPane
+        case .resizeLeft: .resizeLeft
+        case .resizeRight: .resizeRight
+        case .resizeUp: .resizeUp
+        case .resizeDown: .resizeDown
+        case .toggleDimInactivePanes: .toggleDimInactivePanes
+        case .toggleGlassPanes: .toggleGlassPanes
+        case .togglePaneHeaderControls: .togglePaneHeaderControls
+        case .find: .find
+        case .increaseFontSize: .increaseFont
+        case .decreaseFontSize: .decreaseFont
+        case .resetFontSize: .resetFont
+        case .copy: .copy
+        case .paste: .paste
+        case .selectAll: .selectAll
+        case .scrollToTop: .scrollToTop
+        case .scrollToBottom: .scrollToBottom
+        case .scrollPageUp: .scrollPageUp
+        case .scrollPageDown: .scrollPageDown
+        case .settingsGeneral: .settingsGeneral
+        case .settingsInterface: .settingsInterface
+        case .settingsThemes: .settingsThemes
+        case .settingsTerminal: .settingsTerminal
+        case .settingsShortcuts: .settingsShortcuts
+        case .settingsNotifications: .settingsNotifications
+        case .settingsRemoteHosts: .settingsRemoteHosts
+        case .settingsDeveloper: .settingsDeveloper
+        case .addRemoteHost: .addRemoteHost
+        case .help: .help
+        case .keyboardShortcuts: .keyboardShortcuts
+        case .diagnostics: .diagnostics
+        case .openSession1, .openSession2, .openSession3, .openSession4, .openSession5,
+             .openSession6, .openSession7, .openSession8, .openSession9,
+             .findNext, .findPrevious, .useSelectionForFind:
+            .finder
         }
     }
 
