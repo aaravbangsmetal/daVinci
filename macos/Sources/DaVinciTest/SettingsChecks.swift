@@ -18,12 +18,16 @@ enum SettingsChecks {
         modelChecks(check)
         recorderChecks(check)
         machineChecks(check)
+        serverChecks(check)
+        notificationPermissionChecks(check)
+        developerChecks(check)
     }
 
     private static func sidebarChecks(_ check: (String, Bool) -> Void) {
         let expected = [
-            ["general", "interface", "themes", "terminal"],
-            ["shortcuts", "notifications", "machines"],
+            ["server"],
+            ["general", "machines", "interface", "themes", "terminal"],
+            ["shortcuts", "notifications"],
             ["developer"],
         ]
         check(
@@ -32,8 +36,8 @@ enum SettingsChecks {
         )
         check(
             "settings sidebar: every section appears once",
-            SettingsView.sectionNames.count == 8
-                && Set(SettingsView.sectionNames).count == 8
+            SettingsView.sectionNames.count == 9
+                && Set(SettingsView.sectionNames).count == 9
         )
 
         let sections = SettingsView.sectionNames
@@ -85,11 +89,22 @@ enum SettingsChecks {
             SettingsView.matches("material", section: "interface")
                 && SettingsView.matches("font", section: "terminal")
                 && SettingsView.matches("appearance", section: "themes")
+                && SettingsView.matches("socket", section: "server")
+                && SettingsView.matches("ssh", section: "machines")
         )
         check(
             "settings search: an unrelated word keeps no pane",
             !SettingsView.matches("no such setting", section: "general")
                 && !SettingsView.matches("no such setting", section: "interface")
+        )
+        check(
+            "settings sidebar: the Server pane leads and Developer ends",
+            SettingsView.sectionNames.first == "server"
+                && SettingsView.sectionNames.last == "developer"
+                && SettingsView.sectionNames == [
+                    "server", "general", "machines", "interface", "themes",
+                    "terminal", "shortcuts", "notifications", "developer",
+                ]
         )
     }
 
@@ -100,6 +115,7 @@ enum SettingsChecks {
                 && DesignTokens.Size.settingsWindow.height == 620
                 && DesignTokens.Size.settingsSidebar == 240
                 && DesignTokens.Size.settingsTile == 28
+                && DesignTokens.Size.settingsStatusDot == 8
         )
         check(
             "settings shell: rows, cards and their spacing use the contract",
@@ -121,6 +137,7 @@ enum SettingsChecks {
             "SettingsThemesPane.swift", "SettingsTerminalPane.swift",
             "SettingsShortcutsPane.swift", "SettingsNotificationsPane.swift",
             "SettingsRemoteHostsPane.swift", "SettingsDeveloperPane.swift",
+            "SettingsServerPane.swift",
         ]
         check(
             "settings source: the monolith is split into pane files",
@@ -703,13 +720,55 @@ enum SettingsChecks {
         withTemporaryConfig { config in
             let url = config.deletingLastPathComponent().appendingPathComponent("machines.toml")
             guard let first = MachineHost(rawValue: "dev@build.example.com:2222"),
-                  let second = MachineHost(rawValue: "ci.example.com")
+                  let second = MachineHost(rawValue: "ci.example.com"),
+                  let idle = MachineHost(rawValue: "idle.example.com")
             else {
                 check("settings machines: test hosts parse", false)
                 return
             }
+
+            let empty = MachineListModel(url: url)
+            empty.reload()
+            _ = waitUntil(2) { empty.machines.isEmpty && empty.error == nil }
+            check(
+                "settings machines: a missing file is the empty state",
+                empty.machines.isEmpty
+            )
+
             SavedMachineStore.save(SavedMachine(host: first, identityFile: "/tmp/id_test"), to: url)
             SavedMachineStore.save(SavedMachine(host: second), to: url)
+            let populated = MachineListModel(url: url)
+            populated.reload()
+            _ = waitUntil(2) { populated.machines.count == 2 }
+            check(
+                "settings machines: saved hosts load in file order",
+                populated.machines == [
+                    SavedMachine(host: first, identityFile: "/tmp/id_test"),
+                    SavedMachine(host: second),
+                ]
+            )
+
+            let workspace = RecordingRemoteHostWorkspace()
+            workspace.remoteMachines = [
+                Machine(host: first, state: .connected),
+                Machine(host: second, state: .reconnecting(attempt: 2, delayMilliseconds: 500)),
+            ]
+            populated.workspace = workspace
+            populated.refreshStatus()
+            check(
+                "settings machines: status dots map the live machine states",
+                populated.status(for: first) == .connected
+                    && populated.status(for: second) == .connecting
+                    && populated.status(for: idle) == .idle
+            )
+
+            populated.connect(populated.machines[0])
+            populated.addRemoteHost(from: nil)
+            check(
+                "settings machines: connect and add go through the machine controller",
+                workspace.connected == [first] && workspace.added == 1
+            )
+
             let removed = MachineListModel.remove(first, from: url)
             let left = SavedMachineStore.load(from: url)
             check(
@@ -720,6 +779,128 @@ enum SettingsChecks {
                 "settings machines: removing a missing host keeps the rest",
                 MachineListModel.remove(first, from: url)
                     && SavedMachineStore.load(from: url) == [SavedMachine(host: second)]
+            )
+        }
+
+        check(
+            "settings machines: the status labels are the four states",
+            RemoteHostStatus.connected.label == "Connected"
+                && RemoteHostStatus.connecting.label == "Connecting\u{2026}"
+                && RemoteHostStatus.failed.label == "Failed"
+                && RemoteHostStatus.idle.label == "Idle"
+        )
+        check(
+            "settings machines: a disconnected machine reads as failed",
+            RemoteHostStatus(state: .disconnected(reason: .authentication)) == .failed
+                && RemoteHostStatus(state: .suspended) == .connecting
+                && RemoteHostStatus(state: nil) == .idle
+        )
+    }
+
+    private static func serverChecks(_ check: (String, Bool) -> Void) {
+        let json = """
+        {"daemon_id":"0123456789abcdeffedcba9876543210","pid":4242,
+         "started_wall_ms":1700000000000,"started_mono_ms":1000,
+         "crash_recovered":true,"phase":"running","clients":2,"panes":3,
+         "log_failures":0}
+        """
+        let parsed = DaemonStatusFile.parse(Data(json.utf8))
+        check(
+            "settings server: the daemon status file parses its fields",
+            parsed?.pid == 4242
+                && parsed?.panes == 3
+                && parsed?.clients == 2
+                && parsed?.phaseLabel == "Running"
+                && parsed?.shortID == "01234567"
+                && parsed?.crashRecovered == true
+                && parsed?.startedAt == Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        check(
+            "settings server: an unreadable status file is not an error",
+            DaemonStatusFile.parse(Data("not json".utf8)) == nil
+                && DaemonStatusFile.parse(Data()) == nil
+        )
+        check(
+            "settings server: every lifecycle phase has a label",
+            DaemonStatusFile.parse(Data(
+                """
+                {"daemon_id":"a","pid":1,"started_wall_ms":0,"phase":"saving_layout"}
+                """.utf8
+            ))?.phaseLabel == "Saving layout"
+                && DaemonStatusFile.parse(Data(
+                    """
+                    {"daemon_id":"a","pid":1,"started_wall_ms":0,"phase":"done"}
+                    """.utf8
+                ))?.phaseLabel == "Stopped"
+        )
+
+        withTemporaryConfig { config in
+            let directory = config.deletingLastPathComponent()
+            let runtime = directory.appendingPathComponent("run", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: runtime,
+                withIntermediateDirectories: true
+            )
+            let socket = runtime.appendingPathComponent("davincid.sock")
+            let status = runtime.appendingPathComponent("davincid.status.json")
+            write(json, to: status)
+            let model = DaemonStatusModel(socketPath: socket.path)
+            model.refresh()
+            _ = waitUntil(2) { model.status != nil }
+            check(
+                "settings server: a snapshot without a socket is not running",
+                model.status?.pid == 4242 && !model.isRunning && model.statusExists
+            )
+            FileManager.default.createFile(atPath: socket.path, contents: Data())
+            model.refresh()
+            _ = waitUntil(2) { model.isRunning }
+            check(
+                "settings server: the socket marks the daemon running",
+                model.isRunning && model.status?.phaseLabel == "Running"
+            )
+            check(
+                "settings server: status and log sit in the socket's runtime directory",
+                model.statusURL == status
+                    && model.logURL == runtime.appendingPathComponent("davincid.log")
+                    && model.stateDirectory == runtime
+            )
+        }
+    }
+
+    private static func notificationPermissionChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings notifications: the permission state has one label",
+            NotificationPermission.allowed.settingsLabel == "On"
+                && NotificationPermission.denied.settingsLabel == "Off"
+                && NotificationPermission.notDetermined.settingsLabel == "Needs permission"
+        )
+        check(
+            "settings notifications: the finished alert waits ten seconds",
+            FinishedNoticePolicy.defaultThreshold == 10
+        )
+    }
+
+    private static func developerChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings developer: developer mode is the only config control",
+            SettingsView.controls(in: "developer").contains("developerMode")
+                && SettingsView.controls(in: "server").isEmpty
+                && SettingsView.controls(in: "notifications").isEmpty
+                && SettingsView.controls(in: "machines").isEmpty
+        )
+        withTemporaryConfig { config in
+            let directory = config.deletingLastPathComponent()
+            let socket = directory.appendingPathComponent("run/davincid.sock")
+            let model = DaemonStatusModel(socketPath: socket.path)
+            check(
+                "settings developer: the links follow the socket's runtime directory",
+                model.stateDirectory == socket.deletingLastPathComponent()
+                    && model.statusURL
+                        == socket.deletingLastPathComponent()
+                            .appendingPathComponent("davincid.status.json")
+                    && model.logURL
+                        == socket.deletingLastPathComponent()
+                            .appendingPathComponent("davincid.log")
             )
         }
     }
@@ -761,5 +942,24 @@ enum SettingsChecks {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         return condition()
+    }
+}
+
+/// A machine controller stand-in for the pane wiring checks. It records the
+/// add and connect calls without opening a window.
+@MainActor
+private final class RecordingRemoteHostWorkspace: RemoteHostWorkspace {
+    var remoteMachines: [Machine] = []
+    var added = 0
+    var connected: [MachineHost] = []
+
+    func addRemoteHost(from parent: NSWindow?) {
+        added += 1
+    }
+
+    @discardableResult
+    func connect(to host: MachineHost) -> NSWindow {
+        connected.append(host)
+        return NSWindow()
     }
 }

@@ -115,6 +115,7 @@ public struct SettingsView: View {
     private var detail: some View {
         Group {
             switch pane {
+            case .server: ServerPane()
             case .general: GeneralPane(model: model, query: query)
             case .machines: MachinesPane()
             case .interface: InterfacePane(model: model, query: query)

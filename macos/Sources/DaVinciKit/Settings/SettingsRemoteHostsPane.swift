@@ -1,97 +1,162 @@
 import AppKit
+import Combine
+import Foundation
 import SwiftUI
 
-/// Remote Hosts: the local machine, saved SSH hosts and the add sheet. This
-/// file is the placeholder home of the pane until the remote-host work owns
-/// it. Every row reads the real `machines.toml` list.
+/// Remote Hosts: saved SSH hosts, their live connection state, and the one
+/// add/connect surface. Every row reads the real `machines.toml` list and the
+/// app's machine controller; no host is shown that the app cannot reach.
 struct MachinesPane: View {
     @StateObject private var list = MachineListModel()
-    @State private var selection: MachineHost?
+    @State private var pendingRemoval: SavedMachine?
+
+    private let refresh = Timer.publish(
+        every: MachineListModel.refreshInterval,
+        on: .main,
+        in: .common
+    ).autoconnect()
+
+    private var removalBinding: Binding<Bool> {
+        Binding(
+            get: { pendingRemoval != nil },
+            set: { showing in if !showing { pendingRemoval = nil } }
+        )
+    }
 
     var body: some View {
         Form {
             Section {
-                LabeledContent {
-                    Text("Local").foregroundStyle(.secondary)
-                } label: {
-                    Label {
-                        Text(Host.current().localizedName ?? "This Mac")
-                    } icon: {
-                        Image(systemName: "laptopcomputer").foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("This Mac")
-            }
-
-            Section {
                 if list.machines.isEmpty {
                     SettingsEmptyState(
-                        symbol: "server.rack",
-                        title: "No SSH Hosts",
-                        caption: "Hosts you add appear in the machine menu in the title bar.",
-                        actionTitle: "Add SSH Host\u{2026}",
+                        symbol: "globe",
+                        title: "No Remote Hosts",
+                        caption: "Add an SSH host to run its sessions in a window on this Mac.",
+                        actionTitle: "Add Remote Host\u{2026}",
                         action: addHost
                     )
                 } else {
                     ForEach(list.machines, id: \.host) { machine in
-                        MachineRow(machine: machine) { list.remove(machine.host) }
+                        RemoteHostRow(
+                            machine: machine,
+                            status: list.status(for: machine.host),
+                            connect: { list.connect(machine) },
+                            remove: { pendingRemoval = machine }
+                        )
+                        .contextMenu {
+                            Button("Connect") { list.connect(machine) }
+                            Button("Remove\u{2026}", role: .destructive) {
+                                pendingRemoval = machine
+                            }
+                        }
                     }
                 }
             } header: {
-                Text("SSH Hosts")
+                Text("Remote Hosts")
             } footer: {
                 if !list.machines.isEmpty {
                     HStack {
-                        SettingsFooterNote("Hosts appear in the machine menu in the title bar.")
+                        SettingsFooterNote(
+                            "Hosts are saved in machines.toml and appear in the machine menu."
+                        )
                         Spacer()
-                        Button("Add SSH Host\u{2026}", action: addHost)
+                        Button("Add Remote Host\u{2026}", action: addHost)
                     }
                 }
+            }
+
+            Section {
+                SettingsControlRow(
+                    title: "Agent",
+                    detail: "Connections use the system SSH client and its agent."
+                ) {
+                    Text("System")
+                        .foregroundStyle(.secondary)
+                }
+                SettingsControlRow(
+                    title: "Keys",
+                    detail: "A host can name an identity file; otherwise ssh reads ~/.ssh/config and its keys."
+                ) {
+                    Text("SSH key files")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("SSH Agent")
+            } footer: {
+                SettingsFooterNote(
+                    "daVinci never stores passwords, passphrases or key contents."
+                )
             }
 
             if let error = list.error {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .accessibilityLabel("Remote hosts error: \(error)")
                 }
             }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .onAppear { list.reload() }
+        .onAppear {
+            list.workspace = FinderPanelController.shared.source as? MachineWorkspaceController
+            list.reload()
+        }
+        .onReceive(refresh) { _ in
+            list.reload()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             list.reload()
+        }
+        .alert(
+            "Remove Remote Host?",
+            isPresented: removalBinding,
+            presenting: pendingRemoval
+        ) { machine in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                list.remove(machine.host)
+            }
+        } message: { _ in
+            Text("The saved host is removed. A window that is already connected keeps running.")
         }
     }
 
     private func addHost() {
-        AddSSHHostSheet.present(on: NSApp.keyWindow) { machine in
-            if let machine { list.add(machine) }
-        }
+        list.addRemoteHost(from: NSApp.keyWindow)
     }
 }
 
-private struct MachineRow: View {
+/// One saved host: the address, the typed destination and identity file, the
+/// live connection status, and the connect and remove actions.
+private struct RemoteHostRow: View {
     let machine: SavedMachine
+    let status: RemoteHostStatus
+    let connect: () -> Void
     let remove: () -> Void
+
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: DesignTokens.Space.m) {
-            Image(systemName: "server.rack")
-                .foregroundStyle(.secondary)
-                .frame(width: DesignTokens.Icon.sidebar)
-                .accessibilityHidden(true)
+            SettingsStatusDot(status: status)
             VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
                 Text(machine.host.displayName)
+                    .font(.body)
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer()
+            Spacer(minLength: DesignTokens.Space.m)
+            Text(status.label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Connect", action: connect)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Connect to \(machine.host.displayName)")
             Button(role: .destructive, action: remove) {
                 Image(systemName: "minus.circle.fill")
                     .symbolRenderingMode(.hierarchical)
@@ -102,16 +167,22 @@ private struct MachineRow: View {
             .accessibilityLabel("Remove \(machine.host.displayName)")
         }
         .onHover { hovering = $0 }
-        .contextMenu {
-            Button("Remove", role: .destructive, action: remove)
-        }
     }
 
+    /// The typed destination keeps the user and port the user chose, and the
+    /// identity path is shown exactly as saved.
     private var detail: String {
         let host = machine.host
-        var parts = [host.rawValue == host.address ? "User and port from SSH config" : host.rawValue]
+        if host.rawValue == host.address, machine.identityFile == nil {
+            return "User, port and key from SSH config"
+        }
+        var parts = [
+            host.rawValue == host.address ? "User and port from SSH config" : host.rawValue
+        ]
         if let key = machine.identityFile {
             parts.append((key as NSString).abbreviatingWithTildeInPath)
+        } else {
+            parts.append("Key from SSH config")
         }
         return parts.joined(separator: " \u{00B7} ")
     }
