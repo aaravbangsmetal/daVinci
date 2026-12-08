@@ -54,8 +54,10 @@ enum DesignRenderChecks {
             let focused = renderPane(focused: true, appearance: appearance)
             let unfocused = renderPane(focused: false, appearance: appearance)
             let hovered = renderPane(focused: false, appearance: appearance, hovered: true)
+            let pressed = renderPane(focused: true, appearance: appearance, pressed: true)
             for (state, render) in [
-                ("focused", focused), ("unfocused", unfocused), ("hovered", hovered),
+                ("focused", focused), ("unfocused", unfocused),
+                ("hovered", hovered), ("pressed", pressed),
             ] {
                 save(render.shot, "pane-\(state)-\(appearance.name)", in: out)
                 report(
@@ -71,7 +73,8 @@ enum DesignRenderChecks {
                     headerProblems(
                         render.card,
                         focused: state != "unfocused",
-                        hovered: state == "hovered"
+                        hovered: state == "hovered",
+                        pressed: state == "pressed"
                     )
                 )
             }
@@ -85,6 +88,33 @@ enum DesignRenderChecks {
                     ? []
                     : ["veil is \(unfocused.card.veilAlphaValue), want \(DesignTokens.Focus.inactiveDim)"]
             )
+            report(
+                "pane focused \(appearance.name) draws the raised paper",
+                paperProblems(focused.card, expectFocused: true)
+            )
+            report(
+                "pane unfocused \(appearance.name) draws the pane paper",
+                paperProblems(unfocused.card, expectFocused: false)
+            )
+            report(
+                "pane \(appearance.name) focused and unfocused papers differ",
+                paperDifferenceProblems(focused: focused.card, unfocused: unfocused.card)
+            )
+            report(
+                "pane glass \(appearance.name) draws the paper at the token alpha",
+                focused.card.paperAlpha == DesignTokens.Surface.paneGlassAlpha
+                    ? []
+                    : ["alpha is \(focused.card.paperAlpha)"]
+            )
+            WorkspaceMotion.reduceTransparencyOverride = true
+            let reduced = renderPane(focused: true, appearance: appearance)
+            report(
+                "pane \(appearance.name) reduce transparency falls back to paper",
+                reduced.card.paperAlpha == 1 && reduced.card.effectivePaneMaterial == .paper
+                    ? []
+                    : ["alpha is \(reduced.card.paperAlpha)"]
+            )
+            WorkspaceMotion.reduceTransparencyOverride = nil
             if appearance == .dark {
                 report(
                     "two pane cards \(appearance.name): the unfocused card is darker",
@@ -202,7 +232,8 @@ enum DesignRenderChecks {
         focused: Bool,
         appearance: Appearance,
         increaseContrast: Bool = false,
-        hovered: Bool = false
+        hovered: Bool = false,
+        pressed: Bool = false
     ) -> PaneRender {
         WorkspaceMotion.increaseContrastOverride = increaseContrast
         defer { WorkspaceMotion.increaseContrastOverride = nil }
@@ -213,11 +244,13 @@ enum DesignRenderChecks {
             style: WorkspacePaneCardStyle.standard
         )
         card.frame = size
+        card.paneMaterial = .glass
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
         // `showsFocus` is true for the contract's two-or-more-panes case.
         card.setFocus(focused, showsFocus: true, animated: false)
         card.setHeaderHoveredForCheck(hovered)
+        card.setHeaderPressedForCheck(pressed)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
         return PaneRender(shot: snapshot(container, appearance: appearance), card: card)
@@ -262,14 +295,13 @@ enum DesignRenderChecks {
         )
         let terminal = TerminalView(frame: .zero)
         card.frame = size
-        card.paneBackgroundColor = NSColor(cgColor: terminal.renderer.palette.background.cgColor)
-            ?? DesignTokens.Surface.pane
-        card.translucent = true
+        card.paneMaterial = .glass
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~"), zoomed: false)
-        terminal.backgroundAlpha = DesignTokens.Surface.translucentPaneAlpha
         card.setBody(terminal)
         card.setFocus(true, showsFocus: true, animated: false)
+        terminal.surfaceColor = card.paperColor
+        terminal.backgroundAlpha = 0
         card.layoutSubtreeIfNeeded()
         return snapshot(container, appearance: appearance)
     }
@@ -336,11 +368,11 @@ enum DesignRenderChecks {
         ]
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
+            // The real grid leaves the paper to the card, so the fixture body
+            // does too.
             let body = NSView()
             body.wantsLayer = true
-            appearance.appearance.performAsCurrentDrawingAppearance {
-                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            }
+            body.layer?.backgroundColor = NSColor.clear.cgColor
             workspace.setContentView(body, for: pane)
         }
         window.contentView = workspace
@@ -906,11 +938,12 @@ enum DesignRenderChecks {
 
     /// The header is 35 pt with a 13 pt medium title, a 13 pt regular path and
     /// no program icon. Controls are visible on the focused pane and hidden
-    /// otherwise, and sit in one glass capsule on macOS 26 and later.
+    /// otherwise, and sit in one plain rounded capsule, never glass.
     static func headerProblems(
         _ card: WorkspacePaneCardView,
         focused: Bool,
-        hovered: Bool = false
+        hovered: Bool = false,
+        pressed: Bool = false
     ) -> [String] {
         var problems: [String] = []
         if abs(card.headerFrameHeight - DesignTokens.Height.paneHeader) > 1 {
@@ -954,19 +987,35 @@ enum DesignRenderChecks {
                 "controls visible is \(card.areControlsVisible), want \(focused)"
             )
         }
-        if card.headerControlButtons.count != 4 {
-            problems.append("header has \(card.headerControlButtons.count) controls, want 4")
+        let buttons = card.headerControlButtons
+        if buttons.count != 4 {
+            problems.append("header has \(buttons.count) controls, want 4")
         }
-        let expectedTint = hovered ? DesignTokens.Text.secondary : DesignTokens.Text.tertiary
-        for button in card.headerControlButtons
-        where button.contentTintColor != expectedTint {
+        for (index, button) in buttons.enumerated() {
+            let lifted = hovered || (pressed && index == 0)
+            let expected = lifted ? DesignTokens.Text.primary : DesignTokens.Text.secondary
+            if button.contentTintColor != expected {
+                problems.append(
+                    lifted
+                        ? "a lifted control is not in the primary text colour"
+                        : "a control does not rest in the secondary text colour"
+                )
+            }
+        }
+        let size = DesignTokens.Height.paneControl
+        for button in buttons
+        where abs(button.frame.width - size) > 0.5 || abs(button.frame.height - size) > 0.5 {
             problems.append(
-                hovered
-                    ? "a hovered control is not in the secondary text colour"
-                    : "a control does not rest in the tertiary text colour"
+                "a control is \(button.frame.width)×\(button.frame.height), want \(size)×\(size)"
             )
         }
-        problems += headerGlassProblems(card)
+        for symbolSize in card.headerControlSymbolSizes
+        where abs(symbolSize - DesignTokens.Icon.paneControl) > 0.01 {
+            problems.append(
+                "a control symbol is \(symbolSize) pt, want \(DesignTokens.Icon.paneControl)"
+            )
+        }
+        problems += headerCapsuleProblems(card, hovered: hovered, pressed: pressed)
         return problems
     }
 
@@ -984,32 +1033,112 @@ enum DesignRenderChecks {
         return views
     }
 
-    /// The control cluster is one `GlassSurface` capsule on macOS 26 and
-    /// later, with the control stack as its content. Older systems show the
-    /// stack alone.
-    static func headerGlassProblems(_ card: WorkspacePaneCardView) -> [String] {
+    /// The control cluster is one plain rounded capsule filled with the
+    /// header-control token. It is not glass and not a material, and the four
+    /// controls are its only content.
+    static func headerCapsuleProblems(
+        _ card: WorkspacePaneCardView,
+        hovered: Bool,
+        pressed: Bool
+    ) -> [String] {
+        guard let capsule = card.headerCapsule else {
+            return ["no header capsule"]
+        }
+        var problems: [String] = []
+        if capsule is NSVisualEffectView {
+            problems.append("the header capsule is a material")
+        }
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
-            guard let glass = firstSubview(of: NSGlassEffectView.self, in: card) else {
-                return ["no glass capsule"]
-            }
-            guard let stack = glass.contentView as? NSStackView else {
-                return ["the glass capsule does not contain the control stack"]
-            }
-            var problems: [String] = []
-            if stack.arrangedSubviews.count != 4 {
-                problems.append(
-                    "the capsule holds \(stack.arrangedSubviews.count) controls, want 4"
-                )
-            }
-            let radius = DesignTokens.Height.paneControl / 2
-            if abs(glass.cornerRadius - radius) > 0.5 {
-                problems.append("capsule radius is \(glass.cornerRadius), want \(radius)")
-            }
-            return problems
+        if #available(macOS 26.0, *), capsule is NSGlassEffectView {
+            problems.append("the header capsule is glass")
         }
         #endif
-        return []
+        let radius = DesignTokens.Height.paneControl / 2
+        if abs((capsule.layer?.cornerRadius ?? 0) - radius) > 0.5 {
+            problems.append(
+                "capsule radius is \(capsule.layer?.cornerRadius ?? 0), want \(radius)"
+            )
+        }
+        let rest = DesignTokens.Fill.headerControl
+        if !fillMatches(capsule, rest) {
+            problems.append("the capsule is not filled with Fill.headerControl")
+        }
+        let stack = capsule.subviews.compactMap { $0 as? NSStackView }.first
+        if stack?.arrangedSubviews.count != 4 {
+            problems.append(
+                "the capsule holds \(stack?.arrangedSubviews.count ?? 0) controls, want 4"
+            )
+        }
+        let buttons = card.headerControlButtons
+        let hover = DesignTokens.Fill.headerControlHover
+        let press = DesignTokens.Fill.headerControlPressed
+        for (index, button) in buttons.enumerated() {
+            let expected: NSColor? = pressed && index == 0
+                ? press
+                : (hovered ? hover : nil)
+            if let expected {
+                if !fillMatches(button, expected) {
+                    problems.append(
+                        pressed && index == 0
+                            ? "the pressed control is not on Fill.headerControlPressed"
+                            : "a hovered control is not on Fill.headerControlHover"
+                    )
+                }
+            } else if !fillMatches(button, .clear) {
+                problems.append("a resting control still draws a fill")
+            }
+        }
+        return problems
+    }
+
+    static func fillMatches(_ view: NSView, _ color: NSColor) -> Bool {
+        guard let background = view.layer?.backgroundColor else {
+            return color == .clear
+        }
+        guard let actual = NSColor(cgColor: background)?.usingColorSpace(.sRGB) else {
+            return false
+        }
+        var expected: NSColor?
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            expected = color.usingColorSpace(.sRGB)
+        }
+        guard let expected else { return false }
+        return abs(actual.redComponent - expected.redComponent) < 0.01
+            && abs(actual.greenComponent - expected.greenComponent) < 0.01
+            && abs(actual.blueComponent - expected.blueComponent) < 0.01
+            && abs(actual.alphaComponent - expected.alphaComponent) < 0.01
+    }
+
+    /// The focused card draws `Surface.paneFocused`; every other card draws
+    /// `Surface.pane`.
+    static func paperProblems(_ card: WorkspacePaneCardView, expectFocused: Bool) -> [String] {
+        let want = expectFocused ? DesignTokens.Surface.paneFocused : DesignTokens.Surface.pane
+        return colorsMatch(card.paperColor, want, in: card.effectiveAppearance)
+            ? []
+            : ["the card paper is not \(expectFocused ? "the focused paper" : "the pane paper")"]
+    }
+
+    static func paperDifferenceProblems(
+        focused: WorkspacePaneCardView,
+        unfocused: WorkspacePaneCardView
+    ) -> [String] {
+        colorsMatch(focused.paperColor, unfocused.paperColor, in: focused.effectiveAppearance)
+            ? ["the focused and unfocused papers are the same colour"]
+            : []
+    }
+
+    static func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, in appearance: NSAppearance) -> Bool {
+        var left: NSColor?
+        var right: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            left = lhs.usingColorSpace(.sRGB)
+            right = rhs.usingColorSpace(.sRGB)
+        }
+        guard let left, let right else { return false }
+        return abs(left.redComponent - right.redComponent) < 0.01
+            && abs(left.greenComponent - right.greenComponent) < 0.01
+            && abs(left.blueComponent - right.blueComponent) < 0.01
+            && abs(left.alphaComponent - right.alphaComponent) < 0.01
     }
 
     /// No edge at rest; one uniform separator hairline with Increase
@@ -1037,7 +1166,9 @@ enum DesignRenderChecks {
         if let (x, y) = edge.first(where: { shot[$0.0, $0.1].distance(to: want) > 2 }) {
             problems.append("edge px (\(x), \(y)) is \(shot[x, y].hex), not the same as \(want.hex)")
         }
-        let fill = shot[Int(40 * scale), shot.height / 2]
+        // Sample the paper in the bottom padding, clear of the header text
+        // and of the terminal body in a Glass card.
+        let fill = shot[shot.width / 2, shot.height - Int(4 * scale)]
         let differs = want.distance(to: fill) > 2
         if expectsEdge && !differs {
             problems.append("no hairline: edge \(want.hex) matches the fill \(fill.hex)")
@@ -1152,9 +1283,9 @@ enum DesignRenderChecks {
         return nil
     }
 
-    /// Translucent panes draw one paper over the window material: the card
-    /// fills around the terminal and the terminal fills the body. Reduce
-    /// Transparency turns both back to 1.
+    /// Glass panes draw one paper over a system material: the card fills
+    /// around the terminal and the terminal fills the body. Reduce
+    /// Transparency turns both back to paper.
     @MainActor
     static func paneTranslucencyChecks(_ check: (String, Bool) -> Void) {
         let savedChrome = WorkspaceChrome.current
@@ -1173,26 +1304,28 @@ enum DesignRenderChecks {
         let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         workspace.setContentView(terminal, for: pane)
         workspace.translucentPanes = true
-        terminal.backgroundAlpha = DesignTokens.Surface.translucentPaneAlpha
         workspace.layoutSubtreeIfNeeded()
 
         guard let card = workspace.paneCard(pane) else {
             check("translucency: a pane card exists", false)
             return
         }
+        terminal.surfaceColor = card.paperColor
+        terminal.backgroundAlpha = 0
         check(
-            "translucency: the setting starts off",
-            !SplitWorkspaceView(frame: .zero, splitLayout: SplitLayout(pane: pane)).translucentPanes
+            "translucency: panes start as glass",
+            SplitWorkspaceView(frame: .zero, splitLayout: SplitLayout(pane: pane)).paneMaterial == .glass
         )
         check(
             "translucency: the card paper is translucent",
-            card.paperAlpha < 1
-                && (card.layer?.backgroundColor?.alpha ?? 1) < 0.01
+            card.paperAlpha == DesignTokens.Surface.paneGlassAlpha
+                && card.paperLayerAlpha > 0.5
+                && card.paperLayerAlpha < 0.99
         )
         let terminalAlpha = terminal.layer?.backgroundColor?.alpha ?? 1
         check(
-            "translucency: the terminal paper is translucent",
-            abs(terminalAlpha - DesignTokens.Surface.translucentPaneAlpha) < 0.01
+            "translucency: the terminal leaves the card paper to show",
+            terminalAlpha < 0.01
         )
         check(
             "translucency: glyphs stay opaque",
@@ -1204,8 +1337,7 @@ enum DesignRenderChecks {
         terminal.reduceTransparencyOverride = true
         check(
             "translucency: Reduce Transparency makes the card opaque",
-            card.paperAlpha == 1
-                && (card.layer?.backgroundColor?.alpha ?? 0) > 0.99
+            card.paperAlpha == 1 && card.paperLayerAlpha > 0.99
         )
         check(
             "translucency: Reduce Transparency makes the terminal paper opaque",

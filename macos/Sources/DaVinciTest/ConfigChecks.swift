@@ -327,7 +327,7 @@ enum ConfigChecks {
                 && terminal.backgroundAlpha == 1
                 && input.hidesPointerWhileTyping == defaults.hideMouseWhileTyping
                 && workspace.dimsInactivePanes == defaults.paneDimInactive
-                && !workspace.translucentPanes
+                && workspace.paneMaterial == .glass
                 && !workspace.headerControlsAlways
         )
 
@@ -336,7 +336,7 @@ enum ConfigChecks {
         terminal.backgroundAlpha = 0.5
         input.hidesPointerWhileTyping = false
         workspace.dimsInactivePanes = false
-        workspace.translucentPanes = true
+        workspace.paneMaterial = .paper
         workspace.headerControlsAlways = true
         check(
             "config: setting each view stub is inert and safe",
@@ -345,8 +345,13 @@ enum ConfigChecks {
                 && terminal.backgroundAlpha == 0.5
                 && !input.hidesPointerWhileTyping
                 && !workspace.dimsInactivePanes
-                && workspace.translucentPanes
+                && workspace.paneMaterial == .paper
                 && workspace.headerControlsAlways
+        )
+        workspace.translucentPanes = true
+        check(
+            "config: the legacy translucent flag still maps to Glass",
+            workspace.paneMaterial == .glass
         )
     }
 
