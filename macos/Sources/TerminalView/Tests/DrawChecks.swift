@@ -288,6 +288,14 @@ enum DrawChecks {
             },
             "negative origins: \(list.allInstances.filter { $0.origin.x < -0.5 || $0.origin.y < -0.5 })"
         )
+        let selectionIndex = list.instances.firstIndex { $0.kind == .selection }
+        let glyphIndex = list.instances.firstIndex { $0.kind == .glyph }
+        check(
+            "draw: selection precedes the glyphs",
+            selectionIndex != nil && glyphIndex != nil
+                && selectionIndex! < glyphIndex!,
+            "selection \(String(describing: selectionIndex)), glyph \(String(describing: glyphIndex))"
+        )
     }
 
     // MARK: - Pixel comparison

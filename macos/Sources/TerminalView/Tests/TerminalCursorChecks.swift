@@ -1,0 +1,664 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+/// Cursor, selection and pointer checks for the reference view. They drive the
+/// same draw path the app uses and read the plan the view built.
+@MainActor
+enum TerminalCursorChecks {
+    static func run(_ check: (String, Bool, String) -> Void) {
+        colourChecks(check)
+        blockGlyphChecks(check)
+        focusChecks(check)
+        blinkChecks(check)
+        selectionColourChecks(check)
+        selectionPixelsChecks(check)
+        planOnceChecks(check)
+        pointerChecks(check)
+        if let directory = ProcessInfo.processInfo.environment["DAVINCI_TERMINAL_SHOTS"] {
+            writeEvidence(to: URL(fileURLWithPath: directory, isDirectory: true))
+        }
+    }
+
+    // MARK: - Evidence
+
+    /// Renders the cursor and selection states the design contract asks a PR
+    /// to attach. The chrome renderer has no terminal grid, so these images
+    /// come from the renderer path itself.
+    private static func writeEvidence(to directory: URL) {
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        for appearance in [TerminalThemeVariant.light, .dark] {
+            for state in EvidenceState.allCases {
+                guard let image = renderEvidence(appearance, state) else { continue }
+                let name = "cursor-\(state.rawValue)-\(appearance.rawValue).png"
+                try? image.write(to: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private enum EvidenceState: String, CaseIterable {
+        case focused
+        case unfocused
+        case selectionKey = "selection-key"
+        case selectionInactive = "selection-inactive"
+    }
+
+    private static func renderEvidence(
+        _ appearance: TerminalThemeVariant,
+        _ state: EvidenceState
+    ) -> Data? {
+        let palette = TerminalTheme.palette(for: appearance)
+        let renderer = CoreTextTerminalRenderer(
+            font: TerminalFont(size: 13),
+            palette: palette,
+            displayScale: 2
+        )
+        let size = CGSize(width: 420, height: 120)
+        let pointBounds = CGRect(origin: .zero, size: size)
+        let metrics = renderer.metrics
+        let columns = max(1, Int(size.width / metrics.cellWidth))
+        let rows = max(1, Int(size.height / metrics.cellHeight))
+        let lines = [
+            "$ swift test",
+            "Compiling da Vinci",
+            "The quick brown fox 0123456789 {}[]",
+            "Build complete! (5.78 secs)",
+        ]
+        var screenRows = lines.map { TerminalRow(text: $0) }
+        while screenRows.count < rows {
+            screenRows.append(.blank(columns: columns))
+        }
+        let cursorColumn = min(6, columns - 1)
+        let frame = TerminalFrame(
+            columns: columns,
+            rows: rows,
+            screenRows: screenRows,
+            cursor: TerminalCursor(column: cursorColumn, row: 2)
+        )
+        let view = TerminalView(
+            frame: pointBounds,
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        let source = StubSource(frame)
+        retainedSources.append(source)
+        view.frameSource = source
+        view.cursorBlinkPeriods = { (0.5, 0.5) }
+        switch state {
+        case .focused:
+            view.windowIsKeyOverride = true
+            view.isCursorFocused = true
+        case .unfocused:
+            view.windowIsKeyOverride = true
+            view.isCursorFocused = false
+        case .selectionKey:
+            view.windowIsKeyOverride = true
+            view.selectionHighlights = [
+                TerminalSelectionHighlight(row: 2, column: 4, length: 24)
+            ]
+        case .selectionInactive:
+            view.windowIsKeyOverride = false
+            view.selectionHighlights = [
+                TerminalSelectionHighlight(row: 2, column: 4, length: 24)
+            ]
+        }
+
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * scale),
+            pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        graphics.cgContext.scaleBy(x: scale, y: scale)
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        graphics.flushGraphics()
+        view.isRenderVisible = false
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    // MARK: - Helpers
+
+    /// The frame source is a weak reference on the view, as it is in the app
+    /// where the pane owns the surface. Tests keep their stub alive here.
+    private static var retainedSources: [StubSource] = []
+
+    private final class StubSource: TerminalFrameSource {
+        var frame: TerminalFrame?
+        var acquires = 0
+
+        init(_ frame: TerminalFrame?) {
+            self.frame = frame
+        }
+
+        func acquireFrame() -> TerminalFrame? {
+            acquires += 1
+            return frame
+        }
+
+        func releaseFrame() {}
+    }
+
+    private static func renderer(displayScale: CGFloat = 2) -> CoreTextTerminalRenderer {
+        CoreTextTerminalRenderer(displayScale: displayScale)
+    }
+
+    private static func bounds(
+        columns: Int = 4,
+        rows: Int = 1,
+        _ renderer: CoreTextTerminalRenderer
+    ) -> CGRect {
+        CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * renderer.metrics.cellWidth,
+            height: CGFloat(rows) * renderer.metrics.cellHeight
+        )
+    }
+
+    private static func frame(
+        text: String = "a",
+        cursor: TerminalCursor? = TerminalCursor(column: 0, row: 0)
+    ) -> TerminalFrame {
+        TerminalFrame(
+            columns: max(text.count, 1),
+            rows: 1,
+            screenRows: [TerminalRow(text: text.isEmpty ? " " : text)],
+            cursor: cursor
+        )
+    }
+
+    private static func view(
+        _ renderer: CoreTextTerminalRenderer,
+        frame: TerminalFrame,
+        columns: Int = 4
+    ) -> (TerminalView, StubSource) {
+        let view = TerminalView(
+            frame: bounds(columns: columns, renderer),
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        let source = StubSource(frame)
+        retainedSources.append(source)
+        view.frameSource = source
+        return (view, source)
+    }
+
+    @discardableResult
+    private static func draw(_ view: TerminalView) -> NSBitmapImageRep? {
+        let width = max(1, Int(ceil(view.bounds.width)))
+        let height = max(1, Int(ceil(view.bounds.height)))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphics
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        graphics.flushGraphics()
+        return rep
+    }
+
+    // MARK: - Colour
+
+    private static func colourChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let rect = bounds(renderer)
+        let plan = renderer.plan(frame(cursor: TerminalCursor(column: 0, row: 0)), in: rect)
+        check(
+            "cursor: the default fill is the foreground colour",
+            plan.cursor?.color == renderer.palette.foreground,
+            "\(String(describing: plan.cursor?.color))"
+        )
+
+        renderer.cursorUsesAccentColor = true
+        let accent = renderer.plan(frame(cursor: TerminalCursor(column: 0, row: 0)), in: rect)
+        check(
+            "cursor: terminal.cursor.color = accent uses the accent",
+            accent.cursor?.color == renderer.palette.cursor,
+            "\(String(describing: accent.cursor?.color))"
+        )
+
+        renderer.cursorUsesAccentColor = false
+        let explicit = renderer.plan(
+            frame(cursor: TerminalCursor(column: 0, row: 0, color: .rgb(r: 10, g: 20, b: 30))),
+            in: rect
+        )
+        check(
+            "cursor: a program colour still wins",
+            explicit.cursor?.color
+                == renderer.palette.resolve(
+                    .rgb(r: 10, g: 20, b: 30),
+                    frameForeground: .defaultForeground,
+                    frameBackground: .defaultBackground
+                )
+        )
+    }
+
+    private static func blockGlyphChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let rect = bounds(columns: 1, renderer)
+        let plan = renderer.plan(
+            frame(text: "a", cursor: TerminalCursor(column: 0, row: 0, shape: .block)),
+            in: rect
+        )
+        check("cursor: a block plans a glyph run", plan.runs.count == 1)
+        check(
+            "cursor: a block draws its glyph in the background colour",
+            plan.runs.first?.foreground == renderer.palette.background,
+            "\(String(describing: plan.runs.first?.foreground))"
+        )
+        check(
+            "cursor: a block sits behind the glyph",
+            plan.cursor?.placement == .behindText
+        )
+    }
+
+    // MARK: - Focus and window key
+
+    private static func focusChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let (view, _) = view(renderer, frame: frame())
+        view.cursorBlinkPeriods = { (0.3, 0.3) }
+        view.windowIsKeyOverride = true
+
+        draw(view)
+        check(
+            "cursor: a focused cursor in a key window is the program's shape",
+            view.lastPlan?.cursor?.shape == .block
+        )
+
+        view.isCursorFocused = false
+        draw(view)
+        check(
+            "cursor: an unfocused cursor is a hollow block",
+            view.lastPlan?.cursor?.shape == .hollowBlock,
+            "\(String(describing: view.lastPlan?.cursor?.shape))"
+        )
+        check(
+            "cursor: an unfocused cursor never blinks",
+            !view.isCursorAnimationRunning
+        )
+
+        view.isCursorFocused = true
+        view.windowIsKeyOverride = false
+        draw(view)
+        check(
+            "cursor: an inactive window shows a hollow block",
+            view.lastPlan?.cursor?.shape == .hollowBlock,
+            "\(String(describing: view.lastPlan?.cursor?.shape))"
+        )
+        check(
+            "cursor: an inactive window never blinks",
+            !view.isCursorAnimationRunning
+        )
+
+        view.windowIsKeyOverride = true
+        draw(view)
+        check(
+            "cursor: becoming key restores the program's shape",
+            view.lastPlan?.cursor?.shape == .block
+        )
+        view.isRenderVisible = false
+    }
+
+    // MARK: - Blink
+
+    private static func blinkChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let (view, source) = view(renderer, frame: frame(text: "abcd"))
+        view.cursorBlinkPeriods = { (0.25, 0.75) }
+        view.windowIsKeyOverride = true
+
+        draw(view)
+        check(
+            "cursor: a focused cursor blinks by default",
+            view.isCursorAnimationRunning
+        )
+        check(
+            "cursor: the blink starts visible",
+            view.cursorBlink.isOn
+        )
+        check(
+            "cursor: the on period comes from the system",
+            view.cursorBlink.onInterval == 0.25 && view.cursorBlink.offInterval == 0.75,
+            "on \(view.cursorBlink.onInterval), off \(view.cursorBlink.offInterval)"
+        )
+
+        _ = view.advanceCursorBlink()
+        check(
+            "cursor: the off phase uses its own period",
+            !view.cursorBlink.isOn && view.cursorBlink.phaseInterval == 0.75
+        )
+        _ = view.advanceCursorBlink()
+        check(
+            "cursor: the on phase uses the on period",
+            view.cursorBlink.isOn && view.cursorBlink.phaseInterval == 0.25
+        )
+
+        var moved = source.frame!
+        moved.cursor?.column = 1
+        source.frame = moved
+        draw(view)
+        check(
+            "cursor: moving the cursor restarts the visible phase",
+            view.cursorBlink.isOn
+        )
+
+        _ = view.advanceCursorBlink()
+        view.noteInputActivity()
+        check(
+            "cursor: input restarts the visible phase",
+            view.cursorBlink.isOn
+        )
+
+        view.cursorBlinkEnabled = false
+        draw(view)
+        check(
+            "cursor: the setting off leaves a steady cursor",
+            !view.isCursorAnimationRunning && view.lastPlan?.cursor != nil,
+            "running \(view.isCursorAnimationRunning), cursor \(String(describing: view.lastPlan?.cursor))"
+        )
+
+        var programBlink = source.frame!
+        programBlink.cursor = TerminalCursor(column: 0, row: 0, blinking: true)
+        source.frame = programBlink
+        draw(view)
+        check(
+            "cursor: a program blink request overrides the setting",
+            view.isCursorAnimationRunning
+        )
+
+        var steady = source.frame!
+        steady.cursor = TerminalCursor(
+            column: 0,
+            row: 0,
+            shape: .bar,
+            blinkOverride: .steady
+        )
+        source.frame = steady
+        view.cursorBlinkEnabled = true
+        draw(view)
+        check(
+            "cursor: a steady program choice overrides the setting",
+            !view.isCursorAnimationRunning && view.lastPlan?.cursor?.shape == .bar
+        )
+
+        check(
+            "cursor: the fallback period is half a second",
+            TerminalCursorBlink().onInterval == TerminalTheme.cursorBlinkFallback
+                && TerminalCursorBlink().offInterval == TerminalTheme.cursorBlinkFallback
+        )
+        view.isRenderVisible = false
+    }
+
+    // MARK: - Selection
+
+    private static func selectionColourChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = CoreTextTerminalRenderer(
+            palette: TerminalTheme.palette(for: .dark),
+            displayScale: 2
+        )
+        let terminal = frame(text: "abc")
+        let (view, _) = view(renderer, frame: terminal)
+        view.selectionHighlights = [TerminalSelectionHighlight(row: 0, column: 0, length: 2)]
+
+        view.windowIsKeyOverride = true
+        let active = view.selectionHighlightRects(for: terminal)
+        check(
+            "selection: the key window uses the emphasised fill",
+            active.first?.color == renderer.palette.selection,
+            "\(String(describing: active.first?.color))"
+        )
+
+        view.windowIsKeyOverride = false
+        let inactive = view.selectionHighlightRects(for: terminal)
+        check(
+            "selection: an inactive window uses the unemphasised fill",
+            inactive.first?.color == renderer.palette.selectionInactive,
+            "\(String(describing: inactive.first?.color))"
+        )
+        check(
+            "selection: both fills are distinct",
+            renderer.palette.selection != renderer.palette.selectionInactive,
+            "active \(renderer.palette.selection), inactive \(renderer.palette.selectionInactive)"
+        )
+    }
+
+    private static func selectionPixelsChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let palette = TerminalPalette(
+            foreground: RGBAColor(red: 0, green: 0, blue: 0),
+            background: RGBAColor(red: 1, green: 1, blue: 1),
+            cursor: RGBAColor(red: 0, green: 0, blue: 0),
+            cursorText: RGBAColor(red: 1, green: 1, blue: 1),
+            selection: RGBAColor(red: 1, green: 0, blue: 0),
+            selectionInactive: RGBAColor(red: 0, green: 0, blue: 1),
+            ansi: TerminalPalette.reference.ansi
+        )
+        let renderer = renderer(displayScale: 1)
+        renderer.palette = palette
+        let terminal = TerminalFrame(
+            columns: 1,
+            rows: 1,
+            screenRows: [TerminalRow(text: "H")],
+            cursor: TerminalCursor(column: 0, row: 0, visible: false)
+        )
+        let (view, _) = view(renderer, frame: terminal, columns: 1)
+        view.windowIsKeyOverride = true
+        view.selectionHighlights = [TerminalSelectionHighlight(row: 0, column: 0, length: 1)]
+
+        guard let active = draw(view), let activeData = active.bitmapData else {
+            check("selection: the active render exists", false)
+            return
+        }
+        let activeCounts = count(activeData, rep: active)
+        check(
+            "selection: the emphasised fill paints",
+            activeCounts.selection > 10,
+            "\(activeCounts.selection) red pixels"
+        )
+        check(
+            "selection: the glyph still paints over the selection",
+            activeCounts.glyph > 10,
+            "\(activeCounts.glyph) glyph pixels"
+        )
+
+        view.windowIsKeyOverride = false
+        guard let inactive = draw(view), let inactiveData = inactive.bitmapData else {
+            check("selection: the inactive render exists", false)
+            return
+        }
+        let inactiveCounts = count(inactiveData, rep: inactive, inactive: true)
+        check(
+            "selection: the unemphasised fill paints when not key",
+            inactiveCounts.selection > 10,
+            "\(inactiveCounts.selection) blue pixels"
+        )
+        check(
+            "selection: the glyph still paints when not key",
+            inactiveCounts.glyph > 10,
+            "\(inactiveCounts.glyph) glyph pixels"
+        )
+        view.isRenderVisible = false
+    }
+
+    private struct Counts {
+        var selection = 0
+        var glyph = 0
+    }
+
+    private static func count(
+        _ data: UnsafeMutablePointer<UInt8>,
+        rep: NSBitmapImageRep,
+        inactive: Bool = false
+    ) -> Counts {
+        var counts = Counts()
+        let samples = rep.samplesPerPixel
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                let offset = y * rep.bytesPerRow + x * samples
+                let red = CGFloat(data[offset]) / 255
+                let green = CGFloat(data[offset + 1]) / 255
+                let blue = CGFloat(data[offset + 2]) / 255
+                let luminance = (red + green + blue) / 3
+                let isSelection = inactive
+                    ? (blue > 0.8 && red < 0.2 && green < 0.2)
+                    : (red > 0.8 && green < 0.2 && blue < 0.2)
+                if isSelection {
+                    counts.selection += 1
+                } else if luminance < 0.2 {
+                    counts.glyph += 1
+                }
+            }
+        }
+        return counts
+    }
+
+    // MARK: - One plan per frame
+
+    private static func planOnceChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let (view, _) = view(renderer, frame: frame(text: "plan"))
+        view.windowIsKeyOverride = true
+        let before = renderer.planBuilds
+        draw(view)
+        check(
+            "view: one frame builds one plan",
+            renderer.planBuilds == before + 1,
+            "built \(renderer.planBuilds - before)"
+        )
+        view.isRenderVisible = false
+    }
+
+    // MARK: - Pointer
+
+    private static func pointerChecks(_ report: (String, Bool, String) -> Void) {
+        func check(_ name: String, _ condition: Bool) {
+            report(name, condition, "")
+        }
+
+        func check(_ name: String, _ condition: Bool, _ detail: @autoclosure () -> String) {
+            report(name, condition, detail())
+        }
+
+        let renderer = renderer()
+        let url = "https://example.com"
+        let terminal = frame(text: url)
+        let (view, _) = view(renderer, frame: terminal, columns: url.count)
+
+        let grid = view.cursorRegions()
+        check(
+            "pointer: the grid uses the I-beam",
+            grid.count == 1 && grid.first?.cursor == .iBeam && grid.first?.rect == view.bounds
+        )
+
+        view.mouseReportingEnabled = true
+        let reporting = view.cursorRegions()
+        check(
+            "pointer: mouse reporting uses the arrow",
+            reporting.count == 1 && reporting.first?.cursor == .arrow
+        )
+
+        view.mouseReportingEnabled = false
+        let point = CGPoint(
+            x: view.bounds.minX + 4.5 * renderer.metrics.cellWidth,
+            y: view.bounds.maxY - 0.5 * renderer.metrics.cellHeight
+        )
+        let hovered = view.updateHover(at: point, commandHeld: true)
+        check("pointer: the Command hover resolves the link", hovered != nil)
+        let hand = view.cursorRegions()
+        check(
+            "pointer: a Command-hovered link uses the pointing hand",
+            hand.count == 1 && hand.first?.cursor == .pointingHand
+        )
+        let link = view.cursorRegions().first?.rect ?? .zero
+        check(
+            "pointer: the hand covers the link text",
+            link.width > 0 && view.bounds.contains(link)
+        )
+
+        _ = view.updateHover(at: nil, commandHeld: false)
+        check(
+            "pointer: leaving the link restores the I-beam",
+            view.cursorRegions().first?.cursor == .iBeam
+        )
+        view.isRenderVisible = false
+    }
+}

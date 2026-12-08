@@ -96,6 +96,12 @@ struct TerminalViewTestsMain {
         MetricsChecks.run { name, condition, detail in
             reporter.check(name, condition, detail)
         }
+        TerminalCursorChecks.run { name, condition, detail in
+            reporter.check(name, condition, detail)
+        }
+        StrokeChecks.run { name, condition, detail in
+            reporter.check(name, condition, detail)
+        }
         PacingChecks.run { name, condition, detail in
             reporter.check(name, condition, detail)
         }
@@ -706,9 +712,15 @@ struct TerminalViewTestsMain {
             cursor: TerminalCursor(column: 0, row: 0)
         )
         reporter.check(
-            "default cursor uses the palette colour",
+            "default cursor uses the foreground colour",
+            renderer.plan(defaultCursor, in: bounds).cursor?.color == renderer.palette.foreground
+        )
+        renderer.cursorUsesAccentColor = true
+        reporter.check(
+            "accent cursor uses the palette accent",
             renderer.plan(defaultCursor, in: bounds).cursor?.color == renderer.palette.cursor
         )
+        renderer.cursorUsesAccentColor = false
     }
 
     @MainActor
@@ -891,6 +903,7 @@ struct TerminalViewTestsMain {
             imageCache: TerminalImageCache(byteBudget: 0)
         )
         view.frameSource = source
+        view.windowIsKeyOverride = true
         guard let rep = makeRep(for: view) else {
             reporter.check("hidden animation bitmap exists", false)
             return
@@ -1026,6 +1039,7 @@ struct TerminalViewTestsMain {
                 row: 0,
                 shape: .underline,
                 blinking: true,
+                blinkOverride: .blinking,
                 color: .indexed(3)
             ),
             images: [
