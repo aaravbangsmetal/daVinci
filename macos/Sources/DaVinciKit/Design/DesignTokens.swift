@@ -154,8 +154,8 @@ public enum DesignTokens {
         public static let panePadding: CGFloat = 10
         /// Space between the pane header and its terminal grid.
         public static let paneContentGap: CGFloat = s
-        /// Minimum gap between the standard window buttons and the first pane
-        /// header's content. The v2 name for `afterWindowButtons`.
+        /// Minimum gap between the standard window buttons and the top-row
+        /// headers' content. The v2 name for `afterWindowButtons`.
         public static let windowButtonClearance: CGFloat = afterWindowButtons
         /// Gap between the zoom button's trailing edge and the first pane
         /// header's content. Equal to the header padding, so the header reads
@@ -188,9 +188,12 @@ public enum DesignTokens {
 
     // MARK: Heights
 
-    /// The title bar keeps AppKit's own height; the first header follows the
-    /// buttons' measured line, so there is no title-bar height token.
     public enum Height {
+        /// The band at the top of each top-row pane header, so the title rows
+        /// align under AppKit's standard window buttons. The band grows when
+        /// the measured buttons and `Space.windowButtonClearance` need more
+        /// room.
+        public static let titlebarBand: CGFloat = 28
         /// The pane header capsule's height. Each control is a square of this
         /// size, and the capsule radius is half of it.
         public static let paneControl: CGFloat = 26

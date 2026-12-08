@@ -4,8 +4,9 @@ import AppKit
 ///
 /// The window keeps AppKit's standard title bar: `.fullSizeContentView` with a
 /// transparent title bar lets the workspace run under it while the close,
-/// minimise and zoom buttons stay where AppKit puts them. The first pane
-/// header is centred on their measured line; AppKit still owns the buttons'
+/// minimise and zoom buttons stay where AppKit puts them. The top row's
+/// headers keep a band under those buttons, so the first pane's paper holds
+/// them and every title row starts below them. AppKit still owns the buttons'
 /// layout, hover and accessibility. The title stays hidden but set, because
 /// the Window menu, Mission Control and VoiceOver still read it.
 @MainActor

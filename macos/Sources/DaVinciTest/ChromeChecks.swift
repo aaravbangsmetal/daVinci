@@ -12,6 +12,24 @@ enum ChromeChecks {
         failureChecks(check)
         restorationChecks(check)
         themeChecks(check)
+        windowMetricsChecks(check)
+    }
+
+    /// The window inset and titlebar band are one contract; a change to one
+    /// without the others leaves the top row attached or the buttons covered.
+    private static func windowMetricsChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "chrome: the window top inset matches the side inset",
+            DesignTokens.Space.windowTopInset == DesignTokens.Space.paneInset
+        )
+        check(
+            "chrome: the pane gap matches the inset",
+            DesignTokens.Space.paneGap == DesignTokens.Space.paneInset
+        )
+        check(
+            "chrome: the titlebar band clears the button clearance",
+            DesignTokens.Height.titlebarBand > DesignTokens.Space.windowButtonClearance
+        )
     }
 
     // MARK: - Menu structure

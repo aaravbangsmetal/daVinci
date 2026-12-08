@@ -113,6 +113,14 @@ enum DesignRenderChecks {
                 DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
             )
 
+            if let render = renderFullScreen(appearance: appearance) {
+                save(render.shot, "window-fullscreen-1470-\(appearance.name)", in: out)
+                report(
+                    "full screen \(appearance.name) drops the pane inset",
+                    fullScreenProblems(render)
+                )
+            }
+
             if let shot = renderAddHost(appearance: appearance) {
                 save(shot, "add-host-\(appearance.name)", in: out)
                 report("add host \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
@@ -319,6 +327,7 @@ enum DesignRenderChecks {
             splitLayout: layout
         )
         workspace.cardStyle = .standard
+        workspace.titlebarBand = DesignTokens.Height.titlebarBand
         workspace.paneBackgroundColor = .textBackgroundColor
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
@@ -354,7 +363,87 @@ enum DesignRenderChecks {
         return rep
     }
 
-    /// AppKit keeps the buttons, and the top row's header meets their centre.
+    /// A full-screen window: the same three panes with the window edge
+    /// dropped, no title bar and no window buttons. The system reveals the
+    /// buttons with the menu bar in a real full-screen space.
+    struct FullScreenRender {
+        let shot: Shot
+        let card: WorkspacePaneCardView
+        let workspace: SplitWorkspaceView
+    }
+
+    static func renderFullScreen(appearance: Appearance) -> FullScreenRender? {
+        let first = WorkspaceID(high: 0, low: 1)
+        let right = WorkspaceID(high: 0, low: 2)
+        let lower = WorkspaceID(high: 0, low: 3)
+        var layout = SplitLayout(pane: first)
+        guard let rightSplit = try? layout.split(
+            first,
+            direction: .right,
+            newPane: right,
+            splitID: WorkspaceID(high: 0, low: 101)
+        ),
+            (try? layout.split(
+                rightSplit,
+                direction: .down,
+                newPane: lower,
+                splitID: WorkspaceID(high: 0, low: 102)
+            )) != nil
+        else { return nil }
+        try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
+        try? layout.setRatio(WorkspaceID(high: 0, low: 102), ratio: 0.5)
+        try? layout.focus(first)
+
+        let size = NSRect(x: 0, y: 0, width: 1470, height: 956)
+        var style = WorkspacePaneCardStyle.standard
+        style.outerInset = 0
+        let workspace = SplitWorkspaceView(frame: size, splitLayout: layout)
+        workspace.cardStyle = style
+        workspace.paneBackgroundColor = .textBackgroundColor
+        let headers: [WorkspaceID: WorkspacePaneHeader] = [
+            first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
+            right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
+            lower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
+        ]
+        workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
+        for pane in layout.paneIDs {
+            let body = NSView()
+            body.wantsLayer = true
+            appearance.appearance.performAsCurrentDrawingAppearance {
+                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            }
+            workspace.setContentView(body, for: pane)
+        }
+        let container = backdrop(size, appearance: appearance)
+        workspace.frame = container.bounds
+        workspace.autoresizingMask = [.width, .height]
+        container.addSubview(workspace)
+        workspace.layoutSubtreeIfNeeded()
+        guard let card = workspace.paneCard(first) else { return nil }
+        return FullScreenRender(
+            shot: snapshot(container, appearance: appearance),
+            card: card,
+            workspace: workspace
+        )
+    }
+
+    private static func fullScreenProblems(_ render: FullScreenRender) -> [String] {
+        var problems: [String] = []
+        let frame = render.card.convert(render.card.bounds, to: render.workspace)
+        if abs(frame.minX) > 0.5 || abs(frame.minY) > 0.5 {
+            problems.append("card starts at \(frame.minX), \(frame.minY)")
+        }
+        if render.card.headerFrame.height > WorkspacePaneCardStyle.standard.headerHeight + 0.5 {
+            problems.append("card keeps a titlebar band")
+        }
+        if render.shot.width != Int(1470 * scale) || render.shot.height != Int(956 * scale) {
+            problems.append("size is \(render.shot.width)×\(render.shot.height)")
+        }
+        return problems
+    }
+
+    /// AppKit keeps the buttons, the first card's band holds them, and the
+    /// title row sits below them.
     private static func reportWindowButtons(
         window: NSWindow,
         workspace: SplitWorkspaceView,
@@ -379,18 +468,24 @@ enum DesignRenderChecks {
             return
         }
         let chrome = WindowChrome(window: window)
-        guard let buttons = chrome.buttonsFrame(in: workspace) else {
+        guard let buttons = chrome.buttonsFrame(in: workspace),
+              let card = workspace.paneCard(workspace.focusedPaneID)
+        else {
             print("skip: window: the offscreen window has no button frames")
             return
         }
-        let card = workspace.paneCard(workspace.focusedPaneID)
-        let titleFrame = card.map { $0.convert($0.headerTitleFrame, to: workspace) } ?? .zero
-        if abs(buttons.midY - titleFrame.midY) <= 1 {
-            print("ok: window: the first header is centred on the window buttons")
+        let cardFrame = card.convert(card.bounds, to: workspace)
+        let titleFrame = card.convert(card.headerTitleFrame, to: workspace)
+        let controlFrames = card.headerControlFrames.map { card.convert($0, to: workspace) }
+        let holds = cardFrame.intersects(buttons) && buttons.minX >= cardFrame.minX
+        let clears = titleFrame.minY >= buttons.maxY
+            && controlFrames.allSatisfy { $0.minY >= buttons.maxY }
+        if holds && clears {
+            print("ok: window: the first card's band holds the buttons and the title clears them")
         } else {
             print(
-                "FAIL: window: buttons centre at \(buttons.midY), "
-                    + "title centre at \(titleFrame.midY)"
+                "FAIL: window: buttons at \(buttons), card at \(cardFrame), "
+                    + "title at \(titleFrame)"
             )
         }
         print("window: render \(rep.pixelsWide)×\(rep.pixelsHigh), buttons at \(buttons)")

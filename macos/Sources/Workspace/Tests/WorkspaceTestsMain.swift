@@ -687,8 +687,9 @@ struct WorkspaceTestsMain {
         )
         view.isAutomaticResizeDraining = false
         view.cardStyle = .standard
+        view.titlebarBand = 28
         view.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
-        let buttons = NSRect(x: 19, y: 18, width: 60, height: 16)
+        let buttons = NSRect(x: 9, y: 9, width: 60, height: 14)
         view.windowButtonsFrame = buttons
         view.layoutSubtreeIfNeeded()
 
@@ -697,56 +698,80 @@ struct WorkspaceTestsMain {
             return
         }
         let style = WorkspacePaneCardStyle.standard
-        let expectedTop = buttons.midY - style.headerHeight / 2
-        reporter.check(
-            "the top row starts below the title bar",
-            approx(Double(left.frame.minY), Double(expectedTop), 0.01)
-                && approx(Double(right.frame.minY), Double(expectedTop), 0.01)
-        )
-        reporter.check(
-            "the first header is centred on the window buttons",
-            approx(
-                Double(left.frame.minY + left.headerFrame.midY),
-                Double(buttons.midY),
-                0.01
-            )
-        )
         let gap = WorkspaceChrome.current.windowButtonGap
+        let leftFrame = left.convert(left.bounds, to: view)
+        let rightFrame = right.convert(right.bounds, to: view)
+        let titleFrame = left.convert(left.headerTitleFrame, to: view)
+        let pathFrame = left.convert(left.headerPathFrame, to: view)
+        let controlFrames = left.headerControlFrames.map { left.convert($0, to: view) }
+        let band = 28.0
+
         reporter.check(
-            "the leading header starts after the window buttons",
-            approx(
-                Double(left.headerFrame.minX),
-                Double(buttons.maxX + gap - left.frame.minX),
-                0.01
-            )
+            "the top row has the same inset as the sides",
+            approx(Double(leftFrame.minY), Double(style.outerInset), 0.01)
+                && approx(Double(rightFrame.minY), Double(style.outerInset), 0.01)
+                && approx(Double(leftFrame.minX), Double(style.outerInset), 0.01)
         )
         reporter.check(
-            "the other headers reserve no button space",
-            right.headerFrame.minX == 0 && lower.headerFrame.minX == 0
+            "the first card's band contains the window buttons",
+            leftFrame.contains(buttons)
+                && buttons.minX - leftFrame.minX >= 1
+                && buttons.minY - leftFrame.minY >= 0
+        )
+        reporter.check(
+            "the first header is taller by the titlebar band",
+            approx(Double(left.headerFrame.height), Double(style.headerHeight) + band, 0.01)
+                && left.headerFrame.minX == 0
+        )
+        reporter.check(
+            "the first title and controls sit below the buttons",
+            titleFrame.minY >= buttons.maxY + gap - 0.01
+                && pathFrame.minY >= buttons.maxY + gap - 0.01
+                && controlFrames.allSatisfy { $0.minY >= buttons.maxY + gap - 0.01 }
+        )
+        let buttonOverlap = [titleFrame, pathFrame] + controlFrames
+        reporter.check(
+            "no header content overlaps a window button",
+            buttonOverlap.allSatisfy { frame in
+                let overlap = frame.intersection(buttons)
+                return overlap.isNull || overlap.width <= 0.01 || overlap.height <= 0.01
+            }
+        )
+        let rightTitleFrame = right.convert(right.headerTitleFrame, to: view)
+        reporter.check(
+            "the top row's title rows align",
+            right.headerFrame.minX == 0
+                && approx(Double(right.headerFrame.height), Double(style.headerHeight) + band, 0.01)
+                && approx(Double(rightTitleFrame.minY), Double(titleFrame.minY), 0.01)
+        )
+        reporter.check(
+            "a lower header keeps the normal height",
+            lower.headerFrame.height == style.headerHeight
+                && lower.headerFrame.minX == 0
+                && lower.headerFrame.minY == 0
         )
         reporter.check(
             "only the top row acts as the title bar",
             left.isTitleBarRow && right.isTitleBarRow && !lower.isTitleBarRow
         )
 
-        view.windowButtonsFrame = NSRect(x: 9, y: 9, width: 60, height: 14)
+        let lowerButtons = NSRect(x: 9, y: 14, width: 60, height: 14)
+        view.windowButtonsFrame = lowerButtons
         view.layoutSubtreeIfNeeded()
+        let lowerTitleFrame = left.convert(left.headerTitleFrame, to: view)
         reporter.check(
-            "a standard title bar centres the title on the buttons",
-            left.frame.minY == 0
-                && approx(
-                    Double(left.frame.minY + left.headerTitleFrame.midY),
-                    16,
-                    0.01
-                ),
-            "card y \(left.frame.minY), title midY \(left.headerTitleFrame.midY)"
+            "a changed button frame grows the band",
+            approx(Double(left.headerFrame.height), Double(style.headerHeight) + 30, 0.01)
+                && lowerTitleFrame.minY >= lowerButtons.maxY + gap - 0.01
         )
 
         view.windowButtonsFrame = nil
         view.layoutSubtreeIfNeeded()
         reporter.check(
             "without a measurement the normal inset returns",
-            left.frame.minY == style.outerInset && left.headerFrame.minX == 0
+            approx(Double(left.frame.minY), Double(style.outerInset), 0.01)
+                && left.headerFrame.height == style.headerHeight
+                && left.headerFrame.minX == 0
         )
     }
 
