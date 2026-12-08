@@ -40,7 +40,10 @@ enum AppLifecycleChecks {
             "app lifecycle: the app menu lists the Services submenu",
             app.servicesMenu?.title == "Services" && services != nil
         )
-        let settings = app.mainMenu?.items.first?.submenu?.items.first {
+        let settingsMenu = app.mainMenu?.items.first?.submenu?.items.first {
+            $0.submenu?.title == "Settings"
+        }?.submenu
+        let settings = settingsMenu?.items.first {
             $0.keyEquivalent == ","
         }
         check(

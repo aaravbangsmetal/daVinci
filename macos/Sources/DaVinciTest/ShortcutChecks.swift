@@ -14,6 +14,7 @@ enum ShortcutChecks {
         configChecks(check)
         finderChecks(check)
         dispatcherChecks(check)
+        settingsPaneChecks(check)
     }
 
     // MARK: Defaults
@@ -31,8 +32,30 @@ enum ShortcutChecks {
             ShortcutAction.Group.allCases.allSatisfy { !$0.actions.isEmpty }
         )
         check(
-            "shortcut: the catalog covers window, session, pane and font actions",
-            ShortcutAction.allCases.count >= 30
+            "shortcut: the catalog covers every real command",
+            ShortcutAction.allCases.count >= 80
+        )
+        check(
+            "shortcut: every action has a title, detail and group",
+            ShortcutAction.allCases.allSatisfy {
+                !$0.title.isEmpty && !$0.detail.isEmpty && !$0.group.actions.isEmpty
+            }
+        )
+        check(
+            "shortcut: every group has at least one action",
+            ShortcutAction.Group.allCases.allSatisfy { !$0.actions.isEmpty }
+        )
+        check(
+            "shortcut: the catalogue has app, window, session, pane, view, terminal, settings, remote and help groups",
+            Set(ShortcutAction.Group.allCases) == [
+                .app, .window, .session, .pane, .view, .terminal, .settings, .remote, .help,
+            ]
+        )
+        check(
+            "shortcut: a session number maps to its numbered action",
+            (1...9).allSatisfy { ShortcutAction.openSession(at: $0)?.sessionNumber == $0 }
+                && ShortcutAction.openSession(at: 0) == nil
+                && ShortcutAction.openSession(at: 10) == nil
         )
 
         let bindings = ShortcutAction.allCases.compactMap { registry.binding(for: $0) }
@@ -443,6 +466,112 @@ enum ShortcutChecks {
             "shortcut: unbinding immediately frees the chord",
             !dispatcher.handle(event(keyCode: 0x30, characters: "\t", flags: [.control]))
         )
+    }
+
+
+    // MARK: Settings pane
+
+    private static func settingsPaneChecks(_ check: (String, Bool) -> Void) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-shortcut-checks-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.toml")
+        _ = ConfigWriter.write([], to: url)
+
+        let model = SettingsModel(url: url, config: .default)
+        check(
+            "shortcut settings: the pane starts on the shipped bindings",
+            model.currentShortcut(for: .splitRight) == ShortcutAction.splitRight.defaultBinding
+        )
+
+        let recorded = ShortcutBinding([.control, .option], .j)
+        model.setShortcut(.splitRight, to: recorded)
+        waitForSave(model)
+        check(
+            "shortcut settings: a recorded chord is in the model and the file",
+            model.currentShortcut(for: .splitRight) == recorded
+                && (try? ConfigLoader.parse(Data(contentsOf: url)))?
+                    .shortcuts.binding(for: .splitRight) == recorded
+        )
+
+        model.setShortcut(.splitRight, to: nil)
+        waitForSave(model)
+        check(
+            "shortcut settings: clearing a chord shows None and frees it",
+            model.currentShortcut(for: .splitRight) == nil
+                && ShortcutRecorderDisplay.title(
+                    for: model.currentShortcut(for: .splitRight),
+                    isRecording: false
+                ) == "None"
+        )
+
+        model.restoreDefaultShortcut(.splitRight)
+        waitForSave(model)
+        check(
+            "shortcut settings: restoring one row returns its default",
+            model.currentShortcut(for: .splitRight) == ShortcutAction.splitRight.defaultBinding
+        )
+
+        model.setShortcut(.splitDown, to: ShortcutBinding([.control, .option], .k))
+        waitForSave(model)
+        model.setShortcut(.closePane, to: ShortcutBinding([.control, .option], .l))
+        waitForSave(model)
+        check(
+            "shortcut settings: two edits differ from the defaults",
+            model.hasCustomShortcuts
+        )
+        model.restoreAllDefaultShortcuts()
+        waitForSave(model)
+        check(
+            "shortcut settings: restoring all returns every action to its default",
+            !model.hasCustomShortcuts
+                && ShortcutAction.allCases.allSatisfy {
+                    model.currentShortcut(for: $0) == $0.defaultBinding
+                }
+        )
+
+        model.shortcutText[.newTab] = "cmd+d"
+        model.commitShortcut(.newTab)
+        check(
+            "shortcut settings: a conflict names the other action and is refused",
+            model.saveError?.contains("Split Right") == true
+                && model.currentShortcut(for: .newTab) == ShortcutAction.newTab.defaultBinding
+        )
+
+        let registry = ShortcutRegistry.defaults.applying([
+            ShortcutOverride(
+                line: 1,
+                action: .newTab,
+                binding: ShortcutBinding([.control], .digit1)
+            )
+        ]).registry
+        check(
+            "shortcut settings: search by title, detail and binding",
+            ShortcutFilter.matches("split right", action: .splitRight, binding: nil)
+                && ShortcutFilter.matches("focused pane", action: .closePane, binding: nil)
+                && ShortcutFilter.matches(
+                    "ctrl+1",
+                    action: .newTab,
+                    binding: registry.binding(for: .newTab)
+                )
+                && !ShortcutFilter.matches("no such command", action: .splitRight, binding: nil)
+        )
+
+        check(
+            "shortcut settings: every settings pane action names a real section",
+            ShortcutAction.allCases.allSatisfy { action in
+                guard let section = action.settingsSection else { return action.group != .settings }
+                return SettingsView.sectionNames.contains(section)
+            }
+        )
+    }
+
+    private static func waitForSave(_ model: SettingsModel) {
+        let deadline = Date().addingTimeInterval(3)
+        while model.isSaving && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
     }
 
     private static func event(

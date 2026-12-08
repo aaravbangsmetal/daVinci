@@ -49,9 +49,10 @@ enum ChromeChecks {
             about?.title == "About daVinci"
                 && about?.representedObject as? String == MenuCommand.about.rawValue
         )
+        let settings = app?.items.first { $0.submenu?.title == "Settings" }?.submenu
         check(
             "chrome: Settings uses Command-comma",
-            app?.items.contains {
+            settings?.items.contains {
                 $0.keyEquivalent == "," && $0.action == #selector(AppDelegate.showSettings(_:))
             } == true
         )
@@ -125,8 +126,8 @@ enum ChromeChecks {
 
         let help = menu.items[5].submenu
         check(
-            "chrome: Help has Help and Keyboard Shortcuts",
-            help?.items.map(\.title) == ["daVinci Help", "Keyboard Shortcuts"]
+            "chrome: Help has Help, Keyboard Shortcuts and Diagnostics",
+            help?.items.map(\.title) == ["daVinci Help", "Keyboard Shortcuts", "Diagnostics"]
         )
     }
 

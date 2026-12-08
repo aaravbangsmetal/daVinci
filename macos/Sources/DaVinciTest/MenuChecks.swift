@@ -9,6 +9,7 @@ enum MenuChecks {
         structureChecks(check)
         findChecks(check)
         bindingChecks(check)
+        liveMenuChecks(check)
         keyEquivalentChecks(check)
         symbolChecks(check)
         clipboardChecks(check)
@@ -33,8 +34,16 @@ enum MenuChecks {
         check(
             "menu: the app menu lists the standard items in order",
             itemTitles(menu.items[0].submenu) == [
-                "About daVinci", "Check for Updates\u{2026}", "Settings\u{2026}",
+                "About daVinci", "Check for Updates\u{2026}", "Settings",
                 "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
+            ]
+        )
+        let settings = submenu(titled: "Settings", in: menu)
+        check(
+            "menu: the Settings submenu opens every real pane",
+            itemTitles(settings) == [
+                "Settings\u{2026}", "General", "Interface", "Themes", "Terminal",
+                "Shortcuts", "Notifications", "Remote Hosts", "Developer",
             ]
         )
         check(
@@ -42,9 +51,15 @@ enum MenuChecks {
             itemTitles(menu.items[1].submenu) == [
                 "New Session", "New Window", "Add Remote Host\u{2026}",
                 "Go to Directory\u{2026}", "Open Session", "Next Session",
-                "Previous Session", "Rename Session\u{2026}", "Close Session",
+                "Previous Session", "First Session", "Last Session",
+                "Rename Session\u{2026}", "Close Session",
                 "Close Pane", "Close Window", "Reopen Closed Pane",
             ]
+        )
+        check(
+            "menu: Open Session offers nine numbered placeholders before a daemon answers",
+            (submenu(titled: "Open Session", in: menu)?.items ?? []).map(\.title)
+                == (1...9).map { "Session \($0)" }
         )
         check(
             "menu: Edit has the standard editing commands and a Find submenu",
@@ -53,10 +68,13 @@ enum MenuChecks {
             ]
         )
         check(
-            "menu: View has palette, panes, text size and full screen",
+            "menu: View has palette, panes, text size, scrolling and full screen",
             itemTitles(menu.items[3].submenu) == [
-                "Command Palette\u{2026}", "Split Right", "Split Down", "Zoom Pane",
-                "Equalize Panes", "Panes", "Bigger", "Smaller", "Actual Size",
+                "Command Palette\u{2026}", "Split Right", "Split Down", "Split Left",
+                "Split Up", "Zoom Pane", "Equalize Panes", "Panes", "Bigger",
+                "Smaller", "Actual Size", "Scroll to Top", "Scroll to Bottom",
+                "Scroll Page Up", "Scroll Page Down", "Dim Inactive Panes",
+                "Use Glass Panes", "Always Show Pane Header Controls",
                 "Enter Full Screen",
             ]
         )
@@ -77,20 +95,34 @@ enum MenuChecks {
         )
         // AppKit appends its own window list after the app's items.
         check(
-            "menu: Window has Minimize, Zoom and Bring All to Front",
-            Array(itemTitles(menu.items[4].submenu).prefix(3))
-                == ["Minimize", "Zoom", "Bring All to Front"]
+            "menu: Window has the window commands",
+            Array(itemTitles(menu.items[4].submenu).prefix(7)) == [
+                "Minimize", "Zoom", "Show Main Window", "Next Window",
+                "Previous Window", "Minimize All", "Bring All to Front",
+            ]
         )
         check(
-            "menu: Help keeps its items",
-            itemTitles(menu.items[5].submenu) == ["daVinci Help", "Keyboard Shortcuts"]
+            "menu: Help has Help, Keyboard Shortcuts and Diagnostics",
+            itemTitles(menu.items[5].submenu)
+                == ["daVinci Help", "Keyboard Shortcuts", "Diagnostics"]
         )
 
-        let identifiers = Set(allItems(in: menu).compactMap(\.identifier?.rawValue))
+        let identifiers = allItems(in: menu).compactMap(\.identifier?.rawValue)
         let missing = ShortcutAction.allCases
             .map(\.rawValue)
             .filter { !identifiers.contains($0) }
         check("menu: every shortcut action has a menu item", missing.isEmpty)
+        let actionIdentifiers = identifiers.filter { ShortcutAction(rawValue: $0) != nil }
+        check(
+            "menu: no shortcut action has two menu items",
+            Set(actionIdentifiers).count == actionIdentifiers.count
+        )
+        check(
+            "menu: every command item has an accessibility title",
+            allItems(in: menu)
+                .filter { ShortcutAction(rawValue: $0.identifier?.rawValue ?? "") != nil }
+                .allSatisfy { !$0.title.isEmpty }
+        )
 
         let bindings = ShortcutAction.allCases.compactMap {
             ShortcutRegistry.defaults.binding(for: $0)
@@ -166,6 +198,11 @@ enum MenuChecks {
                 binding: try? ShortcutBinding.parse("ctrl+1")
             ),
             ShortcutOverride(line: 2, action: .newTab, binding: nil),
+            ShortcutOverride(
+                line: 3,
+                action: .openSession1,
+                binding: try? ShortcutBinding.parse("ctrl+2")
+            ),
         ]).registry
         MainMenuBuilder.applyShortcuts(rebound, to: menu)
         check(
@@ -178,12 +215,82 @@ enum MenuChecks {
             "menu: an unbound action clears its item",
             shortcut(named: "new-tab", in: menu)?.keyEquivalent == ""
         )
+        check(
+            "menu: a numbered session rebinds its item",
+            shortcut(named: "open-session-1", in: menu)?.keyEquivalent == "2"
+                && shortcut(named: "open-session-1", in: menu)?
+                    .keyEquivalentModifierMask == [.control]
+        )
+        check(
+            "menu: a settings action shows no chord by default",
+            shortcut(named: "settings-general", in: menu)?.keyEquivalent == ""
+        )
 
         MainMenuBuilder.applyShortcuts(.defaults, to: menu)
         check(
             "menu: applying the defaults again restores the item",
             shortcut(named: "new-tab", in: menu)?.keyEquivalent == "n"
         )
+    }
+
+
+    // MARK: - Live settings reload
+
+    private static func liveMenuChecks(_ check: (String, Bool) -> Void) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-menu-checks-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.toml")
+        _ = ConfigWriter.write([], to: url)
+
+        let menu = MainMenuBuilder.make(appName: "daVinci")
+        let store = ConfigStore(url: url)
+        store.onChange = { config in
+            MainMenuBuilder.applyShortcuts(config.shortcuts, to: menu)
+        }
+        store.start()
+        waitUntil { store.config == .default }
+        let model = SettingsModel(url: url, config: store.config)
+        check(
+            "menu: a fresh store shows the default chord",
+            shortcut(named: "split-right", in: menu)?.keyEquivalent == "d"
+        )
+
+        model.setShortcut(.splitRight, to: ShortcutBinding([.control], .digit1))
+        waitUntil { !model.isSaving }
+        store.reload()
+        check(
+            "menu: a settings save updates the menu after reload",
+            waitUntil {
+                shortcut(named: "split-right", in: menu)?.keyEquivalent == "1"
+                    && shortcut(named: "split-right", in: menu)?
+                        .keyEquivalentModifierMask == [.control]
+            }
+        )
+
+        model.setShortcut(.splitRight, to: nil)
+        waitUntil { !model.isSaving }
+        store.reload()
+        check(
+            "menu: an unbound setting clears the menu item",
+            waitUntil {
+                shortcut(named: "split-right", in: menu)?.keyEquivalent == ""
+            }
+        )
+        store.stop()
+    }
+
+    private static func waitUntil(
+        timeout: TimeInterval = 3,
+        _ condition: () -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
     }
 
     // MARK: - Key equivalents
