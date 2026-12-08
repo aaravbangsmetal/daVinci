@@ -279,25 +279,43 @@ enum TerminalPaneChecks {
     /// pane does not need a daemon to exercise its model and its view.
     private static func scrollResizeChecks(_ check: (String, Bool) -> Void) {
         check(
-            "pane: a resize clamps a scrolled offset to the retained rows",
-            TerminalPaneView.clampedScrollOffset(
-                target: 40,
-                viewportRows: 24,
-                knownLines: 64
-            ) == 40
-                && TerminalPaneView.clampedScrollOffset(
-                    target: 40,
-                    viewportRows: 40,
-                    knownLines: 64
-                ) == 24
+            "pane: a live view stays at the bottom across a resize",
+            TerminalPaneView.resizedScrollOffset(
+                target: 0,
+                oldViewportRows: 24,
+                newViewportRows: 40,
+                maxOffset: 10_000
+            ) == 0
         )
         check(
-            "pane: a scroll offset never goes negative",
-            TerminalPaneView.clampedScrollOffset(
-                target: -4,
-                viewportRows: 24,
-                knownLines: 64
-            ) == 0
+            "pane: a scrolled view keeps its top line across a resize",
+            TerminalPaneView.resizedScrollOffset(
+                target: 40,
+                oldViewportRows: 24,
+                newViewportRows: 40,
+                maxOffset: 10_000
+            ) == 24
+                && TerminalPaneView.resizedScrollOffset(
+                    target: 40,
+                    oldViewportRows: 24,
+                    newViewportRows: 10,
+                    maxOffset: 10_000
+                ) == 54
+        )
+        check(
+            "pane: a resize clamps the offset to the content limit",
+            TerminalPaneView.resizedScrollOffset(
+                target: 40,
+                oldViewportRows: 40,
+                newViewportRows: 10,
+                maxOffset: 30
+            ) == 30
+                && TerminalPaneView.resizedScrollOffset(
+                    target: -4,
+                    oldViewportRows: 24,
+                    newViewportRows: 40,
+                    maxOffset: 30
+                ) == 0
         )
 
         guard let client = try? DavinciClient(onWake: {}) else {
@@ -328,7 +346,7 @@ enum TerminalPaneChecks {
             pane.surface.renderGate.pending
         )
         check(
-            "pane: a resize clamps the scroll offset",
+            "pane: a resize re-anchors the scrolled top line",
             pane.scrollbackDistance == 0
         )
     }
