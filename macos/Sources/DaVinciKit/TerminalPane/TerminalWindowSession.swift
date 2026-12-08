@@ -235,11 +235,20 @@ public final class TerminalWindowSession: NSObject {
             child.autoresizingMask = [.width, .height]
         }
         containerView.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
         if chrome == nil {
-            chrome = WindowChrome(window: window)
+            let chrome = WindowChrome(window: window)
+            chrome.onChange = { [weak self] in self?.updateWindowChromeLayout() }
+            self.chrome = chrome
         }
-        if let workspace = selectedWorkspaceView {
-            chrome?.attach(to: workspace.trafficLightsHost)
+        updateWindowChromeLayout()
+    }
+
+    /// Hand every workspace the buttons' current frame so the top row can
+    /// follow the title bar when it moves.
+    private func updateWindowChromeLayout() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.windowButtonsFrame = chrome?.buttonsFrame(in: workspace.view)
         }
     }
 
@@ -1009,7 +1018,7 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
-        chrome?.attach(to: view.trafficLightsHost)
+        view.windowButtonsFrame = chrome?.buttonsFrame(in: view)
         return workspace
     }
 

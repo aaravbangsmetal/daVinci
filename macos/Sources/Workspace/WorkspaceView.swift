@@ -67,14 +67,22 @@ public final class SplitWorkspaceView: NSView {
     /// command, after focusing the pane.
     public var onHeaderCommand: ((WorkspaceID, WorkspacePaneHeaderCommand) -> Void)?
 
-    /// The real window buttons live here while the window is windowed. The
-    /// workspace moves the host onto whichever card sits at the top-left, so
-    /// the buttons always share the first header row.
-    public let trafficLightsHost = NSView(frame: NSRect(x: 0, y: 0, width: 60, height: 14))
+    /// The standard window buttons' union frame in this view's coordinates.
+    /// The host re-measures it whenever the title bar can have moved and
+    /// passes nil while the window is in full screen.
+    public var windowButtonsFrame: NSRect? {
+        didSet {
+            guard windowButtonsFrame != oldValue else { return }
+            updateFrames()
+        }
+    }
 
     private let coalescer: PaneResizeCoalescer
     private let focusRing = WorkspaceFocusRingView()
     private let zoomHost = NSView(frame: .zero)
+    /// The window base: a behind-window material that gives the gutter the
+    /// wallpaper tint and quiets itself when the window is inactive.
+    private let material = NSVisualEffectView()
     private var contentViews: [WorkspaceID: NSView] = [:]
     private var placeholders: [WorkspaceID: WorkspacePanePlaceholderView] = [:]
     private var pendingRatios: [WorkspaceID: Double] = [:]
@@ -90,7 +98,6 @@ public final class SplitWorkspaceView: NSView {
     fileprivate var isLayingOutSplitTree = false
     private var isDraggingDivider = false
     private var hasLaidOutCards = false
-    private var trafficLightsPane: WorkspaceID?
     private var isFullScreen = false
 
     public init(
@@ -107,28 +114,18 @@ public final class SplitWorkspaceView: NSView {
         coalescer.send = { [weak self] size in
             self?.resizeSink?(size)
         }
-        wantsLayer = true
+        material.material = .windowBackground
+        material.blendingMode = .behindWindow
+        material.state = .followsWindowActiveState
+        material.autoresizingMask = [.width, .height]
+        addSubview(material)
         zoomHost.isHidden = true
         // The host is placed by frame; a generated autoresizing constraint
         // from a zero-size view would pin the window to its current size.
         zoomHost.translatesAutoresizingMaskIntoConstraints = false
         addSubview(zoomHost)
-        applyGutterColor()
         addSubview(focusRing)
         updateFrames()
-    }
-
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyGutterColor()
-    }
-
-    /// The gutter behind the cards is the window's own surface, so the pane
-    /// gaps read as one continuous background.
-    private func applyGutterColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        }
     }
 
     /// Full screen has no window edge, so the cards sit flush with the
@@ -165,6 +162,7 @@ public final class SplitWorkspaceView: NSView {
 
     public override func layout() {
         super.layout()
+        material.frame = bounds
         updateFrames()
     }
 
@@ -244,7 +242,7 @@ public final class SplitWorkspaceView: NSView {
             } else {
                 // Content sits behind every divider, even when it is installed
                 // after the split view was laid out.
-                addSubview(view, positioned: .below, relativeTo: nil)
+                addSubview(view, positioned: .above, relativeTo: material)
             }
         } else {
             contentViews[pane]?.removeFromSuperview()
@@ -453,7 +451,7 @@ public final class SplitWorkspaceView: NSView {
         if cardStyle != nil {
             card(for: pane).setBody(placeholder)
         } else {
-            addSubview(placeholder, positioned: .below, relativeTo: nil)
+            addSubview(placeholder, positioned: .above, relativeTo: material)
         }
         return placeholder
     }
@@ -640,7 +638,7 @@ public final class SplitWorkspaceView: NSView {
             if cardStyle != nil, let model = splitLayout.pane(pane) {
                 card(for: model).setBody(view)
             } else {
-                addSubview(view, positioned: .below, relativeTo: nil)
+                addSubview(view, positioned: .above, relativeTo: material)
             }
         }
         for (pane, view) in placeholders {
@@ -648,7 +646,7 @@ public final class SplitWorkspaceView: NSView {
             if cardStyle != nil, let model = splitLayout.pane(pane) {
                 card(for: model).setBody(view)
             } else {
-                addSubview(view, positioned: .below, relativeTo: nil)
+                addSubview(view, positioned: .above, relativeTo: material)
             }
         }
         updateFrames()
@@ -797,6 +795,9 @@ public final class SplitWorkspaceView: NSView {
                 top: placement.rect.y <= 0,
                 bottom: placement.rect.maxY >= viewport.height
             )
+            slot.topInset = placement.rect.y <= 0
+                ? topEdgeInset(style: style)
+                : style.outerInset
             slot.needsLayout = true
             _ = contentView(for: pane)
             if card.isHidden {
@@ -848,24 +849,45 @@ public final class SplitWorkspaceView: NSView {
         if window != nil && !placements.isEmpty {
             hasLaidOutCards = true
         }
-        updateTrafficLightsHost(placements)
+        updateWindowButtonInsets(placements, style: style)
     }
 
-    /// The buttons belong on the card whose rectangle starts at the window's
-    /// top-left. In full screen the system owns them, so the host is detached
-    /// until the window returns to its normal size.
-    private func updateTrafficLightsHost(_ placements: [WorkspacePanePlacement]) {
-        let topLeft = isFullScreen ? nil : placements.first { $0.rect.x <= 0 && $0.rect.y <= 0 }?.pane
-        guard topLeft != trafficLightsPane else { return }
-        if let previous = trafficLightsPane, let card = cards[previous] {
-            card.detachTrafficLights(trafficLightsHost)
+    /// The top row stands in for the title bar: its content follows the
+    /// standard buttons' measured line and its leading header starts after
+    /// them. Full screen has no title bar over the panes, so nothing is
+    /// reserved there.
+    private func updateWindowButtonInsets(
+        _ placements: [WorkspacePanePlacement],
+        style: WorkspacePaneCardStyle
+    ) {
+        let buttons = isFullScreen ? nil : windowButtonsFrame
+        let gap = WorkspaceChrome.current.windowButtonGap
+        for placement in placements {
+            guard let card = cards[placement.pane] else { continue }
+            let isTopRow = !isFullScreen && placement.rect.y <= 0
+            card.isTitleBarRow = isTopRow
+            guard isTopRow, let buttons else {
+                card.windowButtonLeading = 0
+                card.titleBarContentCentre = nil
+                continue
+            }
+            let frame = cardFrame(placement.rect, style: style)
+            card.titleBarContentCentre = buttons.midY - frame.minY
+            guard placement.rect.x <= 0 else {
+                card.windowButtonLeading = 0
+                continue
+            }
+            card.windowButtonLeading = max(0, buttons.maxX + gap - frame.minX)
         }
-        trafficLightsPane = topLeft
-        if let topLeft, let card = cards[topLeft] {
-            card.attachTrafficLights(trafficLightsHost)
-        } else if trafficLightsHost.superview != nil {
-            trafficLightsHost.removeFromSuperview()
-        }
+    }
+
+    /// The top row's cards follow the buttons' measured line. The standard
+    /// title bar needs no inset below it, so this is the card's top edge;
+    /// without a measurement (offscreen, full screen) the normal pane inset
+    /// applies.
+    private func topEdgeInset(style: WorkspacePaneCardStyle) -> CGFloat {
+        guard !isFullScreen, let buttons = windowButtonsFrame else { return style.outerInset }
+        return max(0, buttons.midY - style.headerHeight / 2)
     }
 
     private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
@@ -873,7 +895,7 @@ public final class SplitWorkspaceView: NSView {
         // edges; only the window edge gets the outer inset.
         let half = style.gap / 2
         let left = rect.x <= 0 ? style.outerInset : half
-        let top = rect.y <= 0 ? style.outerInset : half
+        let top = rect.y <= 0 ? topEdgeInset(style: style) : half
         let right = rect.maxX >= viewport.width ? style.outerInset : half
         let bottom = rect.maxY >= viewport.height ? style.outerInset : half
         return NSRect(
@@ -1059,6 +1081,11 @@ private final class WorkspacePaneSlotView: NSView {
     var edges = WorkspaceEdgeFlags() {
         didSet { if edges != oldValue { needsLayout = true } }
     }
+    /// Inset at the top edge. The top row uses the buttons' measured line;
+    /// every other row uses the style's outer inset.
+    var topInset: CGFloat = 0 {
+        didSet { if topInset != oldValue { needsLayout = true } }
+    }
 
     init(pane: WorkspaceID, card: WorkspacePaneCardView, style: WorkspacePaneCardStyle) {
         self.pane = pane
@@ -1081,12 +1108,12 @@ private final class WorkspacePaneSlotView: NSView {
         super.layout()
         card.frame = NSRect(
             x: edges.leading ? style.outerInset : 0,
-            y: edges.top ? style.outerInset : 0,
+            y: edges.top ? topInset : 0,
             width: max(0, bounds.width
                 - (edges.leading ? style.outerInset : 0)
                 - (edges.trailing ? style.outerInset : 0)),
             height: max(0, bounds.height
-                - (edges.top ? style.outerInset : 0)
+                - (edges.top ? topInset : 0)
                 - (edges.bottom ? style.outerInset : 0))
         )
     }

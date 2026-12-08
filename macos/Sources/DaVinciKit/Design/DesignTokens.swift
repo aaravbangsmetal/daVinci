@@ -79,6 +79,10 @@ public enum DesignTokens {
         public static let panePadding: CGFloat = 10
         /// Space between the pane header and its terminal grid.
         public static let paneContentGap: CGFloat = s
+        /// Gap between the zoom button's trailing edge and the first pane
+        /// header's content. Equal to the header padding, so the header reads
+        /// as one row with the window buttons.
+        public static let afterWindowButtons: CGFloat = panePadding
     }
 
     // MARK: Radii
@@ -97,8 +101,8 @@ public enum DesignTokens {
 
     // MARK: Heights
 
-    /// The window buttons sit on the first pane header row, so there is no
-    /// title-bar height token.
+    /// The title bar keeps AppKit's own height; the first header follows the
+    /// buttons' measured line, so there is no title-bar height token.
     public enum Height {
         /// The control box; the glyph inside is `Icon.paneControl`.
         public static let paneControl: CGFloat = 24
