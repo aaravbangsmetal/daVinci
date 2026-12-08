@@ -125,11 +125,13 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     /// A resize changes how many rows fit. Clamp the scroll position to the
     /// new viewport, then invalidate and report the size so a fresh frame
     /// arrives without waiting for output. A blank grid after a resize must
-    /// never need a relaunch to recover.
+    /// never need a relaunch to recover. A frame change during a resize is a
+    /// reflow, not program output.
     public override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         guard changed else { return }
+        muteActivity()
         clampScrollAfterResize(height: newSize.height)
         surface.invalidateFrame()
         reportMeasuredSizeIfNeeded()
@@ -147,13 +149,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
-    }
-
-    /// A frame change during a resize is a reflow, not program output.
-    public override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize != frame.size
-        super.setFrameSize(newSize)
-        if changed { muteActivity() }
     }
 
     public override func becomeFirstResponder() -> Bool {
