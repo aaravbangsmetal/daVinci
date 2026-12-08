@@ -17,44 +17,54 @@ public struct ThemePreview: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
             Text("daVinci ~ preview")
-                .foregroundStyle(color(palette.foreground))
+                .foregroundStyle(palette.foreground.swiftUIColor)
             Text("$ make check")
-                .foregroundStyle(color(palette.ansi[10]))
+                .foregroundStyle(palette.ansi[10].swiftUIColor)
             Text("build ok · 3.2s")
-                .foregroundStyle(color(palette.ansi[14]))
-            HStack(spacing: 3) {
+                .foregroundStyle(palette.ansi[14].swiftUIColor)
+            HStack(spacing: DesignTokens.Space.xxs) {
                 ForEach(0..<8, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color(palette.ansi[index]))
-                        .frame(height: 6)
+                    RoundedRectangle(
+                        cornerRadius: DesignTokens.Radius.capsule(height: DesignTokens.Space.s),
+                        style: .continuous
+                    )
+                    .fill(palette.ansi[index].swiftUIColor)
+                    .frame(height: DesignTokens.Space.s)
                 }
             }
-            .padding(.top, 2)
+            .padding(.top, DesignTokens.Space.xxs)
         }
-        .font(.system(size: 11, design: .monospaced))
-        .padding(10)
+        .font(.system(.subheadline, design: .monospaced))
+        .padding(DesignTokens.Space.panePadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color(palette.background))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(palette.background.swiftUIColor)
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.primary.opacity(0.12))
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+                .strokeBorder(
+                    Color(nsColor: .separatorColor),
+                    lineWidth: DesignTokens.Line.paneEdge
+                )
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "\(variant == .dark ? "Midnight" : "Daylight") theme preview"
         )
     }
+}
 
-    private func color(_ value: RGBAColor) -> Color {
+extension RGBAColor {
+    /// The SwiftUI colour for a terminal palette entry. The palette already
+    /// resolved the system colours for the appearance it was built for.
+    var swiftUIColor: Color {
         Color(
             .sRGB,
-            red: Double(value.red),
-            green: Double(value.green),
-            blue: Double(value.blue),
-            opacity: Double(value.alpha)
+            red: Double(red),
+            green: Double(green),
+            blue: Double(blue),
+            opacity: Double(alpha)
         )
     }
 }
@@ -76,6 +86,22 @@ public enum ThemePreviewResolver {
         case .system:
             let match = appAppearance?.bestMatch(from: [.darkAqua, .aqua])
             return match == .darkAqua ? .dark : .light
+        }
+    }
+
+    /// The same answer for SwiftUI views, which know the effective colour
+    /// scheme without asking AppKit.
+    public static func variant(
+        for appearance: AppearanceMode,
+        colorScheme: ColorScheme
+    ) -> TerminalThemeVariant {
+        switch appearance {
+        case .dark:
+            return .dark
+        case .light:
+            return .light
+        case .system:
+            return colorScheme == .dark ? .dark : .light
         }
     }
 }
