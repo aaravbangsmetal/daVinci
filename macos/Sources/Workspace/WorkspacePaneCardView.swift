@@ -14,9 +14,10 @@ public struct WorkspaceChrome: @unchecked Sendable {
     /// Space between two header controls.
     public var headerControls: CGFloat
     public var controlSize: CGFloat
-    /// Wraps the header's control stack in the system glass on macOS 26+.
-    /// The fallback returns the stack itself, so older systems show it alone.
-    public var makeGlassCapsule: @MainActor (NSView, CGFloat) -> NSView
+    /// A header control's symbol size inside the 26 pt box.
+    public var symbolPointSize: CGFloat
+    /// The rounded hover and pressed fill under one control.
+    public var headerControlRadius: CGFloat
     /// Gap between the standard window buttons and the first header's content.
     public var windowButtonGap: CGFloat
     public var paneInset: CGFloat
@@ -31,8 +32,17 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var structuralDuration: TimeInterval
     /// The unfocused-pane veil colour: black in dark, white in light.
     public var focusVeil: NSColor
-    /// The pane paper alpha when Translucent panes is on.
-    public var translucentPaneAlpha: CGFloat
+    /// A pane's paper when it is not focused.
+    public var panePaper: NSColor
+    /// The focused pane's raised paper.
+    public var focusedPaper: NSColor
+    /// The paper alpha over the card material when the pane material is Glass.
+    public var paneGlassAlpha: CGFloat
+    /// The header control capsule at rest, on hover and while pressed. The
+    /// capsule is a normal control surface, so it has no glass.
+    public var headerControl: NSColor
+    public var headerControlHover: NSColor
+    public var headerControlPressed: NSColor
     /// Applies the token pane edge, or removes it, in the current appearance.
     public var applyEdge: @MainActor (NSView, Bool) -> Void
 
@@ -43,7 +53,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         textGap: CGFloat,
         headerControls: CGFloat,
         controlSize: CGFloat,
-        makeGlassCapsule: @escaping @MainActor (NSView, CGFloat) -> NSView,
+        symbolPointSize: CGFloat,
+        headerControlRadius: CGFloat,
         windowButtonGap: CGFloat,
         paneInset: CGFloat,
         paneGap: CGFloat,
@@ -55,7 +66,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusDuration: TimeInterval,
         structuralDuration: TimeInterval,
         focusVeil: NSColor,
-        translucentPaneAlpha: CGFloat,
+        panePaper: NSColor,
+        focusedPaper: NSColor,
+        paneGlassAlpha: CGFloat,
+        headerControl: NSColor,
+        headerControlHover: NSColor,
+        headerControlPressed: NSColor,
         applyEdge: @escaping @MainActor (NSView, Bool) -> Void
     ) {
         self.headerFont = headerFont
@@ -64,7 +80,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.textGap = textGap
         self.headerControls = headerControls
         self.controlSize = controlSize
-        self.makeGlassCapsule = makeGlassCapsule
+        self.symbolPointSize = symbolPointSize
+        self.headerControlRadius = headerControlRadius
         self.windowButtonGap = windowButtonGap
         self.paneInset = paneInset
         self.paneGap = paneGap
@@ -76,7 +93,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.focusDuration = focusDuration
         self.structuralDuration = structuralDuration
         self.focusVeil = focusVeil
-        self.translucentPaneAlpha = translucentPaneAlpha
+        self.panePaper = panePaper
+        self.focusedPaper = focusedPaper
+        self.paneGlassAlpha = paneGlassAlpha
+        self.headerControl = headerControl
+        self.headerControlHover = headerControlHover
+        self.headerControlPressed = headerControlPressed
         self.applyEdge = applyEdge
     }
 
@@ -88,8 +110,9 @@ public struct WorkspaceChrome: @unchecked Sendable {
         titleToPath: 6,
         textGap: 6,
         headerControls: 4,
-        controlSize: 24,
-        makeGlassCapsule: { content, _ in content },
+        controlSize: 26,
+        symbolPointSize: 13,
+        headerControlRadius: 6,
         windowButtonGap: 10,
         paneInset: 8,
         paneGap: 8,
@@ -103,7 +126,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusVeil: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
         },
-        translucentPaneAlpha: 0.82,
+        panePaper: .textBackgroundColor,
+        focusedPaper: fallbackFocusedPaper,
+        paneGlassAlpha: 0.82,
+        headerControl: .quaternarySystemFill,
+        headerControlHover: .tertiarySystemFill,
+        headerControlPressed: .secondarySystemFill,
         applyEdge: { view, shows in
             view.wantsLayer = true
             guard let layer = view.layer else { return }
@@ -118,7 +146,34 @@ public struct WorkspaceChrome: @unchecked Sendable {
         }
     )
 
+    /// The token value without importing the token module: the text
+    /// background lifted toward the label colour in both appearances.
+    static var fallbackFocusedPaper: NSColor {
+        NSColor(name: nil) { appearance in
+            var paper = NSColor.textBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                let mix: CGFloat =
+                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? 0.06
+                    : 0.04
+                paper = NSColor.textBackgroundColor.blended(
+                    withFraction: mix,
+                    of: NSColor.labelColor
+                ) ?? NSColor.textBackgroundColor
+            }
+            return paper
+        }
+    }
+
     @MainActor public static var current = WorkspaceChrome.fallback
+}
+
+/// The pane surface behind the terminal paper. Glass lets the system
+/// material show through the paper; Paper paints it opaque. Reduce
+/// Transparency always uses Paper.
+public enum PaneMaterial: Equatable, Sendable {
+    case glass
+    case paper
 }
 
 /// Spacing and shape for panes drawn as cards. A workspace without a style
@@ -299,6 +354,11 @@ enum WorkspaceMotion {
 @MainActor
 public protocol WorkspacePaneFocusable: AnyObject {
     func workspacePaneFocusChanged(_ focused: Bool)
+    /// The card's paper and the alpha the content paints on top of it. The
+    /// card fills the whole card, so the alpha is 0 and the grid shows the
+    /// one paper; Reduce Transparency can raise it when the terminal must
+    /// paint the paper itself.
+    func workspacePanePaperChanged(_ paper: NSColor, bodyAlpha: CGFloat)
 }
 
 /// One pane drawn as a continuous-corner card: the terminal paper, a title
@@ -313,7 +373,9 @@ final class WorkspacePaneCardView: NSView {
     }
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
-    /// The pane surface, which the terminal background matches.
+    /// The terminal palette's paper, kept for hosts that still report it. The
+    /// card draws the installed pane tokens instead, so the header and the
+    /// grid stay one surface in light, dark and Increase Contrast.
     var paneBackgroundColor: NSColor = .textBackgroundColor {
         didSet { needsDisplay = true }
     }
@@ -321,12 +383,13 @@ final class WorkspacePaneCardView: NSView {
     var dimsInactivePanes = true {
         didSet { updateFocusVeil(animated: false) }
     }
-    /// `pane.translucent`: draw the paper at `translucentPaneAlpha` over the
-    /// window material. Off while Reduce Transparency is on.
-    var translucent = false {
+    /// The pane surface. Glass lets the system material show through the
+    /// paper; Paper paints it opaque. Reduce Transparency forces Paper.
+    var paneMaterial: PaneMaterial = .glass {
         didSet {
-            guard translucent != oldValue else { return }
-            needsDisplay = true
+            guard paneMaterial != oldValue else { return }
+            updatePaperLayer()
+            updateBodyPaper()
             needsLayout = true
         }
     }
@@ -335,21 +398,41 @@ final class WorkspacePaneCardView: NSView {
     var headerControlsAlways = false {
         didSet { header.showsControlsAlways = headerControlsAlways }
     }
+    /// The pre-v2 name for `paneMaterial == .glass`.
+    var translucent: Bool {
+        get { paneMaterial == .glass }
+        set { paneMaterial = newValue ? .glass : .paper }
+    }
 
-    /// The paper alpha this card is drawing: 1 unless Translucent panes is on
-    /// and Reduce Transparency is off.
+    /// The material this card is drawing after Reduce Transparency.
+    var effectivePaneMaterial: PaneMaterial {
+        WorkspaceMotion.reduceTransparency ? .paper : paneMaterial
+    }
+
+    /// The paper alpha this card is drawing: 1 in Paper, the glass alpha over
+    /// the material in Glass.
     var paperAlpha: CGFloat {
-        guard translucent, !WorkspaceMotion.reduceTransparency else { return 1 }
-        return WorkspaceChrome.current.translucentPaneAlpha
+        effectivePaneMaterial == .glass ? WorkspaceChrome.current.paneGlassAlpha : 1
+    }
+
+    /// The card's paper: the focused colour while it is active, the normal
+    /// pane paper otherwise. A lone pane is active, so it never reads duller
+    /// than the paper of a focused pane.
+    var paperColor: NSColor {
+        isActive ? WorkspaceChrome.current.focusedPaper : WorkspaceChrome.current.panePaper
     }
 
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
     private let veil = PaneFocusVeil()
-    /// The paper around the body. It is a shape rather than the card layer's
-    /// background so the terminal's own translucent paper is not painted
-    /// twice underneath it.
-    private let paper = CAShapeLayer()
+    /// The system material behind a Glass card's paper. It covers the whole
+    /// card, so the header and the terminal read as one surface, and the
+    /// window material shows through the paper alpha.
+    private let cardMaterial = NSVisualEffectView()
+    /// The paper above the material. The card paints it once for the whole
+    /// card and the terminal stays transparent on top, so the header and the
+    /// grid cannot differ by a double composite.
+    private let paperHost = NSView()
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
@@ -363,8 +446,17 @@ final class WorkspacePaneCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
-        paper.fillRule = .evenOdd
-        layer?.addSublayer(paper)
+        cardMaterial.material = .contentBackground
+        cardMaterial.blendingMode = .withinWindow
+        cardMaterial.state = .followsWindowActiveState
+        cardMaterial.autoresizingMask = [.width, .height]
+        cardMaterial.isHidden = true
+        addSubview(cardMaterial)
+        // The paper sits above the material and below the header, content and
+        // veil.
+        paperHost.wantsLayer = true
+        paperHost.autoresizingMask = [.width, .height]
+        addSubview(paperHost)
         addSubview(header)
         // The veil is the topmost layer: it covers the header and the content
         // but lets every mouse event through to them.
@@ -396,28 +488,16 @@ final class WorkspacePaneCardView: NSView {
         updateEdge()
     }
 
-    /// The paper fills the card except the terminal body, which draws its own
-    /// translucent paper. One layer over the window material, not two.
+    /// The card paints one paper for the header, the padding and the grid.
+    /// In Glass it sits at the token alpha over the card material; in Paper
+    /// it is opaque. The terminal stays transparent on top.
     private func updatePaperLayer() {
         let alpha = paperAlpha
-        let fill = paneBackgroundColor
+        cardMaterial.isHidden = alpha >= 1
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = alpha < 1 ? NSColor.clear.cgColor : fill.cgColor
+            paperHost.layer?.backgroundColor = paperColor.withAlphaComponent(alpha).cgColor
+            layer?.backgroundColor = NSColor.clear.cgColor
         }
-        paper.isHidden = alpha >= 1
-        guard alpha < 1 else {
-            paper.path = nil
-            return
-        }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            paper.fillColor = fill.withAlphaComponent(alpha).cgColor
-        }
-        paper.frame = bounds
-        let bodyRect = style.bodyRect(in: bounds.size)
-        let path = CGMutablePath()
-        path.addRect(bounds)
-        path.addRect(bodyRect)
-        paper.path = path
     }
 
     func setBody(_ view: NSView) {
@@ -428,8 +508,21 @@ final class WorkspacePaneCardView: NSView {
         body = view
         addSubview(view, positioned: .below, relativeTo: header)
         (view as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
+        updateBodyPaper()
         needsLayout = true
         layoutSubtreeIfNeeded()
+    }
+
+    /// The card paints the paper for the whole card, so the body stays
+    /// transparent and shows it. A placeholder does the same; the card's own
+    /// paper is the surface.
+    private func updateBodyPaper() {
+        guard let body else { return }
+        if let focusable = body as? WorkspacePaneFocusable {
+            focusable.workspacePanePaperChanged(paperColor, bodyAlpha: 0)
+        } else if let placeholder = body as? WorkspacePanePlaceholderView {
+            placeholder.setPaper(paperColor, alpha: 0)
+        }
     }
 
     func removeBody(_ view: NSView) {
@@ -484,6 +577,8 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         let leading = min(max(0, windowButtonLeading), bounds.width)
+        cardMaterial.frame = bounds
+        paperHost.frame = bounds
         header.frame = NSRect(
             x: leading,
             y: 0,
@@ -507,6 +602,8 @@ final class WorkspacePaneCardView: NSView {
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
     /// The focus veil's current alpha, for checks.
     var veilAlphaValue: CGFloat { veil.alphaValue }
+    /// The paper layer's alpha, for checks.
+    var paperLayerAlpha: CGFloat { paperHost.layer?.backgroundColor?.alpha ?? 1 }
     /// The veil's own hit test, for checks that the mouse passes through.
     func veilHitTest(_ point: NSPoint) -> NSView? { veil.hitTest(point) }
 
@@ -523,6 +620,8 @@ final class WorkspacePaneCardView: NSView {
         if changed {
             header.setActive(isActive, animated: animated)
             (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
+            updatePaperLayer()
+            updateBodyPaper()
         }
         updateFocusVeil(animated: animated && changed)
     }
@@ -567,19 +666,30 @@ final class WorkspacePaneCardView: NSView {
     var headerControlFrames: [NSRect] {
         header.controlFrames.map { convert($0, from: header) }
     }
+    /// The controls' configured symbol sizes, for checks.
+    var headerControlSymbolSizes: [CGFloat] { header.controlSymbolPointSizes }
     /// The header's More menu, for checks.
     var headerMoreMenu: NSMenu { header.moreMenuForTesting }
     /// The path label's tooltip, for checks.
     var headerPathToolTip: String? { header.pathToolTip }
     /// The path label's frame in the card's coordinates, for checks.
     var headerPathFrame: NSRect { convert(header.pathFrame, from: header) }
+    /// The rounded capsule around the header controls, for checks.
+    var headerCapsule: NSView? { header.controlCapsule }
     /// Code-level hover for the offscreen evidence renders.
     func setHeaderHoveredForCheck(_ hovered: Bool) {
         header.setHoverPreviewForCheck(hovered)
     }
+    /// Code-level press for the offscreen evidence renders.
+    func setHeaderPressedForCheck(_ pressed: Bool) {
+        header.setPressedPreviewForCheck(pressed)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // AppKit attaches the effect view's own layers when the card enters a
+        // window; put the paper back above them so the header shares it.
+        addSubview(paperHost, positioned: .above, relativeTo: cardMaterial)
         let center = NSWorkspace.shared.notificationCenter
         center.removeObserver(
             self,
@@ -650,6 +760,7 @@ final class WorkspacePaneCardView: NSView {
         header.padding = style.padding
         updateEdge()
         updatePaperLayer()
+        updateBodyPaper()
         needsDisplay = true
         needsLayout = true
     }
@@ -701,11 +812,20 @@ final class PaneFocusVeil: NSView {
 
 
 /// A pane header control acts on the first click in an inactive window, as a
-/// title-bar control does, instead of only activating the window. While the
-/// pointer is inside, the glyph steps up from tertiary to secondary text.
+/// title-bar control does, instead of only activating the window. Its rounded
+/// layer fill and glyph step up from the quiet rest state while the pointer is
+/// inside, and step further while it is pressed.
 @MainActor
 private final class HeaderButton: NSButton {
     private var hoverTracking: NSTrackingArea?
+    private var isHovering = false
+    private var isPressed = false
+    /// The configured symbol size, for the header checks.
+    var symbolPointSize: CGFloat = 0
+
+    /// A header control's clickable box is exactly the token square. The
+    /// default alignment insets would stretch it past the capsule.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -724,8 +844,47 @@ private final class HeaderButton: NSButton {
     override func mouseEntered(with event: NSEvent) { setHovering(true) }
     override func mouseExited(with event: NSEvent) { setHovering(false) }
 
+    override func mouseDown(with event: NSEvent) {
+        setPressed(true)
+        super.mouseDown(with: event)
+        setPressed(false)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFill()
+    }
+
     func setHovering(_ hovering: Bool) {
-        contentTintColor = hovering ? .secondaryLabelColor : .tertiaryLabelColor
+        guard isHovering != hovering else { return }
+        isHovering = hovering
+        updateFill()
+    }
+
+    func setPressed(_ pressed: Bool) {
+        guard isPressed != pressed else { return }
+        isPressed = pressed
+        updateFill()
+    }
+
+    /// The rest state is clear; hover and press use the header-control fills.
+    func updateFill() {
+        let chrome = WorkspaceChrome.current
+        contentTintColor = isHovering || isPressed ? .labelColor : .secondaryLabelColor
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = chrome.headerControlRadius
+        let fill: NSColor
+        if isPressed {
+            fill = chrome.headerControlPressed
+        } else if isHovering {
+            fill = chrome.headerControlHover
+        } else {
+            fill = .clear
+        }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fill.cgColor
+        }
     }
 }
 
@@ -761,6 +920,9 @@ private final class WorkspacePaneHeaderView: NSView {
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
     private let controlStack: NSStackView
+    /// The rounded control surface around the stack. It is a plain view with a
+    /// layer fill, never glass.
+    private let capsule = NSView()
     private let controlsHost: NSView
     private let buttons: [NSButton]
     private var isHovering = false
@@ -813,10 +975,20 @@ private final class WorkspacePaneHeaderView: NSView {
         controlStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         controlStack.setAccessibilityElement(false)
 
-        controlsHost = chrome.makeGlassCapsule(
-            controlStack,
-            chrome.controlSize / 2
-        )
+        capsule.wantsLayer = true
+        capsule.layer?.cornerCurve = .continuous
+        capsule.layer?.cornerRadius = chrome.controlSize / 2
+        capsule.layer?.masksToBounds = true
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        capsule.setAccessibilityElement(false)
+        capsule.addSubview(controlStack)
+        NSLayoutConstraint.activate([
+            controlStack.leadingAnchor.constraint(equalTo: capsule.leadingAnchor),
+            controlStack.trailingAnchor.constraint(equalTo: capsule.trailingAnchor),
+            controlStack.topAnchor.constraint(equalTo: capsule.topAnchor),
+            controlStack.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
+        ])
+        controlsHost = capsule
         controlsHost.translatesAutoresizingMaskIntoConstraints = false
         controlsHost.setAccessibilityElement(false)
 
@@ -907,6 +1079,7 @@ private final class WorkspacePaneHeaderView: NSView {
 
         updateControlAnchors(force: true)
         updateControls(animated: false)
+        updateCapsuleFill()
     }
 
     @available(*, unavailable)
@@ -919,11 +1092,12 @@ private final class WorkspacePaneHeaderView: NSView {
         let fallback = NSImage(size: NSSize(width: chrome.controlSize, height: chrome.controlSize))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? fallback
         let button = HeaderButton(image: image, target: nil, action: nil)
-        button.bezelStyle = .accessoryBarAction
-        button.showsBorderOnlyWhileMouseInside = true
-        button.controlSize = .small
-        button.symbolConfiguration = .init(scale: .small)
-        button.contentTintColor = .tertiaryLabelColor
+        button.isBordered = false
+        button.symbolConfiguration = .init(
+            pointSize: chrome.symbolPointSize,
+            weight: .regular
+        )
+        button.symbolPointSize = chrome.symbolPointSize
         button.imagePosition = .imageOnly
         button.toolTip = label
         button.setAccessibilityLabel(label)
@@ -931,11 +1105,7 @@ private final class WorkspacePaneHeaderView: NSView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.widthAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
         button.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            button.borderShape = .circle
-        }
-        #endif
+        button.updateFill()
         return button
     }
 
@@ -1040,6 +1210,31 @@ private final class WorkspacePaneHeaderView: NSView {
         }
     }
 
+    /// Code-level press for the offscreen evidence renders. It marks the first
+    /// control so the render shows the pressed fill next to the resting ones.
+    func setPressedPreviewForCheck(_ pressed: Bool) {
+        (buttons.first as? HeaderButton)?.setPressed(pressed)
+    }
+
+    /// The rounded capsule around the controls, for checks.
+    var controlCapsule: NSView { capsule }
+
+    /// The semantic fill has to be resolved again for the current appearance.
+    private func updateCapsuleFill() {
+        capsule.layer?.cornerRadius = WorkspaceChrome.current.controlSize / 2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            capsule.layer?.backgroundColor = WorkspaceChrome.current.headerControl.cgColor
+        }
+        for button in buttons {
+            (button as? HeaderButton)?.updateFill()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCapsuleFill()
+    }
+
     var controlsVisible: Bool { showsControlsAlways || isActive || isHovering }
 
     /// The title label's frame, for checks.
@@ -1050,6 +1245,10 @@ private final class WorkspacePaneHeaderView: NSView {
     var pathToolTip: String? { subtitleLabel.toolTip }
     /// The four controls, for checks.
     var controlButtons: [NSButton] { buttons }
+    /// The configured symbol size of each control, for checks.
+    var controlSymbolPointSizes: [CGFloat] {
+        buttons.map { ($0 as? HeaderButton)?.symbolPointSize ?? 0 }
+    }
     /// The controls' frames in the header's coordinates, for checks.
     var controlFrames: [NSRect] {
         buttons.map { convert($0.bounds, from: $0) }
