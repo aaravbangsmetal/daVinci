@@ -123,7 +123,7 @@ enum FinderChecks {
             "finder: finder command is Command-K",
             FinderCommand.finder.item.shortcut?.display == "⌘K"
         )
-        check("finder: new tab is Command-T", FinderCommand.newTab.item.shortcut?.display == "⌘T")
+        check("finder: new tab is Command-N", FinderCommand.newTab.item.shortcut?.display == "⌘N")
         check(
             "finder: split down is Shift-Command-D",
             FinderCommand.splitDown.item.shortcut?.display == "⇧⌘D"

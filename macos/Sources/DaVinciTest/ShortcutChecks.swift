@@ -37,7 +37,7 @@ enum ShortcutChecks {
 
         let bindings = ShortcutAction.allCases.compactMap { registry.binding(for: $0) }
         check("shortcut: defaults are unique", Set(bindings).count == bindings.count)
-        check("shortcut: New Tab is Command-T", registry.binding(for: .newTab)?.display == "\u{2318}T")
+        check("shortcut: New Session is Command-N", registry.binding(for: .newTab)?.display == "\u{2318}N")
         check(
             "shortcut: Split Down is Shift-Command-D",
             registry.binding(for: .splitDown)?.display == "\u{21E7}\u{2318}D"
@@ -50,6 +50,16 @@ enum ShortcutChecks {
         check(
             "shortcut: full screen is Control-Command-F",
             registry.binding(for: .toggleFullScreen)?.display == "\u{2303}\u{2318}F"
+        )
+        check(
+            "shortcut: Find Next, Find Previous and Use Selection match the HIG",
+            registry.binding(for: .findNext)?.display == "\u{2318}G"
+                && registry.binding(for: .findPrevious)?.display == "\u{21E7}\u{2318}G"
+                && registry.binding(for: .useSelectionForFind)?.display == "\u{2318}E"
+        )
+        check(
+            "shortcut: Go to Directory moves off Find Previous",
+            registry.binding(for: .goToDirectory)?.display == "\u{21E7}\u{2318}O"
         )
     }
 
@@ -105,10 +115,10 @@ enum ShortcutChecks {
 
     private static func layoutChecks(_ check: (String, Bool) -> Void) {
         let registry = ShortcutRegistry.defaults
-        let usT = event(keyCode: 0x11, characters: "t", flags: [.command])
-        let dvorakT = event(keyCode: 0x11, characters: "y", flags: [.command])
-        check("shortcut: physical T matches on the US layout", registry.action(for: usT) == .newTab)
-        check("shortcut: physical T matches on another layout", registry.action(for: dvorakT) == .newTab)
+        let usN = event(keyCode: 0x2D, characters: "n", flags: [.command])
+        let dvorakN = event(keyCode: 0x2D, characters: "b", flags: [.command])
+        check("shortcut: physical N matches on the US layout", registry.action(for: usN) == .newTab)
+        check("shortcut: physical N matches on another layout", registry.action(for: dvorakN) == .newTab)
 
         let dvorakD = event(keyCode: 0x02, characters: "e", flags: [.command])
         check("shortcut: physical D matches on another layout", registry.action(for: dvorakD) == .splitRight)
@@ -133,7 +143,7 @@ enum ShortcutChecks {
         check("shortcut: rebind has no error", load.errors.isEmpty)
         check(
             "shortcut: old chord is free after rebind",
-            load.registry.action(for: event(keyCode: 0x11, characters: "t", flags: [.command])) == nil
+            load.registry.action(for: event(keyCode: 0x2D, characters: "n", flags: [.command])) == nil
         )
         check(
             "shortcut: new chord routes the action",
@@ -147,7 +157,7 @@ enum ShortcutChecks {
         check("shortcut: an action can be unbound", unbound.registry.binding(for: .newTab) == nil)
         check(
             "shortcut: unbound chord reaches the program",
-            unbound.registry.action(for: event(keyCode: 0x11, characters: "t", flags: [.command]))
+            unbound.registry.action(for: event(keyCode: 0x2D, characters: "n", flags: [.command]))
                 == nil
         )
 
@@ -358,8 +368,8 @@ enum ShortcutChecks {
             }
         )
         check(
-            "shortcut finder: new tab shows Command-T",
-            defaults.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2318}T"
+            "shortcut finder: new tab shows Command-N",
+            defaults.first { $0.id == .command("new-tab") }?.shortcut?.display == "\u{2318}N"
         )
 
         let rebound = ShortcutRegistry.defaults.applying([
@@ -396,45 +406,42 @@ enum ShortcutChecks {
         let dispatcher = ShortcutDispatcher()
         dispatcher.handler = { performed.append($0) }
 
-        let bound = event(keyCode: 0x11, characters: "t", flags: [.command])
-        check("shortcut: dispatcher uses a bound chord", dispatcher.handle(bound))
-        check("shortcut: dispatcher runs the action", performed == [.newTab])
-
-        let repeatEvent = event(
-            keyCode: 0x11,
-            characters: "t",
-            flags: [.command],
-            isARepeat: true
-        )
-        check("shortcut: dispatcher consumes a repeat", dispatcher.handle(repeatEvent))
-        check("shortcut: repeat does not fire twice", performed == [.newTab])
-
-        let release = event(
-            keyCode: 0x11,
-            characters: "t",
-            flags: [.command],
-            type: .keyUp
-        )
-        check("shortcut: dispatcher consumes the matching release", dispatcher.handle(release))
-
-        let unbound = event(keyCode: 0x01, characters: "s", flags: [.command])
-        check("shortcut: unbound chord is not consumed", !dispatcher.handle(unbound))
-        check("shortcut: unbound chord runs nothing", performed == [.newTab])
-
-        let plain = event(keyCode: 0x11, characters: "t")
-        check("shortcut: plain typing is never consumed", !dispatcher.handle(plain))
+        // Menu-bound chords reach their item through AppKit. The monitor must
+        // not consume them, or the menu could not show the live binding.
+        let menuBound = event(keyCode: 0x2D, characters: "n", flags: [.command])
+        check("shortcut: a menu chord is not consumed", !dispatcher.handle(menuBound))
+        check("shortcut: a menu chord runs nothing", performed.isEmpty)
 
         let controlTab = event(keyCode: 0x30, characters: "\t", flags: [.control])
-        check("shortcut: control-tab is bound", dispatcher.handle(controlTab))
-        check("shortcut: control-tab runs previous/next tab", performed.last == .nextTab)
+        check("shortcut: control-tab is intercepted", dispatcher.handle(controlTab))
+        check("shortcut: control-tab runs the next session", performed == [.nextTab])
+
+        let repeatTab = event(
+            keyCode: 0x30,
+            characters: "\t",
+            flags: [.control],
+            isARepeat: true
+        )
+        check("shortcut: the monitor consumes a repeat", dispatcher.handle(repeatTab))
+        check("shortcut: repeat does not fire twice", performed == [.nextTab])
+
+        let release = event(
+            keyCode: 0x30,
+            characters: "\t",
+            flags: [.control],
+            type: .keyUp
+        )
+        check("shortcut: the monitor consumes the matching release", dispatcher.handle(release))
+
+        let plain = event(keyCode: 0x2D, characters: "n")
+        check("shortcut: plain typing is never consumed", !dispatcher.handle(plain))
 
         dispatcher.registry = ShortcutRegistry.defaults.applying([
-            ShortcutOverride(line: 1, action: .newTab, binding: nil)
+            ShortcutOverride(line: 1, action: .nextTab, binding: nil)
         ]).registry
-        performed.removeAll()
         check(
             "shortcut: unbinding immediately frees the chord",
-            !dispatcher.handle(event(keyCode: 0x11, characters: "t", flags: [.command]))
+            !dispatcher.handle(event(keyCode: 0x30, characters: "\t", flags: [.control]))
         )
     }
 

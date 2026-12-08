@@ -435,12 +435,12 @@ enum WindowsChecks {
         )
 
         let appMenu = MainMenuBuilder.make(appName: "daVinci")
-        let windowMenu = appMenu.items.first { $0.submenu?.title == "Window" }?.submenu
-        let fullScreen = windowMenu?.items.first {
-            $0.action == #selector(NSWindow.toggleFullScreen(_:))
+        let viewMenu = appMenu.items.first { $0.submenu?.title == "View" }?.submenu
+        let fullScreen = viewMenu?.items.first {
+            $0.identifier?.rawValue == ShortcutAction.toggleFullScreen.rawValue
         }
         check(
-            "windows: the Window menu offers full screen",
+            "windows: the View menu offers full screen",
             fullScreen?.keyEquivalent == "f"
                 && fullScreen?.keyEquivalentModifierMask == [.command, .control]
         )
