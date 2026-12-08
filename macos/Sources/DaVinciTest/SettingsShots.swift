@@ -2,9 +2,9 @@ import AppKit
 import DaVinciKit
 import SwiftUI
 
-/// `--settings-shots <dir>` renders every Settings section in light, dark and
-/// high-contrast dark to 2x PNG for review. It writes a scratch config so no
-/// real file is touched.
+/// `--settings-shots <dir>` renders the real Settings window and every pane in
+/// light, dark and high-contrast dark to 2x PNG for review. It writes a
+/// scratch config so no real file is touched.
 @MainActor
 enum SettingsShots {
     private static let scale: CGFloat = 2
@@ -30,23 +30,25 @@ enum SettingsShots {
             NSApp.appearance = NSAppearance(named: appearance)
             for section in SettingsView.sectionNames {
                 let model = SettingsModel(url: scratch, config: .default)
-                let hosting = NSHostingController(rootView: SettingsView(model: model, section: section))
-                hosting.sceneBridgingOptions = [.toolbars, .title]
-                hosting.sizingOptions = []
-                let window = NSWindow(contentViewController: hosting)
-                window.styleMask = [.titled, .closable, .fullSizeContentView]
-                window.toolbarStyle = .unified
-                window.setContentSize(DesignTokens.Size.settingsWindow)
-                window.title = SettingsView.title(for: section) ?? section
+                let controller = SettingsWindowController(model: model, section: section)
+                guard let window = controller.window else { continue }
                 window.appearance = NSAppearance(named: appearance)
+                window.title = SettingsView.title(for: section) ?? section
                 window.center()
                 NSApp.activate()
                 window.makeKeyAndOrderFront(nil)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-                if capture(window, to: directory.appendingPathComponent("settings-\(section)-\(appearanceName).png")) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+                if capture(
+                    window,
+                    to: directory.appendingPathComponent(
+                        "settings-\(section)-\(appearanceName).png"
+                    )
+                ) {
                     written += 1
                 }
                 window.orderOut(nil)
+                controller.close()
             }
         }
         print("settings shots: wrote \(written) images to \(directory.path)")

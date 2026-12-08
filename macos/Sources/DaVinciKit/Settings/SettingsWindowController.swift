@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Owns the one Settings window. AppKit owns the frame, the title bar and the
-/// standard buttons; SwiftUI supplies the panes, the toolbar and the title
-/// through scene bridging.
+/// standard buttons; SwiftUI supplies the panes, the title and the content
+/// through scene bridging. The window has no toolbar of its own: the pane
+/// title and Back/Forward live in the detail header.
 @MainActor
 public final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// The SwiftUI host, exposed so the window's bridging can be inspected.
@@ -12,14 +13,23 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// The frame AppKit saves between launches.
     public static let frameAutosaveName = "SettingsWindow"
 
-    public init(model: SettingsModel) {
+    public convenience init(model: SettingsModel) {
+        self.init(model: model, view: SettingsView(model: model))
+    }
+
+    /// Opens on the named section, for visual checks and deep links.
+    public convenience init(model: SettingsModel, section: String) {
+        self.init(model: model, view: SettingsView(model: model, section: section))
+    }
+
+    private init(model: SettingsModel, view: SettingsView) {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: DesignTokens.Size.settingsWindow),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        hosting = NSHostingController(rootView: SettingsView(model: model))
+        hosting = NSHostingController(rootView: view)
         super.init(window: window)
         configure(window)
     }
@@ -45,6 +55,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         window.collectionBehavior = [.fullScreenNone]
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
+        // `Size.settingsWindow` is both the content size and the minimum.
+        window.contentMinSize = DesignTokens.Size.settingsWindow
 
         hosting.sceneBridgingOptions = [.toolbars, .title]
         hosting.sizingOptions = []

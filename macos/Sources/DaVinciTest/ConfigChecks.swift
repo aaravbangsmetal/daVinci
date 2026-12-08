@@ -222,7 +222,8 @@ enum ConfigChecks {
                 && ConfigLoader.defaultFile.contains("terminal.font.size =")
                 && ConfigLoader.defaultFile.contains("history.save =")
                 && ConfigLoader.defaultFile.contains("# pane.dimInactive =")
-                && ConfigLoader.defaultFile.contains("# pane.translucent =")
+                && ConfigLoader.defaultFile.contains("# pane.material =")
+                && ConfigLoader.defaultFile.contains("# pane.headerControls =")
                 && ConfigLoader.defaultFile.contains("# terminal.cursor.color =")
                 && ConfigLoader.defaultFile.contains("# terminal.cursor.blink =")
                 && ConfigLoader.defaultFile.contains("# terminal.mouse.hideWhileTyping =")
@@ -235,7 +236,9 @@ enum ConfigChecks {
         check(
             "config: native chrome settings default on or off as documented",
             defaults.paneDimInactive
-                && !defaults.paneTranslucent
+                && defaults.paneMaterial == .glass
+                && defaults.paneTranslucent
+                && defaults.paneHeaderControls == .focused
                 && defaults.cursorColor == .text
                 && defaults.cursorBlink
                 && defaults.hideMouseWhileTyping
@@ -243,7 +246,8 @@ enum ConfigChecks {
 
         let parsed = """
         pane.dimInactive = false
-        pane.translucent = true
+        pane.material = "paper"
+        pane.headerControls = "always"
         terminal.cursor.color = "accent"
         terminal.cursor.blink = false
         terminal.mouse.hideWhileTyping = false
@@ -254,7 +258,9 @@ enum ConfigChecks {
             check(
                 "config: the native chrome settings parse",
                 !config.paneDimInactive
-                    && config.paneTranslucent
+                    && config.paneMaterial == .paper
+                    && !config.paneTranslucent
+                    && config.paneHeaderControls == .always
                     && config.cursorColor == .accent
                     && !config.cursorBlink
                     && !config.hideMouseWhileTyping
@@ -288,7 +294,8 @@ enum ConfigChecks {
 
         let roundTrips: [(ConfigEdit, @Sendable (AppConfig) -> Bool)] = [
             (.boolean("pane.dimInactive", false), { !$0.paneDimInactive }),
-            (.boolean("pane.translucent", true), { $0.paneTranslucent }),
+            (.string("pane.material", "paper"), { $0.paneMaterial == .paper }),
+            (.string("pane.headerControls", "always"), { $0.paneHeaderControls == .always }),
             (.string("terminal.cursor.color", "accent"), { $0.cursorColor == .accent }),
             (.boolean("terminal.cursor.blink", false), { !$0.cursorBlink }),
             (.boolean("terminal.mouse.hideWhileTyping", false), { !$0.hideMouseWhileTyping }),
@@ -314,13 +321,14 @@ enum ConfigChecks {
         let workspace = SplitWorkspaceView(splitLayout: SplitLayout(pane: .random()))
         let defaults = AppConfig.default
         check(
-            "config: view stubs default to the config defaults",
+            "config: view stubs keep inert documented defaults",
             terminal.cursorBlinkEnabled == defaults.cursorBlink
                 && terminal.cursorUsesAccentColor == (defaults.cursorColor == .accent)
                 && terminal.backgroundAlpha == 1
                 && input.hidesPointerWhileTyping == defaults.hideMouseWhileTyping
                 && workspace.dimsInactivePanes == defaults.paneDimInactive
-                && workspace.translucentPanes == defaults.paneTranslucent
+                && !workspace.translucentPanes
+                && !workspace.headerControlsAlways
         )
 
         terminal.cursorBlinkEnabled = false
@@ -329,6 +337,7 @@ enum ConfigChecks {
         input.hidesPointerWhileTyping = false
         workspace.dimsInactivePanes = false
         workspace.translucentPanes = true
+        workspace.headerControlsAlways = true
         check(
             "config: setting each view stub is inert and safe",
             !terminal.cursorBlinkEnabled
@@ -337,6 +346,7 @@ enum ConfigChecks {
                 && !input.hidesPointerWhileTyping
                 && !workspace.dimsInactivePanes
                 && workspace.translucentPanes
+                && workspace.headerControlsAlways
         )
     }
 

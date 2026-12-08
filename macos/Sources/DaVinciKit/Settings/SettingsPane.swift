@@ -43,12 +43,31 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// The category tint of the row's symbol tile. These are the only tinted
+    /// chrome colours in the app, so the appearance and Increase Contrast
+    /// resolve in the system colour.
+    var tileColor: NSColor {
+        switch self {
+        case .general: DesignTokens.Color.settingsTileBlue
+        case .interface: DesignTokens.Color.settingsTileTeal
+        case .themes: DesignTokens.Color.settingsTilePurple
+        case .terminal: DesignTokens.Color.settingsTileGreen
+        case .shortcuts: DesignTokens.Color.settingsTileOrange
+        case .notifications: DesignTokens.Color.settingsTileRed
+        case .machines: DesignTokens.Color.settingsTileIndigo
+        case .developer: DesignTokens.Color.settingsTileBlue
+        }
+    }
+
     /// The controls the pane presents. Checks use this to keep a setting in
     /// one pane, and the search terms are derived from the same list.
     var controls: Set<SettingsControl> {
         switch self {
         case .general: [.showWindowOnLaunch]
-        case .interface: [.restoreWindowFrames, .dimInactivePanes, .translucentPanes]
+        case .interface: [
+            .restoreWindowFrames, .dimInactivePanes, .paneMaterial,
+            .paneHeaderControls,
+        ]
         case .themes: [.appearance]
         case .terminal: [
             .fontFamily, .fontSize, .copyOnSelect, .saveHistory,
@@ -99,7 +118,8 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case appearance
     case restoreWindowFrames
     case dimInactivePanes
-    case translucentPanes
+    case paneMaterial
+    case paneHeaderControls
     case fontFamily
     case fontSize
     case copyOnSelect
@@ -115,7 +135,8 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .appearance: ["appearance", "light", "dark", "system", "mode"]
         case .restoreWindowFrames: ["remember", "restore", "position", "size"]
         case .dimInactivePanes: ["dim", "inactive", "focus", "unfocused", "panes"]
-        case .translucentPanes: ["translucent", "transparent", "opacity", "panes"]
+        case .paneMaterial: ["material", "glass", "paper", "translucent", "transparent", "panes"]
+        case .paneHeaderControls: ["header", "controls", "hover", "focused", "always", "panes"]
         case .fontFamily: ["font", "family", "face", "monospaced"]
         case .fontSize: ["font", "size", "points", "text"]
         case .copyOnSelect: ["copy", "selection", "clipboard"]

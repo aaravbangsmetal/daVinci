@@ -6,11 +6,13 @@ import Foundation
 enum SettingsChecks {
     static func run(_ check: (String, Bool) -> Void) {
         sidebarChecks(check)
+        shellTokenChecks(check)
         sourceChecks(check)
         terminalCatalogChecks(check)
-        translucencyChecks(check)
+        paneMaterialChecks(check)
         shortcutDisplayChecks(check)
         roundTripChecks(check)
+        migrationChecks(check)
         patchChecks(check)
         mergeChecks(check)
         modelChecks(check)
@@ -65,6 +67,46 @@ enum SettingsChecks {
             SettingsView.title(for: "machines") == "Remote Hosts"
                 && SettingsView.title(for: "themes") == "Themes"
         )
+
+        let tiles = sections.compactMap { SettingsView.tileColor(for: $0) }
+        check(
+            "settings sidebar: every row has a category tint",
+            tiles.count == sections.count && tiles.allSatisfy { $0 != .clear }
+        )
+        check(
+            "settings sidebar: the selected row uses the quiet system fill",
+            DesignTokens.Color.settingsSelection.isEqual(
+                NSColor.unemphasizedSelectedContentBackgroundColor
+            )
+        )
+
+        check(
+            "settings search: a control keyword keeps its pane",
+            SettingsView.matches("material", section: "interface")
+                && SettingsView.matches("font", section: "terminal")
+                && SettingsView.matches("appearance", section: "themes")
+        )
+        check(
+            "settings search: an unrelated word keeps no pane",
+            !SettingsView.matches("no such setting", section: "general")
+                && !SettingsView.matches("no such setting", section: "interface")
+        )
+    }
+
+    private static func shellTokenChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings shell: the window and sidebar sizes",
+            DesignTokens.Size.settingsWindow.width == 900
+                && DesignTokens.Size.settingsWindow.height == 620
+                && DesignTokens.Size.settingsSidebar == 240
+                && DesignTokens.Size.settingsTile == 28
+        )
+        check(
+            "settings shell: rows, cards and their spacing use the contract",
+            DesignTokens.Height.settingsRow == 38
+                && DesignTokens.Radius.settingsCard == 10
+                && DesignTokens.Space.settingsCard == 16
+        )
     }
 
     private static func sourceChecks(_ check: (String, Bool) -> Void) {
@@ -72,20 +114,37 @@ enum SettingsChecks {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("DaVinciKit/Settings")
-        let pane = (try? String(contentsOf: sources.appendingPathComponent("SettingsPane.swift"), encoding: .utf8)) ?? ""
-        let panes = (try? String(contentsOf: sources.appendingPathComponent("SettingsPanes.swift"), encoding: .utf8)) ?? ""
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: sources.path)) ?? []
+        let split = [
+            "SettingsShell.swift", "SettingsComponents.swift",
+            "SettingsGeneralPane.swift", "SettingsInterfacePane.swift",
+            "SettingsThemesPane.swift", "SettingsTerminalPane.swift",
+            "SettingsShortcutsPane.swift", "SettingsNotificationsPane.swift",
+            "SettingsRemoteHostsPane.swift", "SettingsDeveloperPane.swift",
+        ]
         check(
-            "settings sidebar: no icon tiles or gradients remain",
-            !pane.contains(".gradient")
-                && !pane.contains("settingsTile")
-                && !pane.contains("settingsGlyph")
+            "settings source: the monolith is split into pane files",
+            !names.contains("SettingsPanes.swift")
+                && split.allSatisfy { names.contains($0) }
+        )
+
+        let text = names
+            .filter { $0.hasSuffix(".swift") }
+            .compactMap { try? String(contentsOf: sources.appendingPathComponent($0), encoding: .utf8) }
+            .joined(separator: "\n")
+        check(
+            "settings source: no gradient tiles or button-radios remain",
+            !text.contains(".gradient")
+                && !text.contains("Always Light")
+                && !text.contains("Always Dark")
+                && !text.contains("Use System")
+                && !text.contains("Record Shortcut")
+                && !text.contains("Translucent panes")
         )
         check(
-            "settings themes: the old appearance buttons are gone",
-            !panes.contains("Always Light")
-                && !panes.contains("Always Dark")
-                && !panes.contains("Use System")
-                && !panes.contains("Record Shortcut")
+            "settings source: the shell removes the sidebar toggle",
+            text.contains("toolbar(removing: .sidebarToggle)")
+                && text.contains("Color(nsColor: DesignTokens.Color.settingsSelection)")
         )
     }
 
@@ -122,11 +181,33 @@ enum SettingsChecks {
         )
     }
 
-    private static func translucencyChecks(_ check: (String, Bool) -> Void) {
+    private static func paneMaterialChecks(_ check: (String, Bool) -> Void) {
         check(
-            "settings interface: translucency is unavailable with Reduce Transparency",
-            !TranslucencyAvailability.isEnabled(reduceTransparency: true)
-                && TranslucencyAvailability.isEnabled(reduceTransparency: false)
+            "settings interface: Reduce Transparency forces Paper",
+            PaneMaterialAvailability.effective(.glass, reduceTransparency: true) == .paper
+                && PaneMaterialAvailability.effective(.glass, reduceTransparency: false) == .glass
+                && PaneMaterialAvailability.effective(.paper, reduceTransparency: false) == .paper
+                && !PaneMaterialAvailability.isEnabled(reduceTransparency: true)
+                && PaneMaterialAvailability.isEnabled(reduceTransparency: false)
+        )
+        check(
+            "settings interface: Glass, focus and header controls are the defaults",
+            AppConfig.default.paneMaterial == .glass
+                && AppConfig.default.paneTranslucent
+                && AppConfig.default.paneHeaderControls == .focused
+        )
+        check(
+            "settings interface: the glass and paper values are the file vocabulary",
+            PaneMaterial.allCases.map(\.rawValue) == ["glass", "paper"]
+                && PaneHeaderControls.allCases.map(\.rawValue) == ["focused", "always"]
+        )
+        check(
+            "settings interface: an invalid material is rejected on its line",
+            parseError("pane.material = \"clear\"\n")?.line == 1
+        )
+        check(
+            "settings interface: an invalid header mode is rejected on its line",
+            parseError("appearance = \"system\"\npane.headerControls = \"hover\"\n")?.line == 2
         )
     }
 
@@ -174,8 +255,11 @@ enum SettingsChecks {
             model.paneDimInactive = false
             model.commit(.paneDimInactive)
             _ = waitUntil(2) { !model.isSaving }
-            model.paneTranslucent = true
-            model.commit(.paneTranslucent)
+            model.paneMaterial = .paper
+            model.commitPaneMaterial()
+            _ = waitUntil(2) { !model.isSaving }
+            model.paneHeaderControls = .always
+            model.commitPaneHeaderControls()
             _ = waitUntil(2) { !model.isSaving }
             model.cursorBlink = false
             model.commit(.cursorBlink)
@@ -204,7 +288,9 @@ enum SettingsChecks {
             }
             check(
                 "settings round trip: the interface toggles write their keys",
-                final.paneDimInactive == false && final.paneTranslucent == true
+                final.paneDimInactive == false
+                    && final.paneMaterial == .paper
+                    && final.paneHeaderControls == .always
             )
             check(
                 "settings round trip: the cursor controls write their keys",
@@ -235,6 +321,34 @@ enum SettingsChecks {
                     && emptyText.contains("terminal.font.family = \"\"")
             )
         }
+    }
+
+    private static func migrationChecks(_ check: (String, Bool) -> Void) {
+        let oldOn = try? ConfigLoader.parse(Data("pane.translucent = true\n".utf8))
+        let oldOff = try? ConfigLoader.parse(Data("pane.translucent = false\n".utf8))
+        check(
+            "settings migration: pane.translucent maps to glass and paper",
+            oldOn?.paneMaterial == .glass
+                && oldOff?.paneMaterial == .paper
+                && oldOn?.paneTranslucent == true
+                && oldOff?.paneTranslucent == false
+        )
+        let explicit = try? ConfigLoader.parse(
+            Data("pane.translucent = true\npane.material = \"paper\"\n".utf8)
+        )
+        let later = try? ConfigLoader.parse(
+            Data("pane.material = \"paper\"\npane.translucent = true\n".utf8)
+        )
+        check(
+            "settings migration: an explicit pane.material wins in either order",
+            explicit?.paneMaterial == .paper && later?.paneMaterial == .paper
+        )
+
+        let absent = try? ConfigLoader.parse(Data())
+        check(
+            "settings migration: a file without the key keeps Glass",
+            absent?.paneMaterial == .glass
+        )
     }
 
     private static func patchChecks(_ check: (String, Bool) -> Void) {
@@ -403,6 +517,7 @@ enum SettingsChecks {
             // A field the user has typed but not committed is a pending edit;
             // an external change must not replace it.
             model.fontFamily = "Dirty Mono"
+            model.paneMaterial = .paper
             write("appearance = \"light\"\nterminal.font.size = 20\n", to: url)
             // Feed the parsed result the way the config watcher would after a
             // hand edit.
@@ -415,7 +530,7 @@ enum SettingsChecks {
             )
             check(
                 "settings model: an external edit keeps a pending field",
-                model.fontFamily == "Dirty Mono"
+                model.fontFamily == "Dirty Mono" && model.paneMaterial == .paper
             )
 
             model.appearance = .dark
@@ -433,13 +548,15 @@ enum SettingsChecks {
                 after.appearance == .dark && after.terminalFontSize == 20
             )
 
-            append("history.save = false\n", to: url)
+            append("history.save = false\npane.headerControls = \"always\"\n", to: url)
             if let next = try? ConfigLoader.parse(Data(contentsOf: url)) {
                 model.applyExternal(next)
             }
             check(
                 "settings model: an external edit keeps the UI value",
-                model.historySave == false && model.appearance == .dark
+                model.historySave == false
+                    && model.appearance == .dark
+                    && model.paneHeaderControls == .always
             )
 
             model.fontSize = 14
@@ -459,6 +576,7 @@ enum SettingsChecks {
                         && final.terminalFontFamily == "Dirty Mono"
                         && final.historySave == false
                         && final.restoreWindowFrames == false
+                        && final.paneHeaderControls == .always
                 )
             } else {
                 check("settings model: both edits survive the next save", false)
@@ -496,6 +614,28 @@ enum SettingsChecks {
             } else {
                 check("settings model: the history switch is written", false)
             }
+        }
+
+        let suiteName = "davinci.settings.checks.\(UUID().uuidString)"
+        if let defaults = UserDefaults(suiteName: suiteName) {
+            defaults.removePersistentDomain(forName: suiteName)
+            check(
+                "settings model: a fresh window opens on General",
+                SettingsSelection.restoredPaneName(from: defaults) == "general"
+            )
+            defaults.set("themes", forKey: SettingsSelection.lastPaneKey)
+            check(
+                "settings model: the last pane is restored",
+                SettingsSelection.restoredPaneName(from: defaults) == "themes"
+            )
+            defaults.set("missing", forKey: SettingsSelection.lastPaneKey)
+            check(
+                "settings model: a stale pane falls back to General",
+                SettingsSelection.restoredPaneName(from: defaults) == "general"
+            )
+            defaults.removePersistentDomain(forName: suiteName)
+        } else {
+            check("settings model: a fresh window opens on General", false)
         }
     }
 
@@ -581,6 +721,17 @@ enum SettingsChecks {
                 MachineListModel.remove(first, from: url)
                     && SavedMachineStore.load(from: url) == [SavedMachine(host: second)]
             )
+        }
+    }
+
+    private static func parseError(_ text: String) -> ConfigError? {
+        do {
+            _ = try ConfigLoader.parse(Data(text.utf8))
+            return nil
+        } catch let error as ConfigError {
+            return error
+        } catch {
+            return nil
         }
     }
 
