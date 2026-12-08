@@ -117,6 +117,16 @@ enum DesignRenderChecks {
                 "pane \(appearance.name) reserves the spinner before the title",
                 activityReserveProblems(idle: focused.card, busy: busy.card)
             )
+            let busyReduced = renderPane(
+                focused: true,
+                appearance: appearance,
+                busy: true,
+                reduceMotion: true
+            )
+            report(
+                "pane busy \(appearance.name) keeps the spinner with Reduce Motion",
+                activityProblems(busyReduced.card, busy: true)
+            )
             report(
                 "pane focused \(appearance.name) carries no veil",
                 focused.card.veilAlphaValue == 0 ? [] : ["veil is \(focused.card.veilAlphaValue)"]
@@ -273,10 +283,15 @@ enum DesignRenderChecks {
         increaseContrast: Bool = false,
         hovered: Bool = false,
         pressed: Bool = false,
-        busy: Bool = false
+        busy: Bool = false,
+        reduceMotion: Bool = false
     ) -> PaneRender {
         WorkspaceMotion.increaseContrastOverride = increaseContrast
-        defer { WorkspaceMotion.increaseContrastOverride = nil }
+        WorkspaceMotion.reduceMotionOverride = reduceMotion
+        defer {
+            WorkspaceMotion.increaseContrastOverride = nil
+            WorkspaceMotion.reduceMotionOverride = nil
+        }
         let size = NSRect(x: 0, y: 0, width: 600, height: 400)
         let container = backdrop(size, appearance: appearance)
         let card = WorkspacePaneCardView(
