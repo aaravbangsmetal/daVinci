@@ -409,13 +409,11 @@ Every UI change is checked in:
 
 ## 6. Verification
 
-`scripts/design-shot` and `davinci-app-test --design` do not exist yet; the
-work that adds them updates this section and [testing](testing.md).
-
 - `scripts/design-lint` — banned patterns and token usage. `scripts/check`
   runs it.
-- `scripts/design-shot` — launches the dev build, sets the window frame, takes
-  light/dark captures into `.context/design-shots/<branch>/`.
+- `scripts/design-shot` — builds the test binary, runs the offscreen design
+  mode and sorts the PNGs for a UI PR into
+  `.context/design-shots/<branch>/light`, `/dark` and `/fullscreen`.
 - `davinci-app-test --design` — renders the window, the focused and unfocused
   pane card (with its header) and the palette offscreen at 2× and asserts:
   - the pane edge is one uniform separator hairline;
@@ -424,5 +422,14 @@ work that adds them updates this section and [testing](testing.md).
   - controls are visible on the focused pane and hidden otherwise;
   - the window capture shows the standard buttons on the first header row,
     centred on it, with the title starting after them.
+- `scripts/design-ax` — launches the dev bundle and checks the live window
+  through the Accessibility tree: the standard window and its buttons, their
+  owner and hit areas, the first header's alignment and clearance, the menu
+  bar and its File, Edit, View and Settings items, minimise and full screen,
+  and with `--click` the split control, a header drag and the title-bar
+  double-click preference. Offscreen renders cannot show glass, title bars or
+  window buttons because WindowServer composites them, which is why this
+  check exists. It needs Accessibility permission, so it is not part of
+  `scripts/check`.
 
 A PR that changes chrome without these artefacts is not ready.

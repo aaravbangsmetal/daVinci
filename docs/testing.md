@@ -108,6 +108,37 @@ render check failed, after copying the PNGs. `--capture` also runs
 `screencapture`, but only when Screen Recording is granted; it is never
 required.
 
+### Live window checks
+
+`scripts/design-ax [--appearance dark|light] [--click] [--only a,b,c]
+[--keep-open] [--allow-dev-profile]` launches the dev bundle the current
+worktree built with `isolated scripts/dev --no-launch` and checks the live
+window through the Accessibility tree. Offscreen renders cannot see the title
+bar, the window buttons or glass because WindowServer composites them, so this
+is the only check for those surfaces.
+
+It writes the appearance into `$DAVINCI_STATE_DIR/config.toml`, launches only
+the bundle at `zig-out/dev/$DAVINCI_DEV_APP_NAME.app`, and on exit terminates
+that app and daemons started from the same bundle. It never quits, signals or
+types into another process. A cold profile starts on the welcome surface; the
+tool presses its one button so the header checks have a pane to measure. Real
+mouse events are posted only with `--click`, only after the element at the
+point is verified to belong to the app, and the pointer is put back
+afterwards.
+
+It refuses with exit 4 when `DAVINCI_DEV_BUNDLE_ID` is unset or names the
+default or release bundle (unless `--allow-dev-profile` is given), when
+`DAVINCI_STATE_DIR` is unset or is the default dev state directory, or when an
+app with that bundle identifier is already running. Use `isolated` so the
+bundle and state are unique to the worker.
+
+Accessibility permission (System Settings › Privacy & Security ›
+Accessibility) is required. Without it the tool prints
+`SKIP ax.trusted: accessibility permission not granted to this process` and
+exits 3. It exits 0 when no check fails and 1 when one does, printing one
+`PASS`, `FAIL` or `SKIP` line per check. It is not part of `scripts/check`
+because CI has no Accessibility permission.
+
 ### SDK gate
 
 `scripts/sdk-check` prints the SDK from `vtool -show-build` of
