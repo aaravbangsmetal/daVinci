@@ -37,6 +37,49 @@ public struct PaneProgramInfo: Equatable, Sendable {
     }
 }
 
+/// A pane header's title line and its path subtitle.
+///
+/// An explicit session rename wins, then the program the daemon reports, then
+/// the working directory's last path component, and only then the neutral
+/// starting state. The directory is the subtitle when it is not the title.
+public struct PaneTitle: Equatable, Sendable {
+    /// Shown until the pane has a rename, a program name or a directory. It is
+    /// deliberately not `TabTitle.fallback`, which names a session.
+    public static let starting = "Starting…"
+
+    public let title: String
+    /// The working directory, home-shortened, when it is not the title.
+    public let directory: String?
+    /// The working directory as reported, for the path label's tooltip.
+    public let fullPath: String?
+
+    public init(
+        explicitName: String?,
+        programName: String?,
+        cwd: String?,
+        home: String = NSHomeDirectory()
+    ) {
+        let renamed = TabTitle.clean(explicitName)
+        let program = PaneProgramInfo.clean(programName)
+        let path = PaneProgramInfo.clean(cwd, limit: 4096)
+        let directoryName = path.map(TabTitle.directoryName)
+        let resolved = renamed ?? program ?? directoryName ?? PaneTitle.starting
+        let shortened = path.map { PaneTitle.shortened($0, home: home) }
+        self.title = resolved
+        self.directory = shortened == resolved ? nil : shortened
+        self.fullPath = path
+    }
+
+    static func shortened(_ path: String, home: String) -> String {
+        guard !home.isEmpty, home != "/" else { return path }
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+}
+
 /// Turns a program's process facts into the name a person knows it by,
 /// without a per-program table: an app bundle's display name, then a package
 /// manifest's display name, then the process name as the OS reports it, so a
@@ -62,7 +105,10 @@ public final class PaneProgramNamer: @unchecked Sendable {
         if let name = info.name, name.contains(where: \.isLetter) {
             return name
         }
-        if let title = info.title {
+        // A title outlives the process that set it. Without a name or an
+        // executable the daemon has no live program to describe, so the last
+        // title is not a program name.
+        if info.name != nil || info.executable != nil, let title = info.title {
             return title
         }
         if let executable = info.executable {

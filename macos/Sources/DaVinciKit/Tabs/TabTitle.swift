@@ -7,7 +7,9 @@ import Foundation
 /// Program titles and paths are untrusted, so they are cleaned and bounded
 /// before they reach the strip.
 public struct TabTitle: Equatable, Sendable {
-    public static let fallback = "Terminal"
+    /// The last-resort session name. A pane header never uses this; it shows
+    /// the pane's own directory or neutral starting title instead.
+    public static let fallback = "Session"
     public static let maximumLength = 256
 
     public private(set) var explicitName: String?
