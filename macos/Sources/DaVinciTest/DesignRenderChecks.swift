@@ -55,6 +55,23 @@ enum DesignRenderChecks {
                 }
                 print("ok: window \(panes) \(plural) \(appearance.name) rendered")
             }
+            for clamped in [false, true] {
+                guard let render = renderSplitLimits(appearance: appearance, clamped: clamped) else {
+                    print("skip: split limits \(clamped ? "after" : "before") \(appearance.name) could not be rendered")
+                    continue
+                }
+                save(
+                    render.shot,
+                    "split-limits-\(clamped ? "after" : "before")-\(appearance.name)",
+                    in: out
+                )
+                if clamped {
+                    report(
+                        "split minimums \(appearance.name) keep every pane readable",
+                        splitLimitProblems(render.workspace)
+                    )
+                }
+            }
             let focused = renderPane(focused: true, appearance: appearance)
             let unfocused = renderPane(focused: false, appearance: appearance)
             let hovered = renderPane(focused: false, appearance: appearance, hovered: true)
@@ -408,6 +425,113 @@ enum DesignRenderChecks {
         window.contentView = nil
         window.close()
         return rep
+    }
+
+    struct SplitLimitsRender {
+        let shot: NSBitmapImageRep
+        let workspace: SplitWorkspaceView
+    }
+
+    /// A 2×2 workspace with one column squeezed to the model's 0.05 ratio.
+    /// Without a pane minimum the left column is a sliver; with the app's
+    /// tokens it stops at a readable width. The pair documents the change.
+    static func renderSplitLimits(
+        appearance: Appearance,
+        clamped: Bool
+    ) -> SplitLimitsRender? {
+        let first = WorkspaceID(high: 0, low: 1)
+        let right = WorkspaceID(high: 0, low: 2)
+        let leftLower = WorkspaceID(high: 0, low: 3)
+        let rightLower = WorkspaceID(high: 0, low: 4)
+        let root = WorkspaceID(high: 0, low: 101)
+        let left = WorkspaceID(high: 0, low: 102)
+        let rightNested = WorkspaceID(high: 0, low: 103)
+        var layout = SplitLayout(pane: first)
+        guard let rightSplit = try? layout.split(
+            first,
+            direction: .right,
+            newPane: right,
+            splitID: root
+        ),
+            (try? layout.split(
+                first,
+                direction: .down,
+                newPane: leftLower,
+                splitID: left
+            )) != nil,
+            (try? layout.split(
+                rightSplit,
+                direction: .down,
+                newPane: rightLower,
+                splitID: rightNested
+            )) != nil
+        else { return nil }
+        try? layout.setRatio(left, ratio: 0.5)
+        try? layout.setRatio(rightNested, ratio: 0.5)
+        try? layout.setRatio(root, ratio: WorkspaceLimits.minRatio)
+        try? layout.focus(first)
+
+        let window = AppWindow.make(version: "dev")
+        window.appearance = appearance.appearance
+        let size = NSSize(width: 1100, height: 620)
+        window.setContentSize(size)
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        let workspace = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: size),
+            splitLayout: layout
+        )
+        workspace.cardStyle = .standard
+        workspace.titlebarBand = DesignTokens.Height.titlebarBand
+        workspace.paneBackgroundColor = .textBackgroundColor
+        workspace.minimumPaneWidth = clamped ? DesignTokens.Size.paneMinimumWidth : 0
+        workspace.minimumPaneHeight = clamped ? DesignTokens.Height.paneMinimumHeight : 0
+        let headers: [WorkspaceID: WorkspacePaneHeader] = [
+            first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
+            right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
+            leftLower: WorkspacePaneHeader(title: "git", subtitle: "~/src/daVinci"),
+            rightLower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
+        ]
+        workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
+        for pane in layout.paneIDs {
+            let body = NSView()
+            body.wantsLayer = true
+            appearance.appearance.performAsCurrentDrawingAppearance {
+                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            }
+            workspace.setContentView(body, for: pane)
+        }
+        window.contentView = workspace
+        workspace.layoutSubtreeIfNeeded()
+        let chrome = WindowChrome(window: window)
+        workspace.windowButtonsFrame = chrome.buttonsFrame(in: workspace)
+        workspace.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        guard let theme = workspace.superview,
+              let rep = theme.bitmapImageRepForCachingDisplay(in: theme.bounds)
+        else { return nil }
+        theme.cacheDisplay(in: theme.bounds, to: rep)
+        reportWindowButtons(window: window, workspace: workspace, rep: rep)
+        window.contentView = nil
+        window.close()
+        return SplitLimitsRender(shot: rep, workspace: workspace)
+    }
+
+    /// The pane placements must keep the installed minimums after the clamp.
+    static func splitLimitProblems(_ workspace: SplitWorkspaceView) -> [String] {
+        let minimumWidth = Int(DesignTokens.Size.paneMinimumWidth.rounded(.up))
+        let minimumHeight = Int(DesignTokens.Height.paneMinimumHeight.rounded(.up))
+        return workspace.panePlacements().flatMap { placement -> [String] in
+            var problems: [String] = []
+            if placement.rect.width < minimumWidth {
+                problems.append("pane \(placement.pane.shortPrefix) is \(placement.rect.width) wide")
+            }
+            if placement.rect.height < minimumHeight {
+                problems.append("pane \(placement.pane.shortPrefix) is \(placement.rect.height) high")
+            }
+            return problems
+        }
     }
 
     /// A full-screen window: the same three panes with the window edge
