@@ -306,6 +306,9 @@ enum DesignRenderChecks {
         card.setFocus(true, showsFocus: true, animated: false)
         terminal.surfaceColor = card.paperColor
         terminal.backgroundAlpha = 0
+        // The render shows Glass even where the runner has Reduce
+        // Transparency on; the fallback has its own check.
+        terminal.reduceTransparencyOverride = false
         card.layoutSubtreeIfNeeded()
 
         var problems: [String] = []
@@ -324,7 +327,9 @@ enum DesignRenderChecks {
         if terminal.surfaceColor != card.paperColor {
             problems.append("the terminal paper is not the card's paper")
         }
-        return (snapshot(container, appearance: appearance), problems)
+        let shot = snapshot(container, appearance: appearance)
+        terminal.reduceTransparencyOverride = nil
+        return (shot, problems)
     }
 
     /// A whole window: AppKit's standard window buttons in their title bar,
