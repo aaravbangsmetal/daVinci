@@ -50,7 +50,12 @@ public final class SplitWorkspaceView: NSView {
 
     /// `pane.dimInactive`: dim unfocused panes while two or more are visible.
     public var dimsInactivePanes = true {
-        didSet { needsLayout = true }
+        didSet {
+            guard dimsInactivePanes != oldValue else { return }
+            for card in cards.values {
+                card.dimsInactivePanes = dimsInactivePanes
+            }
+        }
     }
 
     /// `pane.translucent`: draw pane paper over the window material.
@@ -78,7 +83,6 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private let coalescer: PaneResizeCoalescer
-    private let focusRing = WorkspaceFocusRingView()
     private let zoomHost = NSView(frame: .zero)
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
@@ -124,7 +128,6 @@ public final class SplitWorkspaceView: NSView {
         // from a zero-size view would pin the window to its current size.
         zoomHost.translatesAutoresizingMaskIntoConstraints = false
         addSubview(zoomHost)
-        addSubview(focusRing)
         updateFrames()
     }
 
@@ -187,13 +190,12 @@ public final class SplitWorkspaceView: NSView {
         splitLayout.focus
     }
 
-    /// True when the focused pane is marked: the ring view, or in card mode
-    /// the focused card, which the header controls distinguish.
+    /// True when focus is shown: in card mode two or more panes are visible,
+    /// so the unfocused cards carry the focus veil.
     public var isFocusRingVisible: Bool {
-        if cardStyle != nil {
-            return splitLayout.visiblePaneCount > 1 && cards[splitLayout.focus]?.isHidden == false
-        }
-        return !focusRing.isHidden
+        cardStyle != nil
+            && splitLayout.visiblePaneCount > 1
+            && cards[splitLayout.focus]?.isHidden == false
     }
 
     /// The rectangle a pane's program is sized to: its placement, less the
@@ -201,10 +203,6 @@ public final class SplitWorkspaceView: NSView {
     public func contentRect(for placement: WorkspacePanePlacement) -> WorkspaceRect {
         guard let style = effectiveCardStyle else { return placement.rect }
         return cardBodyRect(placement.rect, style: style)
-    }
-
-    public var focusRingFrame: NSRect {
-        focusRing.frame
     }
 
     public func panePlacements() -> [WorkspacePanePlacement] {
@@ -492,23 +490,6 @@ public final class SplitWorkspaceView: NSView {
         size: WorkspaceViewport,
         sizeRect: (WorkspacePanePlacement) -> WorkspaceRect
     ) {
-        if cardStyle == nil {
-            if let focused = placements.first(where: { $0.pane == splitLayout.focus }) {
-                let rect = focused.rect
-                focusRing.frame = NSRect(
-                    x: CGFloat(rect.x) + 1,
-                    y: CGFloat(rect.y) + 1,
-                    width: max(0, CGFloat(rect.width) - 2),
-                    height: max(0, CGFloat(rect.height) - 2)
-                )
-                focusRing.isHidden = splitLayout.visiblePaneCount <= 1
-            } else {
-                focusRing.isHidden = true
-            }
-        } else {
-            focusRing.isHidden = true
-        }
-
         for placement in placements {
             let metrics = metricsProvider(placement.pane)
             guard metrics.cellWidth > 0, metrics.cellHeight > 0 else { continue }
@@ -573,6 +554,7 @@ public final class SplitWorkspaceView: NSView {
         }
         let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
         card.paneBackgroundColor = paneBackgroundColor
+        card.dimsInactivePanes = dimsInactivePanes
         let id = pane.id
         card.onActivate = { [weak self] in
             self?.activate(id)
@@ -811,6 +793,7 @@ public final class SplitWorkspaceView: NSView {
             } else {
                 card.alphaValue = 1
             }
+            card.dimsInactivePanes = dimsInactivePanes
             card.setFocus(
                 placement.pane == splitLayout.focus,
                 showsFocus: showsFocus,
@@ -1164,32 +1147,4 @@ final class WorkspacePanePlaceholderView: NSView {
         nil
     }
 
-}
-
-@MainActor
-private final class WorkspaceFocusRingView: NSView {
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.borderWidth = 2
-        layer?.cornerRadius = 2
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
-        setAccessibilityElement(false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override var isFlipped: Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
-    }
 }

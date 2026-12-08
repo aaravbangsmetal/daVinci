@@ -486,24 +486,25 @@ extension WorkspaceChrome {
         installed = true
         let tokens = DesignTokens.self
         current = WorkspaceChrome(
-            separator: .separatorColor,
             headerFont: tokens.Font.paneTitle,
             subtitleFont: tokens.Font.body,
-            edgeWidth: tokens.Line.paneEdge,
             textGap: tokens.Space.s,
             headerIconSize: tokens.Icon.paneHeader,
             controlSize: tokens.Height.paneControl,
             controlSymbolSize: tokens.Icon.paneControl,
             hoverDuration: tokens.Motion.hover.duration,
-            windowButtonGap: tokens.Space.afterWindowButtons
-        )
-        WorkspacePaneCardStyle.standard = WorkspacePaneCardStyle(
-            outerInset: tokens.Space.paneInset,
-            gap: tokens.Space.paneGap,
-            cornerRadius: tokens.Radius.pane,
-            headerHeight: tokens.Height.paneHeader,
-            padding: tokens.Space.panePadding,
-            contentTopGap: tokens.Space.paneContentGap
+            windowButtonGap: tokens.Space.afterWindowButtons,
+            paneInset: tokens.Space.paneInset,
+            paneGap: tokens.Space.paneGap,
+            paneRadius: tokens.Radius.pane,
+            paneHeaderHeight: tokens.Height.paneHeader,
+            panePadding: tokens.Space.panePadding,
+            paneContentGap: tokens.Space.paneContentGap,
+            focusDim: tokens.Focus.inactiveDim,
+            focusDuration: tokens.Motion.focus.duration,
+            structuralDuration: tokens.Motion.structural.duration,
+            focusVeil: tokens.Focus.veil,
+            applyEdge: { view, shows in tokens.applyPaneEdge(to: view, showsEdge: shows) }
         )
     }
 

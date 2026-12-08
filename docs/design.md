@@ -71,10 +71,9 @@ the accent and key-window state apply without a token per appearance.
 |---|---|---|
 | `Surface.window` | `NSColor.windowBackgroundColor` | window edge and the gap between panes |
 | `Surface.pane` | `NSColor.textBackgroundColor` | a pane card before its program supplies a paper colour |
-| `Surface.raised` | `NSColor.controlBackgroundColor` | hover, selected row |
 | `Surface.overlay` | `NSColor.windowBackgroundColor` | popover/panel base |
-| `Fill.hover` (lands with T06) | `NSColor.quaternarySystemFill` | hover |
-| `Fill.pressed` (lands with T06) | `NSColor.tertiarySystemFill` | pressed |
+| `Fill.hover` | `NSColor.quaternarySystemFill` | hover |
+| `Fill.pressed` | `NSColor.tertiarySystemFill` | pressed |
 | `Surface.translucentPaneAlpha` (lands with T08) | 0.82 | pane paper over the window material when Translucent panes is on |
 
 The terminal's own palette supplies the pane paper, so the header and the grid
@@ -104,12 +103,13 @@ the only exception.
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path |
 | `caption1` | 11 regular | hints |
-| `mono` | `monospacedSystemFont(12)` | terminal, key glyphs |
+| `mono` | `monospacedSystemFont(13)` | terminal, key glyphs |
 
 ### Spacing
 
 `2, 4, 6, 8, 9, 12, 16, 20, 24, 32`. Standard gap is **8**.
-Pane inset from the window: **8**. Gap between panes: **9**.
+Pane inset from the window: **8**. Gap between panes: **8**, the same as the
+inset and the split divider.
 Pane inner padding: **10** at the sides and bottom; **6** below the header.
 Full screen drops the pane inset to **0**.
 `Space.afterWindowButtons` is 10, the same as the header padding: the gap
@@ -166,8 +166,8 @@ the header read as one row.
 
 | Token | Value | Use |
 |---|---|---|
-| `Focus.inactiveDim` (lands with T06) | 0.2 | veil alpha over an unfocused pane |
-| `Focus.veil` (lands with T06) | dynamic `NSColor(name:)`: `.black` in dark, `.white` in light | dimming layer over unfocused content and header |
+| `Focus.inactiveDim` | 0.2 | veil alpha over an unfocused pane |
+| `Focus.veil` | dynamic `NSColor(name:)`: `.black` in dark, `.white` in light | dimming layer over unfocused content and header |
 
 ### Icons
 
@@ -192,8 +192,9 @@ the header read as one row.
 | Token | Value |
 |---|---|
 | `hover` | 0.12 s ease-out |
+| `focus` | 0.15 s ease-in-out |
 | `overlay` | 0.20 s ease-in-out |
-| `structural` | 0.24 s ease-in-out |
+| `structural` | 0.20 s ease-in-out |
 
 
 ## 3. Recipes
@@ -267,11 +268,24 @@ the header read as one row.
   `Surface.translucentPaneAlpha` over the window material, text stays opaque,
   and it is off while Reduce Transparency is on.
 - Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
+- The pane token metrics live in `DesignTokens.Space`, `Radius.pane` and
+  `Height.paneHeader`; the app installs them into the workspace at launch.
+
+### Pane focus veil
+
+- `PaneFocusVeil` is a layer-backed `NSView` placed above the pane's header
+  and content. Its fill is `Focus.veil`.
+- It draws at `Focus.inactiveDim` only when Dim inactive panes is on, two or
+  more panes are visible and this pane is not the focused one. A focused, a
+  single and a zoomed pane have no veil.
+- It animates with `Motion.focus`; Reduce Motion sets it immediately.
+- `hitTest(_:)` returns nil, so the terminal keeps every click, drag and the
+  I-beam pointer. It is never an accessibility element.
 
 ### Splits
 
-- One `NSSplitView` per split in the daemon's tree; its divider is the 9 pt
-  gap between cards. Nothing is drawn in it, at rest or on hover.
+- One `NSSplitView` per split in the daemon's tree; its divider is the
+  `Space.paneGap` between cards. Nothing is drawn in it, at rest or on hover.
 - AppKit owns the drag, the resize cursor and the splitter's accessibility.
   The model ratio follows the divider and is reported to the daemon through
   the same coalescing path as the pane sizes.
