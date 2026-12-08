@@ -60,9 +60,14 @@ public enum ConfigLoader {
     # (default true). A focused pane is never dimmed.
     # pane.dimInactive = true
 
-    # Draw the pane paper at 82 % over the window material (default false).
-    # Translucent panes are off while Reduce Transparency is on.
-    # pane.translucent = false
+    # Draw pane paper as "glass" over the window material (default) or as
+    # opaque "paper". Reduce Transparency always uses paper. An old
+    # pane.translucent line is still read: true means glass, false means paper.
+    # pane.material = "glass"
+
+    # Show the pane header controls on the focused pane and on hover
+    # ("focused", default) or on every pane ("always").
+    # pane.headerControls = "focused"
 
     # Terminal cursor colour: "text" uses the terminal text colour (default);
     # "accent" uses the system accent colour.
@@ -142,6 +147,7 @@ public enum ConfigLoader {
         var config = AppConfig.default
         var shortcuts = ShortcutRegistry.defaults
         var seen = Set<String>()
+        var sawPaneMaterial = false
         // Swift treats CRLF as one grapheme cluster, so split after making the
         // line endings uniform. Counting stays correct for error line numbers.
         let normalized =
@@ -223,8 +229,34 @@ public enum ConfigLoader {
             case "pane.dimInactive":
                 config.paneDimInactive = try boolean(value, key: key, line: lineNumber)
 
+            case "pane.material":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let material = PaneMaterial(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "pane.material must be \"glass\" or \"paper\""
+                    )
+                }
+                config.paneMaterial = material
+                sawPaneMaterial = true
+
+            case "pane.headerControls":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let mode = PaneHeaderControls(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "pane.headerControls must be \"focused\" or \"always\""
+                    )
+                }
+                config.paneHeaderControls = mode
+
             case "pane.translucent":
-                config.paneTranslucent = try boolean(value, key: key, line: lineNumber)
+                // The pre-v2 key. An explicit pane.material line always wins,
+                // in either order; existing files keep their meaning.
+                let translucent = try boolean(value, key: key, line: lineNumber)
+                if !sawPaneMaterial {
+                    config.paneMaterial = translucent ? .glass : .paper
+                }
 
             case "terminal.cursor.color":
                 let name = try string(value, key: key, line: lineNumber)

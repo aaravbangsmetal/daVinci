@@ -25,6 +25,21 @@ public enum CursorColorMode: String, Sendable {
     case accent
 }
 
+/// How a pane's paper is drawn. Glass lets the window material through;
+/// Paper is opaque. Reduce Transparency always falls back to paper.
+public enum PaneMaterial: String, CaseIterable, Sendable {
+    case glass
+    case paper
+}
+
+/// When a pane shows its header controls. `focused` shows them on the focused
+/// pane and while the pointer is over any pane; `always` shows them on every
+/// pane.
+public enum PaneHeaderControls: String, CaseIterable, Sendable {
+    case focused
+    case always
+}
+
 /// The app-owned preferences in `config.toml`. Every property is optional on
 /// disk; `default` is what an absent file means.
 public struct AppConfig: Equatable, Sendable {
@@ -36,12 +51,18 @@ public struct AppConfig: Equatable, Sendable {
     public var showWindowOnLaunch: Bool
     public var copyOnSelect: Bool
     public var paneDimInactive: Bool
-    public var paneTranslucent: Bool
+    public var paneMaterial: PaneMaterial
+    public var paneHeaderControls: PaneHeaderControls
     public var cursorColor: CursorColorMode
     public var cursorBlink: Bool
     public var hideMouseWhileTyping: Bool
     public var developerMode: Bool
     public var shortcuts: ShortcutRegistry
+
+    /// The pre-v2 `pane.translucent` spelling: Glass is the translucent
+    /// material. Existing call sites read this while they move to
+    /// `paneMaterial`.
+    public var paneTranslucent: Bool { paneMaterial == .glass }
 
     public static let `default` = AppConfig(
         appearance: .system,
@@ -52,7 +73,8 @@ public struct AppConfig: Equatable, Sendable {
         showWindowOnLaunch: true,
         copyOnSelect: false,
         paneDimInactive: true,
-        paneTranslucent: false,
+        paneMaterial: .glass,
+        paneHeaderControls: .focused,
         cursorColor: .text,
         cursorBlink: true,
         hideMouseWhileTyping: true,
@@ -69,7 +91,8 @@ public struct AppConfig: Equatable, Sendable {
         showWindowOnLaunch: Bool = true,
         copyOnSelect: Bool = false,
         paneDimInactive: Bool = true,
-        paneTranslucent: Bool = false,
+        paneMaterial: PaneMaterial = .glass,
+        paneHeaderControls: PaneHeaderControls = .focused,
         cursorColor: CursorColorMode = .text,
         cursorBlink: Bool = true,
         hideMouseWhileTyping: Bool = true,
@@ -84,7 +107,8 @@ public struct AppConfig: Equatable, Sendable {
         self.showWindowOnLaunch = showWindowOnLaunch
         self.copyOnSelect = copyOnSelect
         self.paneDimInactive = paneDimInactive
-        self.paneTranslucent = paneTranslucent
+        self.paneMaterial = paneMaterial
+        self.paneHeaderControls = paneHeaderControls
         self.cursorColor = cursorColor
         self.cursorBlink = cursorBlink
         self.hideMouseWhileTyping = hideMouseWhileTyping

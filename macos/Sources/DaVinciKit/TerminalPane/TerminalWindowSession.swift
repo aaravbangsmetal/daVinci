@@ -338,6 +338,7 @@ public final class TerminalWindowSession: NSObject {
         for workspace in tabWorkspaces.values {
             workspace.view.dimsInactivePanes = config?.paneDimInactive ?? true
             workspace.view.translucentPanes = config?.paneTranslucent ?? false
+            workspace.view.headerControlsAlways = config?.paneHeaderControls == .always
             workspace.view.paneBackgroundColor = view.backgroundColor
         }
     }
@@ -1023,6 +1024,7 @@ public final class TerminalWindowSession: NSObject {
         view.paneBackgroundColor = paneView.backgroundColor
         view.dimsInactivePanes = config?.paneDimInactive ?? true
         view.translucentPanes = config?.paneTranslucent ?? false
+        view.headerControlsAlways = config?.paneHeaderControls == .always
         view.cardStyle = .standard
         let tabID = tab.daemonTabID
         view.headerProvider = { [weak self] pane in

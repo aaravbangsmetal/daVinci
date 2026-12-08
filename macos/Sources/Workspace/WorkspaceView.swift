@@ -69,6 +69,16 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
+    /// `pane.headerControls = always`: show every pane's header controls.
+    public var headerControlsAlways = false {
+        didSet {
+            guard headerControlsAlways != oldValue else { return }
+            for card in cards.values {
+                card.headerControlsAlways = headerControlsAlways
+            }
+        }
+    }
+
     /// Supplies each pane's header. Call `refreshHeaders` when it changes.
     public var headerProvider: ((WorkspaceID) -> WorkspacePaneHeader)? {
         didSet { refreshHeaders() }
@@ -562,6 +572,7 @@ public final class SplitWorkspaceView: NSView {
         card.paneBackgroundColor = paneBackgroundColor
         card.dimsInactivePanes = dimsInactivePanes
         card.translucent = translucentPanes
+        card.headerControlsAlways = headerControlsAlways
         let id = pane.id
         card.onActivate = { [weak self] in
             self?.activate(id)

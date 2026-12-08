@@ -330,6 +330,11 @@ final class WorkspacePaneCardView: NSView {
             needsLayout = true
         }
     }
+    /// `pane.headerControls = always`: keep the controls visible on every
+    /// pane, not only the focused one and the pointer's pane.
+    var headerControlsAlways = false {
+        didSet { header.showsControlsAlways = headerControlsAlways }
+    }
 
     /// The paper alpha this card is drawing: 1 unless Translucent panes is on
     /// and Reduce Transparency is off.
@@ -1027,7 +1032,15 @@ private final class WorkspacePaneHeaderView: NSView {
         }
     }
 
-    var controlsVisible: Bool { isActive || isHovering }
+    /// `pane.headerControls = always` keeps the cluster visible everywhere.
+    var showsControlsAlways = false {
+        didSet {
+            guard showsControlsAlways != oldValue else { return }
+            updateControls(animated: false)
+        }
+    }
+
+    var controlsVisible: Bool { showsControlsAlways || isActive || isHovering }
 
     /// The title label's frame, for checks.
     var titleFrame: NSRect { convert(titleLabel.bounds, from: titleLabel) }

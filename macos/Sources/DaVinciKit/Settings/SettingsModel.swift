@@ -34,7 +34,8 @@ public final class SettingsModel: ObservableObject {
     @Published public var showWindowOnLaunch: Bool
     @Published public var copyOnSelect: Bool
     @Published public var paneDimInactive: Bool
-    @Published public var paneTranslucent: Bool
+    @Published public var paneMaterial: PaneMaterial
+    @Published public var paneHeaderControls: PaneHeaderControls
     @Published public var cursorColor: CursorColorMode
     @Published public var cursorBlink: Bool
     @Published public var hideMouseWhileTyping: Bool
@@ -70,7 +71,8 @@ public final class SettingsModel: ObservableObject {
         self.showWindowOnLaunch = config.showWindowOnLaunch
         self.copyOnSelect = config.copyOnSelect
         self.paneDimInactive = config.paneDimInactive
-        self.paneTranslucent = config.paneTranslucent
+        self.paneMaterial = config.paneMaterial
+        self.paneHeaderControls = config.paneHeaderControls
         self.cursorColor = config.cursorColor
         self.cursorBlink = config.cursorBlink
         self.hideMouseWhileTyping = config.hideMouseWhileTyping
@@ -91,6 +93,10 @@ public final class SettingsModel: ObservableObject {
         }
         if historySave == previous.historySave { historySave = next.historySave }
         if cursorColor == previous.cursorColor { cursorColor = next.cursorColor }
+        if paneMaterial == previous.paneMaterial { paneMaterial = next.paneMaterial }
+        if paneHeaderControls == previous.paneHeaderControls {
+            paneHeaderControls = next.paneHeaderControls
+        }
         for flag in BoolSetting.allCases where self[keyPath: flag.model] == previous[keyPath: flag.config] {
             self[keyPath: flag.model] = next[keyPath: flag.config]
         }
@@ -162,6 +168,22 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.historySave = enabled
         save([.boolean("history.save", enabled)], updated: updated)
+    }
+
+    public func commitPaneMaterial() {
+        let material = paneMaterial
+        guard material != lastSaved.paneMaterial else { return }
+        var updated = lastSaved
+        updated.paneMaterial = material
+        save([.string("pane.material", material.rawValue)], updated: updated)
+    }
+
+    public func commitPaneHeaderControls() {
+        let mode = paneHeaderControls
+        guard mode != lastSaved.paneHeaderControls else { return }
+        var updated = lastSaved
+        updated.paneHeaderControls = mode
+        save([.string("pane.headerControls", mode.rawValue)], updated: updated)
     }
 
     public func commitCursorColor() {
@@ -275,6 +297,8 @@ public final class SettingsModel: ObservableObject {
                     self.restoreWindowFrames = previous.restoreWindowFrames
                     self.historySave = previous.historySave
                     self.cursorColor = previous.cursorColor
+                    self.paneMaterial = previous.paneMaterial
+                    self.paneHeaderControls = previous.paneHeaderControls
                     for flag in BoolSetting.allCases {
                         self[keyPath: flag.model] = previous[keyPath: flag.config]
                     }
@@ -312,7 +336,6 @@ public enum BoolSetting: CaseIterable, Sendable {
     case showWindowOnLaunch
     case copyOnSelect
     case paneDimInactive
-    case paneTranslucent
     case cursorBlink
     case hideMouseWhileTyping
     case developerMode
@@ -322,7 +345,6 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .showWindowOnLaunch: "window.showOnLaunch"
         case .copyOnSelect: "terminal.copyOnSelect"
         case .paneDimInactive: "pane.dimInactive"
-        case .paneTranslucent: "pane.translucent"
         case .cursorBlink: "terminal.cursor.blink"
         case .hideMouseWhileTyping: "terminal.mouse.hideWhileTyping"
         case .developerMode: "developer.mode"
@@ -335,7 +357,6 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .showWindowOnLaunch: \.showWindowOnLaunch
         case .copyOnSelect: \.copyOnSelect
         case .paneDimInactive: \.paneDimInactive
-        case .paneTranslucent: \.paneTranslucent
         case .cursorBlink: \.cursorBlink
         case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
@@ -347,7 +368,6 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .showWindowOnLaunch: \.showWindowOnLaunch
         case .copyOnSelect: \.copyOnSelect
         case .paneDimInactive: \.paneDimInactive
-        case .paneTranslucent: \.paneTranslucent
         case .cursorBlink: \.cursorBlink
         case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
