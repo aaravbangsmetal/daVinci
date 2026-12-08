@@ -742,6 +742,119 @@ func checkMenuSettings(_ report: inout Report, application: AXUIElement) {
     }
 }
 
+// MARK: - Settings window
+
+func allWindows(_ application: AXUIElement) -> [AXUIElement] {
+    attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+}
+
+/// Opens Settings from the app menu and checks the live window through the
+/// Accessibility tree: one title row, the search field at the top of the
+/// sidebar, no sidebar toggle, and Back/Forward disabled on a fresh window.
+/// The selected row's grey fill is a pixel check in the render evidence,
+/// because AX exposes selection but not colour.
+func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
+    guard let appMenu = menuBarItems(application).first,
+          let item = menuItems(of: appMenu).first(where: { title($0).hasPrefix("Settings") })
+    else {
+        report.fail("settings.window", "missing Settings\u{2026} in the app menu")
+        return
+    }
+    _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    let opened = waitFor({
+        allWindows(application).contains { window in
+            descendants(window).contains { subrole($0) == kAXSearchFieldSubrole }
+        }
+    }, seconds: 5)
+    guard opened,
+          let settings = allWindows(application).first(where: { window in
+              descendants(window).contains { subrole($0) == kAXSearchFieldSubrole }
+          })
+    else {
+        report.fail("settings.window", "Settings did not open within 5 s")
+        return
+    }
+    usleep(300_000)
+    let elements = descendants(settings)
+    let paneTitles = [
+        "General", "Interface", "Themes", "Terminal", "Shortcuts",
+        "Notifications", "Remote Hosts", "Developer",
+    ]
+    if paneTitles.contains(title(settings)) {
+        report.pass("settings.window")
+    } else {
+        report.fail("settings.window", "title \"\(title(settings))\" is not a pane title")
+    }
+
+    guard let windowFrame = frame(settings) else {
+        report.fail("settings.size", "the window has no frame")
+        return
+    }
+    if windowFrame.width < 899 || windowFrame.height < 619 {
+        report.fail(
+            "settings.size",
+            "window is \(frameText(windowFrame)); want at least 900 by 620"
+        )
+    } else {
+        report.pass("settings.size")
+    }
+
+    if let search = elements.first(where: { subrole($0) == kAXSearchFieldSubrole }),
+       let searchFrame = frame(search) {
+        let top = searchFrame.minY - windowFrame.minY
+        let leading = searchFrame.minX - windowFrame.minX
+        if top >= 0 && top < 160 && leading >= 0 && leading < 80 {
+            report.pass("settings.search")
+        } else {
+            report.fail(
+                "settings.search",
+                "search is \(pointText(searchFrame)); want it at the top of the sidebar"
+            )
+        }
+    } else {
+        report.fail("settings.search", "no search field in the window")
+    }
+
+    let toolbars = elements.filter { role($0) == kAXToolbarRole }
+    let sidebarToggles = elements.filter {
+        role($0) == kAXButtonRole
+            && (title($0) + " " + (stringAttribute($0, kAXDescriptionAttribute) ?? ""))
+                .lowercased().contains("sidebar")
+    }
+    if toolbars.count <= 1 && sidebarToggles.isEmpty {
+        report.pass("settings.toolbar")
+    } else {
+        report.fail(
+            "settings.toolbar",
+            "\(toolbars.count) toolbar row(s) and \(sidebarToggles.count) sidebar toggle(s)"
+        )
+    }
+
+    let buttons = elements.filter { role($0) == kAXButtonRole }
+    func button(_ label: String) -> AXUIElement? {
+        buttons.first {
+            title($0) == label || stringAttribute($0, kAXDescriptionAttribute) == label
+        }
+    }
+    let back = button("Back")
+    let forward = button("Forward")
+    if let back, let forward,
+       boolAttribute(back, kAXEnabledAttribute) == false,
+       boolAttribute(forward, kAXEnabledAttribute) == false {
+        report.pass("settings.navigation")
+    } else if back == nil || forward == nil {
+        report.fail("settings.navigation", "missing Back or Forward")
+    } else {
+        report.fail("settings.navigation", "Back and Forward are enabled on a fresh window")
+    }
+
+    if elements.contains(where: { boolAttribute($0, kAXSelectedAttribute) == true }) {
+        report.pass("settings.selection")
+    } else {
+        report.skip("settings.selection", "the AX tree exposes no selected row")
+    }
+}
+
 func checkWindowMinimize(
     _ report: inout Report,
     application: AXUIElement,
@@ -1100,6 +1213,8 @@ let allChecks: Set<String> = [
     "header.clear", "window.buttons.hit", "menu.bar", "menu.file", "menu.edit",
     "menu.view.noAppearance", "menu.settings", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
+    "settings.window", "settings.size", "settings.search", "settings.toolbar",
+    "settings.navigation", "settings.selection",
 ]
 if options.hasOnly {
     for name in options.only where !allChecks.contains(name) {
@@ -1194,6 +1309,11 @@ if options.click {
     if wants("titlebar.doubleClick") {
         report.skip("titlebar.doubleClick", "requires --click")
     }
+}
+
+if wants("settings.window") || wants("settings.size") || wants("settings.search")
+    || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection") {
+    checkSettingsWindow(&report, application: application)
 }
 
 warpPointer(to: originalPointer)
