@@ -2,8 +2,9 @@ import AppKit
 import DaVinciKit
 import SwiftUI
 
-/// `--settings-shots <dir>` renders every Settings section in light and dark
-/// to 2x PNG for review. It writes a scratch config so no real file is touched.
+/// `--settings-shots <dir>` renders every Settings section in light, dark and
+/// high-contrast dark to 2x PNG for review. It writes a scratch config so no
+/// real file is touched.
 @MainActor
 enum SettingsShots {
     private static let scale: CGFloat = 2
@@ -19,8 +20,13 @@ enum SettingsShots {
             .appendingPathComponent("davinci-settings-shots-\(UUID().uuidString).toml")
         NSApp.setActivationPolicy(.regular)
 
+        let appearances: [(String, NSAppearance.Name)] = [
+            ("light", .aqua),
+            ("dark", .darkAqua),
+            ("high-contrast", .accessibilityHighContrastDarkAqua),
+        ]
         var written = 0
-        for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        for (appearanceName, appearance) in appearances {
             NSApp.appearance = NSAppearance(named: appearance)
             for section in SettingsView.sectionNames {
                 let model = SettingsModel(url: scratch, config: .default)
@@ -44,7 +50,7 @@ enum SettingsShots {
             }
         }
         print("settings shots: wrote \(written) images to \(directory.path)")
-        return written == SettingsView.sectionNames.count * 2 ? 0 : 1
+        return written == SettingsView.sectionNames.count * appearances.count ? 0 : 1
     }
 
     /// Draws the frame view into a 2x bitmap so the capture has the same pixel
