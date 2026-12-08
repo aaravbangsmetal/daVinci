@@ -4,7 +4,7 @@ The UI contract for the macOS app: surfaces, metrics, type, materials and
 motion. A UI change that does not follow it is not ready. The values live in
 [`DesignTokens.swift`](../macos/Sources/DaVinciKit/Design/DesignTokens.swift);
 [`scripts/design-lint`](../scripts/design-lint) enforces the banned patterns.
-The reasons are recorded in [decisions](decisions.md) D34–D36.
+The reasons are recorded in [decisions](decisions.md) D34–D37.
 
 ## 1. Rules
 
@@ -19,28 +19,35 @@ The reasons are recorded in [decisions](decisions.md) D34–D36.
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
-4. **Depth comes from materials, not lines.** The window base is a system
-   material behind the window, so it takes the wallpaper tint and goes quiet
-   when the window is inactive. Panes are the terminal paper on top of it.
-   Hover and pressed states use the system fills (`quaternarySystemFill`,
-   `tertiarySystemFill`). A pane edge appears only with Increase Contrast.
+4. **Panes are paper over the window material.** The window base is a system
+   material behind the content, so it takes the wallpaper tint and goes quiet
+   when the window is inactive. The default pane material is **Glass**: the
+   terminal paper is drawn at `Surface.paneGlassAlpha` over a system material,
+   and text stays opaque. **Paper** is the opaque alternative. Reduce
+   Transparency falls back to paper. Hover and pressed states use the system
+   fills. Never hand-draw a glass gradient, rim, highlight or shadow.
 5. **Concentric corners.** On macOS 27 and later a pane card asks AppKit for a
    container-concentric radius with `Radius.pane` as the minimum. Earlier
    systems use `Radius.pane`.
 6. **Semantic colours only.** `labelColor`, `secondaryLabelColor`,
-   `separatorColor` (never re-alpha'd), `controlAccentColor`,
-   `selectedContentBackgroundColor`. No `NSColor(white:alpha:)` in chrome.
+   `tertiaryLabelColor`, `separatorColor` (never re-alpha'd),
+   `controlAccentColor`, `selectedContentBackgroundColor`,
+   `unemphasizedSelectedContentBackgroundColor`, `textBackgroundColor`. No
+   `NSColor(white:alpha:)` in chrome. Settings never uses the blue accent for
+   a selected row; its category tints are only the tiles below.
 7. **Dynamic colours stay dynamic.** Never take `.cgColor` of a dynamic
    `NSColor` outside `effectiveAppearance.performAsCurrentDrawingAppearance`.
-8. **Glass is the functional layer.** Floating controls and overlays use
+8. **Liquid Glass is the functional layer.** Floating controls and overlays use
    `NSGlassEffectView` with its `contentView` set, through `GlassSurface`.
    Glass is never a sibling behind content and never sits under terminal text.
    Below macOS 26 the same surfaces use `NSVisualEffectView` with a semantic
-   material. No hand-built glass, gradients, rims or shadows.
-9. **No decorative colour.** Colour comes from the accent, program icons, and
-   terminal content. Chrome is monochrome.
-10. **Motion is quiet.** 0.15–0.25 s, ease in/out. No scaling from 0.92, no
-    springs on structural changes. Reduce Motion disables all of it.
+   material. The pane header capsule is a normal control surface, not glass.
+9. **No decorative colour.** Colour comes from the accent, the Settings
+   category tiles, program icons and terminal content. Chrome is otherwise
+   monochrome.
+10. **Motion is quiet.** 0.15–0.25 s, ease in/out. Hover and pressed feedback
+    uses `Motion.hover`. No scaling from 0.92, no springs on structural
+    changes. Reduce Motion disables all of it.
 11. **Every UI PR attaches evidence:** `scripts/design-shot` renders in light
     and dark at 2× (before and after when chrome changed) and the
     `scripts/design-ax` results for the live window. Add a real window capture
@@ -51,14 +58,19 @@ The reasons are recorded in [decisions](decisions.md) D34–D36.
     properties and layout guides, never their view hierarchy. Do not move,
     re-parent, hide or look up by class name the standard window buttons, the
     title-bar container or toolbar internals. No private API.
-14. **Focus is always visible.** When two or more panes are visible, unfocused
-    panes dim by `Focus.inactiveDim` (setting "Dim inactive panes", on by
-    default) and their cursor is a hollow block. When the window isn't key,
-    every cursor is hollow.
-15. **Menus own commands.** Every command has a menu item that shows its
-    current shortcut. Key handling ahead of the menus is limited to keys the
-    terminal must receive first.
-
+14. **Focus is always visible.** The focused pane has its own paper,
+    `Surface.paneFocused`. When two or more panes are visible, unfocused panes
+    dim by `Focus.inactiveDim` (setting "Dim inactive panes", on by default)
+    and their cursor is a hollow block. A single pane and the focused pane
+    never dim. When the window isn't key, every cursor is hollow.
+15. **Menus and the catalogue own commands.** Every real command has a menu
+    item and a shortcut-catalogue entry. Defaults are unique. A recorded
+    binding wins and the menu shows the live chord; an unbound action shows
+    None. Never add an action without a handler.
+16. **Settings are real.** A control appears only when it reads and writes a
+    config key the app uses and applies live. Appearance is one control, in
+    Themes. Do not add placeholder panes, disabled features or a control for a
+    feature the app does not have.
 
 ## 2. Tokens
 
@@ -70,14 +82,16 @@ the accent and key-window state apply without a token per appearance.
 | Token | Colour | Use |
 |---|---|---|
 | `Surface.window` | `NSColor.windowBackgroundColor` | window edge and the gap between panes |
-| `Surface.pane` | `NSColor.textBackgroundColor` | a pane card before its program supplies a paper colour |
+| `Surface.pane` | `NSColor.textBackgroundColor` | a pane card's paper when it is not focused, and the base of Paper |
+| `Surface.paneFocused` | dynamic: `textBackgroundColor` blended with `labelColor` (6% dark, 4% light) | the focused pane's raised paper |
+| `Surface.paneGlassAlpha` | 0.82 | Glass paper alpha over the system material; glyphs stay opaque |
+| `Surface.translucentPaneAlpha` | alias of `Surface.paneGlassAlpha` | the pre-v2 name, same value |
 | `Surface.overlay` | `NSColor.windowBackgroundColor` | popover/panel base |
-| `Fill.hover` | `NSColor.quaternarySystemFill` | hover |
-| `Fill.pressed` | `NSColor.tertiarySystemFill` | pressed |
-| `Surface.translucentPaneAlpha` | 0.82 | pane paper over the window material when Translucent panes is on |
 
-The terminal's own palette supplies the pane paper, so the header and the grid
-read as one surface.
+In Glass, each card sits on a system material and its paper is drawn at
+`Surface.paneGlassAlpha`. In Paper, the paper is opaque. Reduce Transparency
+uses Paper. The terminal's own palette still supplies cell colours, but the
+paper follows the focus rules in the Panes recipe.
 
 ### Glass
 
@@ -87,6 +101,36 @@ tokens rather than a colour of its own.
 | Token | Value | Use |
 |---|---|---|
 | `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind the same content |
+
+### Fills
+
+The system fills for pointer states. They differ from the pane paper in both
+appearances, so hover and press stay visible where `controlBackgroundColor`
+matched the base.
+
+| Token | Colour | Use |
+|---|---|---|
+| `Fill.hover` | `NSColor.quaternarySystemFill` | pointer hover on chrome |
+| `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
+| `Fill.headerControl` | `NSColor.quaternarySystemFill` | the pane header capsule at rest |
+| `Fill.headerControlHover` | `NSColor.tertiarySystemFill` | the pane header capsule on hover |
+| `Fill.headerControlPressed` | `NSColor.secondarySystemFill` | the pane header capsule while pressed |
+
+### Settings colours
+
+Sidebar tiles are the only tinted chrome. They use the system category
+colours, so Increase Contrast and the appearance apply automatically.
+
+| Token | Colour | Use |
+|---|---|---|
+| `Color.settingsSelection` | `NSColor.unemphasizedSelectedContentBackgroundColor` | the selected Settings row; quiet grey, never accent blue |
+| `Color.settingsTileBlue` | `NSColor.systemBlue` | a Settings sidebar tile |
+| `Color.settingsTilePurple` | `NSColor.systemPurple` | a Settings sidebar tile |
+| `Color.settingsTileGreen` | `NSColor.systemGreen` | a Settings sidebar tile |
+| `Color.settingsTileOrange` | `NSColor.systemOrange` | a Settings sidebar tile |
+| `Color.settingsTileRed` | `NSColor.systemRed` | a Settings sidebar tile |
+| `Color.settingsTileTeal` | `NSColor.systemTeal` | a Settings sidebar tile |
+| `Color.settingsTileIndigo` | `NSColor.systemIndigo` | a Settings sidebar tile |
 
 ### Text
 
@@ -101,7 +145,8 @@ tokens rather than a colour of its own.
 
 The macOS text styles differ from this scale in two places: `headline` is
 semibold rather than the system's bold, and 11 pt regular is the system's
-`subheadline`. `DesignTokens.Font` maps both. Use `NSFont.preferredFont(forTextStyle:)` / SwiftUI text styles. Terminal is
+`subheadline`. `DesignTokens.Font` maps both. Use
+`NSFont.preferredFont(forTextStyle:)` / SwiftUI text styles. Terminal is
 the only exception.
 
 | Token | Value | Use |
@@ -109,21 +154,33 @@ the only exception.
 | `title1` | 22 semibold | empty-state title |
 | `title3` | 15 semibold | overlay title |
 | `headline` | 13 semibold | section header |
+| `settingsSection` | 13 semibold, alias of `headline` | a Settings section title outside a card |
+| `settingsTitle` | 17 semibold | the Settings detail header title |
 | `paneTitle` | 13 medium | pane header program name |
-| `body` | 13 regular | labels, rows, pane path |
-| `caption1` | 11 regular | hints |
+| `body` | 13 regular | labels, rows, pane path, Settings row title |
+| `caption1` | 11 regular | hints, Settings footnote |
 | `mono` | `monospacedSystemFont(13)` | terminal, key glyphs |
 
 ### Spacing
 
-`2, 4, 6, 8, 9, 12, 16, 20, 24, 32`. Standard gap is **8**.
-Pane inset from the window: **8**. Gap between panes: **8**, the same as the
-inset and the split divider.
+`2, 4, 6, 8, 12, 16, 20, 24, 32`. Standard gap is **8**.
+Pane inset from the window: **8** on the top, sides and bottom. Gap between
+panes: **8**, the same as the inset and the split divider.
 Pane inner padding: **10** at the sides and bottom; **6** below the header.
 Full screen drops the pane inset to **0**.
-`Space.afterWindowButtons` is 10, the same as the header padding: the gap
-between the zoom button and the first header's content, so the buttons and
-the header read as one row.
+
+| Token | Value | Use |
+|---|---|---|
+| `Space.paneInset` | 8 | side and bottom inset from the window edge |
+| `Space.windowTopInset` | 8, equal to `paneInset` | top inset from the window edge |
+| `Space.paneGap` | `paneInset` | gap between cards and the split divider |
+| `Space.panePadding` | 10 | header and grid padding at the sides and bottom |
+| `Space.paneContentGap` | 6 | header to terminal grid |
+| `Space.windowButtonClearance` | 10 | minimum gap from the standard window buttons to the first header's content; the v2 name for `Space.afterWindowButtons` |
+| `Space.afterWindowButtons` | 10, alias of `windowButtonClearance` | the pre-v2 name |
+| `Space.headerControls` | 4 | between two pane header controls |
+| `Space.titleToPath` | 6 | pane title to path |
+| `Space.settingsCard` | 16 | a Settings card's inner padding |
 
 ### Radii
 
@@ -131,6 +188,7 @@ the header read as one row.
 |---|---|
 | `control` | 6 |
 | `pane` | 10 |
+| `settingsCard` | 10, alias of `pane` |
 | `overlay` | 12 |
 | `palette` | 14 |
 | `capsule` | height / 2, pills only |
@@ -140,8 +198,9 @@ the header read as one row.
 | Token | Value |
 |---|---|
 | `paneHeader` | 35 |
-| `paneControl` | 24 × 24 |
+| `paneControl` | 26 |
 | `row` | 28 |
+| `settingsRow` | 38 |
 | `paletteRow` | 28 |
 | `toast` | 32 |
 | `paneMinimum` | 80 |
@@ -150,8 +209,9 @@ the header read as one row.
 
 | Token | Value | Use |
 |---|---|---|
-| `settingsWindow` | 720 × 520 | Settings window content size |
-| `settingsSidebar` | 215 | Settings sidebar width, fixed |
+| `settingsWindow` | 900 × 620 | Settings window content size, and its minimum |
+| `settingsSidebar` | 240 | Settings sidebar width, fixed |
+| `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
 
 ### Pane header
 
@@ -161,15 +221,19 @@ the header read as one row.
 | `Space.titleToPath` | 6 | title to path |
 | `Space.s` | 6 | text to the control cluster |
 | `Space.headerControls` | 4 | between the header controls |
-| `Space.afterWindowButtons` | 10 | zoom button's trailing edge to the first header's content |
-| `Height.paneControl` | 24 | square control box |
-| `Height.paneHeader` | 35 | header row; the window buttons are centred on it |
+| `Space.windowButtonClearance` | 10 | standard buttons to the first header's content |
+| `Height.paneControl` | 26 | the square control box and the capsule height |
+| `Height.paneHeader` | 35 | header row |
+| `Icon.paneControl` | 13 | a header control's symbol |
 
 ### Lines and alpha
 
 | Token | Value | Use |
 |---|---|---|
-| `Line.paneEdge` | 0.5 | pane hairline in `separatorColor` |
+| `Line.paneEdge` | 0.5 | pane hairline in `separatorColor`, Increase Contrast only |
+
+There is no separate focus-edge token. Focus comes from the focused paper;
+Increase Contrast uses the one separator hairline above, without an accent.
 
 ### Focus
 
@@ -183,6 +247,7 @@ the header read as one row.
 | Token | Value | Use |
 |---|---|---|
 | `Icon.sidebar` | 16 | sidebar symbol |
+| `Icon.paneControl` | 13 | pane header control symbol |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 
@@ -213,14 +278,19 @@ the header read as one row.
   `titlebarSeparatorStyle = .none`. Content runs under the title bar.
 - The standard window buttons stay in AppKit's title bar, where AppKit lays
   them out, tracks hover and reveals them in full screen. Nothing moves,
-  hides or re-parents them.
-- There is no toolbar: the standard title bar stays above the panes and the
-  first pane header's content row follows the buttons' measured centre
-  line. Its text starts `Space.afterWindowButtons` after the zoom button's
-  trailing edge. Both values come from the buttons' real frames, recomputed
-  on resize, full screen and appearance changes. On the current system the
-  buttons centre 16 pt below the window top and the leading header starts
-  10 pt after the zoom button. The method is recorded in D36.
+  hides, re-parents or frame-nudges them.
+- There is no toolbar. The top row of panes is inset `Space.windowTopInset`
+  (8), equal to the side and bottom `Space.paneInset`, so the window frame is
+  even on every edge. The first pane's header is the title row: it lays its
+  content around the buttons' real frames with `Space.windowButtonClearance`
+  (10) as the minimum gap from the buttons to the header's text and controls.
+  Measure with `WindowChrome.buttonsFrame(in:)` and recompute on resize, full
+  screen, screen and backing changes, and button frame changes, as recorded in
+  D36.
+- The method must use public API only. If no public method can put the buttons
+  inside the first pane's paper while keeping them clickable, the fallback is a
+  thin standard title band above the panes with a uniform pane inset below it.
+  Record the fallback in D37 and the PR. Never move a button.
 - Only top-row headers act as the title bar. Dragging their empty area moves
   the window. Double-clicking it does what System Settings › Desktop & Dock ›
   "Double-click a window's title bar to" says (`AppleActionOnDoubleClick`:
@@ -240,7 +310,8 @@ the header read as one row.
 - A session is one daemon tab: a split tree of panes with a stable,
   single-word name (`andromeda`, `orion`, `lyra`, …).
 - Sessions live in the File menu: New Session, New Window, Add Remote Host…,
-  Go to Directory…, Open Session ▸, Rename Session…, Close Session.
+  Go to Directory…, Open Session ▸, Rename Session…, Close Session. Add Remote
+  Host… opens the quick-connect panel in the Remote recipe.
 - The Open Session submenu is rebuilt in `menuNeedsUpdate`; no polling.
 - Names are lowercase letters only, one word, unique, and stored against the
   daemon tab id. Rename validates before it writes.
@@ -248,12 +319,25 @@ the header read as one row.
 
 ### Panes
 
-- Cards are the terminal paper on the window material. Outer inset
-  `Space.paneInset`; gaps `Space.paneGap`, equal to the inset; full screen 0.
+- Cards are paper over the window material. The default material is Glass:
+  the terminal paper is drawn at `Surface.paneGlassAlpha` over a system
+  material and glyphs stay opaque. Paper is the opaque alternative. Reduce
+  Transparency uses Paper. Never hand-draw a gradient, rim, highlight or
+  shadow.
+- The focused card draws `Surface.paneFocused`; every other card draws
+  `Surface.pane`. The focused pane's terminal background is visibly its paper,
+  not the same flat fill as its neighbours. In Glass, both are drawn at
+  `Surface.paneGlassAlpha` over the material.
+- Unfocused panes carry a `Focus.veil` at `Focus.inactiveDim` when two or more
+  panes are visible and Dim inactive panes is on. A single pane and the focused
+  pane never dim. Focus stays visible in light, dark and Increase Contrast even
+  when Dim inactive panes is off, because the focused paper differs.
+- Outer inset `Space.paneInset` on the sides and bottom, `Space.windowTopInset`
+  on top, both 8; gaps `Space.paneGap`, equal to the inset; full screen 0.
 - No hairline at rest. With Increase Contrast, one `separatorColor` edge of
-  `Line.paneEdge`.
+  `Line.paneEdge`. There is no accent focus edge.
 - Corners follow rule 5, with continuous curve.
-- Header `Height.paneHeader`, same fill as the pane, no separator, **no
+- Header `Height.paneHeader`, the same paper as the pane, no separator, **no
   program icon**.
   - The title is the program name in the body text style, medium weight,
     `labelColor`, truncated at its tail.
@@ -263,28 +347,42 @@ the header read as one row.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.
-- Controls: Split Right, Split Down and Close, plus a More pull-down
-  (`ellipsis`) holding Zoom Pane (checked when zoomed) and New Window.
-  - Symbol buttons at small control size and small symbol scale;
-    `borderShape = .circle` on macOS 26; `tertiaryLabelColor` at rest,
-    `secondaryLabelColor` on hover; spacing `Space.headerControls`.
+- Controls, leading to trailing: Split Right, Split Down, Close, More
+  (`ellipsis`). The More menu holds Zoom Pane (checked when zoomed) and New
+  Window. The cluster is one rounded capsule of `Height.paneControl` (26) with
+  `Radius.capsule(height:)`:
+  - `Fill.headerControl` at rest, `Fill.headerControlHover` on hover and
+    `Fill.headerControlPressed` while pressed. The capsule is a normal control
+    surface, never glass; no gradient, rim or shadow. Compose it from a
+    container with a rounded layer fill around an `NSStackView`; a new
+    `NSView` subclass is not required.
+  - Symbols use `Icon.paneControl` (13), `textSecondary` at rest and
+    `textPrimary` on hover. Spacing is `Space.headerControls`.
   - Each control carries an accessibility label and a tooltip with its
     bound shortcut from the shortcut registry.
-  - On macOS 26 the cluster sits in one `GlassSurface` capsule with the
-    radius of half the control height. Earlier systems show the cluster
-    alone.
   - Visible on the focused pane and on hover; fades with `Motion.focus`,
     instantly with Reduce Motion.
-- Focus follows rule 14. Unfocused panes get a `Focus.veil` at
-  `Focus.inactiveDim` over the content and header, animated with
-  `Motion.focus`. The veil ignores the mouse. The focused pane is never
-  dimmed. A single visible pane is never dimmed.
-- "Translucent panes" (off by default): the paper is drawn at
-  `Surface.translucentPaneAlpha` over the window material, text stays opaque,
-  and it is off while Reduce Transparency is on.
+- "Pane material" (Glass by default, Paper the alternative) is one real
+  setting. Reduce Transparency forces Paper. The old `pane.translucent`
+  boolean is read as Glass while existing files migrate.
 - Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
 - The pane token metrics live in `DesignTokens.Space`, `Radius.pane` and
   `Height.paneHeader`; the app installs them into the workspace at launch.
+
+### Pane title
+
+- The title resolves in this order:
+  1. an explicit session rename;
+  2. the daemon's program name for the pane;
+  3. the working directory's last path component;
+  4. a neutral starting state (`Starting…`) until one of those exists.
+- Never `Terminal`; never a hardcoded shell, program or host name. A real
+  `zsh` appears because the daemon reports it, not because the code assumes
+  it.
+- The subtitle is the working directory when it differs from the title. Its
+  tooltip shows the full path.
+- The window title stays the session name; the pane title is never the window
+  title.
 
 ### Pane focus veil
 
@@ -311,13 +409,20 @@ the header read as one row.
 
 ### Terminal
 
-- SF Mono 13 (`NSFont.monospacedSystemFont`), listed as "SF Mono" (stored
-  value `""`) at the top of the font picker; cell width is the `0` advance
-  rounded to a whole backing pixel, so glyphs keep the face's tracking.
+- SF Mono 13 (`NSFont.monospacedSystemFont`), stored as
+  `terminal.font.family = ""` and listed as "SF Mono" at the top of the font
+  picker, then installed fixed-pitch families, each drawn in its own face. A
+  family the user chose wins. Cell width is the `0` advance rounded to a whole
+  backing pixel, so glyphs keep the face's tracking.
 - Cell height is ascent + descent + leading rounded up to a backing pixel;
   rows and columns share an edge with no gap or seam.
-- Text `labelColor`, background `textBackgroundColor`; each resolves for the
-  current appearance.
+- 256-colour, truecolour, reverse-video and default-background cells paint the
+  full cell box behind the text. The text is never dimmed by the paper.
+- The terminal paper follows the pane focus rules: `Surface.paneFocused` when
+  the pane is focused, `Surface.pane` when it is not, drawn at
+  `Surface.paneGlassAlpha` over the system material in Glass and opaque in
+  Paper. The header and the grid read as one surface.
+- Text `labelColor`; each cell colour resolves for the current appearance.
 - 10 pt horizontal padding, 6 pt below the header, no card inset.
 - Selection is drawn **behind** the glyphs, with
   `selectedTextBackgroundColor` when the window is key and
@@ -333,6 +438,28 @@ the header read as one row.
 - Pointer: an I-beam over the grid; an arrow while the program has mouse
   reporting on; a pointing hand over ⌘-hovered links; hidden while typing
   until the mouse moves (`terminal.mouse.hideWhileTyping`, default on).
+
+### Remote
+
+- File › Add Remote Host… opens a compact quick-connect popover anchored to
+  the key window or the focused pane's top. It is not a form sheet and not a
+  multi-step wizard.
+- One search field with a placeholder for `user@host`, `ssh://user@host` or a
+  saved host. It accepts `user@host`, `user@host:port`, `ssh://user@host`
+  (with an optional port) and a saved host name.
+- A `Connect to "…"` row appears for a valid destination. Return connects;
+  Escape dismisses; clicking away also dismisses. Saved hosts appear below the
+  field and are reachable with the keyboard and the mouse.
+- The panel uses `GlassSurface` (macOS 26 and later) or
+  `NSVisualEffectView(.popover)` below it, with `Radius.overlay`. It has one
+  quiet selected row in the system style, no blue accent fill.
+- A native titlebar device control shows the current device and opens its
+  sessions: This Mac and every connected SSH host, the sessions and windows
+  that belong to each, their connection state, Add Remote Host, Connect and
+  Disconnect, and a way to bring a session forward. It uses a public
+  `NSTitlebarAccessoryViewController` and never moves the standard window
+  buttons.
+- There is no listener, account, relay, pairing, Tailscale or web client.
 
 ### Overlays (find, failure, undo, status)
 
@@ -360,32 +487,62 @@ the header read as one row.
     minimise or zoom, so AppKit dims them, as HIG settings.md requires.
   - `toolbarStyle = .unified`, frame autosave, centred on first open.
   - The title follows the pane, and the window restores the last pane.
-  - Content size `Size.settingsWindow` (720 × 520).
+  - Content size `Size.settingsWindow`, 900 × 620, which is the minimum.
   - Content is `NSHostingController(rootView: SettingsView)` with
     `sceneBridgingOptions` for toolbars and title.
   - There is no SwiftUI `Settings` scene.
 - `NavigationSplitView` with `List(.sidebar)`, `.toolbar(removing: .sidebarToggle)`,
-  `Size.settingsSidebar` as the fixed width, and `.searchable` at the top of
-  the sidebar. Panes are `Form(.grouped)` and scroll.
-- Sidebar groups carry no headings: General, Interface, Themes, Terminal;
-  Shortcuts, Notifications, Remote Hosts; Developer. Rows are
-  `Label(title, systemImage:)`: monochrome symbols in the accent colour, no
-  tiles, no gradients, even gaps between groups.
-- Appearance is one control: Themes › Appearance (System, Light, Dark) with a
-  preview of the effective palette. It is not duplicated in Interface or the
-  View menu.
-- Shortcuts: rows are `LabeledContent(action) { recorder }`, filtered by the
-  window's search, which also filters the sidebar. Unbound rows show "None"
-  in secondary text. Click to record, Escape cancels, Delete clears.
-- Terminal: the font picker lists "SF Mono" (stored value `""`) first, then
-  installed fixed-pitch families, each drawn in its own face. Cursor colour,
-  Blink cursor and Hide pointer while typing are controls. The preview uses
-  the terminal palette for the effective appearance, the selected face and
-  size, and a cursor cell in the configured colour.
-- Interface: "Dim inactive panes" and "Translucent panes" toggles. The second
-  is disabled, with a footnote, while Reduce Transparency is on.
-- Every control reads and writes `config.toml` or opens a system panel, and a
-  change applies live.
+  `Size.settingsSidebar` as the fixed width, and a search field at the top of
+  the sidebar, above the first row.
+- Sidebar rows carry a `Size.settingsTile` (28) rounded-square symbol tile in
+  one of the `Color.settingsTile*` category tints with the section's SF
+  Symbol in `alternateSelectedControlTextColor`, then the title. The selected
+  row is filled with `Color.settingsSelection`
+  (`unemphasizedSelectedContentBackgroundColor`), never the blue
+  `selectedContentBackgroundColor`. Row groups follow the pane list below.
+- The detail header has Back and Forward in a navigation `ControlGroup` at
+  the leading edge, then the pane title. Content scrolls below it.
+- Content is grouped cards: a section title outside the card in
+  `Font.settingsSection` (13 semibold), a rounded card with
+  `Radius.settingsCard` (10) and `Space.settingsCard` (16) inner padding,
+  separators between rows, `Height.settingsRow` (38) rows, a one-line detail
+  under a row title, and a footnote under the card in `Font.caption1` and
+  `textSecondary`. Trailing controls use `LabeledContent`-style alignment.
+  This is a native macOS settings window, not a web form. Build the cards and
+  rows from the grouped `Form`/`List` and system row views; do not draw a card
+  with a custom view.
+- Panes, in order: General, Interface, Themes, Terminal, Shortcuts,
+  Notifications, Remote Hosts, Developer, Server/status.
+  - General: app summary, the real update state and Check Now, Show window on
+    launch, and Restore window size and position.
+  - Interface: Dim inactive panes, Pane material (Glass/Paper; Reduce
+    Transparency forces Paper and disables the control with a footnote).
+  - Themes: one Appearance control (System, Light, Dark) with a preview of the
+    effective palette. Appearance is not duplicated in Interface, the View
+    menu or anywhere else.
+  - Terminal: the font picker (SF Mono first, then installed fixed-pitch
+    families, each drawn in its own face), font size, cursor colour, Blink
+    cursor, Hide pointer while typing, Copy on selection, Save terminal
+    history. The preview uses the effective palette, face, size and cursor
+    colour.
+  - Shortcuts: a search field, grouped rows as
+    `LabeledContent(action) { recorder }`, "None" in secondary text for an
+    unbound action, click to record, Escape cancels, Delete clears, a
+    restore-defaults action and conflict rejection.
+  - Notifications: only the real system-notification permission and the
+    finished-command alert behaviour. Show the real state and a link to System
+    Settings; do not add fake position, sound or badge controls.
+  - Remote Hosts: a globe empty state with one caption and Add Remote Host…,
+    then saved SSH host rows with host, user, status, key path and
+    connect/remove, and an SSH agent section that says the system agent and
+    key files are used.
+  - Developer: developer mode, the config file location and open action, the
+    daemon socket and status/log, diagnostics and the real experimental flags.
+  - Server/status: the local daemon's running state, version, socket, start
+    time, start/stop/restart, copy address and open log.
+- Do not add Integrations, iOS/iPadOS, Tailscale, device pairing or a web
+  client. Every control reads and writes `config.toml` or opens a system
+  panel, and a change applies live.
 - Empty states: SF Symbol 28 pt, headline, one caption, one capsule button.
 
 ### Sheets
@@ -398,7 +555,7 @@ the header read as one row.
 
 - The stock about panel, showing the bundle's icon.
 
-### Menus
+### Menus and shortcuts
 
 - The app runs on the AppKit lifecycle. `MainMenuBuilder` sets
   `NSApp.mainMenu` once, in `applicationWillFinishLaunching`, and sets
@@ -421,10 +578,16 @@ the header read as one row.
   - Window: Minimize ⌘M, Zoom, the Hidden Windows submenu and Bring All to
     Front. AppKit appends the window list.
   - Help.
+- The shortcut catalogue covers every real command: at least **80 actions**
+  in the groups App, Window, Sessions, Panes, View, Terminal, Settings, Remote
+  and Help. Every action has a menu item in the menu where it belongs and a
+  catalogue row. Defaults are unique across the catalogue.
 - Every command item carries its action's raw value as its identifier, so
   `MainMenuBuilder.applyShortcuts` can set its key equivalent from
-  `ShortcutRegistry` at install and after every config reload. An unbound
-  action shows no chord and returns the key to the program.
+  `ShortcutRegistry` at install and after every config reload. A recorded
+  binding wins. An unbound action shows "None" in the catalogue and no chord
+  in its menu item, and returns the key to the program. Do not create an
+  action with no handler.
 - `shortcut.go-to-directory` defaults to ⇧⌘O because ⇧⌘G is Find Previous.
   `shortcut.new-tab` and the `shortcut.find-*` actions follow the standard
   shortcuts in HIG keyboards. An explicit `config.toml` value always wins.
@@ -434,10 +597,11 @@ the header read as one row.
 
 ## 4. Banned patterns
 
-These fail `scripts/design-lint`. Violations that predate the lint are listed
-in `scripts/design-lint.baseline`; a change that fixes one removes its line
-with `scripts/design-lint --update-baseline`, and no change adds one without
-review. When the baseline is empty, delete it.
+These are banned. `scripts/design-lint` catches the mechanical ones; the rest
+are review blockers. Violations that predate the lint are listed in
+`scripts/design-lint.baseline`; a change that fixes one removes its line with
+`scripts/design-lint --update-baseline`, and no change adds a baseline line
+without review. When the baseline is empty, delete it.
 
 - `NSColor.separatorColor.withAlphaComponent(...)` in chrome.
 - `NSColor(white:` / `NSColor(srgbRed:` in chrome outside `DesignTokens`.
@@ -447,11 +611,19 @@ review. When the baseline is empty, delete it.
 - `NSBezierPath` / `NSGradient` / `NSShadow` outside the terminal renderer.
 - `NSPanel(styleMask: [.titled` for a palette/popover.
 - `TextField` for a shortcut.
-- A new `NSView` subclass without a recipe in this file.
-- Moving, re-parenting, hiding or removing an AppKit-owned view (standard
-  window buttons, title-bar container, toolbar internals).
+- A new `NSView` subclass without a recipe in this file and a baseline line
+  added in the same change. Prefer composing system views.
+- Moving, re-parenting, hiding, removing or frame-nudging an AppKit-owned view
+  (standard window buttons, title-bar container, toolbar internals).
 - Looking up a view by class name (`className`, `NSStringFromClass`) or
   reading private keys (`value(forKey: "_…")`).
+- Hand-drawn glass, gradients, rims, highlights or shadows on a pane, card or
+  header capsule; Liquid Glass on the header capsule or behind terminal text.
+- A Settings selected row in the accent blue; fixed or gradient sidebar tiles;
+  a settings control that does not read and write a real config key.
+- A command without a handler, or a command missing from the shortcut
+  catalogue.
+- A hardcoded `Terminal`, shell name or host name in chrome.
 
 
 ## 5. Accessibility and appearance matrix
@@ -461,6 +633,7 @@ Every UI change is checked in:
 - Light and dark.
 - Increase Contrast.
 - Reduce Motion.
+- Reduce Transparency, including the Glass → Paper fallback.
 - 1× and 2×.
 - VoiceOver: role, label, value, focus order.
 - Full screen and split screen.
@@ -474,13 +647,17 @@ Every UI change is checked in:
   mode and sorts the PNGs for a UI PR into
   `.context/design-shots/<branch>/light`, `/dark` and `/fullscreen`.
 - `davinci-app-test --design` — renders the window, the focused and unfocused
-  pane card (with its header) and the palette offscreen at 2× and asserts:
-  - the pane edge is one uniform separator hairline;
-  - focused and unfocused cards share one flat fill;
+  pane card (with its header), the palette and the Settings shell offscreen at
+  2× and asserts:
+  - the focused paper differs from the unfocused paper, and the focused pane's
+    terminal background is not the same flat fill;
+  - the pane edge is one uniform separator hairline with Increase Contrast and
+    absent at rest;
   - the header is 35 pt with a 13 pt medium title and a 13 pt regular path;
-  - controls are visible on the focused pane and hidden otherwise;
-  - the window capture shows the standard buttons on the first header row,
-    centred on it, with the title starting after them.
+  - the header capsule is 26 pt with 13 pt symbols, visible on the focused
+    pane and on hover, and filled with the header-control tokens;
+  - Settings uses the 240 pt sidebar, 38 pt rows, 10 pt cards and the grey
+    `Color.settingsSelection`, not accent blue.
 - `scripts/design-ax` — launches the dev bundle and checks the live window
   through the Accessibility tree: the standard window and its buttons, their
   owner and hit areas, the first header's alignment and clearance, the menu
