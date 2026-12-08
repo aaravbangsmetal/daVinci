@@ -105,6 +105,12 @@ struct TerminalViewTestsMain {
         PacingChecks.run { name, condition, detail in
             reporter.check(name, condition, detail)
         }
+        BackgroundChecks.run { name, condition, detail in
+            reporter.check(name, condition, detail)
+        }
+        FontChecks.run { name, condition, detail in
+            reporter.check(name, condition, detail)
+        }
         runThemeTests(reporter: reporter)
 
         if reporter.failures == 0 {
