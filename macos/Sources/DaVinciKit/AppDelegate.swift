@@ -73,6 +73,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         FinderPanelController.shared.connectionCandidate = { query in
             MachineHost.candidate(from: query).map { FinderItem.connectMachine(host: $0) }
         }
+        // The device switcher lists this Mac's sessions too. They live on the
+        // delegate, so lend them to the controller instead of copying the
+        // window registry.
+        machines.windowSession = { [weak self] candidate in
+            guard let self else { return nil }
+            if candidate === self.window { return self.terminalSession }
+            return self.extraSessions[ObjectIdentifier(candidate)]
+        }
         self.machines = machines
 
         let container = NSView(frame: window.contentLayoutRect)
@@ -601,6 +609,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         extraHideDelegates[ObjectIdentifier(newWindow)] = hide
         extraWindows.append(newWindow)
         windowMenuController?.register(newWindow)
+        // This Mac's extra windows are sessions the device menu can list.
+        machines?.adopt(newWindow)
 
         do {
             let session = try TerminalWindowSession(forceNewWindow: true)

@@ -229,8 +229,12 @@ public enum DesignTokens {
         public static let settingsSidebar: CGFloat = 240
         /// A Settings sidebar row's colored symbol tile.
         public static let settingsTile: CGFloat = 28
-        /// The connection dot in a Remote Hosts row.
+        /// The connection dot in a Remote Hosts row and the title bar's
+        /// device control.
         public static let settingsStatusDot: CGFloat = 8
+        /// The device control's maximum width in the title bar. A longer host
+        /// name truncates at its tail instead of crowding the window buttons.
+        public static let deviceSwitcherMaxWidth: CGFloat = 200
         /// A pane's layout slot must keep this width: the four 26 pt header
         /// controls need 136 pt, and about 30 terminal columns stay readable.
         public static let paneMinimumWidth: CGFloat = 280

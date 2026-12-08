@@ -1,10 +1,44 @@
 import AppKit
 import Foundation
 
+/// One selectable session in the title bar's device menu. A window with one
+/// session has no tab index; a window showing several daemon tabs carries the
+/// index so the menu can select the exact one.
+public struct MachineSessionSummary: Equatable, Sendable {
+    public let machine: MachineID
+    public let windowID: WindowID
+    public let title: String
+    public let tabIndex: Int?
+    public let isSelected: Bool
+    public let isVisible: Bool
+
+    public init(
+        machine: MachineID,
+        windowID: WindowID,
+        title: String,
+        tabIndex: Int?,
+        isSelected: Bool,
+        isVisible: Bool
+    ) {
+        self.machine = machine
+        self.windowID = windowID
+        self.title = title
+        self.tabIndex = tabIndex
+        self.isSelected = isSelected
+        self.isVisible = isVisible
+    }
+}
+
 /// Owns the app's machines and the windows bound to them. The ⌘K panel asks
 /// this controller for rows and hands the chosen action back to it.
 @MainActor
 public final class MachineWorkspaceController: NSObject, FinderSource {
+    /// Posted after any change the device switcher shows: a window bound or
+    /// released, a machine state or a saved host. No view polls.
+    public static let didChangeNotification = Notification.Name(
+        "DaVinciMachineWorkspaceDidChange"
+    )
+
     public private(set) var workspace: MachineWorkspace
     private let version: String
     private weak var windowMenu: WindowMenuController?
@@ -14,6 +48,10 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     /// One session per window. Keeping it here is what lets the terminal keep
     /// drawing after the local variable that opened the window goes away.
     private var sessions: [ObjectIdentifier: TerminalWindowSession] = [:]
+    private var switchers: [ObjectIdentifier: MachineSwitcher] = [:]
+    /// The app shell owns the first local session and any extra local windows,
+    /// so it lends them to the device menu instead of duplicating the registry.
+    public var windowSession: ((NSWindow) -> TerminalWindowSession?)?
 
     public init(version: String, windowMenu: WindowMenuController?) {
         self.version = version
@@ -29,16 +67,88 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     public func addRemoteHost(from parent: NSWindow?) {
         QuickConnectPanel.present(from: parent) { [weak self] machine in
             SavedMachineStore.save(machine)
+            self?.notifyChanged()
             self?.connect(to: machine.host)
         }
     }
 
     public var localMachineID: MachineID { workspace.localMachineID }
 
-    /// The session that owns a window opened for a remote machine. Menu tab
-    /// commands use it so they act on the key window, not only the local one.
+    /// The session that owns a window. Remote sessions live here; the app
+    /// shell lends its local sessions so tab commands and the device menu act
+    /// on the key window whichever machine it belongs to.
     public func session(for window: NSWindow) -> TerminalWindowSession? {
-        sessions[ObjectIdentifier(window)]
+        sessions[ObjectIdentifier(window)] ?? windowSession?(window)
+    }
+
+    /// Read-only machines in workspace order, with This Mac first.
+    public var machinesInOrder: [Machine] {
+        workspace.order.compactMap { workspace.machine($0) }
+    }
+
+    /// The machine a window belongs to, or This Mac before the first bind.
+    public func machine(for window: NSWindow) -> Machine {
+        guard let binding = bindings[ObjectIdentifier(window)],
+              let machine = workspace.machine(binding.machine)
+        else {
+            return workspace.machine(localMachineID)
+                ?? Machine(id: localMachineID, host: nil, state: .connected)
+        }
+        return machine
+    }
+
+    public func windowID(for window: NSWindow) -> WindowID? {
+        bindings[ObjectIdentifier(window)]?.window
+    }
+
+    /// Every session the device menu can show for a machine, in window order.
+    /// A window with several daemon tabs contributes one row per tab.
+    public func sessions(for machine: MachineID) -> [MachineSessionSummary] {
+        (windows[machine] ?? []).flatMap { window -> [MachineSessionSummary] in
+            guard let windowID = bindings[ObjectIdentifier(window)]?.window else { return [] }
+            if let session = session(for: window), !session.sessionNames.isEmpty {
+                let selected = session.selectedTabIndex
+                return session.sessionNames.enumerated().map { index, name in
+                    MachineSessionSummary(
+                        machine: machine,
+                        windowID: windowID,
+                        title: name,
+                        tabIndex: index,
+                        isSelected: index == selected,
+                        isVisible: window.isVisible
+                    )
+                }
+            }
+            return [
+                MachineSessionSummary(
+                    machine: machine,
+                    windowID: windowID,
+                    title: window.title.isEmpty ? "Session" : window.title,
+                    tabIndex: nil,
+                    isSelected: true,
+                    isVisible: window.isVisible
+                ),
+            ]
+        }
+    }
+
+    /// Bring a session forward from the device menu. Selecting a tab only
+    /// chooses a daemon tab in its existing window; no program restarts.
+    @discardableResult
+    public func selectSession(windowID: WindowID, tabIndex: Int?) -> Bool {
+        guard let window = window(with: windowID) else { return false }
+        if let tabIndex, let session = session(for: window) {
+            session.selectTab(at: tabIndex)
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        windowMenu?.refresh()
+        return true
+    }
+
+    /// A saved host is shown until a machine is open for it.
+    public func savedRemoteHosts() -> [MachineHost] {
+        SavedMachineStore.load().map(\.host)
     }
 
     /// Take ownership of a window created by the app shell. The initial
@@ -58,15 +168,49 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             NSApp.activate()
             return existing
         }
+        return openWindow(for: machineID, host: host)
+    }
 
+    /// Reconnect a known remote machine from the device menu. Its daemon kept
+    /// the programs; this opens a fresh attachment window for the machine.
+    @discardableResult
+    public func connect(_ machine: MachineID) -> NSWindow? {
+        guard let host = workspace.machine(machine)?.host else { return nil }
+        if let existing = windows[machine]?.first {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return existing
+        }
+        setState(.connecting(attempt: 1), for: machine)
+        return openWindow(for: machine, host: host)
+    }
+
+    /// Leave a remote machine without ending its programs. Its windows are
+    /// released, which closes the client transport; the daemon on the other
+    /// machine keeps running. The machine stays in the menu so it can be
+    /// connected again.
+    public func disconnect(_ machine: MachineID) {
+        guard machine != workspace.localMachineID,
+              let value = workspace.machine(machine),
+              !value.isLocal
+        else { return }
+        for window in windows[machine] ?? [] {
+            release(window)
+        }
+        windows.removeValue(forKey: machine)
+        setState(.disconnected(reason: .closed), for: machine)
+        notifyChanged()
+    }
+
+    private func openWindow(for machine: MachineID, host: MachineHost) -> NSWindow {
         let window = AppWindow.make(version: version)
-        let windowID = register(window, machine: machineID, title: "Terminal")
+        let windowID = register(window, machine: machine, title: "Terminal")
         window.title = workspace.title(tabTitle: "Terminal", for: windowID)
 
         do {
             let session = try TerminalWindowSession(endpoint: .remote(host))
             session.onConnectionStateChange = { [weak self] state in
-                self?.setState(state, for: machineID)
+                self?.setState(state, for: machine)
             }
             session.attach(to: window)
             sessions[ObjectIdentifier(window)] = session
@@ -83,12 +227,32 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             overlay.frame = container.bounds
             container.addSubview(overlay)
             window.contentView = container
-            setState(.disconnected(reason: .network), for: machineID)
+            setState(.disconnected(reason: .network), for: machine)
         }
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        notifyChanged()
         return window
+    }
+
+    private func release(_ window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        switchers.removeValue(forKey: key)?.detach()
+        window.delegate = nil
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        bindings.removeValue(forKey: key)
+        hideDelegates.removeValue(forKey: key)
+        sessions.removeValue(forKey: key)
+        windowMenu?.refresh()
+    }
+
+    private func window(with id: WindowID) -> NSWindow? {
+        windows.values.joined().first { window in
+            bindings[ObjectIdentifier(window)]?.window == id
+        }
     }
 
     /// The Window menu groups hidden windows with this label.
@@ -103,6 +267,11 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             guard let binding = bindings[ObjectIdentifier(window)] else { continue }
             window.title = workspace.title(tabTitle: binding.title, for: binding.window)
         }
+        notifyChanged()
+    }
+
+    private func notifyChanged() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     // MARK: - FinderSource
@@ -158,18 +327,28 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     // MARK: - Windows
 
     private func register(_ window: NSWindow, machine: MachineID, title: String) -> WindowID {
-        let windowID = bindings[ObjectIdentifier(window)]?.window ?? WindowID()
+        let key = ObjectIdentifier(window)
+        let windowID = bindings[key]?.window ?? WindowID()
         try? workspace.bind(window: windowID, to: machine)
-        bindings[ObjectIdentifier(window)] = (windowID, machine, title)
-        windows[machine, default: []].append(window)
+        bindings[key] = (windowID, machine, title)
+        if !(windows[machine] ?? []).contains(where: { $0 === window }) {
+            windows[machine, default: []].append(window)
+        }
 
         let hide = WindowHideDelegate()
         hide.onHide = { [weak self] _ in
             self?.windowMenu?.refresh()
         }
         window.delegate = hide
-        hideDelegates[ObjectIdentifier(window)] = hide
+        hideDelegates[key] = hide
         windowMenu?.register(window)
+
+        if switchers[key] == nil {
+            let switcher = MachineSwitcher(window: window, controller: self)
+            window.addTitlebarAccessoryViewController(switcher.accessory)
+            switchers[key] = switcher
+        }
+        notifyChanged()
         return windowID
     }
 }

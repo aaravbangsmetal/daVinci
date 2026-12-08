@@ -283,7 +283,9 @@ This gives up exact pixel control of the buttons. The header follows AppKit's me
   search field (`user@host`, `ssh://user@host` or a saved host), a Connect row,
   Return to connect and Escape to dismiss; no form sheet. A native titlebar
   device control shows the current device and its sessions, with connect and
-  disconnect. It never moves the standard window buttons.
+  disconnect. It is a public trailing `NSTitlebarAccessoryViewController`
+  holding a pull-down button; its menu is rebuilt when it opens, marks the
+  current session and never polls. It never moves the standard window buttons.
 - **Terminal.** The default face is SF Mono (`terminal.font.family = ""`); an
   installed fixed-pitch family the user chose wins. 256-colour, truecolour,
   reverse-video and default-background cells paint the full cell box behind the
