@@ -273,6 +273,14 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Palette.height` | 360 | panel height |
 | `Palette.topOffset` | 60 | gap below the key window's titlebar |
 
+### Quick connect
+
+| Token | Value | Use |
+|---|---|---|
+| `QuickConnect.width` | 420 | panel width |
+| `QuickConnect.topOffset` | 60 | gap below the key window's titlebar |
+| `Height.quickConnectRow` | 44 | a two-line result row |
+
 ### Motion
 
 | Token | Value |
@@ -499,7 +507,20 @@ Increase Contrast uses the one separator hairline above, without an accent.
   field and are reachable with the keyboard and the mouse.
 - The panel uses `GlassSurface` (macOS 26 and later) or
   `NSVisualEffectView(.popover)` below it, with `Radius.overlay`. It has one
-  quiet selected row in the system style, no blue accent fill.
+  quiet selected row filled with `Color.settingsSelection`, the system
+  selection colour, never the blue accent fill.
+- The field is the first responder and the only control; `NSSearchField` with
+  the placeholder `ssh://user@host, user@host, or a saved host`. Results are
+  two-line rows (`Height.quickConnectRow`): a leading `network` symbol for a
+  typed destination or `server.rack` for a saved host, the title, a subtitle
+  with the destination or "Saved host", and a Return glyph on the selected row.
+  The panel shows the field plus up to six rows and grows or shrinks with them,
+  keeping its top edge anchored. Invalid text shows one quiet `caption1`
+  caption under the field and no Connect row.
+- A saved host that matches the typed text is selected first; otherwise the
+  Connect row is. Up and Down move, Return connects and Escape or clicking
+  away dismisses. On connect the panel orders out, the host is saved in
+  `machines.toml` and a window opens over SSH.
 - A native titlebar device control shows the current device and opens its
   sessions: This Mac and every connected SSH host, the sessions and windows
   that belong to each, their connection state, Add Remote Host, Connect and
@@ -721,9 +742,11 @@ Every UI change is checked in:
   owner and hit areas, the first pane's titlebar band and clearance, the menu
   bar and its File, Edit, View and Settings items, minimise and full screen,
   and with `--click` the split control, a header drag and the title-bar
-  double-click preference. Offscreen renders cannot show glass, title bars or
-  window buttons because WindowServer composites them, which is why this
-  check exists. It needs Accessibility permission, so it is not part of
-  `scripts/check`.
+  double-click preference. It also opens File › Add Remote Host…, confirms the
+  quick-connect field has focus, types a host, checks the Connect row appears
+  and that Escape dismisses the panel. Offscreen renders cannot show glass,
+  title bars or window buttons because WindowServer composites them, which is
+  why this check exists. It needs Accessibility permission, so it is not part
+  of `scripts/check`.
 
 A PR that changes chrome without these artefacts is not ready.

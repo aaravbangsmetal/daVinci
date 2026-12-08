@@ -207,6 +207,8 @@ public enum DesignTokens {
         /// A Settings row.
         public static let settingsRow: CGFloat = 38
         public static let paletteRow: CGFloat = 28
+        /// A quick-connect result row: title over a one-line destination.
+        public static let quickConnectRow: CGFloat = 44
         public static let toast: CGFloat = 32
         /// A pane's layout slot must keep this height: header, content gap,
         /// padding and about six terminal rows. The width minimum lives in
@@ -273,6 +275,15 @@ public enum DesignTokens {
         public static let width: CGFloat = 560
         public static let height: CGFloat = 360
         /// Gap between the bottom of the key window's titlebar and the panel.
+        public static let topOffset: CGFloat = 60
+    }
+
+    // MARK: Quick connect
+
+    public enum QuickConnect {
+        /// The panel's width. It fits a destination and one result row.
+        public static let width: CGFloat = 420
+        /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
     }
 
