@@ -34,7 +34,10 @@ pub fn spawn(
     defer arena.deinit();
     const allocator = arena.allocator();
     const account = try lookupAccount(allocator, c.getuid());
-    return spawn_mod.spawn(gpa, try prepare(allocator, account, options), diag);
+    var prepared = try prepare(allocator, account, options);
+    // The daemon publishes the shell's last output before it reports exit.
+    prepared.hold_slave = true;
+    return spawn_mod.spawn(gpa, prepared, diag);
 }
 
 fn lookupAccount(
