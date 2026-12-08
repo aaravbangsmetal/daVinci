@@ -456,10 +456,11 @@ enum WindowsChecks {
         check("windows: the window is not opaque", !window.isOpaque)
         check("windows: the window background is clear", window.backgroundColor == .clear)
 
-        var layout = SplitLayout(pane: WorkspaceID(high: 0, low: 1))
+        let leading = WorkspaceID(high: 0, low: 1)
+        var layout = SplitLayout(pane: leading)
         let right = WorkspaceID(high: 0, low: 2)
         _ = try? layout.split(
-            WorkspaceID(high: 0, low: 1),
+            leading,
             direction: .right,
             newPane: right,
             splitID: WorkspaceID(high: 0, low: 101)
@@ -469,6 +470,7 @@ enum WindowsChecks {
             splitLayout: layout
         )
         workspace.cardStyle = .standard
+        workspace.titlebarBand = DesignTokens.Height.titlebarBand
         workspace.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
         for pane in layout.paneIDs {
             workspace.setContentView(NSView(), for: pane)
@@ -507,24 +509,62 @@ enum WindowsChecks {
         )
 
         let buttonsFrame = chrome.buttonsFrame(in: workspace)
-        let titleFrame = workspace.paneCard(workspace.focusedPaneID).map { card in
-            card.convert(card.headerTitleFrame, to: workspace)
+        let style = WorkspacePaneCardStyle.standard
+        let topCard = workspace.paneCard(leading)
+        let leftFrame = topCard.map { $0.convert($0.bounds, to: workspace) }
+        let titleFrame = topCard.map { $0.convert($0.headerTitleFrame, to: workspace) }
+        let pathFrame = topCard.map { $0.convert($0.headerPathFrame, to: workspace) }
+        let controlFrames = topCard.map { card in
+            card.headerControlFrames.map { card.convert($0, to: workspace) }
         }
-        check(
-            "windows: the first header's title is centred on the window buttons",
-            buttonsFrame != nil && titleFrame != nil
-                && abs(buttonsFrame!.midY - titleFrame!.midY) <= 1
-        )
-        if let buttonsFrame {
-            let headerOverlap = layout.paneIDs.contains { pane in
-                guard let card = workspace.paneCard(pane) else { return false }
-                let frame = card.convert(card.headerFrame, to: workspace)
-                let overlap = frame.intersection(buttonsFrame)
-                return !overlap.isNull && overlap.width > 0.01 && overlap.height > 0.01
-            }
-            check("windows: no header sits under a window button", !headerOverlap)
+        if let leftFrame {
+            check(
+                "windows: the first card starts at the pane inset",
+                abs(leftFrame.minY - style.outerInset) <= 0.5
+                    && abs(leftFrame.minX - style.outerInset) <= 0.5
+            )
         } else {
-            check("windows: no header sits under a window button", false)
+            check("windows: the first card starts at the pane inset", false)
+        }
+        if let buttonsFrame, let leftFrame, let titleFrame, let pathFrame, let controlFrames,
+           let topCard {
+            let expectedBand = max(
+                DesignTokens.Height.titlebarBand,
+                buttonsFrame.maxY - leftFrame.minY + DesignTokens.Space.windowButtonClearance
+            )
+            check(
+                "windows: the first header carries the titlebar band",
+                abs(topCard.headerFrame.height - (style.headerHeight + expectedBand)) <= 0.5
+            )
+            check(
+                "windows: the header content clears the window buttons",
+                titleFrame.minY >= buttonsFrame.maxY
+                    && pathFrame.minY >= buttonsFrame.maxY
+                    && controlFrames.allSatisfy { $0.minY >= buttonsFrame.maxY }
+            )
+            let content = [titleFrame, pathFrame] + controlFrames
+            check(
+                "windows: no header content sits under a window button",
+                content.allSatisfy { frame in
+                    let overlap = frame.intersection(buttonsFrame)
+                    return overlap.isNull || overlap.width <= 0.01 || overlap.height <= 0.01
+                }
+            )
+        } else {
+            check("windows: the first header carries the titlebar band", false)
+            check("windows: the header content clears the window buttons", false)
+            check("windows: no header content sits under a window button", false)
+        }
+        let rightCard = workspace.paneCard(right)
+        let rightTitleFrame = rightCard.map { $0.convert($0.headerTitleFrame, to: workspace) }
+        if let rightTitleFrame, let titleFrame, let rightCard, let topCard {
+            check(
+                "windows: the top row's title rows align",
+                abs(rightTitleFrame.minY - titleFrame.minY) <= 0.5
+                    && abs(rightCard.headerFrame.height - topCard.headerFrame.height) <= 0.5
+            )
+        } else {
+            check("windows: the top row's title rows align", false)
         }
 
         let material = workspace.subviews.compactMap { $0 as? NSVisualEffectView }.first {

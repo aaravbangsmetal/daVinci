@@ -319,6 +319,7 @@ enum DesignRenderChecks {
             splitLayout: layout
         )
         workspace.cardStyle = .standard
+        workspace.titlebarBand = DesignTokens.Height.titlebarBand
         workspace.paneBackgroundColor = .textBackgroundColor
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
@@ -354,7 +355,8 @@ enum DesignRenderChecks {
         return rep
     }
 
-    /// AppKit keeps the buttons, and the top row's header meets their centre.
+    /// AppKit keeps the buttons, the first card's band holds them, and the
+    /// title row sits below them.
     private static func reportWindowButtons(
         window: NSWindow,
         workspace: SplitWorkspaceView,
@@ -379,18 +381,24 @@ enum DesignRenderChecks {
             return
         }
         let chrome = WindowChrome(window: window)
-        guard let buttons = chrome.buttonsFrame(in: workspace) else {
+        guard let buttons = chrome.buttonsFrame(in: workspace),
+              let card = workspace.paneCard(workspace.focusedPaneID)
+        else {
             print("skip: window: the offscreen window has no button frames")
             return
         }
-        let card = workspace.paneCard(workspace.focusedPaneID)
-        let titleFrame = card.map { $0.convert($0.headerTitleFrame, to: workspace) } ?? .zero
-        if abs(buttons.midY - titleFrame.midY) <= 1 {
-            print("ok: window: the first header is centred on the window buttons")
+        let cardFrame = card.convert(card.bounds, to: workspace)
+        let titleFrame = card.convert(card.headerTitleFrame, to: workspace)
+        let controlFrames = card.headerControlFrames.map { card.convert($0, to: workspace) }
+        let holds = cardFrame.intersects(buttons) && buttons.minX >= cardFrame.minX
+        let clears = titleFrame.minY >= buttons.maxY
+            && controlFrames.allSatisfy { $0.minY >= buttons.maxY }
+        if holds && clears {
+            print("ok: window: the first card's band holds the buttons and the title clears them")
         } else {
             print(
-                "FAIL: window: buttons centre at \(buttons.midY), "
-                    + "title centre at \(titleFrame.midY)"
+                "FAIL: window: buttons at \(buttons), card at \(cardFrame), "
+                    + "title at \(titleFrame)"
             )
         }
         print("window: render \(rep.pixelsWide)×\(rep.pixelsHigh), buttons at \(buttons)")
