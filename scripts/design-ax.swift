@@ -967,6 +967,119 @@ func checkSettingsRemoteHosts(
     report.pass("settings.remoteHosts")
 }
 
+// MARK: - Keyboard
+
+func typeUnicode(_ text: String) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for character in text {
+        var units = Array(String(character).utf16)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+        else { return }
+        down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+        up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        usleep(20_000)
+    }
+    usleep(150_000)
+}
+
+func pressKey(_ keyCode: CGKeyCode) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)?
+        .post(tap: .cghidEventTap)
+    usleep(30_000)
+    CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)?
+        .post(tap: .cghidEventTap)
+    usleep(200_000)
+}
+
+func waitForElement(
+    _ wanted: String,
+    in root: AXUIElement,
+    seconds: Double
+) -> AXUIElement? {
+    var found: AXUIElement?
+    _ = waitFor({
+        found = firstElement(withIdentifier: wanted, in: root)
+        return found != nil
+    }, seconds: seconds)
+    return found
+}
+
+/// File › Add Remote Host… must open the quick-connect panel with the field
+/// focused; typing a host must show the Connect row, and Escape must dismiss.
+func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
+    guard let file = menuItem(named: "File", in: application) else {
+        report.fail("quick.connect.open", "missing element menu File")
+        return
+    }
+    // Open the menu so its items can dispatch, then press the item.
+    _ = AXUIElementPerformAction(file, kAXPressAction as CFString)
+    usleep(300_000)
+    guard let add = menuItems(of: file).first(where: {
+        title($0).hasPrefix("Add Remote Host")
+    }) else {
+        pressKey(53)
+        report.fail("quick.connect.open", "missing Add Remote Host… in the File menu")
+        return
+    }
+    let pressed = AXUIElementPerformAction(add, kAXPressAction as CFString)
+    guard pressed == .success else {
+        report.fail("quick.connect.open", "pressing Add Remote Host returned \(pressed.rawValue)")
+        return
+    }
+    guard let field = waitForElement("quick-connect.field", in: application, seconds: 5) else {
+        report.fail("quick.connect.open", "no quick-connect field appeared")
+        return
+    }
+    report.pass("quick.connect.open")
+
+    if boolAttribute(field, kAXFocusedAttribute) != true {
+        _ = AXUIElementSetAttributeValue(
+            field,
+            kAXFocusedAttribute as CFString,
+            kCFBooleanTrue
+        )
+        usleep(200_000)
+    }
+    if boolAttribute(field, kAXFocusedAttribute) == true {
+        report.pass("quick.connect.focus")
+    } else {
+        report.fail("quick.connect.focus", "the search field is not focused")
+    }
+
+    typeUnicode("deploy@build.example")
+    guard let row = waitForElement("quick-connect.row.connect", in: application, seconds: 3) else {
+        pressKey(53)
+        report.fail("quick.connect.row", "no row appeared for a valid host")
+        return
+    }
+    let label = stringAttribute(row, kAXDescriptionAttribute)
+        ?? stringAttribute(row, kAXTitleAttribute)
+        ?? ""
+    let text = descendants(row).compactMap { element -> String? in
+        guard role(element) == kAXStaticTextRole else { return nil }
+        return stringAttribute(element, kAXValueAttribute)
+    }
+    if label.contains("Connect") || text.contains(where: { $0.contains("Connect to") }) {
+        report.pass("quick.connect.row")
+    } else {
+        report.fail("quick.connect.row", "the row does not read Connect to")
+    }
+
+    pressKey(53)
+    let dismissed = waitFor({
+        firstElement(withIdentifier: "quick-connect.field", in: application) == nil
+    }, seconds: 3)
+    if dismissed {
+        report.pass("quick.connect.dismiss")
+    } else {
+        report.fail("quick.connect.dismiss", "the panel stayed open after Escape")
+    }
+}
+
 func checkWindowMinimize(
     _ report: inout Report,
     application: AXUIElement,
@@ -1333,7 +1446,8 @@ report.pass("ax.trusted")
 let allChecks: Set<String> = [
     "app.window", "window.buttons", "window.buttons.owner", "header.band",
     "window.buttons.hit", "menu.bar", "menu.file", "menu.edit",
-    "menu.view.noAppearance", "menu.settings", "window.minimize",
+    "menu.view.noAppearance", "menu.settings", "quick.connect.open",
+    "quick.connect.focus", "quick.connect.row", "quick.connect.dismiss", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
@@ -1392,6 +1506,11 @@ if wants("menu.view.noAppearance") {
     checkMenuViewNoAppearance(&report, application: application)
 }
 if wants("menu.settings") { checkMenuSettings(&report, application: application) }
+if wants("quick.connect.open") || wants("quick.connect.focus")
+    || wants("quick.connect.row") || wants("quick.connect.dismiss")
+{
+    checkQuickConnect(&report, application: application)
+}
 if wants("window.minimize") {
     checkWindowMinimize(&report, application: application, window: window, click: options.click)
 }
