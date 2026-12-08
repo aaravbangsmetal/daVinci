@@ -147,8 +147,9 @@ enum FindChecks {
     private static func menuChecks(_ check: (String, Bool) -> Void) {
         let menu = MainMenuBuilder.make(appName: "daVinci")
         let edit = menu.items.first { $0.submenu?.title == "Edit" }?.submenu
-        let find = edit?.items.first { $0.title == "Find…" }
-        check("find: Edit menu has Find", find != nil)
+        let findMenu = edit?.items.first { $0.title == "Find" }?.submenu
+        let find = findMenu?.items.first { $0.title == "Find…" }
+        check("find: Edit menu has a Find submenu", find != nil)
         check("find: Find uses Command-F", find?.keyEquivalent == "f")
         check("find: Find has no extra modifiers", find?.keyEquivalentModifierMask == [.command])
         check("find: Find routes to the find bar", find?.action == #selector(FindBarController.showFind(_:)))

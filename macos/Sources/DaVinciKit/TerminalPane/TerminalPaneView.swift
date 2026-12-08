@@ -165,7 +165,40 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     }
 
     @objc public func showFind(_ sender: Any?) {
-        guard streamID != 0 else { return }
+        findBarIfNeeded()?.toggle()
+    }
+
+    /// Edit > Find > Find Next. A closed bar opens first, so the command works
+    /// from the menu without a separate Find step.
+    @objc public func findNext(_ sender: Any?) {
+        guard let controller = findBarIfNeeded() else { return }
+        if controller.isVisible {
+            controller.nextMatch()
+        } else {
+            controller.show()
+        }
+    }
+
+    @objc public func findPrevious(_ sender: Any?) {
+        guard let controller = findBarIfNeeded() else { return }
+        if controller.isVisible {
+            controller.previousMatch()
+        } else {
+            controller.show()
+        }
+    }
+
+    /// Edit > Find > Use Selection for Find.
+    @objc public func useSelectionForFind(_ sender: Any?) {
+        guard let text = selectionText(), !text.isEmpty,
+              let controller = findBarIfNeeded()
+        else { return }
+        controller.show()
+        controller.setQuery(text)
+    }
+
+    private func findBarIfNeeded() -> FindBarController? {
+        guard streamID != 0 else { return nil }
         if findController == nil {
             let controller = FindBarController(host: surface, source: self)
             controller.onHighlightsChanged = { [weak self] session in
@@ -173,7 +206,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             }
             findController = controller
         }
-        findController?.toggle()
+        return findController
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -184,8 +217,10 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             return streamID != 0 && !(Clipboard.string()?.isEmpty ?? true)
         case #selector(selectAll(_:)):
             return streamID != 0 && !retained.lines.isEmpty
-        case #selector(showFind(_:)):
+        case #selector(showFind(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)):
             return streamID != 0
+        case #selector(useSelectionForFind(_:)):
+            return streamID != 0 && !(selectionText()?.isEmpty ?? true)
         default:
             return true
         }

@@ -371,15 +371,29 @@ button and the first header's text.
 - Order: app menu, File, Edit, View, Window, Help.
   - App menu: About daVinci, Check for Updates…, Settings… ⌘, then Services,
     Hide, Hide Others, Show All and Quit.
-  - File: keep the existing session list.
-  - Edit: Undo and Redo; Cut, Copy, Paste and Select All; a Find submenu with
-    Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Use Selection for Find ⌘E.
-  - View: Command Palette…, Split Right, Split Down, Zoom Pane, the pane focus
-    items, text size, and Enter Full Screen. **No Appearance submenu.**
-  - Window: Minimize, Zoom, the Hidden Windows submenu and Bring All to Front.
+  - File: New Session ⌘N, New Window ⇧⌘N, Add Remote Host…, Go to Directory…
+    ⇧⌘O, the Open Session list, Next Session ⌃⇥, Previous Session ⌃⇧⇥,
+    Rename Session…, Close Session ⇧⌘W, Close Pane ⌥⌘W, Close Window ⌘W and
+    Reopen Closed Pane ⇧⌘T.
+  - Edit: Undo ⌘Z and Redo ⇧⌘Z; Cut, Copy, Paste and Select All; a Find
+    submenu with Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Use Selection
+    for Find ⌘E.
+  - View: Command Palette… ⌘K, Split Right ⌘D, Split Down ⇧⌘D, Zoom Pane ⇧⏎,
+    Equalize Panes ⌃⌘=, a Panes submenu of focus and divider commands,
+    Bigger ⌘=, Smaller ⌘−, Actual Size ⌘0 and Enter Full Screen ⌃⌘F. **No
+    Appearance submenu.**
+  - Window: Minimize ⌘M, Zoom, the Hidden Windows submenu and Bring All to
+    Front. AppKit appends the window list.
   - Help.
-- Every item's shortcut comes from `ShortcutRegistry` and updates live when
-  rebound. On macOS 26+, custom items carry SF Symbols.
+- Every command item carries its action's raw value as its identifier, so
+  `MainMenuBuilder.applyShortcuts` can set its key equivalent from
+  `ShortcutRegistry` at install and after every config reload. An unbound
+  action shows no chord and returns the key to the program.
+- `shortcut.go-to-directory` defaults to ⇧⌘O because ⇧⌘G is Find Previous.
+  `shortcut.new-tab` and the `shortcut.find-*` actions follow the standard
+  shortcuts in HIG keyboards. An explicit `config.toml` value always wins.
+- On macOS 26 and later, the app's own command items carry SF Symbols; the
+  standard items keep the system's icons.
 
 
 ## 4. Banned patterns

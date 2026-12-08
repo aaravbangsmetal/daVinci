@@ -147,7 +147,7 @@ enum SettingsChecks {
                 to: url
             )
             let result = ConfigWriter.write(
-                [.shortcut(.find, ShortcutBinding(.command, .g))],
+                [.shortcut(.find, ShortcutBinding(.command, .r))],
                 to: url
             )
             guard case .success = result,
@@ -160,7 +160,7 @@ enum SettingsChecks {
             check(
                 "settings merge: one shortcut keeps the rest",
                 config.shortcuts.binding(for: .newTab) == ShortcutBinding(.command, .t)
-                    && config.shortcuts.binding(for: .find) == ShortcutBinding(.command, .g)
+                    && config.shortcuts.binding(for: .find) == ShortcutBinding(.command, .r)
             )
         }
     }
@@ -248,7 +248,7 @@ enum SettingsChecks {
             check(
                 "settings model: a conflicting shortcut is explained and reverted",
                 model.saveError?.contains("conflicts") == true
-                    && model.shortcutText[.newTab] == "cmd+t"
+                    && model.shortcutText[.newTab] == "cmd+n"
             )
 
             model.fontSize = 100

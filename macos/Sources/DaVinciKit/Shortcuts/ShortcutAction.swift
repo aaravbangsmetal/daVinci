@@ -43,6 +43,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     case resizeDown = "resize-pane-down"
     // Terminal
     case find = "find"
+    case findNext = "find-next"
+    case findPrevious = "find-previous"
+    case useSelectionForFind = "use-selection-for-find"
     case increaseFontSize = "increase-font-size"
     case decreaseFontSize = "decrease-font-size"
     case resetFontSize = "reset-font-size"
@@ -79,7 +82,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
              .focusLeft, .focusRight, .focusUp, .focusDown, .focusNextPane, .focusPreviousPane,
              .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
             .pane
-        case .find, .increaseFontSize, .decreaseFontSize, .resetFontSize: .terminal
+        case .find, .findNext, .findPrevious, .useSelectionForFind,
+             .increaseFontSize, .decreaseFontSize, .resetFontSize:
+            .terminal
         }
     }
 
@@ -117,6 +122,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .resizeUp: "Move Divider Up"
         case .resizeDown: "Move Divider Down"
         case .find: "Find\u{2026}"
+        case .findNext: "Find Next"
+        case .findPrevious: "Find Previous"
+        case .useSelectionForFind: "Use Selection for Find"
         case .increaseFontSize: "Increase Font Size"
         case .decreaseFontSize: "Decrease Font Size"
         case .resetFontSize: "Actual Size"
@@ -157,6 +165,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .resizeUp: "Move the nearest horizontal divider up"
         case .resizeDown: "Move the nearest horizontal divider down"
         case .find: "Search the screen and history"
+        case .findNext: "Select the next match"
+        case .findPrevious: "Select the previous match"
+        case .useSelectionForFind: "Search for the selected text"
         case .increaseFontSize: "Make terminal text larger"
         case .decreaseFontSize: "Make terminal text smaller"
         case .resetFontSize: "Return to the configured font size"
@@ -175,12 +186,12 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .closeWindow: ShortcutBinding(.command, .w)
         case .minimizeWindow: ShortcutBinding(.command, .m)
         case .toggleFullScreen: ShortcutBinding([.control, .command], .f)
-        case .newTab: ShortcutBinding(.command, .t)
+        case .newTab: ShortcutBinding(.command, .n)
         case .closeSession: ShortcutBinding([.command, .shift], .w)
         case .renameSession: nil
         case .nextTab: ShortcutBinding(.control, .tab)
         case .previousTab: ShortcutBinding([.control, .shift], .tab)
-        case .goToDirectory: ShortcutBinding([.command, .shift], .g)
+        case .goToDirectory: ShortcutBinding([.command, .shift], .o)
         case .addRemoteHost: nil
         case .splitRight: ShortcutBinding(.command, .d)
         case .splitDown: ShortcutBinding([.command, .shift], .d)
@@ -199,6 +210,9 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .resizeUp: ShortcutBinding([.control, .command], .up)
         case .resizeDown: ShortcutBinding([.control, .command], .down)
         case .find: ShortcutBinding(.command, .f)
+        case .findNext: ShortcutBinding(.command, .g)
+        case .findPrevious: ShortcutBinding([.command, .shift], .g)
+        case .useSelectionForFind: ShortcutBinding(.command, .e)
         case .increaseFontSize: ShortcutBinding(.command, .equal)
         case .decreaseFontSize: ShortcutBinding(.command, .minus)
         case .resetFontSize: ShortcutBinding(.command, .digit0)

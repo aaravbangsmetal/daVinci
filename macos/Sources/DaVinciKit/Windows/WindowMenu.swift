@@ -98,9 +98,16 @@ public final class WindowMenuController: NSObject, NSMenuDelegate {
         container.submenu = submenu
 
         let separator = NSMenuItem.separator()
-        menu.addItem(separator)
-        menu.addItem(container)
-        hiddenSection = [separator, container]
+        if let bring = menu.items.firstIndex(where: {
+            $0.action == #selector(NSApplication.arrangeInFront(_:))
+        }) {
+            menu.insertItem(container, at: bring)
+            menu.insertItem(separator, at: bring + 1)
+        } else {
+            menu.addItem(container)
+            menu.addItem(separator)
+        }
+        hiddenSection = [container, separator]
     }
 
     private func hiddenItem(for window: NSWindow) -> NSMenuItem {

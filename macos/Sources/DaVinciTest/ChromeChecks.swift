@@ -69,13 +69,13 @@ enum ChromeChecks {
             edit?.items.contains { $0.action == #selector(NSText.copy(_:)) } == true
                 && edit?.items.contains { $0.action == #selector(NSText.paste(_:)) } == true
                 && edit?.items.contains { $0.action == #selector(NSText.selectAll(_:)) } == true
-                && edit?.items.contains { $0.keyEquivalent == "f" } == true
+                && edit?.items.contains { $0.title == "Find" && $0.submenu != nil } == true
         )
         check(
-            "chrome: Finder stays on Command-K",
-            edit?.items.contains {
+            "chrome: Command Palette stays on Command-K in View",
+            menu.items[3].submenu?.items.contains {
                 $0.keyEquivalent == "k"
-                    && $0.action == #selector(FinderPanelController.showFinder(_:))
+                    && $0.identifier?.rawValue == ShortcutAction.commandPalette.rawValue
             } == true
         )
 
@@ -85,15 +85,14 @@ enum ChromeChecks {
             view?.items.contains { $0.title == "Split Right" && $0.keyEquivalent == "d" } == true
                 && view?.items.contains { $0.title == "Split Down" } == true
                 && view?.items.contains { $0.title == "Zoom Pane" } == true
-                && view?.items.contains { $0.title == "Equalize Splits" } == true
-                && view?.items.contains { $0.title == "Increase Font Size" } == true
-                && view?.items.contains { $0.title == "Decrease Font Size" } == true
+                && view?.items.contains { $0.title == "Equalize Panes" } == true
+                && view?.items.contains { $0.title == "Bigger" } == true
+                && view?.items.contains { $0.title == "Smaller" } == true
                 && view?.items.contains { $0.title == "Actual Size" } == true
         )
         check(
-            "chrome: View offers System, Light and Dark appearance",
-            view?.items.first { $0.title == "Appearance" }?.submenu?.items.map(\.title)
-                == ["System", "Light", "Dark"]
+            "chrome: View has no Appearance submenu",
+            !(view?.items.contains { $0.title == "Appearance" } ?? false)
         )
 
         let window = menu.items[4].submenu

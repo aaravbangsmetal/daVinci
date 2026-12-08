@@ -89,7 +89,46 @@ open class TerminalInputView: NSView {
     }
 
     public override func keyDown(with event: NSEvent) {
+        // A key that produces input also hides the pointer until the mouse
+        // moves, so it does not sit over the text while the user types. Bare
+        // modifier presses arrive in `flagsChanged` and leave it alone.
+        if hidesPointerWhileTyping,
+           !TerminalPhysicalKeyMap.isModifierVirtualKey(event.keyCode) {
+            NSCursor.setHiddenUntilMouseMoves(true)
+        }
         input.handleKeyDown(event)
+    }
+
+    /// The menu bar owns command chords. Decline an event that matches a menu
+    /// item so AppKit performs that item instead of sending the key to the
+    /// program.
+    open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Self.menuHasKeyEquivalent(for: event, in: NSApp.mainMenu) {
+            return false
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// Matches the way AppKit selects a key equivalent: the four modifiers
+    /// must agree and the character compares case-insensitively, because the
+    /// Shift key is carried by the modifier mask.
+    private static func menuHasKeyEquivalent(for event: NSEvent, in menu: NSMenu?) -> Bool {
+        guard event.type == .keyDown, let menu else { return false }
+        return menu.items.contains { item in
+            if let submenu = item.submenu,
+               menuHasKeyEquivalent(for: event, in: submenu) {
+                return true
+            }
+            guard !item.keyEquivalent.isEmpty else { return false }
+            let modifiers = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .intersection([.command, .control, .option, .shift])
+            let expected = item.keyEquivalentModifierMask
+                .intersection([.command, .control, .option, .shift])
+            guard modifiers == expected else { return false }
+            let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            return item.keyEquivalent.lowercased() == characters
+        }
     }
 
     public override func keyUp(with event: NSEvent) {

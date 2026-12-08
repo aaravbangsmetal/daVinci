@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// One app-chrome command. Menu items carry the raw value in
@@ -171,6 +172,25 @@ public enum MenuValidation {
         let step = 1.0
         let next = increasing ? current + step : current - step
         return min(maximumFontSize, max(minimumFontSize, next))
+    }
+}
+
+/// Routes pane commands that have no `MenuCommand` case. They post the same
+/// notification the shortcut dispatcher uses, so a menu click and a key chord
+/// cannot diverge.
+@MainActor
+public final class WorkspaceCommandTarget: NSObject {
+    public static let shared = WorkspaceCommandTarget()
+
+    public override init() {
+        super.init()
+    }
+
+    @objc public func performWorkspaceCommand(_ sender: Any?) {
+        guard let raw = (sender as? NSMenuItem)?.representedObject as? String,
+              let action = ShortcutAction(rawValue: raw)
+        else { return }
+        NotificationCenter.default.post(name: .davinciShortcutAction, object: action)
     }
 }
 
