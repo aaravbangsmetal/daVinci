@@ -14,27 +14,29 @@ public enum TerminalDaemonLocator {
             .path
     }
 
+    /// The socket path a profile explicitly asked for, if any. A custom path
+    /// wins even before its daemon has created the socket, so the app starts
+    /// its own daemon there instead of attaching to the account default.
+    public static func configuredSocketPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        guard let custom = environment["DAVINCI_SOCKET"], !custom.isEmpty else { return nil }
+        return custom
+    }
+
     public static func candidates(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String] {
-        var result: [String] = []
-        if let custom = environment["DAVINCI_SOCKET"], !custom.isEmpty {
-            result.append(custom)
+        if let custom = configuredSocketPath(environment: environment) {
+            return [custom]
         }
-        if !result.contains(defaultSocketPath) {
-            result.append(defaultSocketPath)
-        }
-        return result
+        return [defaultSocketPath]
     }
 
     public static func selectedSocketPath(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
-        for candidate in candidates(environment: environment)
-        where FileManager.default.fileExists(atPath: candidate) {
-            return candidate
-        }
-        return defaultSocketPath
+        configuredSocketPath(environment: environment) ?? defaultSocketPath
     }
 
     public static func daemonExecutable() -> URL? {
@@ -62,11 +64,24 @@ public enum TerminalDaemonLocator {
     public static func ensureDaemon(at path: String) throws {
         if FileManager.default.fileExists(atPath: path) { return }
         guard let executable = daemonExecutable() else { throw LocatorError.daemonMissing }
+
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
         let process = Process()
         process.executableURL = executable
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        // The daemon binds the socket it is given. Set it explicitly so a
+        // custom profile never starts on the account default.
+        var environment = ProcessInfo.processInfo.environment
+        environment["DAVINCI_SOCKET"] = path
+        process.environment = environment
         try process.run()
 
         let deadline = Date().addingTimeInterval(5)

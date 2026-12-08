@@ -20,10 +20,17 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         return 1;
     };
 
-    var listener = daemon.socket.Listener.openAccount(128) catch |err| {
-        std.debug.print("davincid: could not open the local socket ({s})\n", .{@errorName(err)});
-        return 1;
-    };
+    const custom_socket = std.c.getenv("DAVINCI_SOCKET");
+    var listener = if (custom_socket) |value|
+        daemon.socket.Listener.openPath(std.mem.span(value), 128) catch |err| {
+            std.debug.print("davincid: could not open {s} ({s})\n", .{ std.mem.span(value), @errorName(err) });
+            return 1;
+        }
+    else
+        daemon.socket.Listener.openAccount(128) catch |err| {
+            std.debug.print("davincid: could not open the local socket ({s})\n", .{@errorName(err)});
+            return 1;
+        };
     var listener_owned = true;
     defer if (listener_owned) listener.close();
     var logger = log.Logger.init(listener.runtime_fd, .{}) catch |err| blk: {
@@ -38,7 +45,9 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     var home_buffer: [c.PATH_MAX]u8 = undefined;
     var socket_path_buffer: [c.PATH_MAX]u8 = undefined;
     const home = daemon.socket.accountHome(&home_buffer) catch "";
-    const socket_path: []const u8 = if (home.len != 0)
+    const socket_path: []const u8 = if (custom_socket) |value|
+        std.mem.span(value)
+    else if (home.len != 0)
         daemon.socket.pathForHome(home, &socket_path_buffer) catch ""
     else
         "";

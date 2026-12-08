@@ -40,28 +40,26 @@ pub const Listener = struct {
         const product_fd = try ensureOwnedDir(support_fd, "daVinci", uid, true);
         defer _ = c.close(product_fd);
         const runtime_fd = try ensureOwnedDir(product_fd, "run", uid, true);
-        errdefer _ = c.close(runtime_fd);
+        return bindRuntime(runtime_fd, address, backlog);
+    }
 
-        const lock_fd = try acquireLock(runtime_fd, uid);
-        errdefer _ = c.close(lock_fd);
-        try removeStaleSocket(runtime_fd, uid, &address);
+    /// Opens the listener at an explicit socket path. The directory is the
+    /// runtime directory, so two profiles with different paths get separate
+    /// locks, logs and child environments. The file name must stay
+    /// `davincid.sock`; the directory must already exist.
+    pub fn openPath(path: []const u8, backlog: u32) !Listener {
+        if (path.len < 2 or path[0] != '/' or std.mem.indexOfScalar(u8, path, 0) != null)
+            return error.InvalidPath;
+        const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return error.InvalidPath;
+        if (slash == 0 or slash + 1 >= path.len) return error.InvalidPath;
+        if (!std.mem.eql(u8, path[slash + 1 ..], socket_name)) return error.InvalidSocketName;
 
-        const fd = try openStream();
-        errdefer _ = c.close(fd);
-        try setBuffers(fd);
-
-        const bind_mask = c.umask(0o177);
-        const bind_result = c.bind(fd, @ptrCast(&address), address.len);
-        _ = c.umask(bind_mask);
-        if (bind_result != 0) return error.Bind;
-
-        const node = (try entry(runtime_fd, socket_name)) orelse return error.MissingSocket;
-        const full_path = (try entry(c.AT.FDCWD, @ptrCast(&address.path))) orelse return error.MissingSocket;
-        if (!sameFile(node, full_path) or !c.S.ISSOCK(node.mode) or node.uid != uid) return error.UnsafeSocket;
-        errdefer unlinkSocket(runtime_fd, node);
-        if (node.mode & 0o7777 != 0o600) return error.UnsafeSocket;
-        if (c.listen(fd, backlog) != 0) return error.Listen;
-        return .{ .fd = fd, .runtime_fd = runtime_fd, .lock_fd = lock_fd, .socket_node = node, .uid = uid };
+        const address = try socketAddressForPath(path);
+        const uid = c.geteuid();
+        const old_mask = c.umask(0o077);
+        defer _ = c.umask(old_mask);
+        const runtime_fd = try openHome(path[0..slash], uid);
+        return bindRuntime(runtime_fd, address, backlog);
     }
 
     /// Opens the listener at the account home of the calling process.
@@ -109,6 +107,33 @@ pub const Listener = struct {
     }
 };
 
+/// Locks, binds and listens in an already-open runtime directory. Takes
+/// ownership of `runtime_fd`; every failure closes it.
+fn bindRuntime(runtime_fd: c.fd_t, address: c.sockaddr.un, backlog: u32) !Listener {
+    errdefer _ = c.close(runtime_fd);
+    const uid = c.geteuid();
+    const lock_fd = try acquireLock(runtime_fd, uid);
+    errdefer _ = c.close(lock_fd);
+    try removeStaleSocket(runtime_fd, uid, &address);
+
+    const fd = try openStream();
+    errdefer _ = c.close(fd);
+    try setBuffers(fd);
+
+    const bind_mask = c.umask(0o177);
+    const bind_result = c.bind(fd, @ptrCast(&address), address.len);
+    _ = c.umask(bind_mask);
+    if (bind_result != 0) return error.Bind;
+
+    const node = (try entry(runtime_fd, socket_name)) orelse return error.MissingSocket;
+    const full_path = (try entry(c.AT.FDCWD, @ptrCast(&address.path))) orelse return error.MissingSocket;
+    if (!sameFile(node, full_path) or !c.S.ISSOCK(node.mode) or node.uid != uid) return error.UnsafeSocket;
+    errdefer unlinkSocket(runtime_fd, node);
+    if (node.mode & 0o7777 != 0o600) return error.UnsafeSocket;
+    if (c.listen(fd, backlog) != 0) return error.Listen;
+    return .{ .fd = fd, .runtime_fd = runtime_fd, .lock_fd = lock_fd, .socket_node = node, .uid = uid };
+}
+
 /// Reads the calling user's home directory into `buffer`.
 pub fn accountHome(buffer: []u8) ![]const u8 {
     var record: c.passwd = undefined;
@@ -142,6 +167,13 @@ fn socketAddress(home: []const u8) !c.sockaddr.un {
     var address: c.sockaddr.un = .{ .path = @splat(0) };
     const path = try pathForHome(home, &address.path);
     address.len = @intCast(@offsetOf(c.sockaddr.un, "path") + path.len);
+    return address;
+}
+
+fn socketAddressForPath(path: []const u8) !c.sockaddr.un {
+    var address: c.sockaddr.un = .{ .path = @splat(0) };
+    const written = try std.fmt.bufPrintSentinel(&address.path, "{s}", .{path}, 0);
+    address.len = @intCast(@offsetOf(c.sockaddr.un, "path") + written.len);
     return address;
 }
 
@@ -278,6 +310,7 @@ fn ownsPeer(fd: c.fd_t, expected: c.uid_t) bool {
 
 test {
     _ = Listener.open;
+    _ = Listener.openPath;
     _ = Listener.openAccount;
     _ = Listener.accept;
     _ = Listener.close;
@@ -397,6 +430,38 @@ test "listener creates a private runtime, accepts an owned peer and unlinks on c
     var len: c.socklen_t = @sizeOf(c_int);
     try testing.expectEqual(@as(c_int, 0), c.getsockopt(peer, c.SOL.SOCKET, c.SO.SNDBUF, &value, &len));
     try testing.expect(value > 8192);
+
+    listener.close();
+    closed = true;
+    try expectMissing(socket_path);
+}
+
+test "a custom socket path binds its own runtime directory" {
+    const testing = std.testing;
+    var home = try TestHome.init(testing.allocator);
+    defer home.deinit(testing.allocator);
+
+    var custom_buffer: [c.PATH_MAX]u8 = undefined;
+    var run_buffer: [c.PATH_MAX]u8 = undefined;
+    var socket_buffer: [c.PATH_MAX]u8 = undefined;
+    const custom = try home.path(&custom_buffer, "/profile");
+    const run = try home.path(&run_buffer, "/profile/run");
+    try testing.expectEqual(@as(c_int, 0), c.mkdir(custom, 0o700));
+    try testing.expectEqual(@as(c_int, 0), c.mkdir(run, 0o700));
+    const socket_path = try home.path(&socket_buffer, "/profile/run/" ++ socket_name);
+
+    var listener = try Listener.openPath(socket_path, 1);
+    var closed = false;
+    defer if (!closed) listener.close();
+
+    const client = try connectRaw(socket_path);
+    defer _ = c.close(client);
+    const peer = switch (try listener.accept()) {
+        .peer => |fd| fd,
+        .exhausted => return error.NoPeer,
+        .skipped => return error.SkippedPeer,
+    };
+    defer _ = c.close(peer);
 
     listener.close();
     closed = true;

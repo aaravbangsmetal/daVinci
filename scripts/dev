@@ -63,6 +63,8 @@ esac
 export DAVINCI_PROFILE=dev
 export DAVINCI_STATE_DIR=$state_dir
 export DAVINCI_SOCKET=$socket
+mkdir -p "$(dirname "$socket")"
+chmod 700 "$(dirname "$socket")" 2>/dev/null || true
 
 pkg="$root/macos"
 [ -f "$pkg/Package.swift" ] ||

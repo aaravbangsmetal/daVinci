@@ -169,7 +169,7 @@ trap 'exit 143' TERM
 config="$state_dir/config.toml"
 state_existed=0
 [ -d "$state_dir" ] && state_existed=1
-mkdir -p "$state_dir"
+mkdir -p "$state_dir" "$(dirname "$socket")"
 if [ "$state_existed" = 0 ]; then
   chmod 700 "$state_dir" 2>/dev/null || true
 fi
