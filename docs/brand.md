@@ -96,10 +96,9 @@ and tinted variants.
 `scripts/bundle` compiles `brand/AppIcon.icon` with `actool` into `Assets.car`
 for macOS 26 and later and `AppIcon.icns` for macOS 14-15, then sets
 `CFBundleIconName` and `CFBundleIconFile` in `Info.plist`. A toolchain whose
-`actool` is missing or does not accept the document prints one warning and
+`actool` is missing or does not produce both resources prints one warning and
 builds the bundle without an icon, so the build never depends on Xcode.
-`tests/package` checks the compiled resources when `actool` accepts the
-document.
+`tests/package` checks the compiled resources when the same probe succeeds.
 
 `ictool` from Icon Composer exports a PNG preview:
 `ictool brand/AppIcon.icon --export-image --output-file icon.png --platform

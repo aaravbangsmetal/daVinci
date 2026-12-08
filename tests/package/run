@@ -57,7 +57,9 @@ mkdir -p "$tmp/icon-probe"
 if xcrun --find actool >/dev/null 2>&1 &&
    xcrun actool "$root/brand/AppIcon.icon" --compile "$tmp/icon-probe" \
      --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon \
-     --target-device mac --enable-on-demand-resources NO >/dev/null 2>&1; then
+     --target-device mac --enable-on-demand-resources NO >/dev/null 2>&1 &&
+   [ -f "$tmp/icon-probe/Assets.car" ] &&
+   [ -f "$tmp/icon-probe/AppIcon.icns" ]; then
   [ "$(plutil -extract CFBundleIconName raw -o - "$plist")" = AppIcon ] ||
     fail "bundle has no app icon name"
   [ "$(plutil -extract CFBundleIconFile raw -o - "$plist")" = AppIcon ] ||
