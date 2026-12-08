@@ -1,5 +1,6 @@
 import AppKit
 @testable import BrowserPane
+import CDavinci
 @testable import DaVinciKit
 import TerminalView
 @testable import Workspace
@@ -34,6 +35,8 @@ enum DesignRenderChecks {
                 failures += 1
             }
         }
+
+        report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
 
         for appearance in Appearance.allCases {
             for panes in 1...3 {
@@ -128,6 +131,13 @@ enum DesignRenderChecks {
                 "pane translucent \(appearance.name) draws one paper layer",
                 paperLayerProblems(translucent)
             )
+
+            if let band = renderTerminalBand(appearance: appearance) {
+                save(band.shot, "terminal-band-\(appearance.name)", in: out)
+                report("terminal band \(appearance.name) paints every cell background", band.problems)
+            } else {
+                print("skip: terminal band \(appearance.name): view could not be rendered")
+            }
 
             let surfaces: [(String, Shot)] = [
                 ("find-bar", renderFindBar(appearance: appearance)),
@@ -533,7 +543,11 @@ enum DesignRenderChecks {
         return view
     }
 
-    private static func snapshot(_ view: NSView, appearance: Appearance) -> Shot {
+    private static func snapshot(
+        _ view: NSView,
+        appearance: Appearance,
+        afterAttach: ((NSView) -> Void)? = nil
+    ) -> Shot {
         // AppKit attaches subview layers only inside a window. The window is
         // never ordered on screen, so no Screen Recording is involved.
         let window = NSWindow(contentRect: view.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -541,6 +555,7 @@ enum DesignRenderChecks {
         window.appearance = appearance.appearance
         window.contentView = view
         defer { window.contentView = nil }
+        afterAttach?(view)
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         CATransaction.flush()
@@ -606,6 +621,190 @@ enum DesignRenderChecks {
         } catch {
             print("design: cannot write \(url.path): \(error.localizedDescription)")
         }
+    }
+
+    // MARK: Terminal
+
+    /// A terminal capture of the paint a program can ask for: a 256-colour
+    /// band, a truecolour band, a reverse-video row and a default paper row.
+    /// The four rows share a fixed grid, so a missing fill reads as a gap in
+    /// the band rather than as a font difference.
+    static func renderTerminalBand(appearance: Appearance) -> (shot: Shot, problems: [String])? {
+        let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
+        let renderer = CoreTextTerminalRenderer(
+            font: TerminalFont(family: "", size: DesignTokens.Font.monoSize),
+            palette: TerminalTheme.palette(for: variant),
+            displayScale: scale
+        )
+        let columns = 28
+        let rows = 4
+        let metrics = renderer.metrics
+        let size = NSRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * metrics.cellWidth,
+            height: CGFloat(rows) * metrics.cellHeight
+        )
+        // The source is weak on the view, so the fixture owns it.
+        let source = DesignTerminalFrameSource(frame: terminalBandFrame(columns: columns))
+        let view = TerminalView(frame: size, renderer: renderer)
+        view.frameSource = source
+        // A never-ordered window reads as not visible, which gates the render.
+        // Once the view is in the window, reopen the gate and run one display
+        // pass so the capture has the drawn content, not just the paper.
+        let shot = snapshot(view, appearance: appearance) { view in
+            guard let terminal = view as? TerminalView else { return }
+            terminal.isRenderVisible = true
+            terminal.invalidateFrame()
+            terminal.needsDisplay = true
+            terminal.displayIfNeeded()
+        }
+
+        guard let plan = view.lastPlan else {
+            return (shot, ["the view planned no frame"])
+        }
+        let palette = renderer.palette
+        let expected: [(row: Int, name: String, color: RGB)] = [
+            (0, "256-colour", rgb(palette.resolve(
+                .indexed(236),
+                frameForeground: .defaultForeground,
+                frameBackground: .defaultBackground
+            ))),
+            (1, "truecolour", rgb(palette.resolve(
+                .rgb(r: 200, g: 60, b: 30),
+                frameForeground: .defaultForeground,
+                frameBackground: .defaultBackground
+            ))),
+            (2, "reverse-video", rgb(palette.foreground, over: palette.background)),
+            (3, "default paper", rgb(palette.background)),
+        ]
+
+        var problems: [String] = []
+        if plan.backgrounds.count < 3 * columns {
+            problems.append("the plan paints \(plan.backgrounds.count) fills, want \(3 * columns)")
+        }
+        // The last two columns of every row are spaces, clear of the glyphs.
+        let column = columns - 2
+        for entry in expected {
+            let x = Int((CGFloat(column) * metrics.cellWidth + metrics.cellWidth / 2) * scale)
+            let y = Int((CGFloat(entry.row) * metrics.cellHeight + metrics.cellHeight / 2) * scale)
+            let actual = shot[x, y]
+            if actual.distance(to: entry.color) > 2 {
+                problems.append("\(entry.name) row is \(actual.hex), want \(entry.color.hex)")
+            }
+        }
+        return (shot, problems)
+    }
+
+    private static func terminalBandFrame(columns: Int) -> TerminalFrame {
+        func band(_ background: TerminalColor, text: String) -> TerminalRow {
+            var cells = Array(
+                repeating: TerminalCell(text: " ", background: background),
+                count: columns
+            )
+            for (index, character) in text.prefix(columns).enumerated() {
+                cells[index].text = String(character)
+            }
+            return TerminalRow(cells: cells)
+        }
+        var reverse = Array(
+            repeating: TerminalCell(text: " ", attributes: .inverse),
+            count: columns
+        )
+        for (index, character) in "reverse video".prefix(columns).enumerated() {
+            reverse[index].text = String(character)
+        }
+        return TerminalFrame(
+            columns: columns,
+            rows: 4,
+            screenRows: [
+                band(.indexed(236), text: "256-colour band"),
+                band(.rgb(r: 200, g: 60, b: 30), text: "truecolour band"),
+                TerminalRow(cells: reverse),
+                TerminalRow.blank(columns: columns),
+            ]
+        )
+    }
+
+    private static func rgb(_ color: RGBAColor, over background: RGBAColor? = nil) -> RGB {
+        func channel(_ value: CGFloat) -> Int {
+            Int((min(max(value, 0), 1) * 255).rounded())
+        }
+        let under = background ?? RGBAColor(red: 0, green: 0, blue: 0)
+        let alpha = min(max(color.alpha, 0), 1)
+        return RGB(
+            channel(color.red * alpha + under.red * (1 - alpha)),
+            channel(color.green * alpha + under.green * (1 - alpha)),
+            channel(color.blue * alpha + under.blue * (1 - alpha))
+        )
+    }
+
+    /// The live frame is a C `davinci_cell` row. This is the only place the
+    /// colour encoding crosses into the renderer, so the fixtures above cannot
+    /// hide a loss here.
+    static func terminalBridgeProblems() -> [String] {
+        let columns = 4
+        var cells = Array(repeating: davinci_cell(), count: columns)
+        for index in 0..<columns {
+            cells[index].text = 0x20
+            cells[index].width = 1
+            cells[index].fg = UInt32(DAVINCI_COLOR_DEFAULT)
+            cells[index].bg = UInt32(DAVINCI_COLOR_DEFAULT)
+        }
+        cells[0].bg = UInt32(DAVINCI_COLOR_PALETTE) | 236
+        cells[1].text = 0x41
+        cells[1].bg = 0x0010_2030
+        cells[2].text = 0x58
+        cells[2].fg = UInt32(DAVINCI_COLOR_PALETTE) | 1
+        cells[2].bg = UInt32(DAVINCI_COLOR_PALETTE) | 4
+        cells[2].style = UInt16(DAVINCI_STYLE_INVERSE.rawValue)
+
+        var frame = davinci_frame()
+        frame.size = MemoryLayout<davinci_frame>.size
+        frame.cols = UInt32(columns)
+        frame.rows = 1
+        frame.row_count = 1
+        frame.default_fg = UInt32(DAVINCI_COLOR_DEFAULT)
+        frame.default_bg = UInt32(DAVINCI_COLOR_DEFAULT)
+        let converted: TerminalFrame = cells.withUnsafeBufferPointer { buffer in
+            frame.cells = buffer.baseAddress
+            return TerminalFrame.from(davinciFrame: &frame)
+        }
+        guard let row = converted.screenRows.first, row.cells.count == columns else {
+            return ["the bridge produced no row"]
+        }
+
+        var problems: [String] = []
+        if row.cells[0].background != .indexed(236) {
+            problems.append("256-colour bg became \(row.cells[0].background)")
+        }
+        if row.cells[1].background != .rgb(r: 16, g: 32, b: 48) {
+            problems.append("truecolour bg became \(row.cells[1].background)")
+        }
+        if row.cells[2].background != .indexed(4) {
+            problems.append("inverse bg became \(row.cells[2].background)")
+        }
+        if !row.cells[2].attributes.contains(.inverse) {
+            problems.append("inverse flag was dropped")
+        }
+        if row.cells[3].background != .defaultBackground {
+            problems.append("default bg became \(row.cells[3].background)")
+        }
+
+        let renderer = CoreTextTerminalRenderer(
+            font: TerminalFont(family: "", size: DesignTokens.Font.monoSize)
+        )
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * renderer.metrics.cellWidth,
+            height: renderer.metrics.cellHeight
+        )
+        let plan = renderer.plan(converted, in: bounds)
+        if plan.backgrounds.count != 3 {
+            problems.append("the bridge plan paints \(plan.backgrounds.count) fills, want 3")
+        }
+        return problems
     }
 
     // MARK: Assertions
@@ -940,6 +1139,20 @@ enum DesignRenderChecks {
 }
 
 // MARK: Pixels
+
+/// A fixed frame for the design harness. The terminal view holds its source
+/// weakly, so the fixture keeps this instance alive for the capture.
+@MainActor
+private final class DesignTerminalFrameSource: TerminalFrameSource {
+    let frame: TerminalFrame?
+
+    init(frame: TerminalFrame?) {
+        self.frame = frame
+    }
+
+    func acquireFrame() -> TerminalFrame? { frame }
+    func releaseFrame() {}
+}
 
 struct RGB: Equatable {
     var r: Int, g: Int, b: Int

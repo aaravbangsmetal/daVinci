@@ -91,7 +91,8 @@ the accent and key-window state apply without a token per appearance.
 In Glass, each card sits on a system material and its paper is drawn at
 `Surface.paneGlassAlpha`. In Paper, the paper is opaque. Reduce Transparency
 uses Paper. The terminal's own palette still supplies cell colours, but the
-paper follows the focus rules in the Panes recipe.
+paper follows the focus rules in the Panes recipe; the card sets it through
+`TerminalView.surfaceColor`.
 
 ### Glass
 
@@ -417,11 +418,16 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - Cell height is ascent + descent + leading rounded up to a backing pixel;
   rows and columns share an edge with no gap or seam.
 - 256-colour, truecolour, reverse-video and default-background cells paint the
-  full cell box behind the text. The text is never dimmed by the paper.
+  full cell box behind the text; an erase that carries a background colour
+  keeps its fill, and a default-background cell leaves the paper. The text is
+  never dimmed by the paper.
 - The terminal paper follows the pane focus rules: `Surface.paneFocused` when
   the pane is focused, `Surface.pane` when it is not, drawn at
   `Surface.paneGlassAlpha` over the system material in Glass and opaque in
-  Paper. The header and the grid read as one surface.
+  Paper. The header and the grid read as one surface. A card sets the paper
+  through `TerminalView.surfaceColor`: nil keeps the theme, the colour's alpha
+  lets the material show, and text, ANSI, cursor and selection colours never
+  change.
 - Text `labelColor`; each cell colour resolves for the current appearance.
 - 10 pt horizontal padding, 6 pt below the header, no card inset.
 - Selection is drawn **behind** the glyphs, with
