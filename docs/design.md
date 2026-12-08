@@ -81,18 +81,37 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | `NSColor.windowBackgroundColor` | window edge and the gap between panes |
-| `Surface.pane` | `NSColor.textBackgroundColor` | a pane card's paper when it is not focused, and the base of Paper |
-| `Surface.paneFocused` | dynamic: `textBackgroundColor` blended with `labelColor` (6% dark, 4% light) | the focused pane's raised paper |
+| `Surface.window` | `NSColor.windowBackgroundColor`, `Tone.darkened` | window edge and the gap between panes |
+| `Surface.pane` | `NSColor.textBackgroundColor`, `Tone.darkened` | a pane card's paper when it is not focused, and the base of Paper |
+| `Surface.paneFocused` | dynamic: the toned `textBackgroundColor` blended with `labelColor` (6% dark, 4% light) | the focused pane's raised paper |
 | `Surface.paneGlassAlpha` | 0.82 | Glass paper alpha over the system material; glyphs stay opaque |
 | `Surface.translucentPaneAlpha` | alias of `Surface.paneGlassAlpha` | the pre-v2 name, same value |
-| `Surface.overlay` | `NSColor.windowBackgroundColor` | popover/panel base |
+| `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
 In Glass, each card sits on a system material and its paper is drawn at
 `Surface.paneGlassAlpha`. In Paper, the paper is opaque. Reduce Transparency
 uses Paper. The terminal's own palette still supplies cell colours, but the
 paper follows the focus rules in the Panes recipe; the card sets it through
 `TerminalView.surfaceColor`.
+
+### Tone
+
+The dark appearance is one measured step deeper than AppKit's system surfaces.
+One scale drives the window and pane paper, the terminal paper, its selection
+and its ANSI palette, so the depth is a token rather than scattered values.
+Light, the accent and the system label colours do not move.
+
+| Token | Value | Use |
+|---|---|---|
+| `Tone.darkModeScale` | 0.9 | the fraction a dark surface keeps after the step toward black |
+| `Tone.darkened` | dynamic | resolves a semantic colour at the scale in dark only; light is unchanged |
+| `Tone.minimumTextContrast` | 4.5 | the AA floor the dark ANSI palette keeps against the deeper paper |
+
+`Tone` lives in `TerminalTheme.swift` because `TerminalView` cannot see the
+chrome tokens and both sides use the same value. `DesignTokens.Surface` calls
+`Tone.darkened`; `TerminalTheme.palette(for: .dark)` calls `Tone.scaled` and
+lifts only the entries that would fall under `minimumTextContrast`. Never paint
+a black veil over text to deepen it; the paper itself is the tone.
 
 ### Glass
 
@@ -478,6 +497,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
   lets the material show, and text, ANSI, cursor and selection colours never
   change.
 - Text `labelColor`; each cell colour resolves for the current appearance.
+  The dark paper, selection and ANSI palette take the one `Tone` step and keep
+  `Tone.minimumTextContrast`; the light palette is unchanged.
 - 10 pt horizontal padding, 6 pt below the header, no card inset.
 - Selection is drawn **behind** the glyphs, with
   `selectedTextBackgroundColor` when the window is key and
