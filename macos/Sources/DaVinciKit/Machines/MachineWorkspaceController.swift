@@ -1,29 +1,6 @@
 import AppKit
 import Foundation
 
-/// Asks for one SSH destination. The field accepts exactly what the system
-/// `ssh` accepts as a destination; nothing is passed through a shell.
-@MainActor
-public enum MachineHostPrompt {
-    public static func present(from parent: NSWindow?) -> MachineHost? {
-        let alert = NSAlert()
-        alert.messageText = "Connect to a Machine"
-        alert.informativeText = "Type user@host. The other Mac needs Remote Login enabled."
-        alert.addButton(withTitle: "Connect")
-        alert.addButton(withTitle: "Cancel")
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        field.placeholderString = "user@host"
-        field.setAccessibilityLabel("SSH host")
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return MachineHost(rawValue: value)
-    }
-}
-
 /// Owns the app's machines and the windows bound to them. The ⌘K panel asks
 /// this controller for rows and hands the chosen action back to it.
 @MainActor
@@ -47,11 +24,10 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
 
     // MARK: - Remote hosts
 
-    /// Ask for one SSH destination and open a window bound to it. This is the
-    /// File > Add Remote Host… path now that the window has no toolbar.
+    /// File › Add Remote Host… opens the quick-connect panel. Connecting
+    /// saves the host so it appears below the field next time.
     public func addRemoteHost(from parent: NSWindow?) {
-        AddSSHHostSheet.present(on: parent) { [weak self] machine in
-            guard let machine else { return }
+        QuickConnectPanel.present(from: parent) { [weak self] machine in
             SavedMachineStore.save(machine)
             self?.connect(to: machine.host)
         }
@@ -152,8 +128,11 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     public func performFinderAction(_ action: FinderAction) -> Bool {
         switch action {
         case .promptConnectMachine:
-            guard let host = MachineHostPrompt.present(from: NSApp.keyWindow) else { return false }
-            _ = connect(to: host)
+            let anchor = NSApp.mainWindow ?? NSApp.keyWindow
+            QuickConnectPanel.present(from: anchor) { [weak self] machine in
+                SavedMachineStore.save(machine)
+                self?.connect(to: machine.host)
+            }
             return true
         case let .connectMachine(host):
             _ = connect(to: host)
