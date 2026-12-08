@@ -76,6 +76,7 @@ enum DesignRenderChecks {
             let unfocused = renderPane(focused: false, appearance: appearance)
             let hovered = renderPane(focused: false, appearance: appearance, hovered: true)
             let pressed = renderPane(focused: true, appearance: appearance, pressed: true)
+            let busy = renderPane(focused: true, appearance: appearance, busy: true)
             for (state, render) in [
                 ("focused", focused), ("unfocused", unfocused),
                 ("hovered", hovered), ("pressed", pressed),
@@ -99,6 +100,23 @@ enum DesignRenderChecks {
                     )
                 )
             }
+            save(busy.shot, "pane-busy-\(appearance.name)", in: out)
+            report(
+                "pane busy \(appearance.name) header matches the spec",
+                headerProblems(busy.card, focused: true)
+            )
+            report(
+                "pane busy \(appearance.name) shows the native spinner",
+                activityProblems(busy.card, busy: true)
+            )
+            report(
+                "pane idle \(appearance.name) hides the native spinner",
+                activityProblems(focused.card, busy: false)
+            )
+            report(
+                "pane \(appearance.name) reserves the spinner before the title",
+                activityReserveProblems(idle: focused.card, busy: busy.card)
+            )
             report(
                 "pane focused \(appearance.name) carries no veil",
                 focused.card.veilAlphaValue == 0 ? [] : ["veil is \(focused.card.veilAlphaValue)"]
@@ -254,7 +272,8 @@ enum DesignRenderChecks {
         appearance: Appearance,
         increaseContrast: Bool = false,
         hovered: Bool = false,
-        pressed: Bool = false
+        pressed: Bool = false,
+        busy: Bool = false
     ) -> PaneRender {
         WorkspaceMotion.increaseContrastOverride = increaseContrast
         defer { WorkspaceMotion.increaseContrastOverride = nil }
@@ -267,14 +286,20 @@ enum DesignRenderChecks {
         card.frame = size
         card.paneMaterial = .glass
         container.addSubview(card)
-        card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
+        card.apply(
+            header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src", isBusy: busy),
+            zoomed: false
+        )
         // `showsFocus` is true for the contract's two-or-more-panes case.
         card.setFocus(focused, showsFocus: true, animated: false)
         card.setHeaderHoveredForCheck(hovered)
         card.setHeaderPressedForCheck(pressed)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
-        return PaneRender(shot: snapshot(container, appearance: appearance), card: card)
+        let shot = busy
+            ? snapshotCached(container, appearance: appearance)
+            : snapshot(container, appearance: appearance)
+        return PaneRender(shot: shot, card: card)
     }
 
     struct PaneRender {
@@ -395,7 +420,7 @@ enum DesignRenderChecks {
         workspace.paneBackgroundColor = .textBackgroundColor
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
-            right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
+            right: WorkspacePaneHeader(title: "make", subtitle: "~/src", isBusy: true),
             lower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
         ]
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
@@ -857,6 +882,50 @@ enum DesignRenderChecks {
         return shot
     }
 
+    /// `cacheDisplay` draws the AppKit view tree, including the system
+    /// spinner's animation frames, which `layer.render` does not.
+    private static func snapshotCached(_ view: NSView, appearance: Appearance) -> Shot {
+        let window = NSWindow(
+            contentRect: view.bounds,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance.appearance
+        window.contentView = view
+        defer { window.contentView = nil }
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        if let spinner = firstSubview(of: NSProgressIndicator.self, in: view) {
+            spinner.startAnimation(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.displayIfNeeded()
+        }
+        let width = Int(view.bounds.width * scale)
+        let height = Int(view.bounds.height * scale)
+        var shot = Shot(width: width, height: height, appearance: appearance)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return shot
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let data = rep.bitmapData else { return shot }
+        let rowBytes = rep.bytesPerRow
+        let samples = rep.samplesPerPixel
+        guard samples >= 4 else { return shot }
+        for y in 0..<min(height, rep.pixelsHigh) {
+            for x in 0..<min(width, rep.pixelsWide) {
+                let source = y * rowBytes + x * samples
+                let target = (y * width + x) * 4
+                shot.pixels[target] = data[source]
+                shot.pixels[target + 1] = data[source + 1]
+                shot.pixels[target + 2] = data[source + 2]
+                shot.pixels[target + 3] = data[source + 3]
+            }
+        }
+        return shot
+    }
+
     /// Without a window nothing has drawn yet; draw every layer at 2×.
     private static func prepare(_ layer: CALayer) {
         layer.contentsScale = scale
@@ -1160,6 +1229,75 @@ enum DesignRenderChecks {
 
     static func headerLabel(_ identifier: String, in card: WorkspacePaneCardView) -> NSTextField? {
         allSubviews(card).first { $0.accessibilityIdentifier() == identifier } as? NSTextField
+    }
+
+    static func activityIndicator(in card: WorkspacePaneCardView) -> NSProgressIndicator? {
+        allSubviews(card).first {
+            $0.accessibilityIdentifier() == "pane.header.activity"
+        } as? NSProgressIndicator
+    }
+
+    /// The pane header's activity spinner is the system control with the
+    /// contract's style and accessibility state.
+    static func activityProblems(_ card: WorkspacePaneCardView, busy: Bool) -> [String] {
+        guard let spinner = activityIndicator(in: card) else {
+            return ["no activity spinner"]
+        }
+        var problems: [String] = []
+        if spinner.style != .spinning {
+            problems.append("spinner style is \(spinner.style)")
+        }
+        if spinner.controlSize != .small {
+            problems.append("spinner control size is \(spinner.controlSize)")
+        }
+        if spinner.isDisplayedWhenStopped {
+            problems.append("the stopped spinner is still drawn")
+        }
+        if spinner.accessibilityLabel() != "Program running" {
+            problems.append("the spinner label is \(spinner.accessibilityLabel() ?? "nil")")
+        }
+        if spinner.isAccessibilityElement() != busy {
+            problems.append(
+                "the spinner is an accessibility element: \(spinner.isAccessibilityElement()), want \(busy)"
+            )
+        }
+        if busy, spinner.frame.isEmpty {
+            problems.append("the busy spinner has no frame")
+        }
+        return problems
+    }
+
+    /// The spinner's space is reserved before the title, so starting work
+    /// never moves the title and never overlaps the text.
+    static func activityReserveProblems(
+        idle: WorkspacePaneCardView,
+        busy: WorkspacePaneCardView
+    ) -> [String] {
+        var problems: [String] = []
+        let idleTitle = idle.headerTitleFrame
+        let busyTitle = busy.headerTitleFrame
+        if abs(idleTitle.minX - busyTitle.minX) > 0.5 {
+            problems.append(
+                "the title starts at \(busyTitle.minX) busy, \(idleTitle.minX) idle"
+            )
+        }
+        guard let spinner = activityIndicator(in: busy) else {
+            return problems + ["no activity spinner"]
+        }
+        // The title label's frame extends two points past its alignment rect
+        // for the focus ring, so compare the spinner with the text stack's
+        // leading edge, which is what the layout pins after the spinner.
+        let title = headerLabel("pane.header.title", in: busy)
+        let textLeading = title?.superview.map {
+            busy.convert($0.bounds, from: $0).minX
+        } ?? busyTitle.minX
+        let spinnerFrame = busy.convert(spinner.bounds, from: spinner)
+        if spinnerFrame.maxX > textLeading + 0.5 {
+            problems.append(
+                "the spinner \(spinnerFrame) crosses the title's leading edge \(textLeading)"
+            )
+        }
+        return problems
     }
 
     static func allSubviews(_ root: NSView) -> [NSView] {
