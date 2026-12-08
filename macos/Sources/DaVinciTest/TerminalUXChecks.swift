@@ -384,16 +384,35 @@ enum TerminalUXChecks {
             }
             check("terminal ux: live scroll changes the viewport", moved)
             check(
-                "terminal ux: live scroll shows the indicator",
-                pane.surface.scrollIndicatorFraction != nil
+                "terminal ux: live scroll moves the scroll offset",
+                pane.scrollbackDistance > 0
             )
             pane.scrollTerminal(byLines: -10_000)
             _ = waitFor {
-                pane.surface.scrollIndicatorFraction == nil
+                pane.scrollbackDistance == 0
             }
             check(
                 "terminal ux: live scroll returns to the bottom",
-                pane.surface.scrollIndicatorFraction == nil
+                pane.scrollbackDistance == 0
+            )
+
+            // The wheel goes through the view exactly as a trackpad gesture
+            // does; the pane's scroll model must move without a scrollbar.
+            let wheelBefore = pane.content.lines.first?.text
+            if let wheel = scrollWheelEvent(lines: 12) {
+                pane.surface.scrollWheel(with: wheel)
+            } else {
+                check("terminal ux: a synthetic wheel event exists", false)
+            }
+            let wheelMoved = waitFor {
+                pane.content.lines.first?.text != wheelBefore
+            }
+            check("terminal ux: a wheel event scrolls the viewport", wheelMoved)
+            pane.scrollTerminal(byLines: -10_000)
+            _ = waitFor { pane.scrollbackDistance == 0 }
+            check(
+                "terminal ux: the wheel returns to the live bottom",
+                pane.scrollbackDistance == 0
             )
 
             try client.detach(streamID: stream)
@@ -410,6 +429,19 @@ enum TerminalUXChecks {
         } catch {
             check("terminal ux: live interaction probe (\(error))", false)
         }
+    }
+
+    /// One line-unit wheel step, the shape AppKit delivers for a wheel notch.
+    private static func scrollWheelEvent(lines: Int32) -> NSEvent? {
+        guard let cg = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 1,
+            wheel1: lines,
+            wheel2: 0,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: cg)
     }
 
     private static func menuChecks(_ check: (String, Bool) -> Void) {
