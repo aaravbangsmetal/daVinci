@@ -14,13 +14,37 @@ public enum DesignTokens {
     public enum Surface {
         /// The window behind the pane cards and the gap between them.
         public static var window: NSColor { .windowBackgroundColor }
-        /// A pane card when its program has not supplied a paper colour.
+        /// A pane's paper when it is not focused, and the base of Paper.
         public static var pane: NSColor { .textBackgroundColor }
+        /// The focused pane's paper. It reads as a raised sheet: a little
+        /// lighter in dark and a little warmer in light. It is built only
+        /// from the semantic text background and label colours, so light and
+        /// dark and Increase Contrast resolve without a fixed value. Resolve
+        /// it inside `performAsCurrentDrawingAppearance`.
+        public static var paneFocused: NSColor {
+            NSColor(name: nil) { appearance in
+                var paper = NSColor.textBackgroundColor
+                appearance.performAsCurrentDrawingAppearance {
+                    let mix: CGFloat =
+                        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                        ? 0.06
+                        : 0.04
+                    paper = NSColor.textBackgroundColor.blended(
+                        withFraction: mix,
+                        of: NSColor.labelColor
+                    ) ?? NSColor.textBackgroundColor
+                }
+                return paper
+            }
+        }
         /// Panels and popovers.
         public static var overlay: NSColor { .windowBackgroundColor }
-        /// The pane paper over the window material when Translucent panes is
-        /// on. Glyphs stay fully opaque.
-        public static let translucentPaneAlpha: CGFloat = 0.82
+        /// The pane paper's alpha over the system material when the pane
+        /// material is Glass. Glyphs stay fully opaque; Paper draws at 1.
+        public static let paneGlassAlpha: CGFloat = 0.82
+        /// The pre-v2 name for `paneGlassAlpha`. Existing callers keep the
+        /// same value while the name moves.
+        public static let translucentPaneAlpha: CGFloat = paneGlassAlpha
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use
@@ -35,6 +59,28 @@ public enum DesignTokens {
     public enum Fill {
         public static var hover: NSColor { .quaternarySystemFill }
         public static var pressed: NSColor { .tertiarySystemFill }
+        /// The pane header capsule at rest. The capsule is a normal control
+        /// surface, not glass.
+        public static var headerControl: NSColor { .quaternarySystemFill }
+        /// The pane header capsule on hover.
+        public static var headerControlHover: NSColor { .tertiarySystemFill }
+        /// The pane header capsule while pressed.
+        public static var headerControlPressed: NSColor { .secondarySystemFill }
+    }
+
+    /// Settings sidebar tints. They are the only decorative chrome colour and
+    /// the system category tints adapt to light, dark and Increase Contrast.
+    public enum Color {
+        /// The selected Settings row. Quiet grey in both appearances; the
+        /// blue accent selection is never used here.
+        public static var settingsSelection: NSColor { .unemphasizedSelectedContentBackgroundColor }
+        public static var settingsTileBlue: NSColor { .systemBlue }
+        public static var settingsTilePurple: NSColor { .systemPurple }
+        public static var settingsTileGreen: NSColor { .systemGreen }
+        public static var settingsTileOrange: NSColor { .systemOrange }
+        public static var settingsTileRed: NSColor { .systemRed }
+        public static var settingsTileTeal: NSColor { .systemTeal }
+        public static var settingsTileIndigo: NSColor { .systemIndigo }
     }
 
     // MARK: Text colour
@@ -56,6 +102,14 @@ public enum DesignTokens {
         public static var title1: NSFont { NSFont.preferredFont(forTextStyle: .title1) }
         public static var title3: NSFont { NSFont.preferredFont(forTextStyle: .title3) }
         public static var headline: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .semibold) }
+        /// A Settings section title outside a card. The same 13 pt semibold
+        /// style as `headline`.
+        public static var settingsSection: NSFont { headline }
+        /// The Settings detail header title: 17 pt semibold, from the system
+        /// `title2` style.
+        public static var settingsTitle: NSFont {
+            weighted(NSFont.preferredFont(forTextStyle: .title2), .semibold)
+        }
         /// A pane header's program name: body size, medium weight.
         public static var paneTitle: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .medium) }
         public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
@@ -88,22 +142,31 @@ public enum DesignTokens {
         public static let huge: CGFloat = 32
 
         public static let gap: CGFloat = m
-        /// Inset from the window edge to the first pane card.
+        /// Inset from the window edge to the first pane card on the sides and
+        /// bottom.
         public static let paneInset: CGFloat = m
+        /// Top inset from the window edge. Equal to the sides and bottom, so
+        /// the window frame reads as one even margin.
+        public static let windowTopInset: CGFloat = paneInset
         /// Space between two pane cards. It equals the inset and the split
         /// divider, so the window's rhythm is one value.
         public static let paneGap: CGFloat = paneInset
         public static let panePadding: CGFloat = 10
         /// Space between the pane header and its terminal grid.
         public static let paneContentGap: CGFloat = s
+        /// Minimum gap between the standard window buttons and the first pane
+        /// header's content. The v2 name for `afterWindowButtons`.
+        public static let windowButtonClearance: CGFloat = afterWindowButtons
         /// Gap between the zoom button's trailing edge and the first pane
         /// header's content. Equal to the header padding, so the header reads
-        /// as one row with the window buttons.
+        /// as one row with the window buttons. The pre-v2 name.
         public static let afterWindowButtons: CGFloat = panePadding
         /// Space between two pane header controls.
         public static let headerControls: CGFloat = 4
         /// Space between a pane header's program name and its path.
         public static let titleToPath: CGFloat = 6
+        /// A Settings card's inner padding.
+        public static let settingsCard: CGFloat = xl
     }
 
     // MARK: Radii
@@ -113,6 +176,8 @@ public enum DesignTokens {
         public static let window: CGFloat = 16
         /// Pane corner, concentric with the window at the pane inset.
         public static let pane: CGFloat = 10
+        /// A grouped Settings card. The same radius as a pane.
+        public static let settingsCard: CGFloat = pane
         /// A floating overlay: find bar, toast, failure and status.
         public static let overlay: CGFloat = 12
         /// The command palette.
@@ -126,10 +191,13 @@ public enum DesignTokens {
     /// The title bar keeps AppKit's own height; the first header follows the
     /// buttons' measured line, so there is no title-bar height token.
     public enum Height {
-        /// The square box around a pane header control's symbol.
-        public static let paneControl: CGFloat = 24
+        /// The pane header capsule's height. Each control is a square of this
+        /// size, and the capsule radius is half of it.
+        public static let paneControl: CGFloat = 26
         public static let paneHeader: CGFloat = 35
         public static let row: CGFloat = 28
+        /// A Settings row.
+        public static let settingsRow: CGFloat = 38
         public static let paletteRow: CGFloat = 28
         public static let toast: CGFloat = 32
         /// Header, the content gap, one text row and the padding must fit.
@@ -140,10 +208,12 @@ public enum DesignTokens {
 
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
-        /// The Settings window's content size, in points.
-        public static let settingsWindow = NSSize(width: 720, height: 520)
+        /// The Settings window's content size, and its minimum, in points.
+        public static let settingsWindow = NSSize(width: 900, height: 620)
         /// The Settings sidebar's fixed width.
-        public static let settingsSidebar: CGFloat = 215
+        public static let settingsSidebar: CGFloat = 240
+        /// A Settings sidebar row's colored symbol tile.
+        public static let settingsTile: CGFloat = 28
     }
 
     // MARK: Lines and alpha
@@ -174,6 +244,8 @@ public enum DesignTokens {
     public enum Icon {
         /// Monochrome sidebar symbol in Settings.
         public static let sidebar: CGFloat = 16
+        /// A pane header control's symbol.
+        public static let paneControl: CGFloat = 13
         /// The app icon in the Settings version row.
         public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.

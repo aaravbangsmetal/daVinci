@@ -231,3 +231,79 @@ SwiftPM 6.4 records the deployment target in `LC_BUILD_VERSION` instead of the S
 - New SDK API sits behind `#if compiler` and `#available` guards, so the deployment target stays macOS 14.
 
 This gives up exact pixel control of the buttons. The header follows AppKit's measured geometry, which can shift by a point between releases. Dimming lowers text contrast in inactive panes, so it is a setting. Revisit if AppKit adds public button placement, or if users want undimmed panes by default. This supersedes D35's mention of the tab strip.
+
+## D37 — Native chrome contract v2
+
+**Accepted.** [Design](design.md) is the contract for the native chrome:
+
+- **Pane material.** Panes are paper over the window material. Glass is the
+  default: the terminal paper is drawn at `Surface.paneGlassAlpha` (0.82) over
+  a system material, and text stays opaque. Paper is the opaque alternative.
+  Reduce Transparency falls back to paper. No hand-drawn gradient, rim,
+  highlight or shadow.
+- **Focus.** The focused pane has its own paper, `Surface.paneFocused`, built
+  from `textBackgroundColor` and `labelColor`, so it reads as a raised sheet.
+  Inactive panes draw `Focus.veil` at `Focus.inactiveDim` (0.2) when two or
+  more are visible and Dim inactive panes is on. A single pane and the focused
+  pane never dim. Focus stays visible in light, dark and Increase Contrast.
+- **Header controls.** Split Right, Split Down, Close and More, each
+  `Height.paneControl` (26), in one rounded capsule with `Fill.headerControl`,
+  `Fill.headerControlHover` and `Fill.headerControlPressed`. The capsule is a
+  normal control surface, not glass. Symbols use `Icon.paneControl` (13),
+  `textSecondary` at rest and `textPrimary` on hover. The cluster is visible on
+  the focused pane and on hover.
+- **Window inset.** The top, side and bottom pane insets are equal:
+  `Space.paneInset` and `Space.windowTopInset` (8). The standard window buttons
+  stay AppKit's own views. The first pane header lays its content around their
+  measured frames with `Space.windowButtonClearance` (10), using public API
+  only. If a public method cannot put the buttons inside the pane header while
+  keeping them clickable, a thin standard title band above the panes is the
+  fallback and is recorded in the implementing PR. The buttons are never
+  moved, hidden or re-parented.
+- **Settings shell.** The window is at least `Size.settingsWindow` (900 × 620),
+  with a `Size.settingsSidebar` (240) sidebar, a search field at the top, and
+  back and forward in the detail header. Rows carry a `Size.settingsTile` (28)
+  colored symbol tile; the selected row is `Color.settingsSelection`
+  (`unemphasizedSelectedContentBackgroundColor`), never accent blue. Content
+  is grouped cards with `Radius.settingsCard` (10), `Height.settingsRow` (38),
+  `Space.settingsCard` (16), section titles outside the card and a footnote
+  under it. It reads as a native macOS settings window, not a web form.
+- **Settings content.** Panes are General, Interface, Themes, Terminal,
+  Shortcuts, Notifications, Remote Hosts, Developer and the local Server/status
+  pane. There is no Integrations, iOS/iPadOS, Tailscale, device pairing or web
+  client. A control appears only when it reads and writes a real config key;
+  appearance is one control, in Themes.
+- **Remote.** Add Remote Host is a compact quick-connect popover with one
+  search field (`user@host`, `ssh://user@host` or a saved host), a Connect row,
+  Return to connect and Escape to dismiss; no form sheet. A native titlebar
+  device control shows the current device and its sessions, with connect and
+  disconnect. It never moves the standard window buttons.
+- **Terminal.** The default face is SF Mono (`terminal.font.family = ""`); an
+  installed fixed-pitch family the user chose wins. 256-colour, truecolour,
+  reverse-video and default-background cells paint the full cell box behind the
+  text. The terminal paper follows the pane focus rules.
+- **Pane title.** The title resolves in order: explicit rename, the daemon's
+  program name, the working directory name, then a neutral starting state.
+  Never `Terminal`; never a hardcoded shell name. The subtitle is the working
+  directory when it is not the title.
+- **Shortcuts.** Every real command has a menu item and a catalogue entry, with
+  at least 80 actions across App, Window, Sessions, Panes, View, Terminal,
+  Settings, Remote and Help. Defaults are unique. A recorded binding wins and
+  the menu shows the live chord; an unbound action shows None. No action is
+  created without a handler.
+- **Motion and materials.** D34–D36 stay. New hover and pressed states use
+  system fills and `Motion.hover`; Reduce Motion disables them. Liquid Glass
+  remains only `GlassSurface` / `NSGlassEffectView`; the header capsule is not
+  glass.
+
+Focus needs a raised paper because one flat fill left every pane looking
+alike. Controls should read as AppKit chrome, so the header capsule uses the
+standard control fills rather than glass. Settings follows the native
+grouped-card shell so it does not read as a web form; its colored sidebar tiles
+use semantic system tints, not fixed values. The window buttons stay AppKit's
+because moving them broke clicks, full screen and accessibility (D36).
+
+This gives up exact pixel control of the first header around the buttons, and
+lands some tokens before their implementing tasks. Revisit if Glass panes hurt
+legibility, if the Settings shell cannot be built from system views, or if
+AppKit adds public window-button placement.
