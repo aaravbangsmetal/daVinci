@@ -374,6 +374,43 @@ compositor. Neither measures a hidden window, a sleeping display or a real
 keyboard event; those are covered by the state-machine tests and remain to be
 re-run once app terminal attachment (P11.6) lands.
 
+### Issue #390: regression or noise
+
+Measured 9 Dec 2026 on the same Mac14,2 (Apple M2, 8 GiB, arm64), macOS 27.2.1
+(26B131), on AC power with Low Power Mode off. The harness ran five times on
+`a929fff` (the commit before the chrome changes in the report window) and five
+times on `40e67cb` (main at the time), with no other build running.
+
+| Rate | Scenario | `a929fff` p50 | `40e67cb` p50 | `a929fff` p99 | `40e67cb` p99 | `a929fff` max range | `40e67cb` max range |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 60 Hz | idle | 5556 | 5514 | 9387 | 6273 | 15743–25108 | 16440–27819 |
+| 60 Hz | saturated | 5545 | 5449 | 6181 | 8660 | 5611–11008 | 5923–30189 |
+| 60 Hz | mixed | 5517 | 5450 | 7475 | 7105 | 9519–28139 | 9583–35507 |
+| 120 Hz | idle | 5481 | 5471 | 7283 | 6212 | 7232–26444 | 6392–11190 |
+| 120 Hz | saturated | 5458 | 5484 | 5955 | 6145 | 5812–6986 | 5776–6749 |
+| 120 Hz | mixed | 5457 | 5444 | 6208 | 6675 | 6299–32440 | 6678–28476 |
+
+Values are µs: p50 and p99 are medians of five runs, min and max are the
+range of the five single frames. Frame work p50 agreed within 1% in every
+case; no case rose by more than 0.2 ms. The p99 and max moved in both
+directions between runs, and both commits produced single frames of 30 ms or
+more. This host measured about 5.5 ms p50 where the December table above
+recorded 3.5 ms on macOS 26.5.1; the comparison is between the two commits on
+this host, not against that table.
+
+The failing hosted run measured 174,847 µs p99 on the 60 Hz saturated case
+with 92 samples. The harness does not build app chrome, so glass, the activity
+spinner and the quick-connect panel are not on this path; the measured frame
+work is the CoreText terminal renderer. Verdict: **noise**, not a regression.
+
+At 92 samples the nearest-rank p99 was the single worst frame, so one
+scheduler stall decided the result. The harness now presents at least 500
+frames in every case (600 idle, about 700 saturated, about 810 mixed) and the
+gate requires that minimum. At 600 frames p99 is the sixth-worst frame and at
+700 the seventh-worst, so a single stall moves `max` only. The self-test checks
+that a clean report with one 200 ms stall passes and that the old 92-sample
+report fails the sample-count requirement.
+
 ## P15.6 idle power baseline
 
 Measured 3 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1

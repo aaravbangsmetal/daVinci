@@ -44,7 +44,10 @@ profile uses the target for both. The median frame work gets a 2× CI allowance
 because the hosted runners measured 12.2–13.5 ms against the 8 ms target on
 commits that passed on their pull requests (issue #354). The release profile
 is still strict. Idle pacing's immediate-present path and the
-sample counts are structural and are never scaled. The recorded ten-page
+sample counts are structural and are never scaled. Every pacing case must
+present at least 500 frames, so the nearest-rank p99 is one of the six or
+seven worst frames and a single scheduler stall does not decide the gate
+(issue #390). The recorded ten-page
 memory budget is 640 MiB; energy, CPU and memory stay release-checklist runs
 because CI has no battery and no reproducible ten-pane session. The exact
 commands, report formats and baseline-change rules are in
