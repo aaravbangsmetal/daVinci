@@ -215,6 +215,7 @@ final class WorkspacePaneCardView: NSView {
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        setAccessibilityIdentifier("pane.card")
         header.padding = style.padding
         applyStyle()
     }
@@ -367,6 +368,9 @@ private final class WorkspacePaneHeaderView: NSView {
             Self.makeButton(symbol: "xmark", label: "Close Pane"),
         ]
         super.init(frame: .zero)
+        // A title row is one group for the live-window checks and VoiceOver.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
 
         let chrome = WorkspaceChrome.current
         iconView.imageScaling = .scaleProportionallyDown
@@ -375,9 +379,12 @@ private final class WorkspacePaneHeaderView: NSView {
         titleLabel.font = chrome.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setAccessibilityIdentifier("pane.header.title")
         subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingHead
+        subtitleLabel.setAccessibilityIdentifier("pane.header.path")
+        setAccessibilityIdentifier("pane.header")
 
         let actions = [
             #selector(splitRight(_:)),
@@ -391,6 +398,11 @@ private final class WorkspacePaneHeaderView: NSView {
             button.action = action
             addSubview(button)
         }
+        buttons[0].setAccessibilityIdentifier("pane.header.splitRight")
+        buttons[1].setAccessibilityIdentifier("pane.header.splitDown")
+        buttons[2].setAccessibilityIdentifier("pane.header.newWindow")
+        buttons[3].setAccessibilityIdentifier("pane.header.zoom")
+        buttons[4].setAccessibilityIdentifier("pane.header.close")
         buttons[3].setButtonType(.pushOnPushOff)
         addSubview(iconView)
         addSubview(titleLabel)
