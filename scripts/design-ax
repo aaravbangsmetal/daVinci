@@ -1,0 +1,238 @@
+#!/bin/sh
+# Check the live dev window through the Accessibility tree.
+#
+# Usage: scripts/design-ax [--appearance dark|light] [--click] [--only a,b,c]
+#                          [--keep-open] [--allow-dev-profile]
+#
+# Launches the bundle this worktree built with `isolated scripts/dev
+# --no-launch` and checks the title bar, window buttons, pane header, menu bar,
+# minimise, full screen and, with --click, real mouse behaviour. It writes the
+# appearance into the profile's config.toml and terminates only the app and
+# daemons it started. Accessibility permission is required; without it the
+# helper prints a SKIP line and exits 3. Not part of scripts/check because CI
+# has no Accessibility permission and no window server session.
+#
+# Exit: 0 all checks passed, 1 a check failed, 2 usage or build error,
+#       3 accessibility permission is not granted, 4 unsafe profile.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+appearance=dark
+click=0
+only=
+keep_open=0
+allow_dev_profile=0
+double_click_action=Maximize
+
+usage() {
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
+}
+
+die() {
+  printf 'design-ax: %s\n' "$*" >&2
+  exit 2
+}
+
+refuse() {
+  printf 'design-ax: %s\n' "$*" >&2
+  exit 4
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --appearance)
+      [ $# -ge 2 ] || die "--appearance needs dark or light"
+      appearance=$2
+      shift 2
+      ;;
+    --click) click=1; shift ;;
+    --only)
+      [ $# -ge 2 ] || die "--only needs a comma-separated list"
+      only=$2
+      shift 2
+      ;;
+    --keep-open) keep_open=1; shift ;;
+    --allow-dev-profile) allow_dev_profile=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+case $appearance in
+  dark|light) ;;
+  *) die "--appearance must be dark or light" ;;
+esac
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+bundle_id=${DAVINCI_DEV_BUNDLE_ID:-}
+[ -n "$bundle_id" ] || refuse "DAVINCI_DEV_BUNDLE_ID is not set; run under isolated"
+if [ "$allow_dev_profile" = 0 ]; then
+  case $bundle_id in
+    com.davinci.app.dev|com.davinci.app)
+      refuse "refusing the default or release bundle id; pass --allow-dev-profile to override"
+      ;;
+  esac
+fi
+
+state_dir=${DAVINCI_STATE_DIR:-}
+[ -n "$state_dir" ] || refuse "DAVINCI_STATE_DIR is not set; run under isolated"
+default_dev_state="$HOME/Library/Application Support/daVinci Dev"
+if [ "$state_dir" = "$default_dev_state" ] && [ "$allow_dev_profile" = 0 ]; then
+  refuse "refusing the default dev state directory; pass --allow-dev-profile to override"
+fi
+
+app_name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
+bundle="$root/zig-out/dev/$app_name.app"
+[ -d "$bundle" ] || die "bundle is missing: build it with isolated scripts/dev --no-launch"
+[ -f "$bundle/Contents/Info.plist" ] || die "bundle has no Info.plist: $bundle"
+socket=${DAVINCI_SOCKET:-"$state_dir/run/davincid.sock"}
+
+exe_name=$(plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist")
+exe="$bundle/Contents/MacOS/$exe_name"
+
+# Never touch another running copy, whoever started it.
+if lsappinfo list 2>/dev/null | grep -F "bundleID=\"$bundle_id\"" >/dev/null; then
+  refuse "an app with bundle id $bundle_id is already running"
+fi
+if pgrep -f "$exe" >/dev/null 2>&1; then
+  refuse "the app at $bundle is already running"
+fi
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)
+branch=$(printf '%s' "$branch" | tr '/' '-')
+out_dir="$root/.context/design-ax/$branch"
+bin_dir="$root/.context/design-ax/bin"
+helper="$bin_dir/design-ax-helper"
+mkdir -p "$out_dir" "$bin_dir"
+output="$out_dir/$appearance.txt"
+
+# The helper is compiled once per source change; it links only
+# ApplicationServices and CoreGraphics.
+if [ ! -x "$helper" ] || [ "$root/scripts/design-ax.swift" -nt "$helper" ]; then
+  printf 'design-ax: compiling helper\n' >&2
+  xcrun swiftc -O -swift-version 6 "$root/scripts/design-ax.swift" -o "$helper" ||
+    die "could not compile scripts/design-ax.swift"
+fi
+
+app_pid=
+started_config=0
+had_config=0
+config_backup=
+pointer_before=
+
+cleanup() {
+  trap - EXIT INT TERM
+  if [ "$keep_open" = 1 ] && [ -n "$app_pid" ]; then
+    printf 'design-ax: keeping app pid %s open\n' "$app_pid" >&2
+  else
+    if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
+      kill "$app_pid" 2>/dev/null || true
+      waited=0
+      while [ "$waited" -lt 50 ] && kill -0 "$app_pid" 2>/dev/null; do
+        sleep 0.1
+        waited=$((waited + 1))
+      done
+      kill -9 "$app_pid" 2>/dev/null || true
+    fi
+  fi
+  if [ "$keep_open" = 0 ]; then
+    # Only processes whose command line names this bundle. pgrep patterns are
+    # extended regular expressions; the absolute bundle path is specific
+    # enough to leave every other daVinci build alone.
+    for pid in $(pgrep -f "$bundle/Contents/" 2>/dev/null || true); do
+      [ "$pid" = "$$" ] && continue
+      [ -n "$app_pid" ] && [ "$pid" = "$app_pid" ] && continue
+      kill "$pid" 2>/dev/null || true
+    done
+  fi
+  if [ -n "$pointer_before" ]; then
+    "$helper" --set-pointer $pointer_before >/dev/null 2>&1 || true
+  fi
+  if [ "$keep_open" = 0 ] && [ "$started_config" = 1 ]; then
+    if [ "$had_config" = 1 ] && [ -n "$config_backup" ] && [ -f "$config_backup" ]; then
+      cp "$config_backup" "$state_dir/config.toml"
+    else
+      rm -f "$state_dir/config.toml"
+    fi
+  fi
+  [ -n "$config_backup" ] && rm -f "$config_backup"
+  return 0
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Pin the appearance in the profile's config.toml, keeping every other line.
+config="$state_dir/config.toml"
+state_existed=0
+[ -d "$state_dir" ] && state_existed=1
+mkdir -p "$state_dir"
+if [ "$state_existed" = 0 ]; then
+  chmod 700 "$state_dir" 2>/dev/null || true
+fi
+if [ -f "$config" ]; then
+  had_config=1
+  config_backup=$(mktemp "${TMPDIR:-/tmp}/design-ax-config.XXXXXX")
+  cp "$config" "$config_backup"
+fi
+tmp=$(mktemp "${TMPDIR:-/tmp}/design-ax-config.XXXXXX")
+if [ -f "$config" ] && grep -qE '^[[:space:]]*appearance[[:space:]]*=' "$config"; then
+  awk -v value="appearance = \"$appearance\"" '
+    /^[[:space:]]*appearance[[:space:]]*=/ {
+      if (!done) { print value; done = 1 }
+      next
+    }
+    { print }
+  ' "$config" >"$tmp"
+else
+  if [ -f "$config" ] && [ -s "$config" ]; then
+    cat "$config" >"$tmp"
+    printf '\n' >>"$tmp"
+  fi
+  printf 'appearance = "%s"\n' "$appearance" >>"$tmp"
+fi
+mv "$tmp" "$config"
+chmod 600 "$config"
+started_config=1
+
+pointer_before=$("$helper" --get-pointer 2>/dev/null || true)
+
+# The same environment scripts/dev sets. The bundle's LSEnvironment covers
+# LaunchServices launches; a direct launch needs these explicitly.
+[ -x "$exe" ] || die "bundle executable is missing: $exe"
+log="$out_dir/app.log"
+: >"$log"
+env \
+  DAVINCI_PROFILE=dev \
+  DAVINCI_STATE_DIR="$state_dir" \
+  DAVINCI_SOCKET="$socket" \
+  DAVINCI_DEV_APP_NAME="$app_name" \
+  DAVINCI_DEV_BUNDLE_ID="$bundle_id" \
+  "$exe" >>"$log" 2>&1 &
+app_pid=$!
+
+case $(defaults read -g AppleActionOnDoubleClick 2>/dev/null || true) in
+  Minimize) double_click_action=Minimize ;;
+  None) double_click_action=None ;;
+  *) double_click_action=Maximize ;;
+esac
+
+set -- --pid "$app_pid" --appearance "$appearance" \
+       --double-click-action "$double_click_action"
+[ "$click" = 1 ] && set -- "$@" --click
+[ -n "$only" ] && set -- "$@" --only "$only"
+
+status=0
+"$helper" "$@" >"$output" 2>&1 || status=$?
+cat "$output"
+
+case $status in
+  0) ;;
+  1) printf 'design-ax: one or more checks failed\n' >&2 ;;
+  3) printf 'design-ax: Accessibility permission is not granted\n' >&2 ;;
+  *) printf 'design-ax: helper exited %s\n' "$status" >&2 ;;
+esac
+exit "$status"
