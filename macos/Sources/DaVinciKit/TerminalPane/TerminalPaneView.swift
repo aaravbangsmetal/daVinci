@@ -504,6 +504,7 @@ extension WorkspaceChrome {
             focusDuration: tokens.Motion.focus.duration,
             structuralDuration: tokens.Motion.structural.duration,
             focusVeil: tokens.Focus.veil,
+            translucentPaneAlpha: tokens.Surface.translucentPaneAlpha,
             applyEdge: { view, shows in tokens.applyPaneEdge(to: view, showsEdge: shows) }
         )
     }

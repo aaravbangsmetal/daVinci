@@ -10,16 +10,19 @@ public final class TerminalStatusOverlay: NSView {
     public let actionButton = NSButton(title: "", target: nil, action: nil)
     public var onAction: (() -> Void)?
 
-    private let surface = NSVisualEffectView()
+    private let glass: NSView
+    private let glassContent: NSView
 
     public init() {
+        let content = NSView()
+        self.glassContent = content
+        self.glass = GlassSurface.make(
+            content: content,
+            cornerRadius: DesignTokens.Radius.overlay,
+            interactive: true
+        )
         super.init(frame: .zero)
-        surface.material = .contentBackground
-        surface.blendingMode = .withinWindow
-        surface.state = .followsWindowActiveState
-        surface.autoresizingMask = [.width, .height]
-        surface.frame = bounds
-        addSubview(surface)
+        addSubview(glass)
 
         titleLabel.font = NSFont.preferredFont(forTextStyle: .title3)
         titleLabel.alignment = .center
@@ -33,9 +36,9 @@ public final class TerminalStatusOverlay: NSView {
         actionButton.action = #selector(performAction(_:))
         actionButton.isHidden = true
 
-        addSubview(titleLabel)
-        addSubview(detailLabel)
-        addSubview(actionButton)
+        glassContent.addSubview(titleLabel)
+        glassContent.addSubview(detailLabel)
+        glassContent.addSubview(actionButton)
         isHidden = true
     }
 
@@ -69,19 +72,24 @@ public final class TerminalStatusOverlay: NSView {
 
     public override func layout() {
         super.layout()
-        let inset: CGFloat = 24
-        let width = min(max(0, bounds.width - inset * 2), 560)
-        let x = (bounds.width - width) / 2
-        titleLabel.frame = NSRect(x: x, y: bounds.midY + 24, width: width, height: 22)
-        detailLabel.frame = NSRect(x: x, y: bounds.midY - 40, width: width, height: 52)
+        glass.frame = bounds
+        let area = NSRect(origin: .zero, size: bounds.size)
+        let inset = DesignTokens.Space.xxxl
+        let width = min(max(0, area.width - inset * 2), 560)
+        let x = (area.width - width) / 2
+        titleLabel.frame = NSRect(x: x, y: area.midY + 24, width: width, height: 22)
+        detailLabel.frame = NSRect(x: x, y: area.midY - 40, width: width, height: 52)
         let button = actionButton.fittingSize
         actionButton.frame = NSRect(
-            x: (bounds.width - button.width) / 2,
-            y: bounds.midY - 78,
+            x: (area.width - button.width) / 2,
+            y: area.midY - 78,
             width: button.width,
             height: max(22, button.height)
         )
     }
+
+    /// The content the glass wraps, for the hierarchy checks.
+    var glassContentView: NSView { glassContent }
 
     @objc private func performAction(_ sender: Any?) {
         onAction?()

@@ -18,6 +18,15 @@ public enum DesignTokens {
         public static var pane: NSColor { .textBackgroundColor }
         /// Panels and popovers.
         public static var overlay: NSColor { .windowBackgroundColor }
+        /// The pane paper over the window material when Translucent panes is
+        /// on. Glyphs stay fully opaque.
+        public static let translucentPaneAlpha: CGFloat = 0.82
+    }
+
+    /// Glass is the functional layer. Below macOS 26 the same surfaces use
+    /// this semantic material; neither path draws an edge of its own.
+    public enum Glass {
+        public static var fallbackMaterial: NSVisualEffectView.Material { .popover }
     }
 
     /// The system fills for pointer states. They differ from the pane paper in
@@ -102,7 +111,10 @@ public enum DesignTokens {
         public static let window: CGFloat = 16
         /// Pane corner, concentric with the window at the pane inset.
         public static let pane: CGFloat = 10
-        public static let panel: CGFloat = 14
+        /// A floating overlay: find bar, toast, failure and status.
+        public static let overlay: CGFloat = 12
+        /// The command palette.
+        public static let palette: CGFloat = 14
         /// Pills only.
         public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
     }
@@ -135,8 +147,6 @@ public enum DesignTokens {
     public enum Line {
         /// Pane hairline in `separatorColor`, drawn only with Increase Contrast.
         public static let paneEdge: CGFloat = 0.5
-        /// Inner rim of a floating panel such as the command palette.
-        public static let panelRim: CGFloat = 1
     }
 
     // MARK: Focus
@@ -221,16 +231,5 @@ public enum DesignTokens {
             layer.borderColor = NSColor.separatorColor.cgColor
         }
         layer.borderWidth = Line.paneEdge
-    }
-
-    /// Draws the panel rim. Resolves the dynamic colour in the layer's own
-    /// appearance, so call it again when the appearance changes.
-    @MainActor
-    public static func applyPanelRim(to view: NSView) {
-        view.wantsLayer = true
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            view.layer?.borderColor = NSColor.separatorColor.cgColor
-        }
-        view.layer?.borderWidth = Line.panelRim
     }
 }

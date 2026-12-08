@@ -60,7 +60,13 @@ public final class SplitWorkspaceView: NSView {
 
     /// `pane.translucent`: draw pane paper over the window material.
     public var translucentPanes = false {
-        didSet { needsLayout = true }
+        didSet {
+            guard translucentPanes != oldValue else { return }
+            for card in cards.values {
+                card.translucent = translucentPanes
+            }
+            needsLayout = true
+        }
     }
 
     /// Supplies each pane's header. Call `refreshHeaders` when it changes.
@@ -555,6 +561,7 @@ public final class SplitWorkspaceView: NSView {
         let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
         card.paneBackgroundColor = paneBackgroundColor
         card.dimsInactivePanes = dimsInactivePanes
+        card.translucent = translucentPanes
         let id = pane.id
         card.onActivate = { [weak self] in
             self?.activate(id)

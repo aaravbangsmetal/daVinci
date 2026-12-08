@@ -74,10 +74,19 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.overlay` | `NSColor.windowBackgroundColor` | popover/panel base |
 | `Fill.hover` | `NSColor.quaternarySystemFill` | hover |
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pressed |
-| `Surface.translucentPaneAlpha` (lands with T08) | 0.82 | pane paper over the window material when Translucent panes is on |
+| `Surface.translucentPaneAlpha` | 0.82 | pane paper over the window material when Translucent panes is on |
 
 The terminal's own palette supplies the pane paper, so the header and the grid
 read as one surface.
+
+### Glass
+
+Glass is the functional layer, so it has a fallback material and shape
+tokens rather than a colour of its own.
+
+| Token | Value | Use |
+|---|---|---|
+| `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind the same content |
 
 ### Text
 
@@ -123,7 +132,8 @@ the header read as one row.
 | `control` | 6 |
 | `settingsTile` | 5 |
 | `pane` | 10 |
-| `panel` | 14 |
+| `overlay` | 12 |
+| `palette` | 14 |
 | `capsule` | height / 2, pills only |
 
 ### Heights
@@ -160,7 +170,6 @@ the header read as one row.
 | Token | Value | Use |
 |---|---|---|
 | `Line.paneEdge` | 0.5 | pane hairline in `separatorColor` |
-| `Line.panelRim` | 1 | inner rim of a floating panel, `separatorColor` |
 
 ### Focus
 
