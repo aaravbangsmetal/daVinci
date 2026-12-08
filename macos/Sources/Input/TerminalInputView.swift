@@ -210,6 +210,9 @@ open class TerminalInputView: NSView {
         set { mouse.tracking = newValue }
     }
 
+    /// `terminal.mouse.hideWhileTyping`: hide the pointer until the mouse moves.
+    public var hidesPointerWhileTyping = true
+
     public var alternateScreen: Bool {
         get { mouse.alternateScreen }
         set { mouse.alternateScreen = newValue }

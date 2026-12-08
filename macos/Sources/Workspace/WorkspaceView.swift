@@ -48,6 +48,16 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
+    /// `pane.dimInactive`: dim unfocused panes while two or more are visible.
+    public var dimsInactivePanes = true {
+        didSet { needsLayout = true }
+    }
+
+    /// `pane.translucent`: draw pane paper over the window material.
+    public var translucentPanes = false {
+        didSet { needsLayout = true }
+    }
+
     /// Supplies each pane's header. Call `refreshHeaders` when it changes.
     public var headerProvider: ((WorkspaceID) -> WorkspacePaneHeader)? {
         didSet { refreshHeaders() }

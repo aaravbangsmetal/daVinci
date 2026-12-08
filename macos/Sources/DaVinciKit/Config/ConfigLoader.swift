@@ -55,6 +55,25 @@ public enum ConfigLoader {
     # (default false), for people used to X11-style selection.
     terminal.copyOnSelect = false
 
+    # Dim panes that do not have keyboard focus when two or more are visible
+    # (default true). A focused pane is never dimmed.
+    # pane.dimInactive = true
+
+    # Draw the pane paper at 82 % over the window material (default false).
+    # Translucent panes are off while Reduce Transparency is on.
+    # pane.translucent = false
+
+    # Terminal cursor colour: "text" uses the terminal text colour (default);
+    # "accent" uses the system accent colour.
+    # terminal.cursor.color = "text"
+
+    # Blink the cursor by default (default true). Programs can still change
+    # the cursor shape and blink.
+    # terminal.cursor.blink = true
+
+    # Hide the pointer while typing until the mouse moves (default true).
+    # terminal.mouse.hideWhileTyping = true
+
     # Show diagnostics in Settings > Developer (default false).
     developer.mode = false
 
@@ -196,6 +215,28 @@ public enum ConfigLoader {
 
             case "terminal.copyOnSelect":
                 config.copyOnSelect = try boolean(value, key: key, line: lineNumber)
+
+            case "pane.dimInactive":
+                config.paneDimInactive = try boolean(value, key: key, line: lineNumber)
+
+            case "pane.translucent":
+                config.paneTranslucent = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.cursor.color":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let mode = CursorColorMode(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.cursor.color must be \"text\" or \"accent\""
+                    )
+                }
+                config.cursorColor = mode
+
+            case "terminal.cursor.blink":
+                config.cursorBlink = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.mouse.hideWhileTyping":
+                config.hideMouseWhileTyping = try boolean(value, key: key, line: lineNumber)
 
             case "developer.mode":
                 config.developerMode = try boolean(value, key: key, line: lineNumber)

@@ -33,6 +33,11 @@ public final class SettingsModel: ObservableObject {
     @Published public var historySave: Bool
     @Published public var showWindowOnLaunch: Bool
     @Published public var copyOnSelect: Bool
+    @Published public var paneDimInactive: Bool
+    @Published public var paneTranslucent: Bool
+    @Published public var cursorColor: CursorColorMode
+    @Published public var cursorBlink: Bool
+    @Published public var hideMouseWhileTyping: Bool
     @Published public var developerMode: Bool
     @Published public var shortcutText: [ShortcutAction: String]
 
@@ -64,6 +69,11 @@ public final class SettingsModel: ObservableObject {
         self.historySave = config.historySave
         self.showWindowOnLaunch = config.showWindowOnLaunch
         self.copyOnSelect = config.copyOnSelect
+        self.paneDimInactive = config.paneDimInactive
+        self.paneTranslucent = config.paneTranslucent
+        self.cursorColor = config.cursorColor
+        self.cursorBlink = config.cursorBlink
+        self.hideMouseWhileTyping = config.hideMouseWhileTyping
         self.developerMode = config.developerMode
         self.shortcutText = Self.texts(for: config.shortcuts)
     }
@@ -80,6 +90,7 @@ public final class SettingsModel: ObservableObject {
             restoreWindowFrames = next.restoreWindowFrames
         }
         if historySave == previous.historySave { historySave = next.historySave }
+        if cursorColor == previous.cursorColor { cursorColor = next.cursorColor }
         for flag in BoolSetting.allCases where self[keyPath: flag.model] == previous[keyPath: flag.config] {
             self[keyPath: flag.model] = next[keyPath: flag.config]
         }
@@ -151,6 +162,14 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.historySave = enabled
         save([.boolean("history.save", enabled)], updated: updated)
+    }
+
+    public func commitCursorColor() {
+        let mode = cursorColor
+        guard mode != lastSaved.cursorColor else { return }
+        var updated = lastSaved
+        updated.cursorColor = mode
+        save([.string("terminal.cursor.color", mode.rawValue)], updated: updated)
     }
 
     /// Saves one of the plain on/off settings that need no validation.
@@ -255,6 +274,7 @@ public final class SettingsModel: ObservableObject {
                     self.appearance = previous.appearance
                     self.restoreWindowFrames = previous.restoreWindowFrames
                     self.historySave = previous.historySave
+                    self.cursorColor = previous.cursorColor
                     for flag in BoolSetting.allCases {
                         self[keyPath: flag.model] = previous[keyPath: flag.config]
                     }
@@ -291,12 +311,20 @@ public final class SettingsModel: ObservableObject {
 public enum BoolSetting: CaseIterable, Sendable {
     case showWindowOnLaunch
     case copyOnSelect
+    case paneDimInactive
+    case paneTranslucent
+    case cursorBlink
+    case hideMouseWhileTyping
     case developerMode
 
     public var key: String {
         switch self {
         case .showWindowOnLaunch: "window.showOnLaunch"
         case .copyOnSelect: "terminal.copyOnSelect"
+        case .paneDimInactive: "pane.dimInactive"
+        case .paneTranslucent: "pane.translucent"
+        case .cursorBlink: "terminal.cursor.blink"
+        case .hideMouseWhileTyping: "terminal.mouse.hideWhileTyping"
         case .developerMode: "developer.mode"
         }
     }
@@ -306,6 +334,10 @@ public enum BoolSetting: CaseIterable, Sendable {
         switch self {
         case .showWindowOnLaunch: \.showWindowOnLaunch
         case .copyOnSelect: \.copyOnSelect
+        case .paneDimInactive: \.paneDimInactive
+        case .paneTranslucent: \.paneTranslucent
+        case .cursorBlink: \.cursorBlink
+        case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
         }
     }
@@ -314,6 +346,10 @@ public enum BoolSetting: CaseIterable, Sendable {
         switch self {
         case .showWindowOnLaunch: \.showWindowOnLaunch
         case .copyOnSelect: \.copyOnSelect
+        case .paneDimInactive: \.paneDimInactive
+        case .paneTranslucent: \.paneTranslucent
+        case .cursorBlink: \.cursorBlink
+        case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
         }
     }
