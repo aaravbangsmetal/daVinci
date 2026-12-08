@@ -52,6 +52,7 @@ struct WorkspaceTestsMain {
         viewChecks(reporter)
         viewGeometryChecks(reporter)
         windowChromeChecks(reporter)
+        paneHeaderChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
         paneFocusChecks(reporter)
@@ -746,6 +747,224 @@ struct WorkspaceTestsMain {
         reporter.check(
             "without a measurement the normal inset returns",
             left.frame.minY == style.outerInset && left.headerFrame.minX == 0
+        )
+    }
+
+    @MainActor
+    private static func allSubviews(of root: NSView) -> [NSView] {
+        var views: [NSView] = []
+        var pending = root.subviews
+        while let view = pending.popLast() {
+            views.append(view)
+            pending.append(contentsOf: view.subviews)
+        }
+        return views
+    }
+
+    @MainActor
+    private static func paneHeaderChecks(_ reporter: Reporter) {
+        let saved = WorkspaceChrome.current
+        defer { WorkspaceChrome.current = saved }
+        WorkspaceChrome.current = .fallback
+
+        let header = WorkspacePaneHeader(
+            title: "zsh",
+            subtitle: "~/src/daVinci",
+            fullPath: "/Users/example/src/daVinci",
+            shortcuts: [.splitRight: "⌘D", .splitDown: "⇧⌘D", .close: "⌥⌘W"]
+        )
+        let a = id(1)
+        let b = id(2)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        try! layout.focus(a)
+        let size = NSSize(width: 800, height: 400)
+        let view = SplitWorkspaceView(frame: NSRect(origin: .zero, size: size), splitLayout: layout)
+        view.isAutomaticResizeDraining = false
+        view.cardStyle = .standard
+        view.paneBackgroundColor = .textBackgroundColor
+        for pane in [a, b] {
+            view.setContentView(NSView(), for: pane)
+        }
+        view.headerProvider = { _ in header }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        defer { window.close() }
+
+        guard let focused = view.paneCard(a), let unfocused = view.paneCard(b) else {
+            reporter.check("pane header: cards exist", false)
+            return
+        }
+        focused.layoutSubtreeIfNeeded()
+        unfocused.layoutSubtreeIfNeeded()
+
+        reporter.check(
+            "pane header: no program icon",
+            allSubviews(of: focused).allSatisfy { !($0 is NSImageView) }
+        )
+
+        let buttons = focused.headerControlButtons
+        reporter.check(
+            "pane header: four controls",
+            buttons.count == 4 && buttons.allSatisfy { $0.frame.width > 0 && $0.frame.height > 0 },
+            "\(buttons.count)"
+        )
+        let identifiers = buttons.compactMap { $0.accessibilityIdentifier() }
+        reporter.check(
+            "pane header: control identifiers",
+            identifiers == [
+                "pane.header.splitRight", "pane.header.splitDown",
+                "pane.header.close", "pane.header.more",
+            ],
+            identifiers.joined(separator: ", ")
+        )
+        let labels = buttons.compactMap { $0.accessibilityLabel() }
+        reporter.check(
+            "pane header: control labels",
+            labels == ["Split Right", "Split Down", "Close", "More"],
+            labels.joined(separator: ", ")
+        )
+        reporter.check(
+            "pane header: tooltips show the bound shortcuts",
+            buttons[0].toolTip == "Split Right (⌘D)"
+                && buttons[1].toolTip == "Split Down (⇧⌘D)"
+                && buttons[2].toolTip == "Close (⌥⌘W)"
+                && buttons[3].toolTip == "More"
+        )
+        reporter.check(
+            "pane header: controls rest in the tertiary text colour",
+            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+        )
+        focused.setHeaderHoveredForCheck(true)
+        reporter.check(
+            "pane header: hover lifts the controls to secondary",
+            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+        )
+        focused.setHeaderHoveredForCheck(false)
+        reporter.check(
+            "pane header: leaving hover restores the resting tint",
+            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+        )
+
+        let frames = focused.headerControlFrames.sorted { $0.minX < $1.minX }
+        let gap = WorkspaceChrome.current.headerControls
+        var separated = frames.count == 4
+        for (index, frame) in frames.enumerated() {
+            if frame.width <= 0 || frame.height <= 0 { separated = false }
+            guard index > 0 else { continue }
+            if frames[index - 1].intersects(frame) { separated = false }
+            if frame.minX - frames[index - 1].maxX < gap - 0.01 { separated = false }
+        }
+        reporter.check(
+            "pane header: control frames never overlap and keep the token gap",
+            separated
+        )
+
+        let menu = focused.headerMoreMenu
+        reporter.check(
+            "pane header: More holds Zoom Pane and New Window",
+            menu.items.count == 2
+                && menu.items[0].title == "Zoom Pane"
+                && menu.items[1].title == "New Window"
+        )
+        reporter.check("pane header: More starts with Zoom Pane unchecked", menu.items[0].state == .off)
+        focused.apply(header: header, zoomed: true)
+        reporter.check("pane header: More checks Zoom Pane while zoomed", menu.items[0].state == .on)
+        focused.apply(header: header, zoomed: false)
+        reporter.check("pane header: More clears Zoom Pane when restored", menu.items[0].state == .off)
+
+        let title = allSubviews(of: focused)
+            .first { $0.accessibilityIdentifier() == "pane.header.title" } as? NSTextField
+        let path = allSubviews(of: focused)
+            .first { $0.accessibilityIdentifier() == "pane.header.path" } as? NSTextField
+        reporter.check(
+            "pane header: title and path use their text styles",
+            title?.font == WorkspaceChrome.current.headerFont
+                && path?.font == WorkspaceChrome.current.subtitleFont
+        )
+        reporter.check(
+            "pane header: title truncates at the tail and path in the middle",
+            title?.lineBreakMode == .byTruncatingTail
+                && path?.lineBreakMode == .byTruncatingMiddle
+        )
+        reporter.check(
+            "pane header: title and path use their text colours",
+            title?.textColor == .labelColor && path?.textColor == .secondaryLabelColor
+        )
+        reporter.check(
+            "pane header: path tooltip is the full path",
+            focused.headerPathToolTip == "/Users/example/src/daVinci",
+            focused.headerPathToolTip ?? "nil"
+        )
+        reporter.check(
+            "pane header: an unfocused pane hides its controls",
+            !unfocused.areControlsVisible
+        )
+        unfocused.setHeaderHoveredForCheck(true)
+        reporter.check(
+            "pane header: hover shows an unfocused pane's controls",
+            unfocused.areControlsVisible
+        )
+
+        let longHeader = WorkspacePaneHeader(
+            title: "a very long program name",
+            subtitle: "~/src/daVinci"
+        )
+        // At the narrowest width that still fits the four controls, the text
+        // gives way entirely and the cluster stays inside the header.
+        let narrow = WorkspacePaneCardView(pane: a, style: .standard)
+        narrow.frame = NSRect(x: 0, y: 0, width: 134, height: 200)
+        narrow.apply(header: longHeader, zoomed: false)
+        narrow.layoutSubtreeIfNeeded()
+        let narrowFrames = narrow.headerControlFrames
+        let inset = WorkspaceChrome.current.panePadding
+        let narrowFirst = narrowFrames.map(\.minX).min() ?? 0
+        let narrowLast = narrowFrames.map(\.maxX).max() ?? 0
+        reporter.check(
+            "pane header: truncation keeps the controls clear at the narrowest width",
+            narrow.areControlsVisible
+                && narrow.headerTitleFrame.maxX <= narrowFirst + 0.5
+                && narrowLast <= narrow.bounds.width - inset + 0.5,
+            "title \(narrow.headerTitleFrame), controls \(narrowFrames)"
+        )
+
+        // Below the width that fits the cluster, it starts at the leading
+        // edge and clips at the card instead of spilling into the neighbour.
+        let cramped = WorkspacePaneCardView(pane: a, style: .standard)
+        cramped.frame = NSRect(x: 0, y: 0, width: 80, height: 200)
+        cramped.apply(header: longHeader, zoomed: false)
+        cramped.layoutSubtreeIfNeeded()
+        let crampedFrames = cramped.headerControlFrames.sorted { $0.minX < $1.minX }
+        reporter.check(
+            "pane header: a cramped cluster starts at the leading edge",
+            crampedFrames.count == 4
+                && (crampedFrames.first?.minX ?? -1) >= inset - 0.5,
+            "controls \(crampedFrames)"
+        )
+
+        // With a little more room the title truncates and still leaves the
+        // token gap before the controls.
+        let snug = WorkspacePaneCardView(pane: a, style: .standard)
+        snug.frame = NSRect(x: 0, y: 0, width: 240, height: 200)
+        snug.apply(header: longHeader, zoomed: false)
+        snug.layoutSubtreeIfNeeded()
+        let snugFrames = snug.headerControlFrames
+        let snugFirst = snugFrames.map(\.minX).min() ?? 0
+        reporter.check(
+            "pane header: a long title truncates before the control gap",
+            snug.areControlsVisible
+                && snug.headerTitleFrame.width < 180
+                && snug.headerTitleFrame.maxX
+                    <= snugFirst - WorkspaceChrome.current.textGap + 0.5,
+            "title \(snug.headerTitleFrame), controls \(snugFrames)"
         )
     }
 

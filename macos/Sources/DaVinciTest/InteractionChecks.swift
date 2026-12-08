@@ -1,5 +1,7 @@
+import AppKit
 import DaVinciKit
 import Foundation
+@testable import Workspace
 
 @MainActor
 enum InteractionChecks {
@@ -14,6 +16,7 @@ enum InteractionChecks {
         pasteSafetyChecks(check)
         scrollKeepsSelectionChecks(check)
         commandChecks(check)
+        paneHeaderChecks(check)
     }
 
     private static func line(
@@ -1216,6 +1219,39 @@ enum InteractionChecks {
 
         retained.reset()
         check("commands: reset drops every block", retained.isEmpty)
+    }
+
+    /// Every header control reaches the same command path as the menus. The
+    /// More menu is the only home for Zoom Pane and New Window.
+    private static func paneHeaderChecks(_ check: (String, Bool) -> Void) {
+        let card = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 1),
+            style: WorkspacePaneCardStyle.standard
+        )
+        card.frame = NSRect(x: 0, y: 0, width: 500, height: 200)
+        var commands: [WorkspacePaneHeaderCommand] = []
+        card.onCommand = { commands.append($0) }
+        card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~"), zoomed: false)
+        card.layoutSubtreeIfNeeded()
+
+        let buttons = card.headerControlButtons
+        for button in buttons.prefix(3) {
+            button.performClick(nil)
+        }
+        check(
+            "interaction: header split and close buttons send their commands",
+            commands == [.splitRight, .splitDown, .close]
+        )
+
+        let menu = card.headerMoreMenu
+        for item in menu.items {
+            guard let action = item.action else { continue }
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
+        check(
+            "interaction: the header More menu sends zoom and new window",
+            commands == [.splitRight, .splitDown, .close, .toggleZoom, .newWindow]
+        )
     }
 
     private final class FakePasteSink: PasteSink {

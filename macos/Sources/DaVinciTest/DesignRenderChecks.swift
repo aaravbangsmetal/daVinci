@@ -50,7 +50,10 @@ enum DesignRenderChecks {
             }
             let focused = renderPane(focused: true, appearance: appearance)
             let unfocused = renderPane(focused: false, appearance: appearance)
-            for (state, render) in [("focused", focused), ("unfocused", unfocused)] {
+            let hovered = renderPane(focused: false, appearance: appearance, hovered: true)
+            for (state, render) in [
+                ("focused", focused), ("unfocused", unfocused), ("hovered", hovered),
+            ] {
                 save(render.shot, "pane-\(state)-\(appearance.name)", in: out)
                 report(
                     "pane \(state) \(appearance.name) has no edge at rest",
@@ -62,7 +65,11 @@ enum DesignRenderChecks {
                 )
                 report(
                     "pane \(state) \(appearance.name) header matches the spec",
-                    headerProblems(render.card, focused: state == "focused")
+                    headerProblems(
+                        render.card,
+                        focused: state != "unfocused",
+                        hovered: state == "hovered"
+                    )
                 )
             }
             report(
@@ -176,7 +183,8 @@ enum DesignRenderChecks {
     static func renderPane(
         focused: Bool,
         appearance: Appearance,
-        increaseContrast: Bool = false
+        increaseContrast: Bool = false,
+        hovered: Bool = false
     ) -> PaneRender {
         WorkspaceMotion.increaseContrastOverride = increaseContrast
         defer { WorkspaceMotion.increaseContrastOverride = nil }
@@ -191,6 +199,7 @@ enum DesignRenderChecks {
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
         // `showsFocus` is true for the contract's two-or-more-panes case.
         card.setFocus(focused, showsFocus: true, animated: false)
+        card.setHeaderHoveredForCheck(hovered)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
         return PaneRender(shot: snapshot(container, appearance: appearance), card: card)
@@ -601,24 +610,47 @@ enum DesignRenderChecks {
 
     // MARK: Assertions
 
-    /// The header is 35 pt, its title is 13 pt and its program mark is 14 pt.
-    /// Controls are visible on the focused pane and hidden otherwise.
+    /// The header is 35 pt with a 13 pt medium title, a 13 pt regular path and
+    /// no program icon. Controls are visible on the focused pane and hidden
+    /// otherwise, and sit in one glass capsule on macOS 26 and later.
     static func headerProblems(
         _ card: WorkspacePaneCardView,
-        focused: Bool
+        focused: Bool,
+        hovered: Bool = false
     ) -> [String] {
-        let chrome = WorkspaceChrome.current
         var problems: [String] = []
         if abs(card.headerFrameHeight - DesignTokens.Height.paneHeader) > 1 {
             problems.append(
                 "header is \(card.headerFrameHeight) pt, want \(DesignTokens.Height.paneHeader) ± 1"
             )
         }
-        if abs(chrome.headerFont.pointSize - 13) > 0.5 {
-            problems.append("title font is \(chrome.headerFont.pointSize) pt, want 13")
+        let title = headerLabel("pane.header.title", in: card)
+        let path = headerLabel("pane.header.path", in: card)
+        if let title {
+            if abs((title.font?.pointSize ?? 0) - DesignTokens.Font.paneTitle.pointSize) > 0.5 {
+                problems.append("title font is \(title.font?.pointSize ?? 0) pt, want 13")
+            }
+            if title.lineBreakMode != .byTruncatingTail {
+                problems.append("title does not truncate at its tail")
+            }
+        } else {
+            problems.append("no title label")
         }
-        if abs(chrome.headerIconSize - DesignTokens.Icon.paneHeader) > 0.5 {
-            problems.append("icon is \(chrome.headerIconSize) pt, want \(DesignTokens.Icon.paneHeader)")
+        if let path {
+            if abs((path.font?.pointSize ?? 0) - DesignTokens.Font.body.pointSize) > 0.5 {
+                problems.append("path font is \(path.font?.pointSize ?? 0) pt, want 13")
+            }
+            if path.lineBreakMode != .byTruncatingMiddle {
+                problems.append("path does not truncate in the middle")
+            }
+            if card.headerPathToolTip == nil {
+                problems.append("the path has no tooltip")
+            }
+        } else {
+            problems.append("no path label")
+        }
+        if firstSubview(of: NSImageView.self, in: card) != nil {
+            problems.append("the header still shows a program icon")
         }
         if abs(card.contentTop - (DesignTokens.Height.paneHeader + DesignTokens.Space.paneContentGap)) > 1 {
             problems.append("content starts \(card.contentTop) pt down, want header plus 6")
@@ -628,7 +660,62 @@ enum DesignRenderChecks {
                 "controls visible is \(card.areControlsVisible), want \(focused)"
             )
         }
+        if card.headerControlButtons.count != 4 {
+            problems.append("header has \(card.headerControlButtons.count) controls, want 4")
+        }
+        let expectedTint = hovered ? DesignTokens.Text.secondary : DesignTokens.Text.tertiary
+        for button in card.headerControlButtons
+        where button.contentTintColor != expectedTint {
+            problems.append(
+                hovered
+                    ? "a hovered control is not in the secondary text colour"
+                    : "a control does not rest in the tertiary text colour"
+            )
+        }
+        problems += headerGlassProblems(card)
         return problems
+    }
+
+    static func headerLabel(_ identifier: String, in card: WorkspacePaneCardView) -> NSTextField? {
+        allSubviews(card).first { $0.accessibilityIdentifier() == identifier } as? NSTextField
+    }
+
+    static func allSubviews(_ root: NSView) -> [NSView] {
+        var views: [NSView] = []
+        var pending = root.subviews
+        while let view = pending.popLast() {
+            views.append(view)
+            pending.append(contentsOf: view.subviews)
+        }
+        return views
+    }
+
+    /// The control cluster is one `GlassSurface` capsule on macOS 26 and
+    /// later, with the control stack as its content. Older systems show the
+    /// stack alone.
+    static func headerGlassProblems(_ card: WorkspacePaneCardView) -> [String] {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
+            guard let glass = firstSubview(of: NSGlassEffectView.self, in: card) else {
+                return ["no glass capsule"]
+            }
+            guard let stack = glass.contentView as? NSStackView else {
+                return ["the glass capsule does not contain the control stack"]
+            }
+            var problems: [String] = []
+            if stack.arrangedSubviews.count != 4 {
+                problems.append(
+                    "the capsule holds \(stack.arrangedSubviews.count) controls, want 4"
+                )
+            }
+            let radius = DesignTokens.Height.paneControl / 2
+            if abs(glass.cornerRadius - radius) > 0.5 {
+                problems.append("capsule radius is \(glass.cornerRadius), want \(radius)")
+            }
+            return problems
+        }
+        #endif
+        return []
     }
 
     /// No edge at rest; one uniform separator hairline with Increase
