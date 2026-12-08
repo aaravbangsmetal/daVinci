@@ -576,22 +576,28 @@ Increase Contrast uses the one separator hairline above, without an accent.
   `servicesMenu`, `windowsMenu` and `helpMenu`. There is no SwiftUI `App` or
   scene.
 - Order: app menu, File, Edit, View, Window, Help.
-  - App menu: About daVinci, Check for Updates…, Settings… ⌘, then Services,
-    Hide, Hide Others, Show All and Quit.
+  - App menu: About daVinci, Check for Updates…, a Settings submenu
+    (Settings… ⌘, then General, Interface, Themes, Terminal, Shortcuts,
+    Notifications, Remote Hosts and Developer), then Services, Hide ⌘H,
+    Hide Others ⌥⌘H, Show All and Quit ⌘Q.
   - File: New Session ⌘N, New Window ⇧⌘N, Add Remote Host…, Go to Directory…
-    ⇧⌘O, the Open Session list, Next Session ⌃⇥, Previous Session ⌃⇧⇥,
-    Rename Session…, Close Session ⇧⌘W, Close Pane ⌥⌘W, Close Window ⌘W and
-    Reopen Closed Pane ⇧⌘T.
-  - Edit: Undo ⌘Z and Redo ⇧⌘Z; Cut, Copy, Paste and Select All; a Find
-    submenu with Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Use Selection
-    for Find ⌘E.
-  - View: Command Palette… ⌘K, Split Right ⌘D, Split Down ⇧⌘D, Zoom Pane ⇧⏎,
-    Equalize Panes ⌃⌘=, a Panes submenu of focus and divider commands,
-    Bigger ⌘=, Smaller ⌘−, Actual Size ⌘0 and Enter Full Screen ⌃⌘F. **No
-    Appearance submenu.**
-  - Window: Minimize ⌘M, Zoom, the Hidden Windows submenu and Bring All to
+    ⇧⌘O, the Open Session list (Session 1–9 on ⌘1–⌘9), Next Session ⌃⇥,
+    Previous Session ⌃⇧⇥, First Session, Last Session, Rename Session…,
+    Close Session ⇧⌘W, Close Pane ⌥⌘W, Close Window ⌘W and Reopen Closed
+    Pane ⇧⌘T.
+  - Edit: Undo ⌘Z and Redo ⇧⌘Z; Cut, Copy ⌘C, Paste ⌘V and Select All ⌘A; a
+    Find submenu with Find… ⌘F, Find Next ⌘G, Find Previous ⇧⌘G and Use
+    Selection for Find ⌘E.
+  - View: Command Palette… ⌘K, Split Right ⌘D, Split Down ⇧⌘D, Split Left,
+    Split Up, Zoom Pane ⇧⏎, Equalize Panes ⌃⌘=, a Panes submenu of focus and
+    divider commands, Bigger ⌘=, Smaller ⌘−, Actual Size ⌘0, Scroll to Top
+    ⌘↑, Scroll to Bottom ⌘↓, Scroll Page Up ⌥⇞, Scroll Page Down ⌥⇟, Dim
+    Inactive Panes, Use Glass Panes, Always Show Pane Header Controls and
+    Enter Full Screen ⌃⌘F. **No Appearance submenu.**
+  - Window: Minimize ⌘M, Zoom, Show Main Window, Next Window ⌘`, Previous
+    Window ⇧⌘`, Minimize All, the Hidden Windows submenu and Bring All to
     Front. AppKit appends the window list.
-  - Help.
+  - Help: daVinci Help ⇧⌘/, Keyboard Shortcuts and Diagnostics.
 - The shortcut catalogue covers every real command: at least **80 actions**
   in the groups App, Window, Sessions, Panes, View, Terminal, Settings, Remote
   and Help. Every action has a menu item in the menu where it belongs and a
