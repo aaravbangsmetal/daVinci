@@ -16,7 +16,25 @@ scrollback change must update the fixtures in the same change.
   plan with CoreText. Splitting plan and draw keeps fixture tests independent
   of a display and of font rasterization details.
 - `TerminalView` asks its `TerminalFrameSource` for one frame per AppKit draw,
-  draws it, and releases it. It never queues frames.
+  draws it, and releases it. It never queues frames. It plans the frame once
+  and passes the same plan to the draw step; `planBuilds` counts the work.
+- Selection bands are passed to the draw step and painted before the glyphs,
+  with `selectedTextBackgroundColor` in a key window and
+  `unemphasizedSelectedTextBackgroundColor` otherwise. Glyph colours never
+  change. The find highlight is still drawn after the text.
+- The cursor is a block in the foreground colour by default, or the accent
+  when `terminal.cursor.color = "accent"`. Its glyph is drawn in the
+  background colour. A pane without focus, or a window that isn't key, shows
+  the program's shape replaced by a hollow block, and never blinks. A focused
+  cursor blinks when `terminal.cursor.blink` is on, unless the program asked
+  for a steady shape. The on and off periods come from the system's
+  insertion-point defaults, falling back to
+  `TerminalTheme.cursorBlinkFallback`; typing or moving the cursor restarts
+  the visible phase. Only the cursor cell is repainted for a blink.
+- `resetCursorRects` gives the grid an I-beam, an arrow while the program
+  receives mouse reports, and a pointing hand over a Command-hovered link.
+- The hover preview uses the caption text style and a semantic panel
+  background, so it follows the appearance and carries no literal font size.
 
 ## P8.3 instanced draw
 
@@ -108,7 +126,11 @@ for source files. Only the approved schemes are ever handed to the system.
 - Hyperlink cells carry a flag from the engine and draw an underline of kind
   `hyperlink`. An explicit underline wins so a cell never paints twice.
 - Cursor styles, explicit cursor colour and blink requests come from the
-  frame. The view owns the blink phase and the mirror stays immutable.
+  frame. The view owns the blink phase and the mirror stays immutable. The
+  engine reports one blink flag, so a steady block reads like the default;
+  the bridge marks the choices the shape distinguishes (a blinking style or
+  mode 12 on, and a steady bar or underline). The view lets the program's
+  choice win and otherwise follows `terminal.cursor.blink`.
 - Drawing is gated by `TerminalRenderGate`: a hidden, occluded or minimized
   view acquires no frame and runs no cursor animation. The only recurring
   animation is cursor blinking, and it stops as soon as the pane is hidden.
