@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The settings window content: a searchable sidebar of sections and a
-/// grouped form for the selected one. `SettingsWindowController` owns the
-/// window, so the sidebar and toolbar take the system materials. All
+/// The settings window content: a fixed sidebar of sections with a search
+/// field at its top, and a detail area whose header carries Back and Forward
+/// and the pane title. `SettingsWindowController` owns the window, so the
+/// sidebar takes the system material and the title follows the pane. All
 /// validation and merging lives in `SettingsModel` and `ConfigWriter`.
 public struct SettingsView: View {
     @ObservedObject private var model: SettingsModel
@@ -36,6 +37,11 @@ public struct SettingsView: View {
         SettingsPane(rawValue: section)?.symbol
     }
 
+    /// The category tint of a section's sidebar tile, for checks.
+    public static func tileColor(for section: String) -> NSColor? {
+        SettingsPane(rawValue: section)?.tileColor
+    }
+
     /// The window title a section shows, for captures and checks.
     public static func title(for section: String) -> String? {
         SettingsPane(rawValue: section)?.title
@@ -48,9 +54,17 @@ public struct SettingsView: View {
         return Set(pane.controls.map(\.rawValue))
     }
 
+    /// Whether the sidebar search keeps a section while this query is typed.
+    public static func matches(_ query: String, section: String) -> Bool {
+        guard let pane = SettingsPane(rawValue: section) else { return false }
+        return pane.matches(query)
+    }
+
+    private var pane: SettingsPane { selection ?? .general }
+
     public var body: some View {
         NavigationSplitView {
-            sidebar
+            SettingsSidebar(selection: $selection, query: $query, groups: visibleGroups)
                 .frame(width: DesignTokens.Size.settingsSidebar)
                 .navigationSplitViewColumnWidth(
                     min: DesignTokens.Size.settingsSidebar,
@@ -59,7 +73,18 @@ public struct SettingsView: View {
                 )
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            detail
+            VStack(spacing: 0) {
+                SettingsDetailHeader(
+                    pane: pane,
+                    canGoBack: !back.isEmpty,
+                    canGoForward: !forward.isEmpty,
+                    goBack: { go(back: true) },
+                    goForward: { go(back: false) }
+                )
+                detail
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .navigationTitle(pane.title)
         }
         .navigationSplitViewStyle(.balanced)
         .frame(
@@ -87,191 +112,36 @@ public struct SettingsView: View {
         return pane.matches(search)
     }
 
-    private var sidebar: some View {
-        List(selection: $selection) {
-            ForEach(Array(visibleGroups.enumerated()), id: \.offset) { _, group in
-                Section {
-                    ForEach(group) { pane in
-                        Label {
-                            Text(pane.title)
-                        } icon: {
-                            Image(systemName: pane.symbol)
-                                .foregroundStyle(Color(nsColor: .controlAccentColor))
-                        }
-                        .tag(pane)
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .searchable(text: $query, placement: .sidebar, prompt: "Search")
-        .onSubmit(of: .search) {
-            if let first = visibleGroups.first?.first { selection = first }
-        }
-    }
-
     private var detail: some View {
-        let pane = selection ?? .general
-        return Group {
+        Group {
             switch pane {
-            case .general: GeneralPane(model: model)
+            case .general: GeneralPane(model: model, query: query)
             case .machines: MachinesPane()
-            case .interface: InterfacePane(model: model)
-            case .themes: ThemesPane(model: model)
-            case .terminal: TerminalPane(model: model)
+            case .interface: InterfacePane(model: model, query: query)
+            case .themes: ThemesPane(model: model, query: query)
+            case .terminal: TerminalPane(model: model, query: query)
             case .shortcuts: ShortcutsPane(model: model, query: query)
             case .notifications: NotificationsPane()
             case .developer: DeveloperPane(model: model)
             }
         }
         .id(pane)
-        .navigationTitle(pane.title)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                ControlGroup {
-                    Button { go(back: true) } label: {
-                        Label("Back", systemImage: "chevron.backward")
-                    }
-                    .disabled(back.isEmpty)
-                    .help("Back")
-                    Button { go(back: false) } label: {
-                        Label("Forward", systemImage: "chevron.forward")
-                    }
-                    .disabled(forward.isEmpty)
-                    .help("Forward")
-                }
-                .controlGroupStyle(.navigation)
-            }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func go(back isBack: Bool) {
-        guard let current = selection else { return }
         let target: SettingsPane?
         if isBack {
             target = back.popLast()
-            if target != nil { forward.append(current) }
+            if target != nil { forward.append(pane) }
         } else {
             target = forward.popLast()
-            if target != nil { back.append(current) }
+            if target != nil { back.append(pane) }
         }
         guard let target else { return }
         navigating = true
         selection = target
         DispatchQueue.main.async { navigating = false }
-    }
-}
-
-// MARK: - Shared pieces
-
-/// Every pane uses the same grouped form and shows the last save or file
-/// error at the bottom, so a rejected edit is never silent.
-struct PaneForm<Content: View>: View {
-    @ObservedObject var model: SettingsModel
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        Form {
-            content
-            if let error = model.saveError ?? model.externalError {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .accessibilityLabel("Settings error: \(error)")
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-/// A row title with an optional one-line explanation beneath it.
-struct RowLabel: View {
-    let title: String
-    let detail: String?
-
-    init(_ title: String, detail: String? = nil) {
-        self.title = title
-        self.detail = detail
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
-            Text(title)
-            if let detail {
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-/// A section footer note in the form's secondary style.
-struct FooterNote: View {
-    let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// A toggle bound to one of the plain on/off settings; flipping it saves.
-struct SettingToggle: View {
-    @ObservedObject var model: SettingsModel
-    let flag: BoolSetting
-    let title: String
-    var detail: String?
-
-    var body: some View {
-        Toggle(isOn: Binding(
-            get: { model[keyPath: flag.model] },
-            set: { model[keyPath: flag.model] = $0; model.commit(flag) }
-        )) {
-            RowLabel(title, detail: detail)
-        }
-        .toggleStyle(.switch)
-    }
-}
-
-/// An empty state: a 28 pt symbol, a title, one caption and at most one
-/// capsule button.
-struct SettingsEmptyState: View {
-    let symbol: String
-    let title: String
-    let caption: String
-    var actionTitle: String?
-    var action: (() -> Void)?
-
-    var body: some View {
-        VStack(spacing: DesignTokens.Space.m) {
-            Image(systemName: symbol)
-                .font(.system(size: DesignTokens.Icon.emptyState))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.headline)
-            Text(caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonBorderShape(.capsule)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, DesignTokens.Space.xxxl)
     }
 }
 
