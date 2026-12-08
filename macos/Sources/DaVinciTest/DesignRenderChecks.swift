@@ -325,6 +325,7 @@ enum DesignRenderChecks {
     /// The palette's content view, taken from a panel that is never shown.
     static func renderAddHost(appearance: Appearance) -> Shot? {
         let sheet = AddSSHHostSheet()
+        sheet.enter("deploy@build.example")
         guard let content = sheet.contentView else { return nil }
         let size = content.fittingSize
         content.removeFromSuperview()

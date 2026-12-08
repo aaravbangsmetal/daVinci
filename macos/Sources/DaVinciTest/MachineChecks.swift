@@ -13,28 +13,86 @@ enum MachineChecks {
         windowChecks(check)
         remoteWindowChecks(check)
         savedMachineChecks(check)
-        addHostSheetChecks(check)
+        quickConnectChecks(check)
     }
 
-    private static func addHostSheetChecks(_ check: (String, Bool) -> Void) {
-        let parse = AddSSHHostSheet.machine(fromDestination:)
+    private static func quickConnectChecks(_ check: (String, Bool) -> Void) {
+        let parse = QuickConnectPanel.machine(fromDestination:)
         let full = parse("deploy@build.example:2222")
-        check("add host: destination forms a host", full?.host.sshDestination == "deploy@build.example")
-        check("add host: port is kept", full?.host.port == 2222)
-        check("add host: ssh URL is accepted", parse("ssh://me@a.example/")?.host.sshDestination == "me@a.example")
-        check("add host: IPv6 is accepted", parse("me@[fe80::1]:2200")?.host.address == "fe80::1")
-        check("add host: option-like host is rejected", parse("-oProxyCommand=x") == nil)
-        check("add host: bad port is rejected", parse("a.example:70000") == nil)
-        check("add host: empty is rejected", parse("  ") == nil)
+        check("quick connect: destination forms a host", full?.host.sshDestination == "deploy@build.example")
+        check("quick connect: port is kept", full?.host.port == 2222)
+        check("quick connect: a bare host is accepted", parse("build.example")?.host.address == "build.example")
+        check("quick connect: user and host are accepted", parse("me@a.example")?.host.sshDestination == "me@a.example")
+        check("quick connect: ssh URL is accepted", parse("ssh://me@a.example/")?.host.sshDestination == "me@a.example")
+        check("quick connect: ssh URL keeps a port", parse("ssh://me@a.example:2200")?.host.port == 2200)
+        check("quick connect: IPv6 is accepted", parse("me@[fe80::1]:2200")?.host.address == "fe80::1")
+        check("quick connect: option-like host is rejected", parse("-oProxyCommand=x") == nil)
+        check("quick connect: bad port is rejected", parse("a.example:70000") == nil)
+        check("quick connect: empty is rejected", parse("  ") == nil)
 
-        let sheet = AddSSHHostSheet()
-        check("add host: Add starts disabled", !sheet.canAdd)
-        sheet.enter("a.example")
-        check("add host: valid text enables Add", sheet.canAdd)
-        sheet.enter("bad host")
-        check("add host: invalid text disables Add", !sheet.canAdd)
-        let size = sheet.contentSize
-        check("add host: sheet stays compact (\(Int(size.width))x\(Int(size.height)))", size.width <= 480 && size.height <= 240)
+        let panel = QuickConnectPanel()
+        check("quick connect: the field names every form", panel.placeholder.contains("ssh://user@host")
+            && panel.placeholder.contains("user@host")
+            && panel.placeholder.contains("saved host"))
+        check("quick connect: an empty query has no rows", panel.rows.isEmpty && panel.caption == nil)
+        panel.enter("a.example")
+        check(
+            "quick connect: a typed host shows the connect row",
+            panel.rows.first == .connect(MachineHost(rawValue: "a.example")!)
+                && panel.selectedRow == panel.rows.first
+        )
+        panel.enter("deploy@build.example:2222")
+        check(
+            "quick connect: Return connects to the typed host",
+            panel.activateSelected() == parse("deploy@build.example:2222")
+        )
+
+        let invalid = QuickConnectPanel()
+        invalid.enter("bad host")
+        check("quick connect: invalid text shows no connect row", !invalid.rows.contains {
+            if case .connect = $0 { return true }
+            return false
+        })
+        check("quick connect: invalid text shows a quiet caption", invalid.caption != nil)
+        invalid.enter("")
+        check("quick connect: an empty query is quiet", invalid.caption == nil)
+
+        guard let saved = SavedMachine.make(
+            address: "build.example", user: "deploy", port: "2222", identityFile: "~/.ssh/id_ed25519"
+        ) else {
+            check("quick connect: a saved host is built", false)
+            return
+        }
+        let withSaved = QuickConnectPanel(savedMachines: [saved])
+        check("quick connect: saved hosts are listed below the field", withSaved.rows == [.saved(saved)])
+        check("quick connect: a saved host is first on open", withSaved.selectedRow == .saved(saved))
+        withSaved.enter("deploy@build.example:2222")
+        check("quick connect: an exact saved match is selected first", withSaved.selectedRow == .saved(saved))
+        withSaved.enter("build.example")
+        check("quick connect: a saved address is selected first", withSaved.selectedRow == .saved(saved))
+        check("quick connect: the selected saved host keeps its key", withSaved.activateSelected() == saved)
+        let afterActivation = QuickConnectPanel(savedMachines: [saved])
+        afterActivation.enter("new.example")
+        check("quick connect: the connect row is first otherwise", afterActivation.selectedRow == .connect(MachineHost(rawValue: "new.example")!))
+        check("quick connect: moving the selection reaches the saved host", {
+            afterActivation.moveSelection(by: 1)
+            return afterActivation.selectedRow == .saved(saved)
+        }())
+
+        let many = (0..<9).compactMap { index in
+            SavedMachine.make(address: "host\(index).example", user: "", port: "", identityFile: "")
+        }
+        let capped = QuickConnectPanel(savedMachines: many)
+        check("quick connect: the panel shows up to six rows", capped.rows.count == 6)
+
+        check(
+            "quick connect: the panel uses the token width",
+            abs(panel.contentSize.width - DesignTokens.QuickConnect.width) < 0.5
+        )
+        check(
+            "quick connect: the panel stays compact",
+            panel.contentSize.height <= DesignTokens.Height.quickConnectRow * 6 + 120
+        )
     }
 
     private static func savedMachineChecks(_ check: (String, Bool) -> Void) {
