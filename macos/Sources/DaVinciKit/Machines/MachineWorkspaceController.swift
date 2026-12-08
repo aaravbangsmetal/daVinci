@@ -246,6 +246,7 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         bindings.removeValue(forKey: key)
         hideDelegates.removeValue(forKey: key)
         sessions.removeValue(forKey: key)
+        windowMenu?.refresh()
     }
 
     private func window(with id: WindowID) -> NSWindow? {

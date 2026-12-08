@@ -219,9 +219,6 @@ public final class MachineSwitcher: NSObject, NSMenuDelegate {
         button.setAccessibilityIdentifier("device.switcher")
         button.setAccessibilityLabel("Device")
         button.setAccessibilityHelp("Shows this device and its sessions")
-        button.widthAnchor.constraint(
-            lessThanOrEqualToConstant: DesignTokens.Size.deviceSwitcherMaxWidth
-        ).isActive = true
 
         accessory.view = button
         accessory.layoutAttribute = .trailing
@@ -264,6 +261,17 @@ public final class MachineSwitcher: NSObject, NSMenuDelegate {
         button.image = dot
         button.setAccessibilityValue("\(machine.displayName), \(machine.state.label)")
         button.toolTip = "\(machine.displayName) \u{2014} \(machine.state.label)"
+        resizeButton()
+    }
+
+    /// A title bar accessory is frame-sized. Size to the title and cap the
+    /// width so a long host name truncates instead of crowding the window.
+    private func resizeButton() {
+        button.sizeToFit()
+        button.frame.size.width = min(
+            button.frame.width,
+            DesignTokens.Size.deviceSwitcherMaxWidth
+        )
     }
 
     /// Rebuild the menu immediately before it opens. The first item is the
