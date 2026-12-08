@@ -9,7 +9,6 @@ macos/Sources/DaVinciKit/TerminalPane/OverlayTransition.swift:border-width
 macos/Sources/DaVinciKit/TerminalPane/TerminalStatusOverlay.swift:nsview-subclass
 macos/Sources/DaVinciKit/TerminalPane/TerminalWindowSession.swift:nsview-subclass
 macos/Sources/DaVinciKit/Undo/UndoToastView.swift:nsview-subclass
-macos/Sources/DaVinciKit/Windows/WindowChrome.swift:class-name-match
 macos/Sources/Input/TerminalInputView.swift:nsview-subclass
 macos/Sources/TerminalView/TerminalView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass

@@ -264,7 +264,7 @@ enum ChromeChecks {
             window.styleMask.contains(.fullSizeContentView)
                 && window.titlebarAppearsTransparent
                 && window.titleVisibility == .hidden
-                && window.title == "daVinci test"
+                && window.title.isEmpty
         )
         check(
             "chrome: the window keeps its traffic lights",

@@ -494,7 +494,8 @@ extension WorkspaceChrome {
             headerIconSize: tokens.Icon.paneHeader,
             controlSize: tokens.Height.paneControl,
             controlSymbolSize: tokens.Icon.paneControl,
-            hoverDuration: tokens.Motion.hover.duration
+            hoverDuration: tokens.Motion.hover.duration,
+            windowButtonGap: tokens.Space.afterWindowButtons
         )
         WorkspacePaneCardStyle.standard = WorkspacePaneCardStyle(
             outerInset: tokens.Space.paneInset,

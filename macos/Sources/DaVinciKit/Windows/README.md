@@ -21,11 +21,16 @@ adopts the P10.2 `TabWorkspace` through a content-handle bridge.
 - `invariantViolations` checks pane uniqueness, non-empty tabs, window
   references, selection and menu order.
 
-`WindowHideDelegate` turns the red button into `orderOut` and never returns
-true from `windowShouldClose`. `WindowMenuController` keeps a **Hidden
-Windows** submenu current and brings a window back. `AppDelegate` keeps the app
-alive when the last window is hidden and gives the window full-screen
-behavior.
+`WindowHideDelegate` turns the red button into `orderOut`, never returns true
+from `windowShouldClose`, and asks full screen to auto-hide the menu bar.
+`WindowMenuController` keeps a **Hidden Windows** submenu current and brings a
+window back. `AppDelegate` keeps the app alive when the last window is hidden.
+
+`WindowChrome` is an observer, not a view: AppKit keeps the standard window
+buttons in its title bar, and the chrome reports their union frame so the
+workspace can follow it. It re-reports on resize, full-screen transitions,
+backing and screen changes, and frame changes of the buttons' container.
+Nothing moves, hides or re-parents an AppKit view.
 
 ## Wiring the tab model
 

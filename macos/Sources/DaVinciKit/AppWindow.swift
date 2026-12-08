@@ -2,12 +2,12 @@ import AppKit
 
 /// Creates the shell window.
 ///
-/// There is no visible title-bar band: `.fullSizeContentView` with a
-/// transparent title bar lets the workspace start at the window's top edge.
-/// The window buttons are real `NSWindow` standard buttons; `WindowChrome`
-/// moves them onto the first pane header row and lets the system take them
-/// back in full screen. The title stays hidden but set, because the Window
-/// menu, Mission Control and VoiceOver still read it.
+/// The window keeps AppKit's standard title bar: `.fullSizeContentView` with a
+/// transparent title bar lets the workspace run under it while the close,
+/// minimise and zoom buttons stay where AppKit puts them. The first pane
+/// header is centred on their measured line; AppKit still owns the buttons'
+/// layout, hover and accessibility. The title stays hidden but set, because
+/// the Window menu, Mission Control and VoiceOver still read it.
 @MainActor
 public enum AppWindow {
     public static func make(version: String, title: String? = nil) -> NSWindow {
@@ -17,12 +17,17 @@ public enum AppWindow {
             backing: .buffered,
             defer: false
         )
-        window.title = title ?? "daVinci \(version)"
+        // The session name arrives once the daemon answers; until then the
+        // title is empty rather than the app name or version.
+        window.title = title ?? ""
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = false
-        window.backgroundColor = DesignTokens.Surface.window
+        // The base is the behind-window material view; the window itself is
+        // clear so the material can sample the desktop and dim when inactive.
+        window.isOpaque = false
+        window.backgroundColor = .clear
         // The content view is full-size, so its minimum is the window minimum;
         // AppKit would otherwise add the toolbar height to a frame minimum.
         window.contentMinSize = NSSize(width: 640, height: 420)

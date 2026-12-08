@@ -15,6 +15,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var controlSize: CGFloat
     public var controlSymbolSize: CGFloat
     public var hoverDuration: TimeInterval
+    /// Gap between the standard window buttons and the first header's content.
+    public var windowButtonGap: CGFloat
 
     public init(
         separator: NSColor,
@@ -25,7 +27,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
-        hoverDuration: TimeInterval
+        hoverDuration: TimeInterval,
+        windowButtonGap: CGFloat
     ) {
         self.separator = separator
         self.headerFont = headerFont
@@ -36,6 +39,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
         self.hoverDuration = hoverDuration
+        self.windowButtonGap = windowButtonGap
     }
 
     /// Semantic system colours stand in for the token ramp until the app
@@ -49,7 +53,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerIconSize: 14,
         controlSize: 24,
         controlSymbolSize: 14,
-        hoverDuration: 0.12
+        hoverDuration: 0.12,
+        windowButtonGap: 10
     )
 
     @MainActor public static var current = WorkspaceChrome.fallback
@@ -134,6 +139,38 @@ public enum WorkspacePaneHeaderCommand: Equatable, Sendable {
     case newWindow
     case toggleZoom
     case close
+}
+
+/// What a double-click on the title bar does, from System Settings › Desktop &
+/// Dock › "Double-click a window's title bar to". The preference is a string
+/// in the global domain; a missing value means the system default, Maximize.
+public enum TitleBarDoubleClickAction: Equatable, Sendable {
+    case zoom
+    case minimize
+    case none
+
+    public init(preference: String?) {
+        switch preference {
+        case "Minimize":
+            self = .minimize
+        case "None":
+            self = .none
+        default:
+            self = .zoom
+        }
+    }
+
+    @MainActor
+    public func perform(on window: NSWindow?) {
+        switch self {
+        case .zoom:
+            window?.zoom(nil)
+        case .minimize:
+            window?.miniaturize(nil)
+        case .none:
+            break
+        }
+    }
 }
 
 /// Shared motion settings so every pane transition feels like one system.
@@ -247,14 +284,27 @@ final class WorkspacePaneCardView: NSView {
         body = nil
     }
 
-    /// Puts the real window buttons on this card's header row. The workspace
-    /// moves one host view between cards, so the buttons never leave it.
-    func attachTrafficLights(_ view: NSView) {
-        header.attachTrafficLights(view)
+    /// Space, in points from the card's leading edge, that the header leaves
+    /// for the standard window buttons. Only the top-left card reserves any;
+    /// the header view itself starts after the reservation, so no header
+    /// element ever sits under a button.
+    var windowButtonLeading: CGFloat = 0 {
+        didSet {
+            guard windowButtonLeading != oldValue else { return }
+            needsLayout = true
+        }
     }
 
-    func detachTrafficLights(_ view: NSView) {
-        header.detachTrafficLights(view)
+    /// Only the top row's headers act as the title bar: they drag the window
+    /// and follow the double-click preference.
+    var isTitleBarRow = false {
+        didSet { header.isTitleBarRow = isTitleBarRow }
+    }
+
+    /// The line, in the card's coordinates, that the header's content follows
+    /// so it meets the standard window buttons. Nil keeps the normal centre.
+    var titleBarContentCentre: CGFloat? {
+        didSet { if titleBarContentCentre != oldValue { needsLayout = true } }
     }
 
     /// The content area in the card's own coordinates.
@@ -275,13 +325,24 @@ final class WorkspacePaneCardView: NSView {
     }
 
     private func layoutChildren() {
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: min(style.headerHeight, bounds.height))
+        let leading = min(max(0, windowButtonLeading), bounds.width)
+        header.frame = NSRect(
+            x: leading,
+            y: 0,
+            width: max(0, bounds.width - leading),
+            height: min(style.headerHeight, bounds.height)
+        )
         header.padding = style.padding
+        header.contentCentre = titleBarContentCentre.map { $0 - header.frame.minY }
         body?.frame = bodyRect
     }
 
     /// The header's height, for render checks.
     var headerFrameHeight: CGFloat { header.frame.height }
+    /// The header's title frame in the card's coordinates, for checks.
+    var headerTitleFrame: NSRect { convert(header.titleFrame, from: header) }
+    /// The header's frame in the card's coordinates, for checks.
+    var headerFrame: NSRect { header.frame }
     /// The pane's content inset, so a check can confirm the grid clears the
     /// header.
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
@@ -339,6 +400,13 @@ final class WorkspacePaneCardView: NSView {
     }
 }
 
+/// A pane header control acts on the first click in an inactive window, as a
+/// title-bar control does, instead of only activating the window.
+@MainActor
+private final class HeaderButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// The title line: program name and folder. Controls show on the active
 /// pane and while the pointer is over the pane. Everything is placed by
 /// frame; the chrome never engages Auto Layout, which would pin the window
@@ -350,12 +418,18 @@ private final class WorkspacePaneHeaderView: NSView {
     var padding: CGFloat = 10 {
         didSet { if padding != oldValue { needsLayout = true } }
     }
+    /// Only the top row's headers act as the title bar.
+    var isTitleBarRow = false
+    /// The content line in the header's coordinates, when it must meet the
+    /// standard window buttons instead of the header's own centre.
+    var contentCentre: CGFloat? {
+        didSet { if contentCentre != oldValue { needsLayout = true } }
+    }
 
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let buttons: [NSButton]
-    private var trafficLights: NSView?
     private var isHovering = false
     private var isActive = true
 
@@ -417,7 +491,7 @@ private final class WorkspacePaneHeaderView: NSView {
 
     private static func makeButton(symbol: String, label: String) -> NSButton {
         let chrome = WorkspaceChrome.current
-        let button = NSButton(frame: NSRect(
+        let button = HeaderButton(frame: NSRect(
             x: 0,
             y: 0,
             width: chrome.controlSize,
@@ -486,27 +560,13 @@ private final class WorkspacePaneHeaderView: NSView {
         needsLayout = true
     }
 
-    /// The standard window buttons live in this host while the window is
-    /// windowed. The header reserves room for it and the title starts after.
-    func attachTrafficLights(_ view: NSView) {
-        guard trafficLights !== view else { return }
-        detachTrafficLights(trafficLights)
-        trafficLights = view
-        addSubview(view)
-        needsLayout = true
-    }
-
-    func detachTrafficLights(_ view: NSView?) {
-        guard let view, trafficLights === view else { return }
-        view.removeFromSuperview()
-        trafficLights = nil
-        needsLayout = true
-    }
+    /// The title label's frame, for checks.
+    var titleFrame: NSRect { titleLabel.frame }
 
     override func layout() {
         super.layout()
         let chrome = WorkspaceChrome.current
-        let midY = bounds.height / 2
+        let midY = contentCentre ?? bounds.height / 2
 
         let buttonSize = chrome.controlSize
         let controlsLeft = max(0, bounds.width - padding - CGFloat(buttons.count) * buttonSize)
@@ -519,15 +579,9 @@ private final class WorkspacePaneHeaderView: NSView {
             )
         }
 
-        if let trafficLights {
-            let size = trafficLights.frame.size
-            trafficLights.frame.origin = NSPoint(x: padding, y: midY - size.height / 2)
-        }
-        let trafficTrailing = trafficLights.map { $0.frame.maxX + chrome.textGap } ?? padding
-
         let iconSize = chrome.headerIconSize
         iconView.frame = NSRect(
-            x: trafficTrailing,
+            x: padding,
             y: midY - iconSize / 2,
             width: iconSize,
             height: iconSize
@@ -537,7 +591,7 @@ private final class WorkspacePaneHeaderView: NSView {
         let titleSize = titleLabel.fittingSize
         let subtitleSize = subtitleLabel.isHidden ? .zero : subtitleLabel.fittingSize
         let lineHeight = max(titleSize.height, subtitleSize.height)
-        let lineY = (bounds.height - lineHeight) / 2
+        let lineY = midY - lineHeight / 2
         let textLimit = controlsVisible ? controlsLeft - chrome.textGap : bounds.width - padding
         let iconTrailing = iconView.frame.maxX + chrome.textGap
         let titleWidth = max(0, min(titleSize.width, textLimit - iconTrailing))
@@ -557,13 +611,20 @@ private final class WorkspacePaneHeaderView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         onActivate?()
+        guard isTitleBarRow else { return }
         if event.clickCount == 2 {
-            onCommand?(.toggleZoom)
+            doubleClickAction.perform(on: window)
         } else {
-            // There is no title-bar band: dragging the header moves the
-            // window, exactly as the system title bar would.
+            // The top row stands in for the title bar: dragging its empty area
+            // moves the window, exactly as the system title bar would.
             window?.performDrag(with: event)
         }
+    }
+
+    private var doubleClickAction: TitleBarDoubleClickAction {
+        TitleBarDoubleClickAction(
+            preference: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+        )
     }
 
     // Hidden controls stay reachable for VoiceOver and keyboard users; only
@@ -573,9 +634,6 @@ private final class WorkspacePaneHeaderView: NSView {
         guard let hit = super.hitTest(point) else { return nil }
         if buttons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
             return controlsVisible ? hit : self
-        }
-        if let trafficLights, hit === trafficLights || hit.isDescendant(of: trafficLights) {
-            return hit
         }
         return self
     }

@@ -223,7 +223,7 @@ SwiftPM 6.4 records the deployment target in `LC_BUILD_VERSION` instead of the S
 
 **Accepted.**
 - The app runs on the AppKit lifecycle and `MainMenuBuilder` owns the whole menu bar. Settings is an `NSWindowController` that hosts SwiftUI, because the SwiftUI `Settings` scene replaced the menu bar and forced the preference toolbar.
-- The standard window buttons stay in AppKit's title bar and the first pane header lines up with them, instead of moving the buttons into the header. Moving them broke clicks, full screen and accessibility, and depended on a private class name. The implementing PR records the alignment method here.
+- The standard window buttons stay in AppKit's title bar and the first pane header lines up with them, instead of moving the buttons into the header. Moving them broke clicks, full screen and accessibility, and depended on a private class name. Method: keep the standard title bar and no toolbar. The top row stays at the window's top edge and its header content row follows the buttons' measured centre line; the leading header starts `Space.afterWindowButtons` after the zoom button. A unified toolbar was spiked first and rejected because clicks on the top row's controls under the toolbar band did not reliably reach the controls. The measured values are in design.md section 3.
 - The window base is a system material, panes are the terminal paper, separation comes from that contrast rather than hairlines, and hover uses the system fills.
 - Focus is always visible: inactive panes dim (on by default, 20 %) and unfocused cursors are hollow. The cursor uses the text colour by default.
 - Liquid Glass is the functional layer only, with `NSVisualEffectView` below macOS 26. Translucent panes are an option, off by default.

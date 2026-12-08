@@ -235,11 +235,21 @@ public final class TerminalWindowSession: NSObject {
             child.autoresizingMask = [.width, .height]
         }
         containerView.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+        applyWindowBase()
         if chrome == nil {
-            chrome = WindowChrome(window: window)
+            let chrome = WindowChrome(window: window)
+            chrome.onChange = { [weak self] in self?.updateWindowChromeLayout() }
+            self.chrome = chrome
         }
-        if let workspace = selectedWorkspaceView {
-            chrome?.attach(to: workspace.trafficLightsHost)
+        updateWindowChromeLayout()
+    }
+
+    /// Hand every workspace the buttons' current frame so the top row can
+    /// follow the title bar when it moves.
+    private func updateWindowChromeLayout() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.windowButtonsFrame = chrome?.buttonsFrame(in: workspace.view)
         }
     }
 
@@ -266,6 +276,7 @@ public final class TerminalWindowSession: NSObject {
     public func apply(config: AppConfig, theme: SystemTheme) {
         self.config = config
         self.theme = theme
+        applyWindowBase()
         applyAppearance(to: paneView)
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
@@ -274,10 +285,19 @@ public final class TerminalWindowSession: NSObject {
 
     public func apply(theme: SystemTheme) {
         self.theme = theme
+        applyWindowBase()
         applyAppearance(to: paneView)
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
         }
+    }
+
+    /// The window base is the behind-window material in the workspace, so the
+    /// window itself stays clear even when the app applies a theme colour.
+    private func applyWindowBase() {
+        guard let window else { return }
+        window.isOpaque = false
+        window.backgroundColor = .clear
     }
 
     private func applyAppearance(to view: TerminalPaneView) {
@@ -1009,7 +1029,7 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
-        chrome?.attach(to: view.trafficLightsHost)
+        view.windowButtonsFrame = chrome?.buttonsFrame(in: view)
         return workspace
     }
 

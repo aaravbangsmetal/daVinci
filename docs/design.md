@@ -112,8 +112,9 @@ the only exception.
 Pane inset from the window: **8**. Gap between panes: **9**.
 Pane inner padding: **10** at the sides and bottom; **6** below the header.
 Full screen drops the pane inset to **0**.
-`Space.afterWindowButtons` (lands with T05) is the gap between the zoom
-button and the first header's text.
+`Space.afterWindowButtons` is 10, the same as the header padding: the gap
+between the zoom button and the first header's content, so the buttons and
+the header read as one row.
 
 ### Radii
 
@@ -147,7 +148,8 @@ button and the first header's text.
 | Token | Value | Use |
 |---|---|---|
 | `Space.panePadding` | 10 | leading and trailing inset |
-| `Space.s` | 6 | icon to title, title to path, traffic lights to content |
+| `Space.s` | 6 | icon to title, title to path |
+| `Space.afterWindowButtons` | 10 | zoom button's trailing edge to the first header's content |
 | `Height.paneControl` | 24 | square control box |
 | `Icon.paneHeader` | 14 | program mark, scaled with the title font |
 | `Icon.paneControl` | 14 | control glyph |
@@ -204,11 +206,13 @@ button and the first header's text.
 - The standard window buttons stay in AppKit's title bar, where AppKit lays
   them out, tracks hover and reveals them in full screen. Nothing moves,
   hides or re-parents them.
-- The first pane header lines up with them. Its vertical centre equals the
-  buttons' centre, and its text starts `Space.afterWindowButtons` after the
-  zoom button's trailing edge. Both values come from the buttons' real
-  frames, recomputed on resize, full screen and appearance changes. The
-  method is recorded in D36.
+- There is no toolbar: the standard title bar stays above the panes and the
+  first pane header's content row follows the buttons' measured centre
+  line. Its text starts `Space.afterWindowButtons` after the zoom button's
+  trailing edge. Both values come from the buttons' real frames, recomputed
+  on resize, full screen and appearance changes. On the current system the
+  buttons centre 16 pt below the window top and the leading header starts
+  10 pt after the zoom button. The method is recorded in D36.
 - Only top-row headers act as the title bar. Dragging their empty area moves
   the window. Double-clicking it does what System Settings › Desktop & Dock ›
   "Double-click a window's title bar to" says (`AppleActionOnDoubleClick`:

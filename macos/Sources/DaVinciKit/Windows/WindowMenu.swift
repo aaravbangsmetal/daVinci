@@ -16,6 +16,15 @@ public final class WindowHideDelegate: NSObject, NSWindowDelegate {
         onHide?(sender)
         return false
     }
+
+    /// The system full-screen experience reveals the toolbar and menu bar on
+    /// demand. The window buttons come with them.
+    public func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        proposedOptions.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
 }
 
 /// Keeps the Window menu's hidden-window list current. The list is a submenu

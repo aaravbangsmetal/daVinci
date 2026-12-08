@@ -1,6 +1,7 @@
 import AppKit
 import DaVinciKit
 import Foundation
+@testable import Workspace
 
 @MainActor
 enum WindowsChecks {
@@ -13,6 +14,7 @@ enum WindowsChecks {
         menuChecks(check)
         workspaceChecks(check)
         appKitChecks(check)
+        windowChromeChecks(check)
         errorChecks(check)
     }
 
@@ -444,6 +446,124 @@ enum WindowsChecks {
             fullScreen?.keyEquivalent == "f"
                 && fullScreen?.keyEquivalentModifierMask == [.command, .control]
         )
+    }
+
+    /// The live-window checks that do not need Accessibility: AppKit keeps the
+    /// standard buttons, the material sits behind the split tree, and the top
+    /// row follows the buttons' measured frame.
+    private static func windowChromeChecks(_ check: (String, Bool) -> Void) {
+        let window = AppWindow.make(version: "9.9.9")
+        check("windows: the window is not opaque", !window.isOpaque)
+        check("windows: the window background is clear", window.backgroundColor == .clear)
+
+        var layout = SplitLayout(pane: WorkspaceID(high: 0, low: 1))
+        let right = WorkspaceID(high: 0, low: 2)
+        _ = try? layout.split(
+            WorkspaceID(high: 0, low: 1),
+            direction: .right,
+            newPane: right,
+            splitID: WorkspaceID(high: 0, low: 101)
+        )
+        let workspace = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 1000, height: 600),
+            splitLayout: layout
+        )
+        workspace.cardStyle = .standard
+        workspace.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
+        for pane in layout.paneIDs {
+            workspace.setContentView(NSView(), for: pane)
+        }
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.contentView = workspace
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        let chrome = WindowChrome(window: window)
+        workspace.windowButtonsFrame = chrome.buttonsFrame(in: workspace)
+        workspace.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+
+        let content = window.contentView
+        let kinds = [
+            NSWindow.ButtonType.closeButton,
+            .miniaturizeButton,
+            .zoomButton,
+        ]
+        let buttons = kinds.compactMap { window.standardWindowButton($0) }
+        check(
+            "windows: the standard buttons stay in AppKit's title bar",
+            buttons.count == 3 && buttons.allSatisfy { button in
+                var view: NSView? = button.superview
+                while let current = view {
+                    if current === content || (content.map { current.isDescendant(of: $0) } ?? false) {
+                        return false
+                    }
+                    view = current.superview
+                }
+                return true
+            }
+        )
+
+        let buttonsFrame = chrome.buttonsFrame(in: workspace)
+        let titleFrame = workspace.paneCard(workspace.focusedPaneID).map { card in
+            card.convert(card.headerTitleFrame, to: workspace)
+        }
+        check(
+            "windows: the first header's title is centred on the window buttons",
+            buttonsFrame != nil && titleFrame != nil
+                && abs(buttonsFrame!.midY - titleFrame!.midY) <= 1
+        )
+        if let buttonsFrame {
+            let headerOverlap = layout.paneIDs.contains { pane in
+                guard let card = workspace.paneCard(pane) else { return false }
+                let frame = card.convert(card.headerFrame, to: workspace)
+                let overlap = frame.intersection(buttonsFrame)
+                return !overlap.isNull && overlap.width > 0.01 && overlap.height > 0.01
+            }
+            check("windows: no header sits under a window button", !headerOverlap)
+        } else {
+            check("windows: no header sits under a window button", false)
+        }
+
+        let material = workspace.subviews.compactMap { $0 as? NSVisualEffectView }.first {
+            $0.material == .windowBackground
+                && $0.blendingMode == .behindWindow
+                && $0.state == .followsWindowActiveState
+        }
+        check("windows: the window base is the behind-window material", material != nil)
+
+        let hide = WindowHideDelegate()
+        let options = hide.window(
+            window,
+            willUseFullScreenPresentationOptions: [.fullScreen, .autoHideMenuBar]
+        )
+        check(
+            "windows: full screen hides the menu bar and toolbar",
+            options.isSuperset(of: [.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+        )
+
+        check(
+            "windows: double-click follows the title-bar preference",
+            TitleBarDoubleClickAction(preference: "Maximize") == .zoom
+                && TitleBarDoubleClickAction(preference: nil) == .zoom
+                && TitleBarDoubleClickAction(preference: "Minimize") == .minimize
+                && TitleBarDoubleClickAction(preference: "None") == .none
+                && TitleBarDoubleClickAction(preference: "Something") == .zoom
+        )
+
+        let named = AppWindow.make(version: "9.9.9", title: "orion")
+        check(
+            "windows: the title is the session name, never the version",
+            window.title.isEmpty && named.title == "orion"
+                && !window.title.contains("9.9.9") && !named.title.contains("9.9.9")
+        )
+        named.close()
+
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
     }
 
     private static func errorChecks(_ check: (String, Bool) -> Void) {
