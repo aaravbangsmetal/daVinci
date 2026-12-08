@@ -17,6 +17,7 @@ enum TerminalUXChecks {
         copyChecks(check)
         findHighlightChecks(check)
         menuChecks(check)
+        locatorChecks(check)
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
             liveInteractionChecks(check)
         }
@@ -220,6 +221,26 @@ enum TerminalUXChecks {
         check(
             "terminal ux: the moved hit is current",
             moved.first?.isCurrent == false && moved.last?.isCurrent == true
+        )
+    }
+
+    /// A custom profile must use its own socket even before the daemon exists.
+    private static func locatorChecks(_ check: (String, Bool) -> Void) {
+        let custom = "/tmp/daVinci-profile/run/davincid.sock"
+        check(
+            "terminal ux: a custom socket wins before it exists",
+            TerminalDaemonLocator.selectedSocketPath(
+                environment: ["DAVINCI_SOCKET": custom]
+            ) == custom
+        )
+        check(
+            "terminal ux: a custom profile has one candidate",
+            TerminalDaemonLocator.candidates(environment: ["DAVINCI_SOCKET": custom]) == [custom]
+        )
+        check(
+            "terminal ux: no custom path uses the account default",
+            TerminalDaemonLocator.selectedSocketPath(environment: [:])
+                == TerminalDaemonLocator.defaultSocketPath
         )
     }
 

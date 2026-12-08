@@ -35,7 +35,9 @@ fn serve(envp: [*:null]const ?[*:0]const u8, config: Config) u8 {
 
     var home_buffer: [c.PATH_MAX]u8 = undefined;
     var path_buffer: [c.PATH_MAX]u8 = undefined;
-    const path = config.socket_path orelse blk: {
+    const path = config.socket_path orelse if (std.c.getenv("DAVINCI_SOCKET")) |value|
+        std.mem.span(value)
+    else blk: {
         const home = socket.accountHome(&home_buffer) catch |err| {
             report(@errorName(err));
             return 1;

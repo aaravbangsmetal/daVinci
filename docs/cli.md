@@ -51,9 +51,12 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
   any unique prefix. `undo` also accepts the full 32-digit ID of the pane that
   was closed.
 - **Daemon.** A command that needs the daemon connects to
-  `~/Library/Application Support/daVinci/run/davincid.sock`. If nothing is
-  listening, the CLI starts `davincid` next to itself (or the image named by
-  `DAVINCI_DAEMON`, or `davincid` on `PATH`). `status` and `stop` also start it.
+  `~/Library/Application Support/daVinci/run/davincid.sock`, or to
+  `DAVINCI_SOCKET` when it is set. If nothing is listening, the CLI starts
+  `davincid` next to itself (or the image named by `DAVINCI_DAEMON`, or
+  `davincid` on `PATH`). `status` and `stop` also start it. `davincid` binds the
+  `DAVINCI_SOCKET` path it is given, so profiles with different paths keep
+  separate locks, logs and sessions.
 - **Output.** Human output goes to standard output. Diagnostics go to standard
   error. `--json` prints exactly one JSON value to standard output on success.
 - **Exit codes.** `0` success, `1` error, `2` usage, `3` target not found,

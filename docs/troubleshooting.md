@@ -34,7 +34,7 @@ secrets or environment values into an issue. Use the private process in
 | `the daemon rejected the handshake` | The CLI and daemon are different builds. Stop the old daemon (`davinci stop`), rebuild both with `zig build`, then retry. A daemon from another checkout may still be running. |
 | `the daemon closed the connection` | The daemon stopped or crashed. Programs it owned ended. Check `davincid.log` and `davincid.status.json` beside the socket, then start again. |
 | Two daemons fight over one account | Only one daemon may own a runtime directory. `davinci status` reports the live one; a lock file prevents a second. Stop the old daemon rather than deleting files. |
-| The dev app is not isolated from your real sessions | The dev loop sets `DAVINCI_PROFILE=dev`, but profile-specific socket and state selection are still being completed. Until it lands, both use the standard daemon location. |
+| A dev or test profile sees the account daemon | Check that `DAVINCI_SOCKET` names the profile's own `run/davincid.sock`. `davincid` binds exactly that path; a profile with no `DAVINCI_SOCKET` uses the account default. |
 
 The socket is a local Unix socket. The daemon opens no network port, so a
 firewall setting is never the cause.
