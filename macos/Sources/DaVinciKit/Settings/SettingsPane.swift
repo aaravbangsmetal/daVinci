@@ -1,15 +1,16 @@
+import AppKit
 import SwiftUI
 
 /// The settings sections in sidebar order. Each pane lists only controls the
 /// app actually reads, so search terms come from those controls.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case general
-    case machines
     case interface
     case themes
     case terminal
     case shortcuts
     case notifications
+    case machines
     case developer
 
     var id: String { rawValue }
@@ -17,65 +18,72 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .general: "General"
-        case .machines: "Remote Hosts"
         case .interface: "Interface"
         case .themes: "Themes"
         case .terminal: "Terminal"
         case .shortcuts: "Shortcuts"
         case .notifications: "Notifications"
+        case .machines: "Remote Hosts"
         case .developer: "Developer"
         }
     }
 
+    /// A standard SF Symbol. The sidebar shows it in the accent colour at the
+    /// system size, so it stays monochrome and matches the other list rows.
     var symbol: String {
         switch self {
-        case .general: "gearshape.fill"
-        case .machines: "globe"
+        case .general: "gearshape"
         case .interface: "macwindow"
-        case .themes: "paintpalette.fill"
-        case .terminal: "apple.terminal.fill"
+        case .themes: "paintpalette"
+        case .terminal: "terminal"
         case .shortcuts: "command"
-        case .notifications: "bell.badge.fill"
-        case .developer: "hammer.fill"
+        case .notifications: "bell"
+        case .machines: "network"
+        case .developer: "hammer"
         }
     }
 
-    /// The tile colour behind the symbol, from the system palette so it
-    /// adapts to light, dark and Increase Contrast.
-    var tint: Color {
+    /// The controls the pane presents. Checks use this to keep a setting in
+    /// one pane, and the search terms are derived from the same list.
+    var controls: Set<SettingsControl> {
         switch self {
-        case .general: .gray
-        case .machines: .purple
-        case .interface: .indigo
-        case .themes: .pink
-        case .terminal: .green
-        case .shortcuts: .gray
-        case .notifications: .red
-        case .developer: .blue
+        case .general: [.showWindowOnLaunch]
+        case .interface: [.restoreWindowFrames, .dimInactivePanes, .translucentPanes]
+        case .themes: [.appearance]
+        case .terminal: [
+            .fontFamily, .fontSize, .copyOnSelect, .saveHistory,
+            .cursorColor, .cursorBlink, .hidePointerWhileTyping,
+        ]
+        case .shortcuts, .notifications, .machines: []
+        case .developer: [.developerMode]
         }
     }
 
-    /// Sidebar groups, separated by a gap as in System Settings.
+    /// Sidebar groups, separated by a gap as in System Settings. The groups
+    /// carry no headings, so every gap is the same.
     static let groups: [[SettingsPane]] = [
-        [.general, .machines],
-        [.interface, .themes],
-        [.terminal, .shortcuts, .notifications],
+        [.general, .interface, .themes, .terminal],
+        [.shortcuts, .notifications, .machines],
         [.developer],
     ]
 
-    private var keywords: [String] {
+    private var sectionKeywords: [String] {
         switch self {
         case .general: ["version", "update", "check", "launch", "window", "start"]
-        case .machines: ["ssh", "remote", "machines", "server", "host", "identity", "key"]
-        case .interface: ["appearance", "light", "dark", "system", "mode", "window", "restore", "position", "size"]
+        case .interface: ["window", "restore", "position", "size"]
         case .themes: ["theme", "palette", "colors", "colours", "light", "dark"]
-        case .terminal: ["font", "family", "size", "monospaced", "text", "copy", "selection", "history", "scrollback"]
+        case .terminal: ["family", "size", "monospaced", "text", "selection", "history", "scrollback"]
         case .shortcuts:
             ["keyboard", "keys", "binding", "chord", "record"]
                 + ShortcutAction.allCases.map(\.title)
         case .notifications: ["alerts", "finished", "permission", "sound"]
+        case .machines: ["ssh", "remote", "machines", "server", "host", "identity", "key"]
         case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug"]
         }
+    }
+
+    private var keywords: [String] {
+        sectionKeywords + controls.flatMap(\.keywords)
     }
 
     func matches(_ query: String) -> Bool {
@@ -85,20 +93,48 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// The sidebar icon: a white symbol on a rounded tile of the pane's system
-/// colour, the convention of the macOS Settings sidebar.
-struct SettingsSidebarIcon: View {
-    let pane: SettingsPane
+/// One editable setting. The raw name is the search term and the check label;
+/// the view presents it with a system control.
+enum SettingsControl: String, CaseIterable, Sendable {
+    case appearance
+    case restoreWindowFrames
+    case dimInactivePanes
+    case translucentPanes
+    case fontFamily
+    case fontSize
+    case copyOnSelect
+    case saveHistory
+    case cursorColor
+    case cursorBlink
+    case hidePointerWhileTyping
+    case showWindowOnLaunch
+    case developerMode
 
-    var body: some View {
-        Image(systemName: pane.symbol)
-            .font(.system(size: DesignTokens.Icon.settingsGlyph, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: DesignTokens.Icon.settingsTile, height: DesignTokens.Icon.settingsTile)
-            .background(
-                pane.tint.gradient,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Radius.settingsTile, style: .continuous)
-            )
-            .accessibilityHidden(true)
+    var keywords: [String] {
+        switch self {
+        case .appearance: ["appearance", "light", "dark", "system", "mode"]
+        case .restoreWindowFrames: ["remember", "restore", "position", "size"]
+        case .dimInactivePanes: ["dim", "inactive", "focus", "unfocused", "panes"]
+        case .translucentPanes: ["translucent", "transparent", "opacity", "panes"]
+        case .fontFamily: ["font", "family", "face", "monospaced"]
+        case .fontSize: ["font", "size", "points", "text"]
+        case .copyOnSelect: ["copy", "selection", "clipboard"]
+        case .saveHistory: ["save", "history", "scrollback", "restore"]
+        case .cursorColor: ["cursor", "colour", "color", "accent", "text"]
+        case .cursorBlink: ["cursor", "blink", "animation"]
+        case .hidePointerWhileTyping: ["pointer", "mouse", "cursor", "typing", "hide"]
+        case .showWindowOnLaunch: ["launch", "startup", "window", "show"]
+        case .developerMode: ["developer", "debug", "diagnostics"]
+        }
+    }
+}
+
+extension AppearanceMode {
+    var settingsTitle: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
     }
 }

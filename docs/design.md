@@ -130,7 +130,6 @@ the header read as one row.
 | Token | Value |
 |---|---|
 | `control` | 6 |
-| `settingsTile` | 5 |
 | `pane` | 10 |
 | `overlay` | 12 |
 | `palette` | 14 |
@@ -152,6 +151,7 @@ the header read as one row.
 | Token | Value | Use |
 |---|---|---|
 | `settingsWindow` | 720 × 520 | Settings window content size |
+| `settingsSidebar` | 215 | Settings sidebar width, fixed |
 
 ### Pane header
 
@@ -183,8 +183,6 @@ the header read as one row.
 | Token | Value | Use |
 |---|---|---|
 | `Icon.sidebar` | 16 | sidebar symbol |
-| `Icon.settingsTile` | 20 | Settings sidebar icon tile |
-| `Icon.settingsGlyph` | 11 | symbol inside a Settings tile |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 
@@ -359,24 +357,27 @@ the header read as one row.
     `sceneBridgingOptions` for toolbars and title.
   - There is no SwiftUI `Settings` scene.
 - `NavigationSplitView` with `List(.sidebar)`, `.toolbar(removing: .sidebarToggle)`,
-  a fixed sidebar width, and `.searchable` at the top of the sidebar. Panes
-  are `Form(.grouped)`.
-- Sidebar rows are `Label(title, systemImage:)`: monochrome symbols in the
-  accent colour, no tiles, no gradients, evenly spaced groups.
+  `Size.settingsSidebar` as the fixed width, and `.searchable` at the top of
+  the sidebar. Panes are `Form(.grouped)` and scroll.
+- Sidebar groups carry no headings: General, Interface, Themes, Terminal;
+  Shortcuts, Notifications, Remote Hosts; Developer. Rows are
+  `Label(title, systemImage:)`: monochrome symbols in the accent colour, no
+  tiles, no gradients, even gaps between groups.
 - Appearance is one control: Themes › Appearance (System, Light, Dark) with a
-  preview. It is not duplicated in Interface or the View menu.
+  preview of the effective palette. It is not duplicated in Interface or the
+  View menu.
 - Shortcuts: rows are `LabeledContent(action) { recorder }`, filtered by the
-  window's search. Unbound rows show "None" in secondary text. Click to
-  record, Escape cancels, Delete clears.
-- Terminal: the font picker lists "SF Mono" first, then installed fixed-pitch
-  families, each drawn in its own face. Cursor colour, Blink cursor and Hide
-  pointer while typing are controls. The preview uses the terminal palette
-  and cell metrics.
+  window's search, which also filters the sidebar. Unbound rows show "None"
+  in secondary text. Click to record, Escape cancels, Delete clears.
+- Terminal: the font picker lists "SF Mono" (stored value `""`) first, then
+  installed fixed-pitch families, each drawn in its own face. Cursor colour,
+  Blink cursor and Hide pointer while typing are controls. The preview uses
+  the terminal palette for the effective appearance, the selected face and
+  size, and a cursor cell in the configured colour.
 - Interface: "Dim inactive panes" and "Translucent panes" toggles. The second
   is disabled, with a footnote, while Reduce Transparency is on.
-- Sections: General, Remote Hosts, Interface, Themes, Terminal, Shortcuts,
-  Notifications, Developer. Every control reads and writes `config.toml` or
-  opens a system panel.
+- Every control reads and writes `config.toml` or opens a system panel, and a
+  change applies live.
 - Empty states: SF Symbol 28 pt, headline, one caption, one capsule button.
 
 ### Sheets

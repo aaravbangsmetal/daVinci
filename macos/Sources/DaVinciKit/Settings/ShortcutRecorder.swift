@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// A push button that shows a binding as menu glyphs (`⇧⌘D`) and records the
-/// next key chord when clicked. Escape cancels, Delete clears. The button is
-/// a stock `NSButton`; recording uses a local event monitor so no key reaches
-/// the terminal while it runs.
+/// A borderless button that shows a binding as menu glyphs (`⇧⌘D`) and
+/// records the next key chord when clicked. An unbound action reads "None"
+/// in secondary text, so the pane stays quiet. Escape cancels, Delete clears.
+/// Recording uses a local event monitor so no key reaches the terminal while
+/// it runs.
 struct ShortcutRecorder: NSViewRepresentable {
     let title: String
     let binding: ShortcutBinding?
@@ -14,9 +15,10 @@ struct ShortcutRecorder: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.toggle(_:)))
-        button.bezelStyle = .push
+        button.isBordered = false
         button.setButtonType(.pushOnPushOff)
         button.font = DesignTokens.Font.body
+        button.setContentHuggingPriority(.required, for: .horizontal)
         context.coordinator.button = button
         return button
     }
@@ -50,8 +52,17 @@ struct ShortcutRecorder: NSViewRepresentable {
 
         func refresh() {
             guard let button else { return }
-            let text = isRecording ? "Type Shortcut" : (binding?.display ?? "Record Shortcut")
-            button.title = text
+            let text = ShortcutRecorderDisplay.title(for: binding, isRecording: isRecording)
+            let color = binding == nil && !isRecording
+                ? NSColor.secondaryLabelColor
+                : NSColor.labelColor
+            button.attributedTitle = NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: DesignTokens.Font.body,
+                    .foregroundColor: color,
+                ]
+            )
             button.state = isRecording ? .on : .off
             button.setAccessibilityLabel("\(actionTitle) shortcut")
             button.setAccessibilityValue(isRecording ? "Recording" : (binding?.description ?? "none"))
@@ -102,6 +113,15 @@ struct ShortcutRecorder: NSViewRepresentable {
             }
             return true
         }
+    }
+}
+
+/// The recorder's visible text, kept apart from the button so it is testable
+/// without events.
+public enum ShortcutRecorderDisplay {
+    public static func title(for binding: ShortcutBinding?, isRecording: Bool) -> String {
+        if isRecording { return "Type Shortcut\u{2026}" }
+        return binding?.display ?? "None"
     }
 }
 

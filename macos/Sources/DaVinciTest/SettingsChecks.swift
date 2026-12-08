@@ -1,14 +1,240 @@
+import AppKit
 import DaVinciKit
 import Foundation
 
 @MainActor
 enum SettingsChecks {
     static func run(_ check: (String, Bool) -> Void) {
+        sidebarChecks(check)
+        sourceChecks(check)
+        terminalCatalogChecks(check)
+        translucencyChecks(check)
+        shortcutDisplayChecks(check)
+        roundTripChecks(check)
         patchChecks(check)
         mergeChecks(check)
         modelChecks(check)
         recorderChecks(check)
         machineChecks(check)
+    }
+
+    private static func sidebarChecks(_ check: (String, Bool) -> Void) {
+        let expected = [
+            ["general", "interface", "themes", "terminal"],
+            ["shortcuts", "notifications", "machines"],
+            ["developer"],
+        ]
+        check(
+            "settings sidebar: the groups and their order",
+            SettingsView.sectionGroups == expected
+        )
+        check(
+            "settings sidebar: every section appears once",
+            SettingsView.sectionNames.count == 8
+                && Set(SettingsView.sectionNames).count == 8
+        )
+
+        let sections = SettingsView.sectionNames
+        let appearanceSections = sections.filter {
+            SettingsView.controls(in: $0).contains("appearance")
+        }
+        check(
+            "settings sidebar: appearance is only in Themes",
+            appearanceSections == ["themes"]
+                && !SettingsView.controls(in: "interface").contains("appearance")
+        )
+        let controlCounts = Dictionary(grouping: sections.flatMap {
+            SettingsView.controls(in: $0).map { $0 }
+        }) { $0 }.mapValues(\.count)
+        check(
+            "settings sidebar: each control lives in one pane",
+            controlCounts.values.allSatisfy { $0 == 1 }
+        )
+
+        let symbols = sections.compactMap { SettingsView.symbol(for: $0) }
+        check(
+            "settings sidebar: every symbol resolves and is distinct",
+            symbols.count == sections.count
+                && Set(symbols).count == symbols.count
+                && symbols.allSatisfy {
+                    NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil
+                }
+        )
+        check(
+            "settings sidebar: the window title follows the pane",
+            SettingsView.title(for: "machines") == "Remote Hosts"
+                && SettingsView.title(for: "themes") == "Themes"
+        )
+    }
+
+    private static func sourceChecks(_ check: (String, Bool) -> Void) {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("DaVinciKit/Settings")
+        let pane = (try? String(contentsOf: sources.appendingPathComponent("SettingsPane.swift"), encoding: .utf8)) ?? ""
+        let panes = (try? String(contentsOf: sources.appendingPathComponent("SettingsPanes.swift"), encoding: .utf8)) ?? ""
+        check(
+            "settings sidebar: no icon tiles or gradients remain",
+            !pane.contains(".gradient")
+                && !pane.contains("settingsTile")
+                && !pane.contains("settingsGlyph")
+        )
+        check(
+            "settings themes: the old appearance buttons are gone",
+            !panes.contains("Always Light")
+                && !panes.contains("Always Dark")
+                && !panes.contains("Use System")
+                && !panes.contains("Record Shortcut")
+        )
+    }
+
+    private static func terminalCatalogChecks(_ check: (String, Bool) -> Void) {
+        let choices = TerminalFontCatalog.choices(installed: ["Menlo", "PT Mono"], current: "")
+        check(
+            "settings terminal: SF Mono is first with an empty value",
+            choices.first == TerminalFontCatalog.system
+                && choices.first?.name == "SF Mono"
+                && choices.first?.family == ""
+        )
+        check(
+            "settings terminal: installed families follow the system face",
+            choices.dropFirst().map(\.name) == ["Menlo", "PT Mono"]
+        )
+        check(
+            "settings terminal: the system face is not repeated as a family",
+            TerminalFontCatalog.choices(installed: ["SF Mono", "Menlo"], current: "")
+                .map(\.name) == ["SF Mono", "Menlo"]
+        )
+        check(
+            "settings terminal: a missing current family stays selectable",
+            TerminalFontCatalog.choices(installed: ["Menlo"], current: "Missing Face")
+                .map(\.family) == ["", "Missing Face", "Menlo"]
+        )
+        check(
+            "settings terminal: every entry is a named face",
+            choices.allSatisfy { !$0.name.isEmpty && !$0.name.hasPrefix(".") }
+        )
+        let installed = TerminalFontCatalog.installedChoices()
+        check(
+            "settings terminal: the installed picker starts with SF Mono and lists a family",
+            installed.first == TerminalFontCatalog.system && installed.count > 1
+        )
+    }
+
+    private static func translucencyChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings interface: translucency is unavailable with Reduce Transparency",
+            !TranslucencyAvailability.isEnabled(reduceTransparency: true)
+                && TranslucencyAvailability.isEnabled(reduceTransparency: false)
+        )
+    }
+
+    private static func shortcutDisplayChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings shortcuts: an unbound action shows None",
+            ShortcutRecorderDisplay.title(for: nil, isRecording: false) == "None"
+        )
+        check(
+            "settings shortcuts: clicking asks for a chord",
+            ShortcutRecorderDisplay.title(for: nil, isRecording: true) == "Type Shortcut\u{2026}"
+        )
+        let chord = ShortcutBinding([.command, .shift], .d)
+        check(
+            "settings shortcuts: a bound action shows its glyphs",
+            ShortcutRecorderDisplay.title(for: chord, isRecording: false) == chord.display
+        )
+
+        check(
+            "settings shortcuts: the search matches a title",
+            ShortcutFilter.matches("Split Right", action: .splitRight, binding: nil)
+                && !ShortcutFilter.matches("no such action", action: .splitRight, binding: nil)
+        )
+        check(
+            "settings shortcuts: the search matches a key chord",
+            ShortcutFilter.matches("shift", action: .splitRight, binding: chord)
+        )
+
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([], to: url)
+            let model = SettingsModel(url: url, config: .default)
+            check(
+                "settings shortcuts: the window search keeps the pane visible",
+                ShortcutFilter.matches("Command Palette", model: model)
+                    && !ShortcutFilter.matches("no such action", model: model)
+            )
+        }
+    }
+
+    private static func roundTripChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([], to: url)
+            let model = SettingsModel(url: url, config: .default)
+
+            model.paneDimInactive = false
+            model.commit(.paneDimInactive)
+            _ = waitUntil(2) { !model.isSaving }
+            model.paneTranslucent = true
+            model.commit(.paneTranslucent)
+            _ = waitUntil(2) { !model.isSaving }
+            model.cursorBlink = false
+            model.commit(.cursorBlink)
+            _ = waitUntil(2) { !model.isSaving }
+            model.hideMouseWhileTyping = false
+            model.commit(.hideMouseWhileTyping)
+            _ = waitUntil(2) { !model.isSaving }
+            model.cursorColor = .accent
+            model.commitCursorColor()
+            _ = waitUntil(2) { !model.isSaving }
+            model.fontFamily = "Menlo"
+            model.commitFontFamily()
+            _ = waitUntil(2) { !model.isSaving }
+            model.fontSize = 15
+            model.commitFontSize()
+            _ = waitUntil(2) { !model.isSaving }
+            model.appearance = .dark
+            model.commitAppearance()
+            _ = waitUntil(2) { !model.isSaving }
+
+            guard let data = try? Data(contentsOf: url),
+                  let final = try? ConfigLoader.parse(data)
+            else {
+                check("settings round trip: the new controls write their keys", false)
+                return
+            }
+            check(
+                "settings round trip: the interface toggles write their keys",
+                final.paneDimInactive == false && final.paneTranslucent == true
+            )
+            check(
+                "settings round trip: the cursor controls write their keys",
+                final.cursorBlink == false
+                    && final.hideMouseWhileTyping == false
+                    && final.cursorColor == .accent
+            )
+            check(
+                "settings round trip: the font and appearance write their keys",
+                final.terminalFontFamily == "Menlo"
+                    && final.terminalFontSize == 15
+                    && final.appearance == .dark
+            )
+
+            model.fontFamily = ""
+            model.commitFontFamily()
+            _ = waitUntil(2) { !model.isSaving }
+            guard let empty = try? Data(contentsOf: url),
+                  let emptyText = String(data: empty, encoding: .utf8),
+                  let emptied = try? ConfigLoader.parse(empty)
+            else {
+                check("settings round trip: SF Mono writes an empty family", false)
+                return
+            }
+            check(
+                "settings round trip: SF Mono writes an empty family",
+                emptied.terminalFontFamily.isEmpty
+                    && emptyText.contains("terminal.font.family = \"\"")
+            )
+        }
     }
 
     private static func patchChecks(_ check: (String, Bool) -> Void) {

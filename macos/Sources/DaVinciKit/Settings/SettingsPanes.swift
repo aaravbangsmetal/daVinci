@@ -56,20 +56,28 @@ struct GeneralPane: View {
 
 struct InterfacePane: View {
     @ObservedObject var model: SettingsModel
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         PaneForm(model: model) {
             Section {
-                Picker("Color scheme", selection: appearance) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        Label(mode.settingsTitle, systemImage: mode.settingsSymbol).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Appearance")
+                SettingToggle(
+                    model: model,
+                    flag: .paneDimInactive,
+                    title: "Dim inactive panes",
+                    detail: "Quiet the panes that are not taking input while more than one is open."
+                )
+                SettingToggle(
+                    model: model,
+                    flag: .paneTranslucent,
+                    title: "Translucent panes",
+                    detail: "Let the window material show behind the pane paper."
+                )
+                .disabled(!TranslucencyAvailability.isEnabled(reduceTransparency: reduceTransparency))
             } footer: {
-                FooterNote("System follows the appearance set in macOS System Settings.")
+                if reduceTransparency {
+                    FooterNote("Unavailable while Reduce Transparency is on.")
+                }
             }
 
             Section("Window") {
@@ -86,9 +94,13 @@ struct InterfacePane: View {
             }
         }
     }
+}
 
-    private var appearance: Binding<AppearanceMode> {
-        Binding(get: { model.appearance }, set: { model.appearance = $0; model.commitAppearance() })
+/// The Translucent panes switch follows the system accessibility setting, so
+/// the pane renderer and the control agree on when translucency applies.
+public enum TranslucencyAvailability {
+    public static func isEnabled(reduceTransparency: Bool) -> Bool {
+        !reduceTransparency
     }
 }
 
@@ -100,54 +112,28 @@ struct ThemesPane: View {
 
     var body: some View {
         PaneForm(model: model) {
-            themeSection(.light, title: "Light Mode")
-            themeSection(.dark, title: "Dark Mode")
             Section {
-                LabeledContent("Follow macOS") {
-                    Button("Use System") { set(.system) }
-                        .disabled(model.appearance == .system)
+                Picker("Appearance", selection: appearance) {
+                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                        Text(mode.settingsTitle).tag(mode)
+                    }
                 }
+                .pickerStyle(.segmented)
+
+                ThemePreview(variant: previewVariant)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } footer: {
-                FooterNote("daVinci has a light and a dark palette. System switches between them with macOS.")
+                FooterNote("System follows the appearance set in macOS Settings.")
             }
         }
     }
 
-    private func themeSection(_ variant: TerminalThemeVariant, title: String) -> some View {
-        let active = activeVariant == variant
-        return Section {
-            ThemePreview(variant: variant)
-                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
-                .accessibilityLabel("\(title) palette preview")
-            LabeledContent {
-                Button(variant == .light ? "Always Light" : "Always Dark") {
-                    set(variant == .light ? .light : .dark)
-                }
-                .disabled(model.appearance == (variant == .light ? .light : .dark))
-            } label: {
-                RowLabel("Built-in", detail: active ? "In use now" : nil)
-            }
-        } header: {
-            HStack(spacing: DesignTokens.Space.xs) {
-                Text(title)
-                if active {
-                    Text("\u{2014} Active").foregroundStyle(.secondary)
-                }
-            }
-        }
+    private var appearance: Binding<AppearanceMode> {
+        Binding(get: { model.appearance }, set: { model.appearance = $0; model.commitAppearance() })
     }
 
-    private var activeVariant: TerminalThemeVariant {
-        switch model.appearance {
-        case .light: .light
-        case .dark: .dark
-        case .system: colorScheme == .dark ? .dark : .light
-        }
-    }
-
-    private func set(_ mode: AppearanceMode) {
-        model.appearance = mode
-        model.commitAppearance()
+    private var previewVariant: TerminalThemeVariant {
+        ThemePreviewResolver.variant(for: model.appearance, colorScheme: colorScheme)
     }
 }
 
@@ -160,10 +146,10 @@ struct TerminalPane: View {
         PaneForm(model: model) {
             Section("Typography") {
                 Picker("Terminal font", selection: familyBinding) {
-                    Text("Built-in").tag("")
-                    Divider()
-                    ForEach(families, id: \.self) { family in
-                        Text(family).tag(family)
+                    ForEach(choices) { choice in
+                        Text(choice.name)
+                            .font(font(for: choice.family))
+                            .tag(choice.family)
                     }
                 }
                 LabeledContent("Font size") {
@@ -175,11 +161,30 @@ struct TerminalPane: View {
                             .labelsHidden()
                     }
                 }
-                Text("~/project $ make check\nBuild complete (1.24 s)")
-                    .font(previewFont)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("Font preview")
+                TerminalPreview(
+                    family: model.fontFamily,
+                    size: model.fontSize,
+                    cursorColor: model.cursorColor
+                )
+            }
+
+            Section("Cursor") {
+                Picker("Cursor color", selection: cursorColorBinding) {
+                    Text("Text Color").tag(CursorColorMode.text)
+                    Text("Accent Color").tag(CursorColorMode.accent)
+                }
+                SettingToggle(
+                    model: model,
+                    flag: .cursorBlink,
+                    title: "Blink cursor",
+                    detail: "The program can still ask for a steady cursor."
+                )
+                SettingToggle(
+                    model: model,
+                    flag: .hideMouseWhileTyping,
+                    title: "Hide pointer while typing",
+                    detail: "Move the mouse to show it again."
+                )
             }
 
             Section {
@@ -212,20 +217,21 @@ struct TerminalPane: View {
         }
     }
 
-    private var families: [String] {
-        var list = MonospacedFamilies.all
-        let current = model.fontFamily
-        if !current.isEmpty, !list.contains(current) { list.insert(current, at: 0) }
-        return list
+    private var choices: [TerminalFontChoice] {
+        TerminalFontCatalog.installedChoices(current: model.fontFamily)
     }
 
-    private var previewFont: Font {
-        if model.fontFamily.isEmpty { return .system(size: model.fontSize, design: .monospaced) }
-        return .custom(model.fontFamily, size: model.fontSize)
+    private func font(for family: String) -> Font {
+        if family.isEmpty { return .system(.body, design: .monospaced) }
+        return .custom(family, size: DesignTokens.Font.body.pointSize)
     }
 
     private var familyBinding: Binding<String> {
         Binding(get: { model.fontFamily }, set: { model.fontFamily = $0; model.commitFontFamily() })
+    }
+
+    private var cursorColorBinding: Binding<CursorColorMode> {
+        Binding(get: { model.cursorColor }, set: { model.cursorColor = $0; model.commitCursorColor() })
     }
 
     private var sizeBinding: Binding<Double> {
@@ -239,14 +245,98 @@ struct TerminalPane: View {
     }
 }
 
+/// One font choice. The empty family is the system monospaced face, which the
+/// terminal calls "SF Mono"; every other entry is an installed family drawn in
+/// its own face.
+public struct TerminalFontChoice: Identifiable, Equatable, Sendable {
+    public let name: String
+    public let family: String
+
+    public var id: String { family }
+
+    public init(name: String, family: String) {
+        self.name = name
+        self.family = family
+    }
+}
+
+/// The font picker's order: the system face first, then installed fixed-pitch
+/// families. A family that is still set in the file but no longer installed
+/// stays selectable so the setting is not silently replaced.
+public enum TerminalFontCatalog {
+    public static let system = TerminalFontChoice(name: "SF Mono", family: "")
+
+    @MainActor
+    public static func installedChoices(current: String = "") -> [TerminalFontChoice] {
+        choices(installed: MonospacedFamilies.all, current: current)
+    }
+
+    public static func choices(
+        installed: [String],
+        current: String = ""
+    ) -> [TerminalFontChoice] {
+        var families = installed.filter {
+            !$0.isEmpty && $0 != system.name && $0 != system.family
+        }
+        if !current.isEmpty, !families.contains(current) {
+            families.insert(current, at: 0)
+        }
+        return [system] + families.map { TerminalFontChoice(name: $0, family: $0) }
+    }
+}
+
+/// The preview line uses the terminal palette for the effective appearance,
+/// the selected face and size, and a cursor cell in the configured colour.
+private struct TerminalPreview: View {
+    let family: String
+    let size: Double
+    let cursorColor: CursorColorMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: TerminalPalette {
+        TerminalTheme.palette(for: colorScheme == .dark ? .dark : .light)
+    }
+
+    private var font: Font {
+        if family.isEmpty { return .system(size: size, design: .monospaced) }
+        return .custom(family, size: size)
+    }
+
+    private var fill: Color {
+        cursorColor == .accent ? palette.cursor.swiftUIColor : palette.foreground.swiftUIColor
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("daVinci ~ $ make check")
+                .foregroundStyle(palette.foreground.swiftUIColor)
+            Text(" ")
+                .background(fill)
+        }
+        .font(font)
+        .lineLimit(1)
+        .padding(DesignTokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.background.swiftUIColor)
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Terminal preview")
+    }
+}
+
 /// Installed fixed-pitch families, read once. The terminal grid needs equal
 /// advances, so proportional families are not offered.
 @MainActor
 enum MonospacedFamilies {
     static let all: [String] = NSFontManager.shared.availableFontFamilies.filter { family in
         guard !family.hasPrefix("."),
-              let font = NSFont(name: family, size: 13)
-                ?? NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 13)
+              let font = NSFont(name: family, size: DesignTokens.Font.monoSize)
+                ?? NSFontManager.shared.font(
+                    withFamily: family,
+                    traits: [],
+                    weight: 5,
+                    size: DesignTokens.Font.monoSize
+                )
         else { return false }
         return font.isFixedPitch
     }
@@ -256,24 +346,28 @@ enum MonospacedFamilies {
 
 struct ShortcutsPane: View {
     @ObservedObject var model: SettingsModel
-    @State private var filter = ""
+    let query: String
 
     var body: some View {
         PaneForm(model: model) {
-            Section {
-                TextField("Filter", text: $filter, prompt: Text("Filter by name or key, such as cmd+k"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-            } footer: {
-                FooterNote("Click a key combination and press a new one. Escape cancels; Delete leaves the action unbound so programs receive the keys.")
-            }
-
-            ForEach(ShortcutAction.Group.allCases) { group in
-                let actions = group.actions.filter(matches)
-                if !actions.isEmpty {
-                    Section(group.rawValue) {
-                        ForEach(actions) { action in
+            if visibleGroups.isEmpty {
+                Section {
+                    Text(emptyMessage)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                ForEach(visibleGroups) { entry in
+                    Section {
+                        ForEach(entry.actions) { action in
                             row(action)
+                        }
+                    } header: {
+                        Text(entry.group.rawValue)
+                    } footer: {
+                        if entry.group == visibleGroups.first?.group {
+                            FooterNote(
+                                "Click a key combination and press a new one. Escape cancels; Delete leaves the action unbound so programs receive the keys."
+                            )
                         }
                     }
                 }
@@ -296,7 +390,7 @@ struct ShortcutsPane: View {
     }
 
     private func row(_ action: ShortcutAction) -> some View {
-        LabeledContent {
+        LabeledContent(action.title) {
             HStack(spacing: DesignTokens.Space.s) {
                 if model.currentShortcut(for: action) != model.defaultShortcut(for: action) {
                     Button {
@@ -316,18 +410,58 @@ struct ShortcutsPane: View {
                 }
                 .fixedSize()
             }
-        } label: {
-            Text(action.title)
-                .help(action.detail)
+        }
+        .help(action.detail)
+    }
+
+    private struct GroupActions: Identifiable {
+        let group: ShortcutAction.Group
+        let actions: [ShortcutAction]
+
+        var id: String { group.id }
+    }
+
+    private var visibleGroups: [GroupActions] {
+        ShortcutAction.Group.allCases.compactMap { group in
+            let actions = group.actions.filter {
+                ShortcutFilter.matches(
+                    query,
+                    action: $0,
+                    binding: model.currentShortcut(for: $0)
+                )
+            }
+            return actions.isEmpty ? nil : GroupActions(group: group, actions: actions)
         }
     }
 
-    private func matches(_ action: ShortcutAction) -> Bool {
-        let needle = filter.trimmingCharacters(in: .whitespaces)
+    private var emptyMessage: String {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        return "No shortcuts match \u{201C}\(needle)\u{201D}."
+    }
+}
+
+/// The one filter for shortcut rows. The window's search field and the sidebar
+/// both use it, so a search for a key shows the matching actions.
+public enum ShortcutFilter {
+    public static func matches(
+        _ query: String,
+        action: ShortcutAction,
+        binding: ShortcutBinding?
+    ) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return true }
-        let binding = model.currentShortcut(for: action)
-        let fields = [action.title, action.detail, action.rawValue, binding?.description ?? "", binding?.display ?? ""]
+        let fields = [
+            action.title, action.detail, action.rawValue,
+            binding?.description ?? "", binding?.display ?? "",
+        ]
         return fields.contains { $0.localizedCaseInsensitiveContains(needle) }
+    }
+
+    @MainActor
+    public static func matches(_ query: String, model: SettingsModel) -> Bool {
+        ShortcutAction.allCases.contains {
+            matches(query, action: $0, binding: model.currentShortcut(for: $0))
+        }
     }
 }
 
