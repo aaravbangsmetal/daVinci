@@ -52,10 +52,15 @@ plutil -extract LSApplicationCategoryType raw -o - "$plist" >/dev/null ||
 if plutil -extract LSEnvironment xml1 -o - "$plist" >/dev/null 2>&1; then
   fail "release bundle leaks a dev environment"
 fi
-# The app ships no icon so macOS shows its default application icon.
-! plutil -extract CFBundleIconFile raw -o - "$plist" >/dev/null 2>&1 ||
-  fail "bundle sets a custom app icon"
-! ls "$bundle/Contents/Resources/"*.icns >/dev/null 2>&1 || fail "bundle ships an .icns"
+# The bundle carries the compiled layered icon when actool is available.
+if xcrun --find actool >/dev/null 2>&1; then
+  [ "$(plutil -extract CFBundleIconName raw -o - "$plist")" = AppIcon ] ||
+    fail "bundle has no app icon name"
+  [ "$(plutil -extract CFBundleIconFile raw -o - "$plist")" = AppIcon ] ||
+    fail "bundle has no app icon file"
+  [ -f "$bundle/Contents/Resources/Assets.car" ] || fail "bundle has no Assets.car"
+  [ -f "$bundle/Contents/Resources/AppIcon.icns" ] || fail "bundle has no AppIcon.icns"
+fi
 [ -f "$bundle/Contents/Resources/LICENSE" ] || fail "LICENSE is missing"
 [ -f "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ] || fail "notices are missing"
 agent="$bundle/Contents/Library/LaunchAgents/com.davinci.app.agent.plist"

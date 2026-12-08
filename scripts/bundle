@@ -202,6 +202,36 @@ for document in LICENSE THIRD_PARTY_NOTICES.md; do
   fi
 done
 
+# Compile the layered Icon Composer document when this toolchain can. macOS
+# 26 uses Assets.car; the .icns is the fallback for 14-15. A toolchain
+# without actool still builds a bundle, just without an icon.
+icon_compiled=0
+icon_source="$root/brand/AppIcon.icon"
+if [ -d "$icon_source" ]; then
+  if xcrun --find actool >/dev/null 2>&1; then
+    partial="$bundle/Contents/.icon-partial.plist"
+    if xcrun actool "$icon_source" \
+        --compile "$bundle/Contents/Resources" \
+        --platform macosx \
+        --minimum-deployment-target 14.0 \
+        --app-icon AppIcon \
+        --output-partial-info-plist "$partial" \
+        --target-device mac \
+        --enable-on-demand-resources NO >/dev/null 2>&1 &&
+       [ -f "$bundle/Contents/Resources/Assets.car" ] &&
+       [ -f "$bundle/Contents/Resources/AppIcon.icns" ]; then
+      icon_compiled=1
+    else
+      printf 'bundle: warning: actool could not compile brand/AppIcon.icon; the bundle has no app icon\n' >&2
+      rm -f "$bundle/Contents/Resources/Assets.car" \
+            "$bundle/Contents/Resources/AppIcon.icns"
+    fi
+    rm -f "$partial"
+  else
+    printf 'bundle: warning: actool is unavailable; the bundle has no app icon\n' >&2
+  fi
+fi
+
 plist="$bundle/Contents/Info.plist"
 {
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
@@ -217,6 +247,10 @@ plist="$bundle/Contents/Info.plist"
   printf '\t<key>CFBundlePackageType</key><string>APPL</string>\n'
   printf '\t<key>CFBundleShortVersionString</key><string>%s</string>\n' "$(xml_escape "$version")"
   printf '\t<key>CFBundleVersion</key><string>%s</string>\n' "$(xml_escape "$build_number")"
+  if [ "$icon_compiled" = 1 ]; then
+    printf '\t<key>CFBundleIconName</key><string>AppIcon</string>\n'
+    printf '\t<key>CFBundleIconFile</key><string>AppIcon</string>\n'
+  fi
   printf '\t<key>LSMinimumSystemVersion</key><string>14.0</string>\n'
   if [ "$profile" = release ]; then
     printf '\t<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>\n'
