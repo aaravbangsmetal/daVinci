@@ -3,9 +3,11 @@ import DaVinciKit
 import SwiftUI
 
 /// `--settings-shots <dir>` renders every Settings section in light and dark
-/// to PNG for review. It writes a scratch config so no real file is touched.
+/// to 2x PNG for review. It writes a scratch config so no real file is touched.
 @MainActor
 enum SettingsShots {
+    private static let scale: CGFloat = 2
+
     static func run(arguments: [String]) -> Int {
         guard let flag = arguments.firstIndex(of: "--settings-shots"), flag + 1 < arguments.count else {
             print("usage: davinci-app-test --settings-shots <dir>")
@@ -24,12 +26,16 @@ enum SettingsShots {
                 let model = SettingsModel(url: scratch, config: .default)
                 let hosting = NSHostingController(rootView: SettingsView(model: model, section: section))
                 hosting.sceneBridgingOptions = [.toolbars, .title]
+                hosting.sizingOptions = []
                 let window = NSWindow(contentViewController: hosting)
-                window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-                window.setContentSize(NSSize(width: 880, height: 720))
+                window.styleMask = [.titled, .closable, .fullSizeContentView]
+                window.toolbarStyle = .unified
+                window.setContentSize(DesignTokens.Size.settingsWindow)
+                window.title = SettingsView.title(for: section) ?? section
                 window.appearance = NSAppearance(named: appearance)
                 window.center()
-                window.orderFrontRegardless()
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.8))
                 if capture(window, to: directory.appendingPathComponent("settings-\(section)-\(appearanceName).png")) {
                     written += 1
@@ -38,24 +44,29 @@ enum SettingsShots {
             }
         }
         print("settings shots: wrote \(written) images to \(directory.path)")
-        return written > 0 ? 0 : 1
+        return written == SettingsView.sectionNames.count * 2 ? 0 : 1
     }
 
-    /// Prefers a real window capture so materials render as on screen; falls
-    /// back to drawing the frame view when capture is not permitted.
+    /// Draws the frame view into a 2x bitmap so the capture has the same pixel
+    /// density on every display and needs no Screen Recording permission.
     private static func capture(_ window: NSWindow, to url: URL) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), url.path]
-        try? process.run()
-        process.waitUntilExit()
-        if process.terminationStatus == 0, FileManager.default.fileExists(atPath: url.path) {
-            return true
-        }
-        guard let view = window.contentView?.superview,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-        else { return false }
-        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let view = window.contentView?.superview else { return false }
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return false }
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(bounds.width * scale),
+            pixelsHigh: Int(bounds.height * scale),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return false }
+        rep.size = bounds.size
+        view.cacheDisplay(in: bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else { return false }
         return (try? data.write(to: url)) != nil
     }
