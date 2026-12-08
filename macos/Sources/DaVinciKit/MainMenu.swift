@@ -21,6 +21,38 @@ public enum MainMenuBuilder {
         return mainMenu
     }
 
+    /// Installs the one menu bar the app runs with. The app menu gains the
+    /// Services submenu, the Window menu gains AppKit's window list, and the
+    /// Help menu gains its search field.
+    @MainActor
+    public static func install(
+        into application: NSApplication,
+        delegate: AppDelegate,
+        appName: String = DaVinciApplication.appName
+    ) {
+        let menu = make(appName: appName, settingsTarget: delegate, commandTarget: delegate)
+
+        let services = NSMenu(title: "Services")
+        if let appMenu = menu.items.first?.submenu,
+           let hide = appMenu.items.firstIndex(where: {
+               $0.action == #selector(NSApplication.hide(_:))
+           }) {
+            let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+            servicesItem.submenu = services
+            appMenu.insertItem(servicesItem, at: hide)
+            appMenu.insertItem(.separator(), at: hide + 1)
+        }
+
+        application.mainMenu = menu
+        application.servicesMenu = services
+        application.windowsMenu = submenu(titled: "Window", in: menu)
+        application.helpMenu = submenu(titled: "Help", in: menu)
+    }
+
+    private static func submenu(titled title: String, in menu: NSMenu) -> NSMenu? {
+        menu.items.first { $0.submenu?.title == title }?.submenu
+    }
+
     // MARK: - App
 
     private static func appMenu(

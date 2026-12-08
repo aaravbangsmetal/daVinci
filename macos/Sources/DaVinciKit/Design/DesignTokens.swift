@@ -110,6 +110,14 @@ public enum DesignTokens {
         public static let paneMinimum: CGFloat = 80
     }
 
+    // MARK: Sizes
+
+    /// Fixed sizes that are neither a height nor a spacing.
+    public enum Size {
+        /// The Settings window's content size, in points.
+        public static let settingsWindow = NSSize(width: 720, height: 520)
+    }
+
     // MARK: Lines and alpha
 
     public enum Line {

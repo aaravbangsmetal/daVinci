@@ -7,7 +7,8 @@ import SwiftUI
 /// merging lives in `SettingsModel` and `ConfigWriter`.
 public struct SettingsView: View {
     @ObservedObject private var model: SettingsModel
-    @State private var selection: SettingsPane? = .general
+    @AppStorage(SettingsSelection.lastPaneKey) private var lastPane = SettingsPane.general.rawValue
+    @State private var selection: SettingsPane?
     @State private var query = ""
     @State private var back: [SettingsPane] = []
     @State private var forward: [SettingsPane] = []
@@ -15,6 +16,7 @@ public struct SettingsView: View {
 
     public init(model: SettingsModel) {
         self.model = model
+        _selection = State(initialValue: SettingsSelection.restoredPane())
     }
 
     /// Opens on the section with this raw name, for visual checks.
@@ -34,8 +36,14 @@ public struct SettingsView: View {
             detail
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 700, idealWidth: 880, minHeight: 500, idealHeight: 720)
+        .frame(
+            minWidth: DesignTokens.Size.settingsWindow.width,
+            minHeight: DesignTokens.Size.settingsWindow.height
+        )
         .onChange(of: selection) { old, new in
+            if let new {
+                lastPane = new.rawValue
+            }
             guard !navigating, let old, old != new else { return }
             back.append(old)
             forward.removeAll()
@@ -232,6 +240,26 @@ struct SettingsEmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignTokens.Space.xxxl)
+    }
+}
+
+/// The last pane the Settings window showed, restored on the next open.
+public enum SettingsSelection {
+    /// The `UserDefaults` key shared with `@AppStorage` in `SettingsView`.
+    public static let lastPaneKey = "settings.lastPane"
+
+    /// The pane to show when Settings opens, or General when nothing valid is
+    /// stored.
+    static func restoredPane(from defaults: UserDefaults = .standard) -> SettingsPane {
+        guard let raw = defaults.string(forKey: lastPaneKey),
+              let pane = SettingsPane(rawValue: raw)
+        else { return .general }
+        return pane
+    }
+
+    /// The raw name of the pane to show, for checks.
+    public static func restoredPaneName(from defaults: UserDefaults = .standard) -> String {
+        restoredPane(from: defaults).rawValue
     }
 }
 

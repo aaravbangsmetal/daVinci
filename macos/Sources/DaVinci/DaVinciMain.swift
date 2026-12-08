@@ -1,11 +1,18 @@
+import AppKit
 import DaVinciKit
-import SwiftUI
 
 @main
-struct DaVinciMain: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+enum DaVinciMain {
+    /// `NSApplication.delegate` is weak, so the entry point holds the delegate
+    /// for the life of the process.
+    @MainActor private static var delegate: AppDelegate?
 
-    var body: some Scene {
-        DaVinciSettingsScene(delegate: delegate)
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        Self.delegate = delegate
+        app.delegate = delegate
+        app.run()
     }
 }
