@@ -42,5 +42,91 @@ enum PaneProgramChecks {
         check("program: control characters are removed", hostile.name == "vim[31m")
         check("program: titles are bounded", (hostile.title?.count ?? 0) <= 128)
         check("program: empty answers stay empty", namer.displayName(for: PaneProgramInfo(), readsFiles: true) == nil)
+
+        titleChecks(check)
+        exitChecks(check, namer: namer)
+    }
+
+    /// The four pane title states, in their order of precedence.
+    private static func titleChecks(_ check: (String, Bool) -> Void) {
+        let home = "/Users/person"
+        let renamed = PaneTitle(
+            explicitName: "build",
+            programName: "zsh",
+            cwd: home + "/code/daVinci",
+            home: home
+        )
+        check("pane title: a rename wins", renamed.title == "build")
+        check("pane title: the directory is still the subtitle", renamed.directory == "~/code/daVinci")
+
+        let program = PaneTitle(
+            explicitName: nil,
+            programName: "vim",
+            cwd: home + "/code",
+            home: home
+        )
+        check("pane title: the program beats the directory", program.title == "vim")
+        check("pane title: the home path is shortened", program.directory == "~/code")
+
+        let directory = PaneTitle(
+            explicitName: nil,
+            programName: nil,
+            cwd: home + "/code/daVinci/",
+            home: home
+        )
+        check("pane title: the directory name stands in", directory.title == "daVinci")
+        check("pane title: the full path is the subtitle", directory.directory == "~/code/daVinci/")
+
+        let starting = PaneTitle(explicitName: nil, programName: nil, cwd: nil, home: home)
+        check("pane title: nothing known starts neutrally", starting.title == "Starting…")
+        check(
+            "pane title: the starting state has no subtitle",
+            starting.directory == nil && starting.fullPath == nil
+        )
+        check("pane title: the starting state is not a session fallback", PaneTitle.starting != TabTitle.fallback)
+
+        let root = PaneTitle(explicitName: nil, programName: nil, cwd: "/", home: home)
+        check("pane title: the root keeps its slash", root.title == "/")
+
+        let blank = PaneTitle(explicitName: "  ", programName: "zsh", cwd: nil, home: home)
+        check("pane title: a blank rename falls through", blank.title == "zsh")
+
+        let casedRename = PaneTitle(explicitName: "Deploy", programName: "zsh", cwd: nil, home: home)
+        check("pane title: a rename keeps its case", casedRename.title == "Deploy")
+
+        let control = PaneTitle(explicitName: nil, programName: "vi\u{1b}m\n", cwd: nil, home: home)
+        check("pane title: program control characters are removed", control.title == "vim")
+
+        let long = PaneTitle(
+            explicitName: nil,
+            programName: String(repeating: "x", count: 500),
+            cwd: nil,
+            home: home
+        )
+        check("pane title: a program name is bounded", long.title.count == 128)
+    }
+
+    /// A program that exits leaves its last title behind; the header must not
+    /// keep showing a program that is no longer running.
+    private static func exitChecks(_ check: (String, Bool) -> Void, namer: PaneProgramNamer) {
+        let stale = PaneProgramInfo(title: "notes")
+        check(
+            "program: a title without a live process is not a name",
+            namer.displayName(for: stale, readsFiles: false) == nil
+        )
+        let directory = PaneTitle(
+            explicitName: nil,
+            programName: namer.displayName(for: stale, readsFiles: false),
+            cwd: "/tmp/project",
+            home: "/Users/person"
+        )
+        check("program: an exit falls back to the directory", directory.title == "project")
+        let starting = PaneTitle(
+            explicitName: nil,
+            programName: namer.displayName(for: PaneProgramInfo(), readsFiles: false),
+            cwd: nil,
+            home: "/Users/person"
+        )
+        check("program: an exit without a directory starts neutrally", starting.title == "Starting…")
     }
 }
