@@ -29,6 +29,25 @@ public struct WorkspaceRect: Equatable, Sendable {
     public var maxY: Int { y + height }
 }
 
+/// The readable minimum a pane's layout slot keeps. Width and height are
+/// separate because a pane is clamped against the axis its divider moves on.
+/// Zero leaves the model's ratio range unchanged.
+public struct WorkspacePaneMinimum: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = max(0, width)
+        self.height = max(0, height)
+    }
+
+    public static let none = WorkspacePaneMinimum(width: 0, height: 0)
+
+    func along(_ axis: WorkspaceAxis) -> Int {
+        axis == .horizontal ? width : height
+    }
+}
+
 public struct WorkspacePanePlacement: Equatable, Sendable {
     public let pane: WorkspaceID
     public let rect: WorkspaceRect
@@ -68,7 +87,8 @@ public struct WorkspaceDividerPlacement: Equatable, Sendable {
 public enum WorkspaceGeometry {
     public static func panes(
         of layout: SplitLayout,
-        in viewport: WorkspaceViewport
+        in viewport: WorkspaceViewport,
+        minimum: WorkspacePaneMinimum = .none
     ) -> [WorkspacePanePlacement] {
         if layout.zoomed {
             return [
@@ -80,25 +100,41 @@ public enum WorkspaceGeometry {
         }
         var result: [WorkspacePanePlacement] = []
         result.reserveCapacity(layout.paneCount)
-        writePanes(layout.root, .full, viewport, into: &result)
+        writePanes(layout.root, .full, viewport, minimum, into: &result)
         return result
     }
 
     public static func pane(
         _ pane: WorkspaceID,
         of layout: SplitLayout,
-        in viewport: WorkspaceViewport
+        in viewport: WorkspaceViewport,
+        minimum: WorkspacePaneMinimum = .none
     ) -> WorkspaceRect? {
-        panes(of: layout, in: viewport).first { $0.pane == pane }?.rect
+        panes(of: layout, in: viewport, minimum: minimum).first { $0.pane == pane }?.rect
     }
 
     public static func dividers(
         of layout: SplitLayout,
-        in viewport: WorkspaceViewport
+        in viewport: WorkspaceViewport,
+        minimum: WorkspacePaneMinimum = .none
     ) -> [WorkspaceDividerPlacement] {
         guard !layout.zoomed else { return [] }
         var result: [WorkspaceDividerPlacement] = []
-        writeDividers(layout.root, .full, viewport, into: &result)
+        writeDividers(layout.root, .full, viewport, minimum, into: &result)
+        return result
+    }
+
+    /// The ratio each split is drawn at for `viewport`. The model keeps the
+    /// values the user chose; this only clamps them against the readable
+    /// minimum, so a window resize never draws or reports a pane below it.
+    /// Each split is clamped against its own region and its own ratio.
+    public static func clampedRatios(
+        of layout: SplitLayout,
+        in viewport: WorkspaceViewport,
+        minimum: WorkspacePaneMinimum
+    ) -> [WorkspaceID: Double] {
+        var result: [WorkspaceID: Double] = [:]
+        collectRatios(layout.root, .full, viewport, minimum, into: &result)
         return result
     }
 
@@ -132,8 +168,12 @@ public enum WorkspaceGeometry {
         static let full = Bounds(x0: 0, x1: 1, y0: 0, y1: 1)
 
         func children(_ split: WorkspaceSplit) -> (Bounds, Bounds) {
+            children(split, ratio: WorkspaceGeometry.modelRatio(split))
+        }
+
+        func children(_ split: WorkspaceSplit, ratio: Double) -> (Bounds, Bounds) {
             let ratio = min(
-                max(split.ratio, WorkspaceLimits.minRatio),
+                max(ratio, WorkspaceLimits.minRatio),
                 WorkspaceLimits.maxRatio
             )
             switch split.axis {
@@ -151,6 +191,39 @@ public enum WorkspaceGeometry {
                 )
             }
         }
+    }
+
+    private static func modelRatio(_ split: WorkspaceSplit) -> Double {
+        min(max(split.ratio, WorkspaceLimits.minRatio), WorkspaceLimits.maxRatio)
+    }
+
+    /// The model ratio, clamped so both children keep the pane minimum on
+    /// this split's axis. A split too small for two minimums keeps the model
+    /// range so its divider still moves.
+    private static func effectiveRatio(
+        _ split: WorkspaceSplit,
+        _ bounds: Bounds,
+        _ viewport: WorkspaceViewport,
+        _ minimum: WorkspacePaneMinimum
+    ) -> Double {
+        let ratio = modelRatio(split)
+        let minimumPoints = minimum.along(split.axis)
+        guard minimumPoints > 0 else { return ratio }
+        let extent: Double
+        switch split.axis {
+        case .horizontal:
+            extent = (bounds.x1 - bounds.x0) * Double(viewport.width)
+        case .vertical:
+            extent = (bounds.y1 - bounds.y0) * Double(viewport.height)
+        }
+        guard extent > 0 else { return ratio }
+        // One point of slack absorbs the truncating pixel step, so the
+        // placed rectangle still meets the minimum exactly.
+        let minimumShare = Double(minimumPoints + 1) / extent
+        let lower = max(WorkspaceLimits.minRatio, minimumShare)
+        let upper = min(WorkspaceLimits.maxRatio, 1 - minimumShare)
+        guard lower <= upper else { return ratio }
+        return min(max(ratio, lower), upper)
     }
 
     private static func pixel(_ coordinate: Double, extent: Int) -> Int {
@@ -175,26 +248,45 @@ public enum WorkspaceGeometry {
         _ node: WorkspaceNode,
         _ bounds: Bounds,
         _ viewport: WorkspaceViewport,
+        _ minimum: WorkspacePaneMinimum,
         into result: inout [WorkspacePanePlacement]
     ) {
         switch node {
         case .pane(let pane):
             result.append(WorkspacePanePlacement(pane: pane.id, rect: rect(bounds, viewport)))
         case .split(let split):
-            let children = bounds.children(split)
-            writePanes(split.first, children.0, viewport, into: &result)
-            writePanes(split.second, children.1, viewport, into: &result)
+            let ratio = effectiveRatio(split, bounds, viewport, minimum)
+            let children = bounds.children(split, ratio: ratio)
+            writePanes(split.first, children.0, viewport, minimum, into: &result)
+            writePanes(split.second, children.1, viewport, minimum, into: &result)
         }
+    }
+
+    private static func collectRatios(
+        _ node: WorkspaceNode,
+        _ bounds: Bounds,
+        _ viewport: WorkspaceViewport,
+        _ minimum: WorkspacePaneMinimum,
+        into result: inout [WorkspaceID: Double]
+    ) {
+        guard case .split(let split) = node else { return }
+        let ratio = effectiveRatio(split, bounds, viewport, minimum)
+        result[split.id] = ratio
+        let children = bounds.children(split, ratio: ratio)
+        collectRatios(split.first, children.0, viewport, minimum, into: &result)
+        collectRatios(split.second, children.1, viewport, minimum, into: &result)
     }
 
     private static func writeDividers(
         _ node: WorkspaceNode,
         _ bounds: Bounds,
         _ viewport: WorkspaceViewport,
+        _ minimum: WorkspacePaneMinimum,
         into result: inout [WorkspaceDividerPlacement]
     ) {
         guard case .split(let split) = node else { return }
-        let children = bounds.children(split)
+        let ratio = effectiveRatio(split, bounds, viewport, minimum)
+        let children = bounds.children(split, ratio: ratio)
         let splitRect = rect(bounds, viewport)
 
         switch split.axis {
@@ -228,8 +320,8 @@ public enum WorkspaceGeometry {
             }
         }
 
-        writeDividers(split.first, children.0, viewport, into: &result)
-        writeDividers(split.second, children.1, viewport, into: &result)
+        writeDividers(split.first, children.0, viewport, minimum, into: &result)
+        writeDividers(split.second, children.1, viewport, minimum, into: &result)
     }
 
     private static func findBounds(
