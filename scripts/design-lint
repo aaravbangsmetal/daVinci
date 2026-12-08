@@ -60,6 +60,10 @@ rule shortcut-textfield '(^|[^A-Za-z])(NS)?TextField\((string|text)?.*[Ss]hortcu
   'shortcuts use a recorder button, not a text field'
 rule nsview-subclass '(class|final class) [A-Za-z0-9_]+ *: *NSView([^A-Za-z0-9_]|$)' '' \
   'new NSView subclass; add its recipe to docs/design.md and the baseline in the same change'
+rule class-name-match 'className\.contains|NSStringFromClass\(|String\(describing: *type\(of:' '' \
+  'matches an AppKit view by class name'
+rule private-key 'value\(forKey: *"_' '' \
+  'reads a private AppKit key'
 
 cut -f1,3 "$hits" | tr '\t' ':' | LC_ALL=C sort >"$current"
 
