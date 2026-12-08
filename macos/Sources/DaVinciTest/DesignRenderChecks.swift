@@ -191,6 +191,10 @@ enum DesignRenderChecks {
                 "tokens: the terminal mono face is 13 pt",
                 DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
             )
+            report(
+                "tone \(appearance.name) matches the contract",
+                toneProblems(appearance)
+            )
 
             if let render = renderFullScreen(appearance: appearance) {
                 save(render.shot, "window-fullscreen-1470-\(appearance.name)", in: out)
@@ -1636,6 +1640,65 @@ enum DesignRenderChecks {
             "translucency: Reduce Transparency makes the terminal paper opaque",
             abs((terminal.layer?.backgroundColor?.alpha ?? 0) - 1) < 0.01
         )
+    }
+
+    /// The dark appearance is one `Tone` step deeper than the system paper;
+    /// the light appearance and the accent are unchanged, and the dark palette
+    /// keeps AA.
+    static func toneProblems(_ appearance: Appearance) -> [String] {
+        var problems: [String] = []
+        let scale = Double(Tone.darkModeScale)
+        func scaled(_ rgb: RGB) -> RGB {
+            RGB(
+                Int((Double(rgb.r) * scale).rounded()),
+                Int((Double(rgb.g) * scale).rounded()),
+                Int((Double(rgb.b) * scale).rounded())
+            )
+        }
+        let surfaces = [
+            ("window", appearance.resolve(DesignTokens.Surface.window), appearance.resolve(.windowBackgroundColor)),
+            ("pane", appearance.resolve(DesignTokens.Surface.pane), appearance.resolve(.textBackgroundColor)),
+        ]
+        for (name, actual, system) in surfaces {
+            if appearance == .dark {
+                let want = scaled(system)
+                if actual.distance(to: want) > 2 {
+                    problems.append("\(name) is \(actual.hex), want \(want.hex)")
+                }
+            } else if actual != system {
+                problems.append("\(name) is \(actual.hex), want \(system.hex)")
+            }
+        }
+        let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
+        let palette = TerminalTheme.palette(for: variant)
+        let terminalPaper = RGB(
+            Int((palette.background.red * 255).rounded()),
+            Int((palette.background.green * 255).rounded()),
+            Int((palette.background.blue * 255).rounded())
+        )
+        let pane = appearance.resolve(DesignTokens.Surface.pane)
+        if pane.distance(to: terminalPaper) > 1 {
+            problems.append(
+                "the terminal paper \(terminalPaper.hex) does not match the pane \(pane.hex)"
+            )
+        }
+        if appearance == .dark {
+            let text = ThemeContrast.ratio(palette.foreground, palette.background)
+            if text < 7 {
+                problems.append(String(format: "text contrast is %.2f:1, want 7:1", text))
+            }
+            for (index, color) in palette.ansi.enumerated()
+            where ThemeContrast.ratio(color, palette.background) < Tone.minimumTextContrast {
+                let ratio = ThemeContrast.ratio(color, palette.background)
+                problems.append(
+                    String(
+                        format: "ANSI %d contrast is %.2f:1, want %.1f:1",
+                        index, ratio, Tone.minimumTextContrast
+                    )
+                )
+            }
+        }
+        return problems
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is
