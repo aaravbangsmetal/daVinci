@@ -522,6 +522,18 @@ extension TerminalPaneView: WorkspacePaneFocusable {
     public func workspacePaneFocusChanged(_ focused: Bool) {
         surface.isCursorFocused = focused
     }
+
+    /// The card draws the paper for the whole card; the grid stays clear so
+    /// the header and the cells read as one surface. Text, ANSI, cursor and
+    /// selection colours do not change.
+    public func workspacePanePaperChanged(_ paper: NSColor, bodyAlpha: CGFloat) {
+        if surface.surfaceColor != paper {
+            surface.surfaceColor = paper
+        }
+        if surface.backgroundAlpha != bodyAlpha {
+            surface.backgroundAlpha = bodyAlpha
+        }
+    }
 }
 
 extension WorkspaceChrome {
@@ -539,20 +551,9 @@ extension WorkspaceChrome {
             textGap: tokens.Space.s,
             headerControls: tokens.Space.headerControls,
             controlSize: tokens.Height.paneControl,
-            makeGlassCapsule: { content, cornerRadius in
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    return GlassSurface.make(
-                        content: content,
-                        cornerRadius: cornerRadius,
-                        style: .regular,
-                        interactive: true
-                    )
-                }
-                #endif
-                return content
-            },
-            windowButtonGap: tokens.Space.afterWindowButtons,
+            symbolPointSize: tokens.Icon.paneControl,
+            headerControlRadius: tokens.Radius.control,
+            windowButtonGap: tokens.Space.windowButtonClearance,
             paneInset: tokens.Space.paneInset,
             paneGap: tokens.Space.paneGap,
             paneRadius: tokens.Radius.pane,
@@ -563,7 +564,12 @@ extension WorkspaceChrome {
             focusDuration: tokens.Motion.focus.duration,
             structuralDuration: tokens.Motion.structural.duration,
             focusVeil: tokens.Focus.veil,
-            translucentPaneAlpha: tokens.Surface.translucentPaneAlpha,
+            panePaper: tokens.Surface.pane,
+            focusedPaper: tokens.Surface.paneFocused,
+            paneGlassAlpha: tokens.Surface.paneGlassAlpha,
+            headerControl: tokens.Fill.headerControl,
+            headerControlHover: tokens.Fill.headerControlHover,
+            headerControlPressed: tokens.Fill.headerControlPressed,
             applyEdge: { view, shows in tokens.applyPaneEdge(to: view, showsEdge: shows) }
         )
     }

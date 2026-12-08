@@ -12,6 +12,7 @@ enum TerminalPaneChecks {
         frameConversionChecks(check)
         renderChecks(check)
         cursorPointerChecks(check)
+        paperChecks(check)
         liveSocketChecks(check)
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
             liveRenderChecks(check)
@@ -82,6 +83,44 @@ enum TerminalPaneChecks {
             (capture?.backgroundPixels ?? 0) > (capture?.nonBackground ?? 0)
         )
         window.orderOut(nil as Any?)
+    }
+
+    /// The pane card paints the paper; a tint on the surface must never touch
+    /// text, ANSI, cursor or selection colours.
+    private static func paperChecks(_ check: (String, Bool) -> Void) {
+        let renderer = CoreTextTerminalRenderer()
+        let view = TerminalView(
+            frame: NSRect(x: 0, y: 0, width: 120, height: 40),
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        let source = ScratchFrameSource(frame: syntheticFrame(text: "abc"))
+        view.frameSource = source
+        let palette = renderer.palette
+        view.surfaceColor = .systemBlue
+        view.backgroundAlpha = 0
+        check(
+            "pane: a clear body lets the card paper show",
+            (view.layer?.backgroundColor?.alpha ?? 1) < 0.01
+        )
+        check(
+            "pane: a paper tint leaves the palette alone",
+            view.renderer.palette.foreground == palette.foreground
+                && view.renderer.palette.background == palette.background
+        )
+        view.backgroundAlpha = DesignTokens.Surface.paneGlassAlpha
+        check(
+            "pane: the glass alpha paints the surface paper",
+            abs((view.layer?.backgroundColor?.alpha ?? 0)
+                - DesignTokens.Surface.paneGlassAlpha) < 0.01
+        )
+        view.reduceTransparencyOverride = true
+        check(
+            "pane: reduce transparency makes the surface paper opaque",
+            abs((view.layer?.backgroundColor?.alpha ?? 0) - 1) < 0.01
+        )
+        view.reduceTransparencyOverride = nil
+        view.surfaceColor = nil
     }
 
     /// The surface integration: cursor colour, focus and the pointer rules on
@@ -470,6 +509,11 @@ enum TerminalPaneChecks {
             usleep(300_000)
 
             let pane = TerminalPaneView(client: client)
+            pane.workspacePanePaperChanged(.systemBlue, bodyAlpha: 0)
+            check(
+                "pane: the card paper reaches the surface",
+                pane.surface.surfaceColor == .systemBlue && pane.surface.backgroundAlpha == 0
+            )
             pane.begin(streamID: stream)
             pane.send(.text("echo hi\r"))
             pane.send(.key(TerminalKeyEvent(action: .press, key: 13, text: "")))

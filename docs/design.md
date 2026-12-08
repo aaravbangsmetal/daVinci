@@ -338,7 +338,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
   the terminal paper is drawn at `Surface.paneGlassAlpha` over a system
   material and glyphs stay opaque. Paper is the opaque alternative. Reduce
   Transparency uses Paper. Never hand-draw a gradient, rim, highlight or
-  shadow.
+  shadow. In Glass the card places the semantic system material behind the
+  whole card, and the header and the grid share the same paper and alpha.
 - The focused card draws `Surface.paneFocused`; every other card draws
   `Surface.pane`. The focused pane's terminal background is visibly its paper,
   not the same flat fill as its neighbours. In Glass, both are drawn at

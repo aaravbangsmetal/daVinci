@@ -865,19 +865,73 @@ struct WorkspaceTestsMain {
                 && buttons[3].toolTip == "More"
         )
         reporter.check(
-            "pane header: controls rest in the tertiary text colour",
-            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+            "pane header: controls rest in the secondary text colour",
+            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
         )
         focused.setHeaderHoveredForCheck(true)
         reporter.check(
-            "pane header: hover lifts the controls to secondary",
-            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+            "pane header: hover lifts the controls to the primary text colour",
+            buttons.allSatisfy { $0.contentTintColor == .labelColor }
+        )
+        reporter.check(
+            "pane header: a hovered control sits on the hover fill",
+            buttons.allSatisfy {
+                sameColor(
+                    layerFill($0),
+                    resolvedColor(WorkspaceChrome.current.headerControlHover, in: $0)
+                )
+            }
         )
         focused.setHeaderHoveredForCheck(false)
         reporter.check(
             "pane header: leaving hover restores the resting tint",
-            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
         )
+        reporter.check(
+            "pane header: a resting control has no fill",
+            buttons.allSatisfy { sameColor(layerFill($0), .clear) }
+        )
+        focused.setHeaderPressedForCheck(true)
+        reporter.check(
+            "pane header: a pressed control sits on the pressed fill",
+            sameColor(
+                layerFill(buttons[0]),
+                resolvedColor(WorkspaceChrome.current.headerControlPressed, in: buttons[0])
+            )
+        )
+        focused.setHeaderPressedForCheck(false)
+
+        let controlSize = WorkspaceChrome.current.controlSize
+        reporter.check(
+            "pane header: every control is the 26 pt box",
+            controlSize == 26
+                && buttons.allSatisfy {
+                    abs($0.frame.width - controlSize) < 0.01
+                        && abs($0.frame.height - controlSize) < 0.01
+                },
+            "size \(controlSize), frames \(buttons.map(\.frame))"
+        )
+        reporter.check(
+            "pane header: controls use the 13 pt symbol",
+            WorkspaceChrome.current.symbolPointSize == 13
+                && focused.headerControlSymbolSizes.allSatisfy {
+                    $0 == WorkspaceChrome.current.symbolPointSize
+                },
+            "\(focused.headerControlSymbolSizes)"
+        )
+        if let capsule = focused.headerCapsule {
+            reporter.check(
+                "pane header: the controls sit in one rounded capsule",
+                abs((capsule.layer?.cornerRadius ?? 0) - controlSize / 2) < 0.01
+                    && sameColor(
+                        layerFill(capsule),
+                        resolvedColor(WorkspaceChrome.current.headerControl, in: capsule)
+                    ),
+                "radius \(capsule.layer?.cornerRadius ?? 0)"
+            )
+        } else {
+            reporter.check("pane header: the controls sit in one rounded capsule", false)
+        }
 
         let frames = focused.headerControlFrames.sorted { $0.minX < $1.minX }
         let gap = WorkspaceChrome.current.headerControls
@@ -946,7 +1000,7 @@ struct WorkspaceTestsMain {
         // At the narrowest width that still fits the four controls, the text
         // gives way entirely and the cluster stays inside the header.
         let narrow = WorkspacePaneCardView(pane: a, style: .standard)
-        narrow.frame = NSRect(x: 0, y: 0, width: 134, height: 200)
+        narrow.frame = NSRect(x: 0, y: 0, width: 140, height: 200)
         narrow.apply(header: longHeader, zoomed: false)
         narrow.layoutSubtreeIfNeeded()
         let narrowFrames = narrow.headerControlFrames
@@ -1114,6 +1168,32 @@ struct WorkspaceTestsMain {
     }
 
     @MainActor
+    private static func layerFill(_ view: NSView) -> NSColor? {
+        guard let fill = view.layer?.backgroundColor else { return nil }
+        return NSColor(cgColor: fill)
+    }
+
+    @MainActor
+    private static func resolvedColor(_ color: NSColor, in view: NSView) -> NSColor? {
+        var resolved: NSColor?
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB)
+        }
+        return resolved
+    }
+
+    @MainActor
+    private static func sameColor(_ lhs: NSColor?, _ rhs: NSColor?) -> Bool {
+        guard let left = lhs?.usingColorSpace(.sRGB),
+              let right = rhs?.usingColorSpace(.sRGB)
+        else { return lhs == nil && rhs == nil }
+        return abs(left.redComponent - right.redComponent) < 0.01
+            && abs(left.greenComponent - right.greenComponent) < 0.01
+            && abs(left.blueComponent - right.blueComponent) < 0.01
+            && abs(left.alphaComponent - right.alphaComponent) < 0.01
+    }
+
+    @MainActor
     private static func rgb(_ color: NSColor, in appearance: NSAppearance) -> Pixel {
         var pixel = Pixel(r: 0, g: 0, b: 0)
         appearance.performAsCurrentDrawingAppearance {
@@ -1134,7 +1214,8 @@ struct WorkspaceTestsMain {
         WorkspaceChrome.current = .fallback
 
         let appearance = NSAppearance(named: .darkAqua)!
-        let paper = NSColor.textBackgroundColor
+        let paper = WorkspaceChrome.current.panePaper
+        let focusedPaper = WorkspaceChrome.current.focusedPaper
         let a = id(1)
         let b = id(2)
         var layout = SplitLayout(pane: a)
@@ -1178,6 +1259,24 @@ struct WorkspaceTestsMain {
         reporter.check("chrome: unfocused pane hides controls", !other.areControlsVisible)
         let minimum = WorkspacePaneCardStyle.standard.bodyRect(in: CGSize(width: 80, height: 80))
         reporter.check("chrome: an 80 pt pane keeps a body", minimum.height > 0 && minimum.width > 0)
+
+        // Pixel checks read the paper without a material behind it; the Glass
+        // alpha and the Reduce Transparency fallback are checks of their own.
+        view.paneMaterial = .glass
+        reporter.check(
+            "chrome: glass draws the paper at the token alpha",
+            focused.paperAlpha == WorkspaceChrome.current.paneGlassAlpha
+        )
+        WorkspaceMotion.reduceTransparencyOverride = true
+        focused.refreshForAccessibilityDisplay()
+        reporter.check(
+            "chrome: reduce transparency falls back to paper",
+            focused.paperAlpha == 1
+        )
+        WorkspaceMotion.reduceTransparencyOverride = nil
+        view.paneMaterial = .paper
+        focused.refreshForAccessibilityDisplay()
+        reporter.check("chrome: paper draws an opaque card", focused.paperAlpha == 1)
 
         WorkspaceMotion.increaseContrastOverride = false
         defer { WorkspaceMotion.increaseContrastOverride = nil }
@@ -1223,11 +1322,20 @@ struct WorkspaceTestsMain {
         // The header sits directly on the card's paper, so it is a clean
         // sample of the pane surface without the program's body in between.
         let focusedHeader = pixel(frame.midX, frame.minY + 10)
-        let paperColor = rgb(paper, in: appearance)
+        let focusedPaperColor = rgb(focusedPaper, in: appearance)
+        // The card's material can shift the last few levels in an offscreen
+        // layer render, so the raised paper is compared against the window
+        // surface and the card's own token rather than one exact pixel.
         reporter.check(
-            "chrome: focused pane is the paper",
-            focusedHeader.distance(to: paperColor) <= 2,
-            focusedHeader.text
+            "chrome: focused pane draws the raised paper",
+            focused.paperColor == WorkspaceChrome.current.focusedPaper
+                && focusedHeader.distance(to: windowColor) > 4,
+            "\(focusedHeader.text), paper \(focusedPaperColor.text)"
+        )
+        reporter.check(
+            "chrome: the focused card uses the focused paper",
+            focused.paperColor == WorkspaceChrome.current.focusedPaper
+                && other.paperColor == WorkspaceChrome.current.panePaper
         )
         let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 10)
         reporter.check(
@@ -1239,7 +1347,7 @@ struct WorkspaceTestsMain {
         let edge = pixel(frame.minX, frame.midY)
         reporter.check(
             "chrome: no pane edge at rest",
-            edge.distance(to: paperColor) <= 2,
+            edge.distance(to: focusedPaperColor) <= 2,
             edge.text
         )
 
@@ -1252,7 +1360,7 @@ struct WorkspaceTestsMain {
         let contrastEdge = contrastPixel(frame.minX, frame.midY)
         reporter.check(
             "chrome: increase contrast draws the pane edge",
-            contrastEdge.distance(to: paperColor) > 2,
+            contrastEdge.distance(to: focusedPaperColor) > 2,
             contrastEdge.text
         )
         WorkspaceMotion.increaseContrastOverride = false

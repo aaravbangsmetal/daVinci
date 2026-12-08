@@ -58,12 +58,13 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
-    /// `pane.translucent`: draw pane paper over the window material.
-    public var translucentPanes = false {
+    /// Glass draws the terminal paper over a system material; Paper paints it
+    /// opaque. Reduce Transparency falls back to Paper at render time.
+    public var paneMaterial: PaneMaterial = .glass {
         didSet {
-            guard translucentPanes != oldValue else { return }
+            guard paneMaterial != oldValue else { return }
             for card in cards.values {
-                card.translucent = translucentPanes
+                card.paneMaterial = paneMaterial
             }
             needsLayout = true
         }
@@ -77,6 +78,13 @@ public final class SplitWorkspaceView: NSView {
                 card.headerControlsAlways = headerControlsAlways
             }
         }
+    }
+
+    /// The pre-v2 name for reading the old `pane.translucent` value: true is
+    /// Glass, false is Paper. New callers set `paneMaterial`.
+    public var translucentPanes: Bool {
+        get { paneMaterial == .glass }
+        set { paneMaterial = newValue ? .glass : .paper }
     }
 
     /// Supplies each pane's header. Call `refreshHeaders` when it changes.
@@ -583,7 +591,7 @@ public final class SplitWorkspaceView: NSView {
         let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
         card.paneBackgroundColor = paneBackgroundColor
         card.dimsInactivePanes = dimsInactivePanes
-        card.translucent = translucentPanes
+        card.paneMaterial = paneMaterial
         card.headerControlsAlways = headerControlsAlways
         let id = pane.id
         card.onActivate = { [weak self] in
@@ -825,6 +833,7 @@ public final class SplitWorkspaceView: NSView {
                 card.alphaValue = 1
             }
             card.dimsInactivePanes = dimsInactivePanes
+            card.paneMaterial = paneMaterial
             card.setFocus(
                 placement.pane == splitLayout.focus,
                 showsFocus: showsFocus,
@@ -1151,6 +1160,8 @@ struct WorkspaceEdgeFlags: Equatable {
 @MainActor
 final class WorkspacePanePlaceholderView: NSView {
     let pane: WorkspacePane
+    private var paper: NSColor = WorkspaceChrome.current.panePaper
+    private var paperAlpha: CGFloat = 1
 
     init(pane: WorkspacePane) {
         self.pane = pane
@@ -1177,7 +1188,21 @@ final class WorkspacePanePlaceholderView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        let fill = paperAlpha < 1
+            ? paper.withAlphaComponent(paperAlpha)
+            : paper
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fill.cgColor
+        }
+    }
+
+    /// The card passes its paper and Glass alpha, so the placeholder reads as
+    /// the same surface until the terminal attaches.
+    func setPaper(_ color: NSColor, alpha: CGFloat) {
+        guard paper != color || paperAlpha != alpha else { return }
+        paper = color
+        paperAlpha = alpha
+        needsDisplay = true
     }
 
     @available(*, unavailable)
