@@ -35,6 +35,17 @@ or redefining a setting therefore fails the app-shell test until
 `ConfigLoader.schemaVersion` and this table are updated together. Deleting the
 file still restores every default.
 
+Five more keys are accepted, documented in the default file and additive, so an
+older file without them still loads:
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `pane.dimInactive` | `true` / `false` | `true` | dim unfocused panes while two or more are visible |
+| `pane.translucent` | `true` / `false` | `false` | draw pane paper over the window material |
+| `terminal.cursor.color` | `"text"` / `"accent"` | `"text"` | fill the cursor with the text colour or the accent |
+| `terminal.cursor.blink` | `true` / `false` | `true` | blink the cursor unless a program changes it |
+| `terminal.mouse.hideWhileTyping` | `true` / `false` | `true` | hide the pointer while typing until it moves |
+
 The saved-layout schema (`src/persist/snapshot.zig`) and the client C ABI
 (`include/davinci_client.h`) remain version 1 and keep their existing tests.
 
