@@ -284,6 +284,11 @@ public final class TerminalWindowSession: NSObject {
         let dark = theme == .dark
         if let config {
             view.copiesOnSelect = config.copyOnSelect
+            view.surface.cursorBlinkEnabled = config.cursorBlink
+            view.surface.cursorUsesAccentColor = config.cursorColor == .accent
+            view.surface.backgroundAlpha =
+                config.paneTranslucent ? Self.translucentPaneAlpha : 1
+            view.hidesPointerWhileTyping = config.hideMouseWhileTyping
             view.apply(
                 fontFamily: config.terminalFontFamily,
                 fontSize: config.terminalFontSize,
@@ -293,6 +298,8 @@ public final class TerminalWindowSession: NSObject {
             view.apply(theme: dark ? .dark : .light)
         }
         for workspace in tabWorkspaces.values {
+            workspace.view.dimsInactivePanes = config?.paneDimInactive ?? true
+            workspace.view.translucentPanes = config?.paneTranslucent ?? false
             workspace.view.paneBackgroundColor = view.backgroundColor
         }
     }
@@ -878,6 +885,9 @@ public final class TerminalWindowSession: NSObject {
     /// fine-tune, large enough that a few presses make a visible change.
     private static let dividerStep = 0.05
 
+    /// The inert paper alpha for Translucent panes; T08 moves it to a token.
+    private static let translucentPaneAlpha: CGFloat = 0.82
+
     /// Cycles focus through the panes in reading order, wrapping at the ends.
     private func focusAdjacentPane(_ offset: Int) {
         guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else { return }
@@ -976,6 +986,8 @@ public final class TerminalWindowSession: NSObject {
         }
         view.minimumPaneSize = DesignTokens.Height.paneMinimum
         view.paneBackgroundColor = paneView.backgroundColor
+        view.dimsInactivePanes = config?.paneDimInactive ?? true
+        view.translucentPanes = config?.paneTranslucent ?? false
         view.cardStyle = .standard
         let tabID = tab.daemonTabID
         view.headerProvider = { [weak self] pane in

@@ -93,6 +93,21 @@ public final class TerminalView: NSView {
         }
     }
 
+    /// `terminal.cursor.blink`: blink the cursor until a program changes it.
+    public var cursorBlinkEnabled: Bool = true {
+        didSet { needsDisplay = true }
+    }
+
+    /// `terminal.cursor.color`: fill the cursor with the accent instead of the text colour.
+    public var cursorUsesAccentColor: Bool = false {
+        didSet { needsDisplay = true }
+    }
+
+    /// `pane.translucent`: draw the paper at this alpha; glyphs stay opaque.
+    public var backgroundAlpha: CGFloat = 1 {
+        didSet { needsDisplay = true }
+    }
+
     public private(set) var lastPlan: TerminalRenderPlan?
     public private(set) var hoveredLink: TerminalLink?
     private var trackingArea: NSTrackingArea?
