@@ -56,7 +56,7 @@ struct DaVinciTestMain {
         check("ABI view size is 16 bytes", MemoryLayout<davinci_view_size>.size == 16)
 
         let window = AppWindow.make(version: version)
-        check("window title carries the Zig version", window.title == "daVinci \(version)")
+        check("window title is empty until a session names it", window.title.isEmpty)
         check("window is resizable", window.styleMask.contains(.resizable))
 
         AccessibilityChecks.run(check)

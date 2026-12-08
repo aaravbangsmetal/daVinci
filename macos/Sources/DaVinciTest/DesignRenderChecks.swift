@@ -132,7 +132,6 @@ enum DesignRenderChecks {
             style: WorkspacePaneCardStyle.standard
         )
         card.frame = size
-        card.attachTrafficLights(NSView(frame: NSRect(x: 0, y: 0, width: 60, height: 14)))
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
         card.setFocus(focused, showsFocus: true, animated: false)
@@ -157,10 +156,10 @@ enum DesignRenderChecks {
         return snapshot(container, appearance: appearance)
     }
 
-    /// A whole window: the real standard window buttons on the first pane
-    /// header row, three pane cards and the system surfaces around them.
-    /// `cacheDisplay` draws the titlebar hierarchy, which `layer.render`
-    /// cannot, so the buttons appear exactly as AppKit draws them.
+    /// A whole window: AppKit's standard window buttons in their title bar,
+    /// three pane cards and the system surfaces around them. `cacheDisplay`
+    /// draws the titlebar hierarchy, which `layer.render` cannot, so the
+    /// buttons appear as AppKit draws them.
     static func renderWindow(appearance: Appearance) -> NSBitmapImageRep? {
         var layout = SplitLayout(pane: WorkspaceID(high: 0, low: 1))
         let right = WorkspaceID(high: 0, low: 2)
@@ -206,7 +205,7 @@ enum DesignRenderChecks {
         window.contentView = workspace
         workspace.layoutSubtreeIfNeeded()
         let chrome = WindowChrome(window: window)
-        chrome.attach(to: workspace.trafficLightsHost)
+        workspace.windowButtonsFrame = chrome.buttonsFrame(in: workspace)
         workspace.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         // Let the header re-layout and the control fade settle before the
@@ -223,31 +222,46 @@ enum DesignRenderChecks {
         return rep
     }
 
-    /// The window buttons sit inside the first card's header row and the
-    /// header's text starts after them.
+    /// AppKit keeps the buttons, and the top row's header meets their centre.
     private static func reportWindowButtons(
         window: NSWindow,
         workspace: SplitWorkspaceView,
         rep: NSBitmapImageRep
     ) {
-        guard let close = window.standardWindowButton(.closeButton), let zoom = window.standardWindowButton(.zoomButton) else {
+        guard let close = window.standardWindowButton(.closeButton),
+              let zoom = window.standardWindowButton(.zoomButton)
+        else {
             print("FAIL: window: standard buttons are missing")
             return
         }
-        let host = workspace.trafficLightsHost
-        guard close.superview === host, zoom.superview === host else {
-            print("FAIL: window: the buttons did not move into the header host")
+        var ancestor: NSView? = close.superview
+        while let view = ancestor {
+            if view === workspace || view.isDescendant(of: workspace) {
+                print("FAIL: window: the close button is inside the workspace")
+                return
+            }
+            ancestor = view.superview
+        }
+        guard close.superview === zoom.superview else {
+            print("FAIL: window: the buttons do not share AppKit's container")
             return
         }
-        let midY = close.convert(NSRect(x: 0, y: 0, width: close.frame.width, height: close.frame.height), to: workspace).midY
-        let card = workspace.paneCard(workspace.focusedPaneID)
-        let headerCentre = (card?.frame.minY ?? 0) + DesignTokens.Height.paneHeader / 2
-        if abs(midY - headerCentre) > 3 {
-            print("FAIL: window: buttons centre at \(midY), want \(headerCentre) ± 3")
-        } else {
-            print("ok: window: buttons are centred on the header row")
+        let chrome = WindowChrome(window: window)
+        guard let buttons = chrome.buttonsFrame(in: workspace) else {
+            print("skip: window: the offscreen window has no button frames")
+            return
         }
-        print("window: render \(rep.pixelsWide)×\(rep.pixelsHigh), buttons at \(host.frame)")
+        let card = workspace.paneCard(workspace.focusedPaneID)
+        let titleFrame = card.map { $0.convert($0.headerTitleFrame, to: workspace) } ?? .zero
+        if abs(buttons.midY - titleFrame.midY) <= 1 {
+            print("ok: window: the first header is centred on the window buttons")
+        } else {
+            print(
+                "FAIL: window: buttons centre at \(buttons.midY), "
+                    + "title centre at \(titleFrame.midY)"
+            )
+        }
+        print("window: render \(rep.pixelsWide)×\(rep.pixelsHigh), buttons at \(buttons)")
     }
 
     static func renderPalette(appearance: Appearance) -> Shot? {

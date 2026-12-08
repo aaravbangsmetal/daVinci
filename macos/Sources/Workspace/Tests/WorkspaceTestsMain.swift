@@ -51,6 +51,7 @@ struct WorkspaceTestsMain {
         coalescerChecks(reporter)
         viewChecks(reporter)
         viewGeometryChecks(reporter)
+        windowChromeChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
         chromePixelChecks(reporter)
@@ -671,6 +672,95 @@ struct WorkspaceTestsMain {
         reporter.check(
             "a view too small for two minimums falls back to the model range",
             cramped.splitLayout.splitNode(id(202))?.ratio == WorkspaceLimits.minRatio
+        )
+    }
+
+    @MainActor
+    private static func windowChromeChecks(_ reporter: Reporter) {
+        reporter.check(
+            "title-bar double-click defaults to zoom",
+            TitleBarDoubleClickAction(preference: nil) == .zoom
+                && TitleBarDoubleClickAction(preference: "Maximize") == .zoom
+                && TitleBarDoubleClickAction(preference: "Something") == .zoom
+        )
+        reporter.check(
+            "title-bar double-click follows Minimize and None",
+            TitleBarDoubleClickAction(preference: "Minimize") == .minimize
+                && TitleBarDoubleClickAction(preference: "None") == .none
+        )
+
+        let a = id(1)
+        let b = id(2)
+        let c = id(3)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        _ = try! layout.split(b, direction: .down, newPane: c, splitID: id(102))
+        let view = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 1_000, height: 600),
+            splitLayout: layout
+        )
+        view.isAutomaticResizeDraining = false
+        view.cardStyle = .standard
+        view.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
+        let buttons = NSRect(x: 19, y: 18, width: 60, height: 16)
+        view.windowButtonsFrame = buttons
+        view.layoutSubtreeIfNeeded()
+
+        guard let left = view.paneCard(a), let right = view.paneCard(b), let lower = view.paneCard(c) else {
+            reporter.check("title-bar fixture built", false)
+            return
+        }
+        let style = WorkspacePaneCardStyle.standard
+        let expectedTop = buttons.midY - style.headerHeight / 2
+        reporter.check(
+            "the top row starts below the title bar",
+            approx(Double(left.frame.minY), Double(expectedTop), 0.01)
+                && approx(Double(right.frame.minY), Double(expectedTop), 0.01)
+        )
+        reporter.check(
+            "the first header is centred on the window buttons",
+            approx(
+                Double(left.frame.minY + left.headerFrame.midY),
+                Double(buttons.midY),
+                0.01
+            )
+        )
+        let gap = WorkspaceChrome.current.windowButtonGap
+        reporter.check(
+            "the leading header starts after the window buttons",
+            approx(
+                Double(left.headerFrame.minX),
+                Double(buttons.maxX + gap - left.frame.minX),
+                0.01
+            )
+        )
+        reporter.check(
+            "the other headers reserve no button space",
+            right.headerFrame.minX == 0 && lower.headerFrame.minX == 0
+        )
+        reporter.check(
+            "only the top row acts as the title bar",
+            left.isTitleBarRow && right.isTitleBarRow && !lower.isTitleBarRow
+        )
+
+        view.windowButtonsFrame = NSRect(x: 9, y: 9, width: 60, height: 14)
+        view.layoutSubtreeIfNeeded()
+        reporter.check(
+            "a standard title bar centres the title on the buttons",
+            left.frame.minY == 0
+                && approx(
+                    Double(left.frame.minY + left.headerTitleFrame.midY),
+                    16,
+                    0.01
+                ),
+            "card y \(left.frame.minY), title midY \(left.headerTitleFrame.midY)"
+        )
+
+        view.windowButtonsFrame = nil
+        view.layoutSubtreeIfNeeded()
+        reporter.check(
+            "without a measurement the normal inset returns",
+            left.frame.minY == style.outerInset && left.headerFrame.minX == 0
         )
     }
 
