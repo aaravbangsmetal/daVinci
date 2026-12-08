@@ -1043,7 +1043,8 @@ public final class TerminalWindowSession: NSObject {
         view.resizeSink = { [weak self] size in
             self?.send(size)
         }
-        view.minimumPaneSize = DesignTokens.Height.paneMinimum
+        view.minimumPaneWidth = DesignTokens.Size.paneMinimumWidth
+        view.minimumPaneHeight = DesignTokens.Height.paneMinimumHeight
         view.titlebarBand = DesignTokens.Height.titlebarBand
         view.paneBackgroundColor = paneView.backgroundColor
         view.dimsInactivePanes = config?.paneDimInactive ?? true

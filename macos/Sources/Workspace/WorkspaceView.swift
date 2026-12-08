@@ -20,7 +20,18 @@ public final class SplitWorkspaceView: NSView {
 
     /// Neither side of a divider may be dragged below this many points. The
     /// model's 0.05 ratio alone lets a wide window squeeze a pane to a sliver.
-    public var minimumPaneSize: CGFloat = 24
+    /// The app installs `Size.paneMinimumWidth` and
+    /// `Height.paneMinimumHeight`; zero leaves the model range.
+    public var minimumPaneWidth: CGFloat = 0
+    public var minimumPaneHeight: CGFloat = 0
+
+    /// The minimum a pane's layout slot must keep, in view points.
+    private var paneMinimum: WorkspacePaneMinimum {
+        WorkspacePaneMinimum(
+            width: Int(minimumPaneWidth.rounded(.up)),
+            height: Int(minimumPaneHeight.rounded(.up))
+        )
+    }
 
     public var resizeSink: ((WorkspacePaneSize) -> Void)? {
         didSet { coalescer.send = resizeSink }
@@ -136,6 +147,7 @@ public final class SplitWorkspaceView: NSView {
     private var treeSignature: [WorkspaceID] = []
     private var hasBuiltTree = false
     fileprivate var isLayingOutSplitTree = false
+    fileprivate var isSimulatingDividerDragForCheck = false
     private var isDraggingDivider = false
     private var hasLaidOutCards = false
     private var isFullScreen = false
@@ -242,11 +254,11 @@ public final class SplitWorkspaceView: NSView {
     }
 
     public func panePlacements() -> [WorkspacePanePlacement] {
-        WorkspaceGeometry.panes(of: splitLayout, in: viewport)
+        WorkspaceGeometry.panes(of: splitLayout, in: viewport, minimum: paneMinimum)
     }
 
     public func dividerPlacements() -> [WorkspaceDividerPlacement] {
-        WorkspaceGeometry.dividers(of: splitLayout, in: viewport)
+        WorkspaceGeometry.dividers(of: splitLayout, in: viewport, minimum: paneMinimum)
     }
 
     public func paneContentView(_ pane: WorkspaceID) -> NSView? {
@@ -369,8 +381,9 @@ public final class SplitWorkspaceView: NSView {
     }
 
     /// Clamps the model ratio and keeps the minimum pane extent on both sides.
-    /// A view too small for two minimums falls back to the model range so the
-    /// divider still moves.
+    /// Width and height have their own minimums, so a short or narrow pane is
+    /// refused in the axis that would be squeezed. A view too small for two
+    /// minimums falls back to the model range so the divider still moves.
     private func clampedRatio(_ split: WorkspaceID, ratio: Double) -> Double {
         let modelClamped = min(
             max(ratio.isFinite ? ratio : 0.5, WorkspaceLimits.minRatio),
@@ -379,11 +392,13 @@ public final class SplitWorkspaceView: NSView {
         guard let divider = dividerPlacements().first(where: { $0.split == split }) else {
             return modelClamped
         }
-        let extent = divider.axis == .horizontal
+        let isHorizontal = divider.axis == .horizontal
+        let extent = isHorizontal
             ? CGFloat(divider.splitBounds.width)
             : CGFloat(divider.splitBounds.height)
-        guard extent > 0, minimumPaneSize > 0 else { return modelClamped }
-        let minimumRatio = Double(minimumPaneSize / extent)
+        let minimum = isHorizontal ? minimumPaneWidth : minimumPaneHeight
+        guard extent > 0, minimum > 0 else { return modelClamped }
+        let minimumRatio = Double(minimum) / Double(extent)
         let lower = max(WorkspaceLimits.minRatio, minimumRatio)
         let upper = min(WorkspaceLimits.maxRatio, 1 - minimumRatio)
         guard lower <= upper else { return modelClamped }
@@ -492,7 +507,7 @@ public final class SplitWorkspaceView: NSView {
 
     private func updateFrames(animated: Bool = false) {
         let size = viewport
-        let placements = WorkspaceGeometry.panes(of: splitLayout, in: size)
+        let placements = WorkspaceGeometry.panes(of: splitLayout, in: size, minimum: paneMinimum)
         let visible = Set(placements.map(\.pane))
 
         if let style = effectiveCardStyle {
@@ -582,6 +597,27 @@ public final class SplitWorkspaceView: NSView {
     /// The card for a pane, for offscreen chrome checks.
     func paneCard(_ pane: WorkspaceID) -> WorkspacePaneCardView? {
         cards[pane]
+    }
+
+    /// Test access: a split view's divider coordinate in its own bounds.
+    func dividerPositionForCheck(_ split: WorkspaceID) -> CGFloat? {
+        splitViews[split]?.position
+    }
+
+    /// Test access: the extent a split view clamps its divider against.
+    func splitExtentForCheck(_ split: WorkspaceID) -> CGFloat? {
+        guard let view = splitViews[split] else { return nil }
+        return view.isVertical ? view.bounds.width : view.bounds.height
+    }
+
+    /// Test access: move a divider as a pointer drag does. The delegate only
+    /// counts a resize as a drag while the pointer is down, which a test
+    /// cannot press, so the flag stands in for the button state.
+    func simulateDividerDragForCheck(_ split: WorkspaceID, to position: CGFloat) {
+        guard let view = splitViews[split] else { return }
+        isSimulatingDividerDragForCheck = true
+        defer { isSimulatingDividerDragForCheck = false }
+        view.setPosition(position, ofDividerAt: 0)
     }
 
     private func card(for pane: WorkspacePane) -> WorkspacePaneCardView {
@@ -764,7 +800,12 @@ public final class SplitWorkspaceView: NSView {
         if let root = rootSplitView {
             root.isHidden = false
             root.frame = bounds
-            applyPositions(root, style: style)
+            let ratios = WorkspaceGeometry.clampedRatios(
+                of: splitLayout,
+                in: viewport,
+                minimum: paneMinimum
+            )
+            applyPositions(root, ratios: ratios, style: style)
         } else if let pane = placements.first?.pane, let slot = slots[pane] {
             slot.frame = bounds
         }
@@ -776,15 +817,23 @@ public final class SplitWorkspaceView: NSView {
         return parent.first.id == pane ? 0 : 1
     }
 
-    private func applyPositions(_ split: WorkspaceSplitView, style: WorkspacePaneCardStyle) {
+    private func applyPositions(
+        _ split: WorkspaceSplitView,
+        ratios: [WorkspaceID: Double],
+        style: WorkspacePaneCardStyle
+    ) {
         guard let model = splitLayout.splitNode(split.splitID) else { return }
         let extent = split.isVertical ? split.bounds.width : split.bounds.height
         guard extent > 0 else { return }
-        let position = CGFloat(model.ratio) * extent - style.gap / 2
+        // The model ratio is clamped for the current viewport so a resized
+        // window cannot draw a pane below its readable minimum. The ratio is
+        // still the split's own value; no other split reads or writes it.
+        let ratio = ratios[model.id] ?? model.ratio
+        let position = CGFloat(ratio) * extent - style.gap / 2
         split.apply(position: position)
         for child in [model.first, model.second] {
             if case .split(let nested) = child, let view = splitViews[nested.id] {
-                applyPositions(view, style: style)
+                applyPositions(view, ratios: ratios, style: style)
             }
         }
     }
@@ -1067,12 +1116,34 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
         false
     }
 
+    /// The minimum slot along this split's axis. Width and height are
+    /// separate so a narrow column and a short row each keep their own
+    /// readable size.
+    private var minimumAlongAxis: CGFloat {
+        guard let workspace else { return 0 }
+        return isVertical ? workspace.minimumPaneWidth : workspace.minimumPaneHeight
+    }
+
+    /// The divider range that keeps both children at the minimum. Nil when
+    /// the split view is too small for two minimums; the drag then keeps the
+    /// model's ratio range instead of trapping the divider.
+    private var dividerBounds: ClosedRange<CGFloat>? {
+        let extent = isVertical ? bounds.width : bounds.height
+        let minimum = minimumAlongAxis
+        let maximum = extent - gap - minimum
+        guard minimum > 0, maximum >= minimum else { return nil }
+        return minimum...maximum
+    }
+
     func splitView(
         _ splitView: NSSplitView,
         constrainMinCoordinate proposedMinimumPosition: CGFloat,
         ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
-        max(proposedMinimumPosition, workspace?.minimumPaneSize ?? 0)
+        guard let limits = dividerBounds else {
+            return max(proposedMinimumPosition, 0)
+        }
+        return max(proposedMinimumPosition, limits.lowerBound)
     }
 
     func splitView(
@@ -1081,8 +1152,10 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
         ofSubviewAt dividerIndex: Int
     ) -> CGFloat {
         let extent = isVertical ? bounds.width : bounds.height
-        let minimum = workspace?.minimumPaneSize ?? 0
-        return min(proposedMaximumPosition, max(0, extent - gap - minimum))
+        guard let limits = dividerBounds else {
+            return min(proposedMaximumPosition, max(0, extent - gap))
+        }
+        return min(proposedMaximumPosition, limits.upperBound)
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
@@ -1091,7 +1164,7 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
               !workspace.isLayingOutSplitTree,
               // Programmatic insertions and window resizes also resize the
               // children; only a pointer drag moves a divider.
-              NSEvent.pressedMouseButtons & 1 != 0,
+              NSEvent.pressedMouseButtons & 1 != 0 || workspace.isSimulatingDividerDragForCheck,
               !workspace.inLiveResize,
               let model = workspace.splitLayout.splitNode(splitID) else {
             return

@@ -208,8 +208,10 @@ public enum DesignTokens {
         public static let settingsRow: CGFloat = 38
         public static let paletteRow: CGFloat = 28
         public static let toast: CGFloat = 32
-        /// Header, the content gap, one text row and the padding must fit.
-        public static let paneMinimum: CGFloat = 80
+        /// A pane's layout slot must keep this height: header, content gap,
+        /// padding and about six terminal rows. The width minimum lives in
+        /// `Size`, and both clamp a divider.
+        public static let paneMinimumHeight: CGFloat = 160
     }
 
     // MARK: Sizes
@@ -224,6 +226,9 @@ public enum DesignTokens {
         public static let settingsTile: CGFloat = 28
         /// The connection dot in a Remote Hosts row.
         public static let settingsStatusDot: CGFloat = 8
+        /// A pane's layout slot must keep this width: the four 26 pt header
+        /// controls need 136 pt, and about 30 terminal columns stay readable.
+        public static let paneMinimumWidth: CGFloat = 280
     }
 
     // MARK: Lines and alpha
