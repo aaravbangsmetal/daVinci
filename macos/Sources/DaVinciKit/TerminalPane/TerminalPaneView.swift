@@ -530,13 +530,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     private func noteOutputActivity() {
         let now = Self.activityClock()
-        if isBusy {
-            // Output while busy keeps the spinner alive even through a
-            // user scroll, which is the safer read for a working program.
-            _ = activity.noteOutput(at: now)
-            scheduleActivityIdleCheck()
-            return
-        }
         guard now >= activityMutedUntil else { return }
         if activity.noteOutput(at: now) {
             publishActivity()

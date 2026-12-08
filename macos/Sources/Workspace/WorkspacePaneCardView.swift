@@ -1041,8 +1041,9 @@ private final class WorkspacePaneHeaderView: NSView {
         textStack.addArrangedSubview(subtitleLabel)
 
         // A native spinner before the title. It keeps its intrinsic width
-        // while stopped, so showing or hiding it never shifts the title. The
-        // system control draws in the quiet secondary chrome tone.
+        // while stopped, so showing or hiding it never shifts the title.
+        // AppKit draws the small spinner in its standard secondary chrome
+        // tone; NSProgressIndicator has no tint property.
         activity.style = .spinning
         activity.controlSize = .small
         activity.isDisplayedWhenStopped = false
