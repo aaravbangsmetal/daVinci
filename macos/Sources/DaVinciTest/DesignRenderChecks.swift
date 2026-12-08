@@ -35,29 +35,72 @@ enum DesignRenderChecks {
         }
 
         for appearance in Appearance.allCases {
-            if let rep = renderWindow(appearance: appearance) {
-                save(rep, "window-\(appearance.name)", in: out)
-                print("ok: window \(appearance.name) rendered")
-            } else {
-                print("skip: window \(appearance.name) could not be rendered")
-            }
-            for focused in [true, false] {
-                let state = focused ? "focused" : "unfocused"
-                let (shot, card) = renderPane(focused: focused, appearance: appearance)
-                save(shot, "pane-\(state)-\(appearance.name)", in: out)
-                report("pane \(state) \(appearance.name) edge is the separator hairline", edgeProblems(shot, card: card))
-                if !focused {
-                    report(
-                        "pane unfocused \(appearance.name) fill is the pane surface",
-                        fillProblems(card, want: card.paneBackgroundColor, appearance: appearance)
-                    )
+            for panes in 1...3 {
+                guard let rep = renderWindow(appearance: appearance, panes: panes) else {
+                    print("skip: window \(panes) pane \(appearance.name) could not be rendered")
+                    continue
                 }
-                report("pane \(state) \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
+                let plural = panes == 1 ? "pane" : "panes"
+                save(rep, "window-\(panes)-\(plural)-\(appearance.name)", in: out)
+                if panes == 3 {
+                    save(rep, "window-\(appearance.name)", in: out)
+                }
+                print("ok: window \(panes) \(plural) \(appearance.name) rendered")
+            }
+            let focused = renderPane(focused: true, appearance: appearance)
+            let unfocused = renderPane(focused: false, appearance: appearance)
+            for (state, render) in [("focused", focused), ("unfocused", unfocused)] {
+                save(render.shot, "pane-\(state)-\(appearance.name)", in: out)
+                report(
+                    "pane \(state) \(appearance.name) has no edge at rest",
+                    edgeProblems(render.shot, card: render.card, expectsEdge: false)
+                )
+                report(
+                    "pane \(state) \(appearance.name) has no accent chrome",
+                    accentProblems(render.shot, allowed: nil)
+                )
                 report(
                     "pane \(state) \(appearance.name) header matches the spec",
-                    headerProblems(card, focused: focused)
+                    headerProblems(render.card, focused: state == "focused")
                 )
             }
+            report(
+                "pane focused \(appearance.name) carries no veil",
+                focused.card.veilAlphaValue == 0 ? [] : ["veil is \(focused.card.veilAlphaValue)"]
+            )
+            report(
+                "pane unfocused \(appearance.name) carries the focus veil",
+                unfocused.card.veilAlphaValue == DesignTokens.Focus.inactiveDim
+                    ? []
+                    : ["veil is \(unfocused.card.veilAlphaValue), want \(DesignTokens.Focus.inactiveDim)"]
+            )
+            if appearance == .dark {
+                report(
+                    "two pane cards \(appearance.name): the unfocused card is darker",
+                    luminanceProblems(focused: focused.shot, unfocused: unfocused.shot)
+                )
+            } else {
+                report(
+                    "two pane cards \(appearance.name): the unfocused text has less contrast",
+                    textContrastProblems(focused: focused, unfocused: unfocused)
+                )
+            }
+            let highContrast = renderPane(focused: true, appearance: appearance, increaseContrast: true)
+            save(highContrast.shot, "pane-increase-contrast-\(appearance.name)", in: out)
+            report(
+                "pane \(appearance.name) draws the edge with Increase Contrast",
+                edgeProblems(highContrast.shot, card: highContrast.card, expectsEdge: true)
+            )
+            report(
+                "tokens: the pane gap equals the inset",
+                DesignTokens.Space.paneGap == DesignTokens.Space.paneInset
+                    ? []
+                    : ["gap \(DesignTokens.Space.paneGap), inset \(DesignTokens.Space.paneInset)"]
+            )
+            report(
+                "tokens: the terminal mono face is 13 pt",
+                DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
+            )
 
             if let shot = renderAddHost(appearance: appearance) {
                 save(shot, "add-host-\(appearance.name)", in: out)
@@ -123,8 +166,11 @@ enum DesignRenderChecks {
 
     static func renderPane(
         focused: Bool,
-        appearance: Appearance
-    ) -> (Shot, WorkspacePaneCardView) {
+        appearance: Appearance,
+        increaseContrast: Bool = false
+    ) -> PaneRender {
+        WorkspaceMotion.increaseContrastOverride = increaseContrast
+        defer { WorkspaceMotion.increaseContrastOverride = nil }
         let size = NSRect(x: 0, y: 0, width: 600, height: 400)
         let container = backdrop(size, appearance: appearance)
         let card = WorkspacePaneCardView(
@@ -134,9 +180,16 @@ enum DesignRenderChecks {
         card.frame = size
         container.addSubview(card)
         card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src"), zoomed: false)
+        // `showsFocus` is true for the contract's two-or-more-panes case.
         card.setFocus(focused, showsFocus: true, animated: false)
+        card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
-        return (snapshot(container, appearance: appearance), card)
+        return PaneRender(shot: snapshot(container, appearance: appearance), card: card)
+    }
+
+    struct PaneRender {
+        let shot: Shot
+        let card: WorkspacePaneCardView
     }
 
     /// The palette's content view, taken from a panel that is never shown.
@@ -160,20 +213,31 @@ enum DesignRenderChecks {
     /// three pane cards and the system surfaces around them. `cacheDisplay`
     /// draws the titlebar hierarchy, which `layer.render` cannot, so the
     /// buttons appear as AppKit draws them.
-    static func renderWindow(appearance: Appearance) -> NSBitmapImageRep? {
-        var layout = SplitLayout(pane: WorkspaceID(high: 0, low: 1))
+    static func renderWindow(appearance: Appearance, panes: Int = 3) -> NSBitmapImageRep? {
+        let first = WorkspaceID(high: 0, low: 1)
         let right = WorkspaceID(high: 0, low: 2)
         let lower = WorkspaceID(high: 0, low: 3)
-        guard let rightSplit = try? layout.split(
-            WorkspaceID(high: 0, low: 1),
-            direction: .right,
-            newPane: right,
-            splitID: WorkspaceID(high: 0, low: 101)
-        ), (try? layout.split(rightSplit, direction: .down, newPane: lower, splitID: WorkspaceID(high: 0, low: 102))) != nil
-        else { return nil }
-        try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
-        try? layout.setRatio(WorkspaceID(high: 0, low: 102), ratio: 0.5)
-        try? layout.focus(WorkspaceID(high: 0, low: 1))
+        var layout = SplitLayout(pane: first)
+        if panes >= 2 {
+            guard let rightSplit = try? layout.split(
+                first,
+                direction: .right,
+                newPane: right,
+                splitID: WorkspaceID(high: 0, low: 101)
+            ) else { return nil }
+            try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
+            if panes >= 3 {
+                guard (try? layout.split(
+                    rightSplit,
+                    direction: .down,
+                    newPane: lower,
+                    splitID: WorkspaceID(high: 0, low: 102)
+                )) != nil else { return nil }
+                try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
+                try? layout.setRatio(WorkspaceID(high: 0, low: 102), ratio: 0.5)
+            }
+        }
+        try? layout.focus(first)
 
         let window = AppWindow.make(version: "dev")
         window.appearance = appearance.appearance
@@ -189,9 +253,9 @@ enum DesignRenderChecks {
         workspace.cardStyle = .standard
         workspace.paneBackgroundColor = .textBackgroundColor
         let headers: [WorkspaceID: WorkspacePaneHeader] = [
-            WorkspaceID(high: 0, low: 1): WorkspacePaneHeader(title: "zsh", subtitle: "~"),
-            WorkspaceID(high: 0, low: 2): WorkspacePaneHeader(title: "make", subtitle: "~/src"),
-            WorkspaceID(high: 0, low: 3): WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
+            first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
+            right: WorkspacePaneHeader(title: "make", subtitle: "~/src"),
+            lower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
         ]
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
@@ -508,10 +572,14 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// The pane edge is one uniform hairline around the card and is visibly
-    /// different from the pane fill. The colour comes from the system
-    /// separator (asserted by the design lint, not a pixel literal).
-    static func edgeProblems(_ shot: Shot, card: WorkspacePaneCardView) -> [String] {
+    /// No edge at rest; one uniform separator hairline with Increase
+    /// Contrast. The colour comes from the system separator (asserted by the
+    /// design lint, not a pixel literal).
+    static func edgeProblems(
+        _ shot: Shot,
+        card: WorkspacePaneCardView,
+        expectsEdge: Bool
+    ) -> [String] {
         var problems: [String] = []
         // Straight runs of the outer device pixel on all four sides.
         let corner = Int((DesignTokens.Radius.pane + 2) * scale)
@@ -527,34 +595,64 @@ enum DesignRenderChecks {
         guard let first = edge.first else { return ["no edge pixels sampled"] }
         let want = shot[first.0, first.1]
         if let (x, y) = edge.first(where: { shot[$0.0, $0.1].distance(to: want) > 2 }) {
-            problems.append("edge px (\(x), \(y)) is \(shot[x, y].hex), not the same hairline as \(want.hex)")
+            problems.append("edge px (\(x), \(y)) is \(shot[x, y].hex), not the same as \(want.hex)")
         }
         let fill = shot[Int(40 * scale), shot.height / 2]
-        if want.distance(to: fill) <= 2 {
+        let differs = want.distance(to: fill) > 2
+        if expectsEdge && !differs {
             problems.append("no hairline: edge \(want.hex) matches the fill \(fill.hex)")
+        }
+        if !expectsEdge && differs {
+            problems.append("edge at rest: \(want.hex) sits on the fill \(fill.hex)")
         }
         return problems
     }
 
-    /// The unfocused card fill is the same `pane` token as the terminal
-    /// paper, ± 2, so no band shows around the grid. The fill is
-    /// read from the card layer so the motion veil does not change the token.
-    static func fillProblems(
-        _ card: WorkspacePaneCardView,
-        want: NSColor,
-        appearance: Appearance
-    ) -> [String] {
-        let expected = appearance.resolve(want)
-        guard let cg = card.layer?.backgroundColor,
-              let color = NSColor(cgColor: cg)?.usingColorSpace(.sRGB)
-        else { return ["card has no fill"] }
-        let got = RGB(
-            Int((color.redComponent * 255).rounded()),
-            Int((color.greenComponent * 255).rounded()),
-            Int((color.blueComponent * 255).rounded())
-        )
-        guard got.distance(to: expected) > 2 else { return [] }
-        return ["fill is \(got.hex), want \(expected.hex) ± 2"]
+    /// The unfocused card's mean luminance is lower than the focused card's
+    /// in dark appearances: the black veil dims the paper.
+    static func luminanceProblems(focused: Shot, unfocused: Shot) -> [String] {
+        let focusedMean = focused.meanLuminance
+        let unfocusedMean = unfocused.meanLuminance
+        guard unfocusedMean < focusedMean - 1 else {
+            return [
+                String(format: "focused %.1f, unfocused %.1f", focusedMean, unfocusedMean),
+            ]
+        }
+        return []
+    }
+
+    /// In light appearances the white veil washes the text toward its
+    /// background, so the unfocused title has less contrast.
+    static func textContrastProblems(focused: PaneRender, unfocused: PaneRender) -> [String] {
+        let focusedRatio = titleContrast(focused.shot, card: focused.card)
+        let unfocusedRatio = titleContrast(unfocused.shot, card: unfocused.card)
+        guard unfocusedRatio < focusedRatio else {
+            return [
+                String(format: "focused %.2f:1, unfocused %.2f:1", focusedRatio, unfocusedRatio),
+            ]
+        }
+        return []
+    }
+
+    /// The brightest and darkest pixels inside the title's frame, as a
+    /// relative luminance ratio.
+    static func titleContrast(_ shot: Shot, card: WorkspacePaneCardView) -> Double {
+        let rect = card.headerTitleFrame
+        let minX = max(0, Int(rect.minX * scale))
+        let maxX = min(shot.width, Int(rect.maxX * scale))
+        let minY = max(0, Int(rect.minY * scale))
+        let maxY = min(shot.height, Int(rect.maxY * scale))
+        guard minX < maxX, minY < maxY else { return 1 }
+        var low = 255.0
+        var high = 0.0
+        for y in minY..<maxY {
+            for x in minX..<maxX {
+                let luminance = shot[x, y].luminance
+                low = min(low, luminance)
+                high = max(high, luminance)
+            }
+        }
+        return (high + 5) / (low + 5)
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is
@@ -610,6 +708,17 @@ struct Shot {
     let height: Int
     let appearance: DesignRenderChecks.Appearance
     var pixels: [UInt8]
+
+    var meanLuminance: Double {
+        guard width > 0, height > 0 else { return 0 }
+        var total = 0.0
+        for y in 0..<height {
+            for x in 0..<width {
+                total += self[x, y].luminance
+            }
+        }
+        return total / Double(width * height)
+    }
 
     init(width: Int, height: Int, appearance: DesignRenderChecks.Appearance) {
         self.width = width

@@ -54,6 +54,7 @@ struct WorkspaceTestsMain {
         windowChromeChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
+        paneFocusChecks(reporter)
         chromePixelChecks(reporter)
 
         if reporter.failures == 0 {
@@ -510,22 +511,9 @@ struct WorkspaceTestsMain {
         view.onPaneRemoved = { removed.append($0) }
         view.flushResizes()
 
-        reporter.check("one pane hides the focus ring", !view.isFocusRingVisible)
         let bSplit = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
         _ = bSplit
         try! view.splitPane(a, direction: .right, newPane: b, splitID: id(101))
-        reporter.check("two panes show the focus ring", view.isFocusRingVisible)
-        reporter.check("the focus ring follows focus", {
-            guard let rect = WorkspaceGeometry.pane(view.focusedPaneID, of: view.splitLayout, in: viewport(of: view)) else {
-                return false
-            }
-            return view.focusRingFrame == NSRect(
-                x: CGFloat(rect.x) + 1,
-                y: CGFloat(rect.y) + 1,
-                width: CGFloat(rect.width) - 2,
-                height: CGFloat(rect.height) - 2
-            )
-        }())
         reporter.check("split reports its action", actions.contains {
             if case .split(let pane, let direction, let newPane, let split, _) = $0 {
                 return pane == a && direction == .right && newPane == b && split == id(101)
@@ -536,10 +524,8 @@ struct WorkspaceTestsMain {
         reporter.check("focus left moves to the left pane", view.focus(direction: .left) && view.focusedPaneID == a)
         reporter.check("focus at the edge reports no move", !view.focus(direction: .left))
         view.setZoom(true)
-        reporter.check("zoom hides the focus ring", !view.isFocusRingVisible)
         reporter.check("zoom shows one pane", view.panePlacements().count == 1)
         view.setZoom(false)
-        reporter.check("unzoom restores the focus ring", view.isFocusRingVisible)
         view.equalize()
         reporter.check("equalize is a no-op on two even panes", {
             guard case .split(let split) = view.splitLayout.root else { return false }
@@ -581,7 +567,6 @@ struct WorkspaceTestsMain {
             return false
         })
         reporter.check("closing the second pane reports removal", removed == [b])
-        reporter.check("closing the second pane hides the focus ring", !view.isFocusRingVisible)
     }
 
     @MainActor
@@ -880,6 +865,7 @@ struct WorkspaceTestsMain {
         func distance(to other: Pixel) -> Int {
             max(abs(r - other.r), abs(g - other.g), abs(b - other.b))
         }
+        var luminance: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
         var text: String { String(format: "#%02X%02X%02X", r, g, b) }
     }
 
@@ -915,7 +901,7 @@ struct WorkspaceTestsMain {
         view.appearance = appearance
         view.isAutomaticResizeDraining = false
         view.paneBackgroundColor = paper
-        view.cardStyle = WorkspacePaneCardStyle()
+        view.cardStyle = .standard
         for pane in [a, b] {
             let body = NSView()
             body.wantsLayer = true
@@ -946,64 +932,92 @@ struct WorkspaceTestsMain {
         )
         reporter.check("chrome: focused pane shows controls", focused.areControlsVisible)
         reporter.check("chrome: unfocused pane hides controls", !other.areControlsVisible)
-        let minimum = WorkspacePaneCardStyle().bodyRect(in: CGSize(width: 80, height: 80))
+        let minimum = WorkspacePaneCardStyle.standard.bodyRect(in: CGSize(width: 80, height: 80))
         reporter.check("chrome: an 80 pt pane keeps a body", minimum.height > 0 && minimum.width > 0)
 
-        let scale: CGFloat = 2
-        let width = Int(size.width * scale)
-        let height = Int(size.height * scale)
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let root = view.layer else {
+        WorkspaceMotion.increaseContrastOverride = false
+        defer { WorkspaceMotion.increaseContrastOverride = nil }
+
+        func capture() -> ((CGFloat, CGFloat) -> Pixel)? {
+            let scale: CGFloat = 2
+            let width = Int(size.width * scale)
+            let height = Int(size.height * scale)
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ), let root = view.layer else {
+                return nil
+            }
+            // Layers are flipped like the view; draw top-left origin.
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                root.render(in: context)
+            }
+            guard let data = context.data else { return nil }
+            let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+            return { x, y in
+                // CGContext memory starts at the top row.
+                let px = min(width - 1, Int(x * scale))
+                let py = min(height - 1, Int(y * scale))
+                let offset = (py * width + px) * 4
+                return Pixel(r: Int(bytes[offset]), g: Int(bytes[offset + 1]), b: Int(bytes[offset + 2]))
+            }
+        }
+
+        guard let pixel = capture() else {
             reporter.check("chrome: offscreen context", false)
             return
-        }
-        // Layers are flipped like the view; draw top-left origin.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: scale, y: -scale)
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            root.render(in: context)
-        }
-        guard let data = context.data else { return }
-        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
-        func pixel(_ x: CGFloat, _ y: CGFloat) -> Pixel {
-            // CGContext memory starts at the top row.
-            let px = min(width - 1, Int(x * scale))
-            let py = min(height - 1, Int(y * scale))
-            let offset = (py * width + px) * 4
-            return Pixel(r: Int(bytes[offset]), g: Int(bytes[offset + 1]), b: Int(bytes[offset + 2]))
         }
 
         let gutter = pixel(1, 100)
         let windowColor = rgb(.windowBackgroundColor, in: appearance)
         reporter.check("chrome: gap is the window surface", gutter.distance(to: windowColor) <= 2, gutter.text)
         let frame = focused.convert(focused.bounds, to: view)
-        let body = pixel(frame.midX, frame.midY)
-        let paperColor = rgb(paper, in: appearance)
-        reporter.check("chrome: focused pane is the paper", body.distance(to: paperColor) <= 2, body.text)
         let otherFrame = other.convert(other.bounds, to: view)
-        let unfocused = pixel(otherFrame.midX, otherFrame.midY)
+        // The header sits directly on the card's paper, so it is a clean
+        // sample of the pane surface without the program's body in between.
+        let focusedHeader = pixel(frame.midX, frame.minY + 10)
+        let paperColor = rgb(paper, in: appearance)
         reporter.check(
-            "chrome: unfocused pane is the same flat tone",
-            unfocused.distance(to: paperColor) <= 2,
-            unfocused.text
+            "chrome: focused pane is the paper",
+            focusedHeader.distance(to: paperColor) <= 2,
+            focusedHeader.text
+        )
+        let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 10)
+        reporter.check(
+            "chrome: unfocused pane is veiled",
+            unfocusedHeader.luminance < focusedHeader.luminance - 4,
+            "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text)"
         )
 
         let edge = pixel(frame.minX, frame.midY)
-        var uniform = true
-        for y in stride(from: frame.minY + 12, to: frame.maxY - 12, by: 4) where
-            pixel(frame.minX, y).distance(to: edge) > 2 {
-            uniform = false
+        reporter.check(
+            "chrome: no pane edge at rest",
+            edge.distance(to: paperColor) <= 2,
+            edge.text
+        )
+
+        WorkspaceMotion.increaseContrastOverride = true
+        focused.refreshForAccessibilityDisplay()
+        guard let contrastPixel = capture() else {
+            reporter.check("chrome: increase contrast render", false)
+            return
         }
-        reporter.check("chrome: pane edge is one hairline", uniform, edge.text)
-        reporter.check("chrome: the hairline is visible against the pane", edge.distance(to: body) > 2, edge.text)
+        let contrastEdge = contrastPixel(frame.minX, frame.midY)
+        reporter.check(
+            "chrome: increase contrast draws the pane edge",
+            contrastEdge.distance(to: paperColor) > 2,
+            contrastEdge.text
+        )
+        WorkspaceMotion.increaseContrastOverride = false
+        focused.refreshForAccessibilityDisplay()
 
         view.setZoom(true)
         view.layoutSubtreeIfNeeded()
         let zoomed = focused.convert(focused.bounds, to: view)
-        let inset = WorkspacePaneCardStyle().outerInset
+        let inset = WorkspacePaneCardStyle.standard.outerInset
         reporter.check(
             "chrome: zoom fills the workspace",
             abs(zoomed.minX - inset) <= 1
@@ -1012,12 +1026,132 @@ struct WorkspaceTestsMain {
                 && abs(zoomed.maxY - (size.height - inset)) <= 1,
             "\(zoomed)"
         )
+        reporter.check("chrome: zoom leaves the pane unveiled", focused.veilAlphaValue == 0)
         view.setZoom(false)
         view.layoutSubtreeIfNeeded()
         reporter.check(
             "chrome: unzoom returns the card to its split",
             focused.convert(focused.bounds, to: view) == frame
         )
-        print("chrome pixels: gap \(gutter.text) pane \(body.text) edge \(edge.text)")
+        print("chrome pixels: gap \(gutter.text) focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) edge \(edge.text)")
+    }
+
+    /// The focus veil follows the same visibility rule as the contract: two
+    /// or more panes, this pane unfocused, and Dim inactive panes on.
+    @MainActor
+    private static func paneFocusChecks(_ reporter: Reporter) {
+        let saved = WorkspaceChrome.current
+        defer {
+            WorkspaceChrome.current = saved
+            WorkspaceMotion.increaseContrastOverride = nil
+            WorkspaceMotion.reduceMotionOverride = nil
+        }
+        WorkspaceChrome.current = .fallback
+
+        let a = id(1)
+        let b = id(2)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        try! layout.focus(a)
+        let size = NSSize(width: 800, height: 600)
+        let view = SplitWorkspaceView(frame: NSRect(origin: .zero, size: size), splitLayout: layout)
+        view.isAutomaticResizeDraining = false
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        view.paneBackgroundColor = .textBackgroundColor
+        view.cardStyle = .standard
+        view.headerProvider = { _ in WorkspacePaneHeader(title: "zsh") }
+        for pane in [a, b] {
+            view.setContentView(NSView(), for: pane)
+        }
+        view.layoutSubtreeIfNeeded()
+        defer { window.close() }
+
+        guard let focused = view.paneCard(a), let unfocused = view.paneCard(b) else {
+            reporter.check("focus: cards exist", false)
+            return
+        }
+        let dim = WorkspaceChrome.current.focusDim
+        reporter.check(
+            "focus: the unfocused pane is dimmed",
+            unfocused.veilAlphaValue == dim && focused.veilAlphaValue == 0,
+            "focused \(focused.veilAlphaValue) unfocused \(unfocused.veilAlphaValue) want \(dim)"
+        )
+        reporter.check(
+            "focus: the veil ignores hit testing",
+            unfocused.veilHitTest(NSPoint(x: unfocused.bounds.midX, y: unfocused.bounds.midY)) == nil
+        )
+
+        view.focusPane(b)
+        reporter.check(
+            "focus: the veil follows focus",
+            focused.veilAlphaValue == dim && unfocused.veilAlphaValue == 0
+        )
+
+        view.dimsInactivePanes = false
+        reporter.check(
+            "focus: dimming off leaves every pane clear",
+            focused.veilAlphaValue == 0 && unfocused.veilAlphaValue == 0
+        )
+        view.dimsInactivePanes = true
+        reporter.check("focus: dimming on dims the unfocused pane", focused.veilAlphaValue == dim)
+
+        view.setZoom(true)
+        view.layoutSubtreeIfNeeded()
+        reporter.check(
+            "focus: a zoomed pane is never dimmed",
+            unfocused.veilAlphaValue == 0,
+            "\(unfocused.veilAlphaValue)"
+        )
+        view.setZoom(false)
+        view.layoutSubtreeIfNeeded()
+        reporter.check("focus: unzoom restores the veil", focused.veilAlphaValue == dim)
+
+        try! view.closePane(a)
+        reporter.check(
+            "focus: a single visible pane is never dimmed",
+            unfocused.veilAlphaValue == 0
+        )
+
+        let style = WorkspacePaneCardStyle.standard
+        reporter.check(
+            "chrome: the pane gap equals the inset",
+            style.gap == style.outerInset,
+            "\(style.gap) vs \(style.outerInset)"
+        )
+
+        func borderWidth(of view: NSView) -> CGFloat {
+            let backing = view.layer
+            return backing?.borderWidth ?? 0
+        }
+        let edgeView = WorkspacePaneCardView(pane: a, style: style)
+        WorkspaceMotion.increaseContrastOverride = false
+        edgeView.refreshForAccessibilityDisplay()
+        reporter.check("chrome: a card has no edge at rest", borderWidth(of: edgeView) == 0)
+        WorkspaceMotion.increaseContrastOverride = true
+        edgeView.refreshForAccessibilityDisplay()
+        reporter.check(
+            "chrome: increase contrast draws the edge",
+            borderWidth(of: edgeView) == 0.5
+        )
+        WorkspaceMotion.increaseContrastOverride = false
+        edgeView.refreshForAccessibilityDisplay()
+        reporter.check("chrome: the edge clears again", borderWidth(of: edgeView) == 0)
+
+        WorkspaceMotion.reduceMotionOverride = true
+        reporter.check("motion: Reduce Motion override is respected", WorkspaceMotion.reduceMotion)
+        WorkspaceMotion.reduceMotionOverride = false
+        reporter.check("motion: Reduce Motion off is respected", !WorkspaceMotion.reduceMotion)
+        reporter.check(
+            "motion: focus and structural durations come from the tokens",
+            WorkspaceMotion.focusDuration == 0.15 && WorkspaceMotion.duration == 0.2
+        )
     }
 }
