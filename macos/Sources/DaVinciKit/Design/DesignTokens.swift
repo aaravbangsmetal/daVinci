@@ -16,10 +16,16 @@ public enum DesignTokens {
         public static var window: NSColor { .windowBackgroundColor }
         /// A pane card when its program has not supplied a paper colour.
         public static var pane: NSColor { .textBackgroundColor }
-        /// Hover and selected rows.
-        public static var raised: NSColor { .controlBackgroundColor }
         /// Panels and popovers.
         public static var overlay: NSColor { .windowBackgroundColor }
+    }
+
+    /// The system fills for pointer states. They differ from the pane paper in
+    /// both appearances, so hover and press stay visible where
+    /// `controlBackgroundColor` matched the base.
+    public enum Fill {
+        public static var hover: NSColor { .quaternarySystemFill }
+        public static var pressed: NSColor { .tertiarySystemFill }
     }
 
     // MARK: Text colour
@@ -46,8 +52,9 @@ public enum DesignTokens {
         public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
         public static var callout: NSFont { NSFont.preferredFont(forTextStyle: .callout) }
         public static var caption1: NSFont { NSFont.preferredFont(forTextStyle: .subheadline) }
-        /// The terminal and key glyphs are the only fixed-size text.
-        public static let monoSize: CGFloat = 12
+        /// The terminal and key glyphs are the only fixed-size text. It
+        /// matches the terminal's default face size.
+        public static let monoSize: CGFloat = 13
         public static var mono: NSFont { NSFont.monospacedSystemFont(ofSize: monoSize, weight: .regular) }
 
         private static func weighted(_ font: NSFont, _ weight: NSFont.Weight) -> NSFont {
@@ -74,8 +81,9 @@ public enum DesignTokens {
         public static let gap: CGFloat = m
         /// Inset from the window edge to the first pane card.
         public static let paneInset: CGFloat = m
-        /// Space between two pane cards.
-        public static let paneGap: CGFloat = 9
+        /// Space between two pane cards. It equals the inset and the split
+        /// divider, so the window's rhythm is one value.
+        public static let paneGap: CGFloat = paneInset
         public static let panePadding: CGFloat = 10
         /// Space between the pane header and its terminal grid.
         public static let paneContentGap: CGFloat = s
@@ -125,10 +133,26 @@ public enum DesignTokens {
     // MARK: Lines and alpha
 
     public enum Line {
-        /// Pane hairline in `separatorColor`.
+        /// Pane hairline in `separatorColor`, drawn only with Increase Contrast.
         public static let paneEdge: CGFloat = 0.5
         /// Inner rim of a floating panel such as the command palette.
         public static let panelRim: CGFloat = 1
+    }
+
+    // MARK: Focus
+
+    public enum Focus {
+        /// How far an unfocused pane's veil dims its content.
+        public static let inactiveDim: CGFloat = 0.2
+        /// A dimming layer for an unfocused pane. It is black in dark
+        /// appearances and white in light ones, so text contrast falls in both.
+        /// Resolve it inside `performAsCurrentDrawingAppearance`.
+        public static var veil: NSColor {
+            NSColor(name: nil) { appearance in
+                let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+                return match == .darkAqua ? .black : .white
+            }
+        }
     }
 
     // MARK: Icons
@@ -168,7 +192,10 @@ public enum DesignTokens {
 
         public static let hover = Motion(duration: 0.12, timing: .easeOut)
         public static let overlay = Motion(duration: 0.20, timing: .easeInEaseOut)
-        public static let structural = Motion(duration: 0.24, timing: .easeInEaseOut)
+        /// Structural changes such as a split appearing or closing.
+        public static let structural = Motion(duration: 0.20, timing: .easeInEaseOut)
+        /// Focus moving between panes.
+        public static let focus = Motion(duration: 0.15, timing: .easeInEaseOut)
 
         /// Zero when Reduce Motion is on, so callers never branch.
         @MainActor public var effectiveDuration: TimeInterval {
@@ -180,14 +207,20 @@ public enum DesignTokens {
 
     /// One hairline around a pane card, in the system separator colour. It
     /// never re-alphas the dynamic colour, so Increase Contrast still works.
-    /// Resolve it again when the appearance changes.
+    /// Resolve it again when the appearance changes. Pass false at rest: the
+    /// card has no edge until Increase Contrast asks for one.
     @MainActor
-    public static func applyPaneEdge(to view: NSView) {
+    public static func applyPaneEdge(to view: NSView, showsEdge: Bool = true) {
         view.wantsLayer = true
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            view.layer?.borderColor = NSColor.separatorColor.cgColor
+        guard let layer = view.layer else { return }
+        guard showsEdge else {
+            layer.borderWidth = 0
+            return
         }
-        view.layer?.borderWidth = Line.paneEdge
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.borderColor = NSColor.separatorColor.cgColor
+        }
+        layer.borderWidth = Line.paneEdge
     }
 
     /// Draws the panel rim. Resolves the dynamic colour in the layer's own

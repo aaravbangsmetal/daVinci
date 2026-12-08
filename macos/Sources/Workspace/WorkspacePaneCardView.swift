@@ -5,11 +5,8 @@ import AppKit
 /// because the tokens live in a module that depends on this one. The
 /// fallback keeps the standalone tests and previews close to the contract.
 public struct WorkspaceChrome: @unchecked Sendable {
-    /// The pane hairline, in the system separator colour.
-    public var separator: NSColor
     public var headerFont: NSFont
     public var subtitleFont: NSFont
-    public var edgeWidth: CGFloat
     public var textGap: CGFloat
     public var headerIconSize: CGFloat
     public var controlSize: CGFloat
@@ -17,58 +14,101 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var hoverDuration: TimeInterval
     /// Gap between the standard window buttons and the first header's content.
     public var windowButtonGap: CGFloat
+    public var paneInset: CGFloat
+    public var paneGap: CGFloat
+    public var paneRadius: CGFloat
+    public var paneHeaderHeight: CGFloat
+    public var panePadding: CGFloat
+    public var paneContentGap: CGFloat
+    /// Alpha of the dimming veil over an unfocused pane.
+    public var focusDim: CGFloat
+    public var focusDuration: TimeInterval
+    public var structuralDuration: TimeInterval
+    /// The unfocused-pane veil colour: black in dark, white in light.
+    public var focusVeil: NSColor
+    /// Applies the token pane edge, or removes it, in the current appearance.
+    public var applyEdge: @MainActor (NSView, Bool) -> Void
 
     public init(
-        separator: NSColor,
         headerFont: NSFont,
         subtitleFont: NSFont,
-        edgeWidth: CGFloat,
         textGap: CGFloat,
         headerIconSize: CGFloat,
         controlSize: CGFloat,
         controlSymbolSize: CGFloat,
         hoverDuration: TimeInterval,
-        windowButtonGap: CGFloat
+        windowButtonGap: CGFloat,
+        paneInset: CGFloat,
+        paneGap: CGFloat,
+        paneRadius: CGFloat,
+        paneHeaderHeight: CGFloat,
+        panePadding: CGFloat,
+        paneContentGap: CGFloat,
+        focusDim: CGFloat,
+        focusDuration: TimeInterval,
+        structuralDuration: TimeInterval,
+        focusVeil: NSColor,
+        applyEdge: @escaping @MainActor (NSView, Bool) -> Void
     ) {
-        self.separator = separator
         self.headerFont = headerFont
         self.subtitleFont = subtitleFont
-        self.edgeWidth = edgeWidth
         self.textGap = textGap
         self.headerIconSize = headerIconSize
         self.controlSize = controlSize
         self.controlSymbolSize = controlSymbolSize
         self.hoverDuration = hoverDuration
         self.windowButtonGap = windowButtonGap
+        self.paneInset = paneInset
+        self.paneGap = paneGap
+        self.paneRadius = paneRadius
+        self.paneHeaderHeight = paneHeaderHeight
+        self.panePadding = panePadding
+        self.paneContentGap = paneContentGap
+        self.focusDim = focusDim
+        self.focusDuration = focusDuration
+        self.structuralDuration = structuralDuration
+        self.focusVeil = focusVeil
+        self.applyEdge = applyEdge
     }
 
-    /// Semantic system colours stand in for the token ramp until the app
-    /// installs it.
+    /// Semantic system colours and the contract metrics stand in for the
+    /// tokens until the app installs them.
     public static let fallback = WorkspaceChrome(
-        separator: .separatorColor,
         headerFont: NSFont.preferredFont(forTextStyle: .body),
         subtitleFont: NSFont.preferredFont(forTextStyle: .body),
-        edgeWidth: 0.5,
         textGap: 6,
         headerIconSize: 14,
         controlSize: 24,
         controlSymbolSize: 14,
         hoverDuration: 0.12,
-        windowButtonGap: 10
+        windowButtonGap: 10,
+        paneInset: 8,
+        paneGap: 8,
+        paneRadius: 10,
+        paneHeaderHeight: 35,
+        panePadding: 10,
+        paneContentGap: 6,
+        focusDim: 0.2,
+        focusDuration: 0.15,
+        structuralDuration: 0.2,
+        focusVeil: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+        },
+        applyEdge: { view, shows in
+            view.wantsLayer = true
+            guard let layer = view.layer else { return }
+            guard shows else {
+                layer.borderWidth = 0
+                return
+            }
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer.borderColor = NSColor.separatorColor.cgColor
+            }
+            layer.borderWidth = 0.5
+        }
     )
 
     @MainActor public static var current = WorkspaceChrome.fallback
-
-    /// One hairline around a pane card. It never re-alphas the dynamic
-    /// separator colour, so Increase Contrast still applies.
-    @MainActor func applyEdge(to view: NSView) {
-        view.wantsLayer = true
-        guard let edge = view.layer else { return }
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            edge.borderColor = separator.cgColor
-        }
-        edge.borderWidth = edgeWidth
-    }
 }
 
 /// Spacing and shape for panes drawn as cards. A workspace without a style
@@ -87,12 +127,12 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
     public var contentTopGap: CGFloat
 
     public init(
-        outerInset: CGFloat = 8,
-        gap: CGFloat = 9,
-        cornerRadius: CGFloat = 10,
-        headerHeight: CGFloat = 35,
-        padding: CGFloat = 10,
-        contentTopGap: CGFloat = 6
+        outerInset: CGFloat,
+        gap: CGFloat,
+        cornerRadius: CGFloat,
+        headerHeight: CGFloat,
+        padding: CGFloat,
+        contentTopGap: CGFloat
     ) {
         self.outerInset = outerInset
         self.gap = gap
@@ -114,8 +154,19 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
         )
     }
 
-    /// Set by the app from its design tokens alongside `WorkspaceChrome`.
-    @MainActor public static var standard = WorkspacePaneCardStyle()
+    /// The app's token values, installed alongside `WorkspaceChrome`. The
+    /// standalone tests read the fallback through the same property.
+    @MainActor public static var standard: WorkspacePaneCardStyle {
+        let chrome = WorkspaceChrome.current
+        return WorkspacePaneCardStyle(
+            outerInset: chrome.paneInset,
+            gap: chrome.paneGap,
+            cornerRadius: chrome.paneRadius,
+            headerHeight: chrome.paneHeaderHeight,
+            padding: chrome.panePadding,
+            contentTopGap: chrome.paneContentGap
+        )
+    }
 }
 
 /// What a pane header shows. The host owns the facts; the card only draws them.
@@ -176,29 +227,35 @@ public enum TitleBarDoubleClickAction: Equatable, Sendable {
 /// Shared motion settings so every pane transition feels like one system.
 @MainActor
 enum WorkspaceMotion {
-    static let duration: TimeInterval = 0.28
-    static let shortDuration: TimeInterval = 0.18
-    /// An overdamped spring approximated as a curve: quick start, soft landing.
-    static var spring: CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1.0)
+    /// Structural changes such as a card appearing or closing.
+    static var duration: TimeInterval { WorkspaceChrome.current.structuralDuration }
+    /// Focus moving from one pane to another.
+    static var focusDuration: TimeInterval { WorkspaceChrome.current.focusDuration }
+    static var timingFunction: CAMediaTimingFunction {
+        CAMediaTimingFunction(name: .easeInEaseOut)
     }
 
+    /// Code-level overrides for the accessibility and appearance checks. They
+    /// never touch the system setting.
+    static var reduceMotionOverride: Bool?
+    static var increaseContrastOverride: Bool?
+
     static var reduceMotion: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     static var increaseContrast: Bool {
-        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        increaseContrastOverride ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }
 
     static func animate(
         _ duration: TimeInterval = WorkspaceMotion.duration,
         _ changes: () -> Void,
-        completion: (@MainActor () -> Void)? = nil
+        completion: (@MainActor @Sendable () -> Void)? = nil
     ) {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = reduceMotion ? 0 : duration
-            context.timingFunction = spring
+            context.timingFunction = timingFunction
             context.allowsImplicitAnimation = true
             changes()
         }, completionHandler: completion.map { done in { MainActor.assumeIsolated { done() } } })
@@ -212,9 +269,10 @@ public protocol WorkspacePaneFocusable: AnyObject {
     func workspacePaneFocusChanged(_ focused: Bool)
 }
 
-/// One pane drawn as a continuous-corner card: a title line on the pane's
-/// own surface, then the content. Focus is shown by the cursor and the
-/// header controls, not by a tint: every card is one flat tone.
+/// One pane drawn as a continuous-corner card: the terminal paper, a title
+/// line and the content. Separation from the window comes from the material
+/// behind the card; no edge is drawn at rest. An unfocused pane carries a
+/// translucent veil so the focused pane is unmistakable.
 @MainActor
 final class WorkspacePaneCardView: NSView {
     let pane: WorkspaceID
@@ -225,11 +283,16 @@ final class WorkspacePaneCardView: NSView {
     var onActivate: (() -> Void)?
     /// The pane surface, which the terminal background matches.
     var paneBackgroundColor: NSColor = .textBackgroundColor {
-        didSet { applyStyle() }
+        didSet { needsDisplay = true }
+    }
+    /// `pane.dimInactive`: dim this card when it is not the focused pane.
+    var dimsInactivePanes = true {
+        didSet { updateFocusVeil(animated: false) }
     }
 
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
+    private let veil = PaneFocusVeil()
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
@@ -244,6 +307,9 @@ final class WorkspacePaneCardView: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         addSubview(header)
+        // The veil is the topmost layer: it covers the header and the content
+        // but lets every mouse event through to them.
+        addSubview(veil)
         header.onCommand = { [weak self] command in
             self?.onCommand?(command)
         }
@@ -263,6 +329,17 @@ final class WorkspacePaneCardView: NSView {
     }
 
     override var isFlipped: Bool { true }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let fill = paneBackgroundColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.backgroundColor = fill.cgColor
+        }
+        updateEdge()
+    }
 
     func setBody(_ view: NSView) {
         guard body !== view else { return }
@@ -315,6 +392,7 @@ final class WorkspacePaneCardView: NSView {
     override func layout() {
         super.layout()
         layoutChildren()
+        applyCornerRadius()
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -335,6 +413,7 @@ final class WorkspacePaneCardView: NSView {
         header.padding = style.padding
         header.contentCentre = titleBarContentCentre.map { $0 - header.frame.minY }
         body?.frame = bodyRect
+        veil.frame = bounds
     }
 
     /// The header's height, for render checks.
@@ -346,6 +425,10 @@ final class WorkspacePaneCardView: NSView {
     /// The pane's content inset, so a check can confirm the grid clears the
     /// header.
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
+    /// The focus veil's current alpha, for checks.
+    var veilAlphaValue: CGFloat { veil.alphaValue }
+    /// The veil's own hit test, for checks that the mouse passes through.
+    func veilHitTest(_ point: NSPoint) -> NSView? { veil.hitTest(point) }
 
     func apply(header model: WorkspacePaneHeader, zoomed: Bool) {
         header.apply(model, zoomed: zoomed)
@@ -354,11 +437,31 @@ final class WorkspacePaneCardView: NSView {
 
     /// `showsFocus` is false for a lone pane, which is always the active one.
     func setFocus(_ focused: Bool, showsFocus: Bool, animated: Bool) {
-        guard focused != isFocused || showsFocus != self.showsFocus else { return }
+        let changed = focused != isFocused || showsFocus != self.showsFocus
         isFocused = focused
         self.showsFocus = showsFocus
-        header.setActive(isActive, animated: animated)
-        (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
+        if changed {
+            header.setActive(isActive, animated: animated)
+            (body as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
+        }
+        updateFocusVeil(animated: animated && changed)
+    }
+
+    /// Dims an unfocused pane only while two or more panes are visible. The
+    /// caller passes `showsFocus` false for a single or zoomed pane.
+    private func updateFocusVeil(animated: Bool) {
+        let dimmed = dimsInactivePanes && showsFocus && !isFocused
+        let alpha = dimmed ? WorkspaceChrome.current.focusDim : 0
+        guard alpha != veil.alphaValue else { return }
+        if animated, window?.isVisible == true, !WorkspaceMotion.reduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = WorkspaceMotion.focusDuration
+                context.timingFunction = WorkspaceMotion.timingFunction
+                veil.animator().alphaValue = alpha
+            }
+        } else {
+            veil.alphaValue = alpha
+        }
     }
 
     // Controls appear while the pointer is anywhere over the pane.
@@ -379,24 +482,123 @@ final class WorkspacePaneCardView: NSView {
 
     var areControlsVisible: Bool { header.controlsVisible }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NSWorkspace.shared.notificationCenter
+        center.removeObserver(
+            self,
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+        guard window != nil else { return }
+        center.addObserver(
+            self,
+            selector: #selector(accessibilityDisplayOptionsChanged(_:)),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func accessibilityDisplayOptionsChanged(_ note: Notification) {
+        applyStyle()
+        updateFocusVeil(animated: false)
+    }
+
+    /// Re-reads the accessibility display options. The render checks call this
+    /// with their override instead of changing the system setting.
+    func refreshForAccessibilityDisplay() {
+        accessibilityDisplayOptionsChanged(Notification(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification))
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStyle()
     }
 
-    private func applyStyle() {
+    #if compiler(>=6.4)
+    /// Ask AppKit for a radius concentric with the container, never below the
+    /// pane token.
+    @available(macOS 27.0, *)
+    override var cornerConfiguration: NSViewCornerConfiguration? {
+        .uniformCorners(radius: .containerConcentric(style.cornerRadius))
+    }
+
+    @available(macOS 27.0, *)
+    override func viewDidChangeEffectiveCornerRadii() {
+        super.viewDidChangeEffectiveCornerRadii()
+        applyCornerRadius()
+    }
+    #endif
+
+    private func applyCornerRadius() {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *), let radii = effectiveCornerRadii {
+            // Uniform corners resolve to one radius; take the largest so no
+            // corner is clipped short.
+            layer?.cornerRadius = max(
+                max(radii.topLeft, radii.topRight),
+                max(radii.bottomLeft, radii.bottomRight)
+            )
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+            return
+        }
+        #endif
         layer?.cornerRadius = style.cornerRadius
         layer?.cornerCurve = .continuous
-        // One fill for every pane, matching the terminal paper; a different
-        // card tone would show as a band around an unfocused grid.
-        let fillColor = paneBackgroundColor
-        var fill = NSColor.black.cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            fill = fillColor.cgColor
-        }
-        layer?.backgroundColor = fill
-        WorkspaceChrome.current.applyEdge(to: self)
+        layer?.masksToBounds = true
+    }
+
+    private func applyStyle() {
+        applyCornerRadius()
+        header.padding = style.padding
+        updateEdge()
+        needsDisplay = true
         needsLayout = true
+    }
+
+    /// No edge at rest. Increase Contrast asks for the one separator hairline.
+    private func updateEdge() {
+        WorkspaceChrome.current.applyEdge(self, WorkspaceMotion.increaseContrast)
+    }
+}
+
+/// The dimming layer over an unfocused pane. It covers the content and the
+/// header, but it never takes the mouse: the terminal below keeps its clicks,
+/// drags and the I-beam pointer.
+@MainActor
+final class PaneFocusVeil: NSView {
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        alphaValue = 0
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var isFlipped: Bool { true }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        let veil = WorkspaceChrome.current.focusVeil
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.backgroundColor = veil.cgColor
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
