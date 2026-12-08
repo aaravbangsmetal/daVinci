@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Dispatch
 import Foundation
 
@@ -389,12 +389,22 @@ enum FinderChecks {
                 && window?.hidesOnDeactivate == true
         )
         check("palette: panel can take key focus", window?.canBecomeKey == true)
-        let effect = window?.contentView as? NSVisualEffectView
-        check(
-            "palette: popover material with panel radius",
-            effect?.material == .popover
-                && effect?.layer?.cornerRadius == DesignTokens.Radius.panel
-        )
+        if let content = window?.contentView {
+            check(
+                "palette: content uses the system glass with the palette radius",
+                DesignRenderChecks.glassProblems(
+                    in: content,
+                    content: panel.glassContent,
+                    radius: DesignTokens.Radius.palette
+                ).isEmpty
+            )
+            check(
+                "palette: content draws no hand-made rim",
+                DesignRenderChecks.borderProblems(in: content).isEmpty
+            )
+        } else {
+            check("palette: content uses the system glass with the palette radius", false)
+        }
         let table = window?.contentView.flatMap { firstTable(in: $0) }
         check(
             "palette: rows are 28 pt",

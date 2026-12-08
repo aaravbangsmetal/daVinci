@@ -1,6 +1,7 @@
 import AppKit
 @testable import BrowserPane
 @testable import DaVinciKit
+import TerminalView
 @testable import Workspace
 
 /// `davinci-app-test --design`: renders the real chrome views offscreen at 2×,
@@ -114,6 +115,13 @@ enum DesignRenderChecks {
                 print("skip: palette \(appearance.name): content could not be instantiated")
             }
 
+            let translucent = renderTranslucentPane(appearance: appearance)
+            save(translucent, "pane-translucent-\(appearance.name)", in: out)
+            report(
+                "pane translucent \(appearance.name) draws one paper layer",
+                paperLayerProblems(translucent)
+            )
+
             let surfaces: [(String, Shot)] = [
                 ("first-run", renderFirstRun(appearance: appearance)),
                 ("failure-banner", renderFailure(.exited(.exited(code: 0)), appearance: appearance)),
@@ -207,6 +215,46 @@ enum DesignRenderChecks {
         content.frame = container.bounds
         container.addSubview(content)
         return snapshot(container, appearance: appearance)
+    }
+
+    /// A pane card with Translucent panes on, over a distinct test backdrop.
+    /// The header paper and the terminal paper must composite to the same
+    /// pixel, which proves the body is not painted twice.
+    static func renderTranslucentPane(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let container = NSView(frame: size)
+        container.appearance = appearance.appearance
+        container.wantsLayer = true
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            container.layer?.backgroundColor = NSColor.systemBlue.cgColor
+        }
+        let card = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 2),
+            style: WorkspacePaneCardStyle.standard
+        )
+        let terminal = TerminalView(frame: .zero)
+        card.frame = size
+        card.paneBackgroundColor = NSColor(cgColor: terminal.renderer.palette.background.cgColor)
+            ?? DesignTokens.Surface.pane
+        card.translucent = true
+        container.addSubview(card)
+        card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~"), zoomed: false)
+        terminal.backgroundAlpha = DesignTokens.Surface.translucentPaneAlpha
+        card.setBody(terminal)
+        card.setFocus(true, showsFocus: true, animated: false)
+        card.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    /// The header and the terminal body are both paper at the token alpha over
+    /// the same backdrop, so their pixels must agree.
+    static func paperLayerProblems(_ shot: Shot) -> [String] {
+        let header = shot[Int(400 * scale), Int(17 * scale)]
+        let body = shot[Int(400 * scale), Int(200 * scale)]
+        guard header.distance(to: body) <= 2 else {
+            return ["header \(header.hex) differs from body \(body.hex)"]
+        }
+        return []
     }
 
     /// A whole window: AppKit's standard window buttons in their title bar,
@@ -653,6 +701,124 @@ enum DesignRenderChecks {
             }
         }
         return (high + 5) / (low + 5)
+    }
+
+    // MARK: Glass and translucency checks
+
+    /// The overlay's hierarchy uses the system glass, or the semantic fallback
+    /// when the system does not have it or a check forces it.
+    @MainActor
+    static func glassProblems(in root: NSView, content: NSView, radius: CGFloat) -> [String] {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
+            guard let glass = firstSubview(of: NSGlassEffectView.self, in: root) else {
+                return ["no NSGlassEffectView"]
+            }
+            var problems: [String] = []
+            if glass.contentView !== content {
+                problems.append("the glass content view is not the overlay content")
+            }
+            if abs(glass.cornerRadius - radius) > 0.5 {
+                problems.append("glass radius is \(glass.cornerRadius), want \(radius)")
+            }
+            return problems
+        }
+        #endif
+        guard let effect = firstSubview(of: NSVisualEffectView.self, in: root) else {
+            return ["no NSVisualEffectView fallback"]
+        }
+        var problems: [String] = []
+        if effect.material != DesignTokens.Glass.fallbackMaterial {
+            problems.append("fallback material is \(effect.material)")
+        }
+        if abs((effect.layer?.cornerRadius ?? -1) - radius) > 0.5 {
+            problems.append("fallback radius is \(String(describing: effect.layer?.cornerRadius)), want \(radius)")
+        }
+        return problems
+    }
+
+    /// No overlay draws a hand-made edge.
+    @MainActor
+    static func borderProblems(in root: NSView) -> [String] {
+        var problems: [String] = []
+        func visit(_ view: NSView) {
+            if let layer = view.layer, layer.borderWidth > 0 {
+                problems.append("a view has a \(layer.borderWidth) pt border")
+            }
+            for subview in view.subviews { visit(subview) }
+        }
+        visit(root)
+        return problems
+    }
+
+    @MainActor
+    static func firstSubview<T: NSView>(of type: T.Type, in root: NSView) -> T? {
+        if let match = root as? T { return match }
+        for subview in root.subviews {
+            if let match = firstSubview(of: type, in: subview) { return match }
+        }
+        return nil
+    }
+
+    /// Translucent panes draw one paper over the window material: the card
+    /// fills around the terminal and the terminal fills the body. Reduce
+    /// Transparency turns both back to 1.
+    @MainActor
+    static func paneTranslucencyChecks(_ check: (String, Bool) -> Void) {
+        let savedChrome = WorkspaceChrome.current
+        defer {
+            WorkspaceChrome.current = savedChrome
+            WorkspaceMotion.reduceTransparencyOverride = nil
+        }
+        WorkspaceChrome.installDesignTokens()
+
+        let pane = WorkspaceID(high: 0, low: 77)
+        let workspace = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 200),
+            splitLayout: SplitLayout(pane: pane)
+        )
+        workspace.cardStyle = .standard
+        let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        workspace.setContentView(terminal, for: pane)
+        workspace.translucentPanes = true
+        terminal.backgroundAlpha = DesignTokens.Surface.translucentPaneAlpha
+        workspace.layoutSubtreeIfNeeded()
+
+        guard let card = workspace.paneCard(pane) else {
+            check("translucency: a pane card exists", false)
+            return
+        }
+        check(
+            "translucency: the setting starts off",
+            !SplitWorkspaceView(frame: .zero, splitLayout: SplitLayout(pane: pane)).translucentPanes
+        )
+        check(
+            "translucency: the card paper is translucent",
+            card.paperAlpha < 1
+                && (card.layer?.backgroundColor?.alpha ?? 1) < 0.01
+        )
+        let terminalAlpha = terminal.layer?.backgroundColor?.alpha ?? 1
+        check(
+            "translucency: the terminal paper is translucent",
+            abs(terminalAlpha - DesignTokens.Surface.translucentPaneAlpha) < 0.01
+        )
+        check(
+            "translucency: glyphs stay opaque",
+            terminal.renderer.palette.foreground.alpha == 1
+        )
+
+        WorkspaceMotion.reduceTransparencyOverride = true
+        card.refreshForAccessibilityDisplay()
+        terminal.reduceTransparencyOverride = true
+        check(
+            "translucency: Reduce Transparency makes the card opaque",
+            card.paperAlpha == 1
+                && (card.layer?.backgroundColor?.alpha ?? 0) > 0.99
+        )
+        check(
+            "translucency: Reduce Transparency makes the terminal paper opaque",
+            abs((terminal.layer?.backgroundColor?.alpha ?? 0) - 1) < 0.01
+        )
     }
 
     /// Chrome is monochrome: no saturated pixel outside `allowed`, which is
