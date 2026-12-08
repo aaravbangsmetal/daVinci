@@ -215,13 +215,19 @@ enum ChromeChecks {
     // MARK: - First run
 
     private static func firstRunGateChecks(_ check: (String, Bool) -> Void) {
-        let suite = "davinci.chrome.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        // One fixed suite, cleaned before and after, so a run adds no random
+        // plist and two runs cannot see each other's state.
+        let suite = "davinci.chrome.test"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("chrome: the test preferences suite exists", false)
+            return
+        }
+        defaults.removePersistentDomain(forName: suite)
         defer {
             defaults.removePersistentDomain(forName: suite)
         }
 
-        var gate = FirstRunGate(defaults: defaults)
+        let gate = FirstRunGate(defaults: defaults)
         check("chrome: a fresh profile is a first run", gate.isFirstRun)
         gate.complete()
         check("chrome: completing first run is remembered", !gate.isFirstRun)
