@@ -243,8 +243,9 @@ band is the one that holds AppKit's standard window buttons.
 | `settingsWindow` | 900 × 620 | Settings window content size, and its minimum |
 | `settingsSidebar` | 240 | Settings sidebar width, fixed |
 | `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
-| `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
+| `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row and the title bar's device control |
 | `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
+| `deviceSwitcherMaxWidth` | 200 | the device control's maximum width; a longer host name truncates at its tail |
 
 ### Pane header
 
@@ -546,12 +547,22 @@ Increase Contrast uses the one separator hairline above, without an accent.
   Connect row is. Up and Down move, Return connects and Escape or clicking
   away dismisses. On connect the panel orders out, the host is saved in
   `machines.toml` and a window opens over SSH.
-- A native titlebar device control shows the current device and opens its
-  sessions: This Mac and every connected SSH host, the sessions and windows
-  that belong to each, their connection state, Add Remote Host, Connect and
-  Disconnect, and a way to bring a session forward. It uses a public
-  `NSTitlebarAccessoryViewController` and never moves the standard window
-  buttons.
+- A native device control in the title bar's trailing accessory shows the
+  current device and opens its sessions. It is a compact pull-down
+  `NSPopUpButton` inside a public `NSTitlebarAccessoryViewController`: the
+  button title is the window's machine display name ("This Mac" locally, the
+  host's display name remotely), preceded by a `Size.settingsStatusDot` status
+  dot in `Color.settingsStatusConnected`, `settingsStatusConnecting` or
+  `settingsStatusFailed`. The menu is rebuilt in `menuNeedsUpdate`; there is no
+  polling. It has one section per machine, with the current one first: a quiet
+  connection-state row when the machine is not connected, one item per session
+  or window, a checkmark on the current window's selected session, and
+  selecting an item brings that session forward. A Saved Hosts section offers
+  Connect for a saved host that is not open, the current remote machine offers
+  Disconnect (or Connect when it is closed), and Add Remote Host… opens the
+  quick-connect panel. The control is keyboard reachable and exposes the
+  current device as its accessibility value. It never moves, hides or
+  re-parents the standard window buttons or the title-bar container.
 - There is no listener, account, relay, pairing, Tailscale or web client.
 
 ### Overlays (find, failure, undo, status)

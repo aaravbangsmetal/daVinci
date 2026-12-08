@@ -14,6 +14,238 @@ enum MachineChecks {
         remoteWindowChecks(check)
         savedMachineChecks(check)
         quickConnectChecks(check)
+        switcherChecks(check)
+        switcherWindowChecks(check)
+    }
+
+    private static func switcherChecks(_ check: (String, Bool) -> Void) {
+        let localID = MachineID()
+        let remoteID = MachineID()
+        let otherID = MachineID()
+        guard let host = MachineHost(rawValue: "deploy@build.example"),
+              let otherHost = MachineHost(rawValue: "ops@web.example"),
+              let savedHost = MachineHost(rawValue: "saved.example")
+        else {
+            check("device switcher: test hosts parse", false)
+            return
+        }
+
+        let currentWindow = WindowID()
+        let otherWindow = WindowID()
+        let remoteWindow = WindowID()
+        let localSessions = [
+            MachineSessionSummary(
+                machine: localID, windowID: currentWindow, title: "sirius",
+                tabIndex: 0, isSelected: true, isVisible: true
+            ),
+            MachineSessionSummary(
+                machine: localID, windowID: currentWindow, title: "vega",
+                tabIndex: 1, isSelected: false, isVisible: true
+            ),
+            MachineSessionSummary(
+                machine: localID, windowID: otherWindow, title: "altair",
+                tabIndex: nil, isSelected: true, isVisible: false
+            ),
+        ]
+        let remoteSessions = [
+            MachineSessionSummary(
+                machine: remoteID, windowID: remoteWindow, title: "andromeda",
+                tabIndex: nil, isSelected: true, isVisible: true
+            ),
+        ]
+        let devices = [
+            MachineSwitcherDevice(
+                id: localID, displayName: "This Mac", state: .connected,
+                isLocal: true, host: nil, sessions: localSessions
+            ),
+            MachineSwitcherDevice(
+                id: remoteID, displayName: host.displayName, state: .connected,
+                isLocal: false, host: host, sessions: remoteSessions
+            ),
+            MachineSwitcherDevice(
+                id: otherID, displayName: otherHost.displayName,
+                state: .connecting(attempt: 1), isLocal: false, host: otherHost,
+                sessions: []
+            ),
+        ]
+
+        let sections = MachineSwitcherModel.sections(
+            currentMachine: localID,
+            devices: devices,
+            savedHosts: [host, savedHost],
+            currentWindow: currentWindow
+        )
+        check("device switcher: the current device comes first", sections.first?.title == "This Mac")
+        check(
+            "device switcher: the current local device lists every session and window",
+            sections[0].items.map(\.title) == ["sirius", "vega", "altair"]
+        )
+        check(
+            "device switcher: only the current window's selected session is checked",
+            sections[0].items.map(\.isChecked) == [true, false, false]
+        )
+        check(
+            "device switcher: the other connected machine follows with its session",
+            sections[1].title == host.displayName
+                && sections[1].items.map(\.title) == ["andromeda"]
+        )
+        check(
+            "device switcher: a connecting machine shows its state before its sessions",
+            sections[2].items.map(\.title) == ["Connecting\u{2026}", MachineSwitcherModel.noSessionsTitle]
+                && sections[2].items.allSatisfy { $0.command == nil && !$0.isEnabled }
+        )
+        check(
+            "device switcher: saved hosts exclude the machines already open",
+            sections.contains { section in
+                section.title == MachineSwitcherModel.savedHostsTitle
+                    && section.items.map(\.title) == ["saved.example"]
+                    && section.items.first?.command == .connectHost(savedHost)
+            }
+        )
+        check(
+            "device switcher: This Mac offers Add Remote Host but no disconnect",
+            sections.last?.items.map(\.title) == [MachineSwitcherModel.addRemoteHostTitle]
+                && sections.last?.items.first?.command == .addRemoteHost
+        )
+
+        let remoteCurrent = MachineSwitcherModel.sections(
+            currentMachine: remoteID,
+            devices: devices,
+            savedHosts: [],
+            currentWindow: remoteWindow
+        )
+        check("device switcher: the current remote machine moves to the top", remoteCurrent.first?.title == host.displayName)
+        check(
+            "device switcher: the current remote session is checked",
+            remoteCurrent.first?.items.first?.isChecked == true
+        )
+        check(
+            "device switcher: the current remote machine offers Disconnect",
+            remoteCurrent.last?.items.contains {
+                $0.title == "Disconnect" && $0.command == .disconnect(remoteID)
+            } == true
+        )
+
+        let closedRemote = [
+            devices[0],
+            MachineSwitcherDevice(
+                id: remoteID, displayName: host.displayName,
+                state: .disconnected(reason: .closed), isLocal: false, host: host,
+                sessions: []
+            ),
+        ]
+        let closed = MachineSwitcherModel.sections(
+            currentMachine: remoteID,
+            devices: closedRemote,
+            savedHosts: [],
+            currentWindow: nil
+        )
+        check(
+            "device switcher: a disconnected machine shows its quiet state and no sessions",
+            closed.first?.items.map(\.title) == ["Disconnected", MachineSwitcherModel.noSessionsTitle]
+        )
+        check(
+            "device switcher: a disconnected current machine offers Connect",
+            closed.last?.items.contains {
+                $0.title == "Connect" && $0.command == .connect(remoteID)
+            } == true
+        )
+
+        let closedElsewhere = MachineSwitcherModel.sections(
+            currentMachine: localID,
+            devices: closedRemote,
+            savedHosts: [],
+            currentWindow: currentWindow
+        )
+        check(
+            "device switcher: a disconnected machine elsewhere can be connected",
+            closedElsewhere.contains { section in
+                section.title == host.displayName
+                    && section.items.contains {
+                        $0.title == "Connect" && $0.command == .connect(remoteID)
+                    }
+            }
+        )
+    }
+
+    private static func switcherWindowChecks(_ check: (String, Bool) -> Void) {
+        let controller = MachineWorkspaceController(version: "test", windowMenu: nil)
+        let window = AppWindow.make(version: "test")
+        controller.adopt(window)
+
+        check("device switcher: adopting a window adds one title bar accessory", window.titlebarAccessoryViewControllers.count == 1)
+        check(
+            "device switcher: the accessory sits at the trailing edge",
+            window.titlebarAccessoryViewControllers.first?.layoutAttribute == .trailing
+        )
+        if let accessory = window.titlebarAccessoryViewControllers.first,
+           let popup = accessory.view as? NSPopUpButton {
+            check("device switcher: the control is a pull-down button", popup.pullsDown)
+            check("device switcher: the control has its accessibility identifier", popup.accessibilityIdentifier() == "device.switcher")
+            check(
+                "device switcher: the control has a label and value",
+                popup.accessibilityLabel() == "Device"
+                    && (popup.accessibilityValue() as? String)?.contains("This Mac") == true
+            )
+            check(
+                "device switcher: the button names the current device",
+                popup.menu?.items.first?.title == "This Mac"
+            )
+            check(
+                "device switcher: the accessory is not part of the standard buttons",
+                window.standardWindowButton(.closeButton)?.superview !== popup
+                    && !(popup.isDescendant(of: window.standardWindowButton(.closeButton) ?? NSView()))
+            )
+        } else {
+            check("device switcher: the accessory holds a pull-down button", false)
+        }
+        check("device switcher: an unbound window belongs to This Mac", controller.machine(for: window).isLocal)
+        check("device switcher: the current window has one session row", controller.sessions(for: controller.localMachineID).count == 1)
+
+        let second = AppWindow.make(version: "test")
+        second.title = "rigel"
+        controller.adopt(second)
+        check(
+            "device switcher: a second local window joins the session list",
+            controller.sessions(for: controller.localMachineID).map(\.title).contains("rigel")
+        )
+        if let summary = controller.sessions(for: controller.localMachineID)
+            .first(where: { $0.title == "rigel" }) {
+            check(
+                "device switcher: selecting a session brings its window forward",
+                controller.selectSession(windowID: summary.windowID, tabIndex: summary.tabIndex)
+            )
+        } else {
+            check("device switcher: selecting a session brings its window forward", false)
+        }
+        second.orderOut(nil)
+
+        let host = MachineHost(rawValue: "guest;invalid@build.example")!
+        let remoteWindow = controller.connect(to: host)
+        let remoteID = controller.machine(for: remoteWindow).id
+        check("device switcher: a connected host joins the machine order", controller.machinesInOrder.contains { $0.id == remoteID && $0.host == host })
+        check("device switcher: the remote window has one session row", controller.sessions(for: remoteID).count == 1)
+        check(
+            "device switcher: the remote window has its own device control",
+            remoteWindow.titlebarAccessoryViewControllers.count == 1
+        )
+
+        controller.disconnect(remoteID)
+        check(
+            "device switcher: disconnecting releases the remote session",
+            controller.sessions(for: remoteID).isEmpty
+        )
+        check(
+            "device switcher: disconnecting marks the machine disconnected",
+            controller.machinesInOrder.first { $0.id == remoteID }?.state
+                == .disconnected(reason: .closed)
+        )
+        check("device switcher: disconnecting hides the remote window", !remoteWindow.isVisible)
+        check(
+            "device switcher: a disconnected machine stays in the menu",
+            controller.machinesInOrder.contains { $0.id == remoteID && $0.host == host }
+        )
+        window.orderOut(nil)
     }
 
     private static func quickConnectChecks(_ check: (String, Bool) -> Void) {

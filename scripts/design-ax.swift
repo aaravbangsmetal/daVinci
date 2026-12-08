@@ -967,6 +967,103 @@ func checkSettingsRemoteHosts(
     report.pass("settings.remoteHosts")
 }
 
+// MARK: - Device switcher
+
+/// The title bar's device control must exist, name the current device, open a
+/// menu with the local session and Add Remote Host, and stay clear of the
+/// standard window buttons.
+func checkDeviceSwitcher(
+    _ report: inout Report,
+    application: AXUIElement,
+    window: AXUIElement?
+) {
+    guard let window else {
+        report.fail("device.switcher", "missing element window")
+        return
+    }
+    guard let switcher = firstElement(withIdentifier: "device.switcher", in: window) else {
+        report.fail("device.switcher", "no element device.switcher in the title bar")
+        return
+    }
+    let label = stringAttribute(switcher, kAXDescriptionAttribute)
+        ?? stringAttribute(switcher, kAXTitleAttribute)
+        ?? ""
+    let value = stringAttribute(switcher, kAXValueAttribute) ?? ""
+    if !label.isEmpty && value.contains("This Mac") {
+        report.pass("device.switcher.label")
+    } else {
+        report.fail(
+            "device.switcher.label",
+            "label \"\(label)\" and value \"\(value)\" do not name the device"
+        )
+    }
+
+    let buttons = windowButtons(window)
+    if let switcherFrame = frame(switcher) {
+        let overlap = [buttons.close, buttons.minimize, buttons.fullScreen]
+            .compactMap { $0 }
+            .compactMap(frame)
+            .contains { !$0.intersection(switcherFrame).isNull }
+        if overlap {
+            report.fail("device.switcher.clear", "the control overlaps a window button")
+        } else {
+            report.pass("device.switcher.clear")
+        }
+    } else {
+        report.fail("device.switcher.clear", "the control has no frame")
+    }
+
+    func openMenu(containing wanted: String, seconds: Double) -> AXUIElement? {
+        var found: AXUIElement?
+        _ = waitFor({
+            found = descendants(application).first { element in
+                role(element) == kAXMenuRole
+                    && children(element).contains { title($0) == wanted }
+            }
+            return found != nil
+        }, seconds: seconds)
+        return found
+    }
+
+    _ = AXUIElementPerformAction(switcher, kAXPressAction as CFString)
+    var menu = openMenu(containing: "Add Remote Host\u{2026}", seconds: 1)
+    if menu == nil, let target = frame(switcher) {
+        click(at: CGPoint(x: target.midX, y: target.midY))
+        menu = openMenu(containing: "Add Remote Host\u{2026}", seconds: 2)
+    }
+    guard let menu else {
+        report.fail("device.switcher.menu", "the menu did not open")
+        return
+    }
+
+    let titles = children(menu).map(title)
+    let sessionTitle = title(window)
+    let namesDevice = titles.contains("This Mac")
+    let listsSession = sessionTitle.isEmpty || titles.contains(sessionTitle)
+    if namesDevice && listsSession {
+        report.pass("device.switcher.menu")
+    } else {
+        report.fail(
+            "device.switcher.menu",
+            "titles \(titles) do not name This Mac and the window session \"\(sessionTitle)\""
+        )
+    }
+
+    if titles.contains("Saved Hosts") {
+        report.pass("device.switcher.savedHost")
+    } else {
+        report.skip("device.switcher.savedHost", "the isolated profile has no saved host")
+    }
+
+    pressKey(53)
+    _ = waitFor({
+        descendants(application).allSatisfy { element in
+            role(element) != kAXMenuRole
+                || !children(element).contains { title($0) == "Add Remote Host\u{2026}" }
+        }
+    }, seconds: 2)
+}
+
 // MARK: - Keyboard
 
 func typeUnicode(_ text: String) {
@@ -1451,6 +1548,8 @@ let allChecks: Set<String> = [
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
+    "device.switcher", "device.switcher.label", "device.switcher.clear",
+    "device.switcher.menu", "device.switcher.savedHost",
 ]
 if options.hasOnly {
     for name in options.only where !allChecks.contains(name) {
@@ -1557,6 +1656,12 @@ if wants("settings.window") || wants("settings.size") || wants("settings.search"
 }
 if wants("settings.remoteHosts") {
     checkSettingsRemoteHosts(&report, application: application, allowClick: options.click)
+}
+if wants("device.switcher") || wants("device.switcher.label")
+    || wants("device.switcher.clear") || wants("device.switcher.menu")
+    || wants("device.switcher.savedHost")
+{
+    checkDeviceSwitcher(&report, application: application, window: window)
 }
 
 warpPointer(to: originalPointer)
