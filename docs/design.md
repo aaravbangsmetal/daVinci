@@ -212,7 +212,7 @@ Full screen drops the pane inset to **0**.
 | `settingsRow` | 38 |
 | `paletteRow` | 28 |
 | `toast` | 32 |
-| `paneMinimum` | 80 |
+| `paneMinimumHeight` | 160 |
 
 `titlebarBand` is the band at the top of each top-row header. The first card's
 band is the one that holds AppKit's standard window buttons.
@@ -225,6 +225,7 @@ band is the one that holds AppKit's standard window buttons.
 | `settingsSidebar` | 240 | Settings sidebar width, fixed |
 | `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
 | `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
+| `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
 
 ### Pane header
 
@@ -383,9 +384,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - "Pane material" (Glass by default, Paper the alternative) is one real
   setting. Reduce Transparency forces Paper. The old `pane.translucent`
   boolean is read as Glass while existing files migrate.
-- Minimum pane size must fit chrome: header 35 + gap 6 + a row + padding = **80**.
-- The pane token metrics live in `DesignTokens.Space`, `Radius.pane` and
-  `Height.paneHeader`; the app installs them into the workspace at launch.
+- A pane's layout slot keeps `Size.paneMinimumWidth` (280) and
+  `Height.paneMinimumHeight` (160). The two axes are separate: a left/right
+  split clamps width and a stacked split clamps height. The width fits
+  the four 26 pt controls (136 with padding) and about 30 terminal columns;
+  the height fits the header, the content gap, padding and about six rows.
+  When a split is too small for two minimums, the divider keeps the model's
+  0.05–0.95 range so it still moves. The clamped placements are the sizes the
+  daemon receives; no pane is committed below the minimum.
+- The pane token metrics live in `DesignTokens.Space`, `Radius.pane`,
+  `Height.paneHeader` and `Size.paneMinimumWidth`; the app installs them into
+  the workspace at launch.
 
 ### Pane title
 
@@ -417,6 +426,10 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 - One `NSSplitView` per split in the daemon's tree; its divider is the
   `Space.paneGap` between cards. Nothing is drawn in it, at rest or on hover.
+- Every split owns one ratio. A nested split never borrows its parent's or a
+  sibling's ratio, so dragging one column's row divider leaves the other
+  column's row divider where it was. A parent resize scales the nested divider
+  with the parent's size but does not change the nested ratio.
 - AppKit owns the drag, the resize cursor and the splitter's accessibility.
   The model ratio follows the divider and is reported to the daemon through
   the same coalescing path as the pane sizes.
