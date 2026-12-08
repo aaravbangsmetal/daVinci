@@ -20,7 +20,7 @@ public enum MainMenuBuilder {
         mainMenu.addItem(fileMenu(commandTarget: commandTarget))
         mainMenu.addItem(editMenu(commandTarget: commandTarget))
         mainMenu.addItem(viewMenu(commandTarget: commandTarget))
-        mainMenu.addItem(windowMenu())
+        mainMenu.addItem(windowMenu(commandTarget: commandTarget))
         mainMenu.addItem(helpMenu(commandTarget: commandTarget))
         applyShortcuts(.defaults, to: mainMenu)
         return mainMenu
@@ -66,13 +66,22 @@ public enum MainMenuBuilder {
             guard let name = item.identifier?.rawValue,
                   let action = ShortcutAction(rawValue: name)
             else { continue }
-            if let binding = registry.binding(for: action) {
-                item.keyEquivalent = binding.key.menuKeyEquivalent
-                item.keyEquivalentModifierMask = binding.modifiers.menuFlags
-            } else {
-                item.keyEquivalent = ""
-                item.keyEquivalentModifierMask = [.command]
-            }
+            fixKeyEquivalent(of: item, binding: registry.binding(for: action))
+        }
+    }
+
+    /// Set one item from its action. The dynamic Open Session items call this
+    /// after they are rebuilt from the live session list.
+    public static func fixKeyEquivalent(
+        of item: NSMenuItem,
+        binding: ShortcutBinding?
+    ) {
+        if let binding {
+            item.keyEquivalent = binding.key.menuKeyEquivalent
+            item.keyEquivalentModifierMask = binding.modifiers.menuFlags
+        } else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = [.command]
         }
     }
 
@@ -93,6 +102,8 @@ public enum MainMenuBuilder {
             to: menu,
             title: "About \(appName)",
             command: .about,
+            shortcut: .about,
+            symbol: nil,
             target: commandTarget
         )
         let updates = menu.addItem(
@@ -104,36 +115,102 @@ public enum MainMenuBuilder {
         updates.representedObject = MenuCommand.checkForUpdates.rawValue
         updates.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.checkForUpdates.rawValue)
         menu.addItem(.separator())
-        let settings = menu.addItem(
+
+        let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        let settingsMenu = NSMenu(title: "Settings")
+        let openSettings = settingsMenu.addItem(
             withTitle: "Settings\u{2026}",
             action: #selector(AppDelegate.showSettings(_:)),
             keyEquivalent: ""
         )
-        settings.target = settingsTarget
-        settings.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.settings.rawValue)
+        openSettings.target = settingsTarget
+        openSettings.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.settings.rawValue)
+        settingsMenu.addItem(.separator())
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "General",
+            command: .settingsGeneral,
+            shortcut: .settingsGeneral,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Interface",
+            command: .settingsInterface,
+            shortcut: .settingsInterface,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Themes",
+            command: .settingsThemes,
+            shortcut: .settingsThemes,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Terminal",
+            command: .settingsTerminal,
+            shortcut: .settingsTerminal,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Shortcuts",
+            command: .settingsShortcuts,
+            shortcut: .settingsShortcuts,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Notifications",
+            command: .settingsNotifications,
+            shortcut: .settingsNotifications,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Remote Hosts",
+            command: .settingsRemoteHosts,
+            shortcut: .settingsRemoteHosts,
+            target: commandTarget
+        )
+        addSettingsCommand(
+            to: settingsMenu,
+            title: "Developer",
+            command: .settingsDeveloper,
+            shortcut: .settingsDeveloper,
+            target: commandTarget
+        )
+        settings.submenu = settingsMenu
+        menu.addItem(settings)
         menu.addItem(.separator())
-        menu.addItem(
+
+        let hide = menu.addItem(
             withTitle: "Hide \(appName)",
             action: #selector(NSApplication.hide(_:)),
-            keyEquivalent: "h"
+            keyEquivalent: ""
         )
+        hide.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.hide.rawValue)
         let hideOthers = menu.addItem(
             withTitle: "Hide Others",
             action: #selector(NSApplication.hideOtherApplications(_:)),
-            keyEquivalent: "h"
+            keyEquivalent: ""
         )
-        hideOthers.keyEquivalentModifierMask = [.command, .option]
-        menu.addItem(
+        hideOthers.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.hideOthers.rawValue)
+        let showAll = menu.addItem(
             withTitle: "Show All",
             action: #selector(NSApplication.unhideAllApplications(_:)),
             keyEquivalent: ""
         )
+        showAll.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.showAll.rawValue)
         menu.addItem(.separator())
-        menu.addItem(
+        let quit = menu.addItem(
             withTitle: "Quit \(appName)",
             action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
+            keyEquivalent: ""
         )
+        quit.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.quit.rawValue)
         item.submenu = menu
         return item
     }
@@ -177,12 +254,7 @@ public enum MainMenuBuilder {
         )
         menu.addItem(.separator())
 
-        let open = NSMenuItem(title: "Open Session", action: nil, keyEquivalent: "")
-        let sessions = NSMenu(title: "Open Session")
-        sessions.autoenablesItems = false
-        sessions.delegate = commandTarget as? NSMenuDelegate
-        open.submenu = sessions
-        menu.addItem(open)
+        menu.addItem(openSessionItem(commandTarget: commandTarget))
 
         addCommand(
             to: menu,
@@ -196,6 +268,20 @@ public enum MainMenuBuilder {
             title: "Previous Session",
             command: .previousTab,
             shortcut: .previousTab,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "First Session",
+            command: .firstSession,
+            shortcut: .firstSession,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Last Session",
+            command: .lastSession,
+            shortcut: .lastSession,
             target: commandTarget
         )
         addCommand(
@@ -241,23 +327,70 @@ public enum MainMenuBuilder {
         return item
     }
 
+    /// The placeholder list. With a delegate installed, AppKit calls
+    /// `menuNeedsUpdate` and the delegate replaces these with the live session
+    /// names. The placeholders keep every open-session action in the shortcut
+    /// catalogue even before a daemon answers.
+    private static func openSessionItem(commandTarget: AnyObject?) -> NSMenuItem {
+        let open = NSMenuItem(title: "Open Session", action: nil, keyEquivalent: "")
+        let sessions = NSMenu(title: "Open Session")
+        sessions.autoenablesItems = false
+        sessions.delegate = commandTarget as? NSMenuDelegate
+        for index in 0..<9 {
+            guard let action = ShortcutAction.openSession(at: index + 1) else { continue }
+            let item = NSMenuItem(
+                title: "Session \(index + 1)",
+                action: #selector(AppDelegate.openSession(_:)),
+                keyEquivalent: ""
+            )
+            item.target = commandTarget
+            item.representedObject = NSNumber(value: index)
+            item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+            item.isEnabled = false
+            sessions.addItem(item)
+        }
+        open.submenu = sessions
+        return open
+    }
+
     // MARK: - Edit
 
     private static func editMenu(commandTarget: AnyObject?) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "Edit")
-        let undo = menu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        undo.keyEquivalentModifierMask = [.command]
-        let redo = menu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-        redo.keyEquivalentModifierMask = [.command, .shift]
+        addCommand(
+            to: menu,
+            title: "Undo",
+            command: .undo,
+            shortcut: nil,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Redo",
+            command: .redo,
+            shortcut: nil,
+            target: commandTarget
+        )
         menu.addItem(.separator())
         menu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        menu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        menu.addItem(
-            withTitle: "Select All",
-            action: #selector(NSText.selectAll(_:)),
-            keyEquivalent: "a"
+        addResponderCommand(
+            to: menu,
+            title: "Copy",
+            shortcut: .copy,
+            action: #selector(NSText.copy(_:))
+        )
+        addResponderCommand(
+            to: menu,
+            title: "Paste",
+            shortcut: .paste,
+            action: #selector(NSText.paste(_:))
+        )
+        addResponderCommand(
+            to: menu,
+            title: "Select All",
+            shortcut: .selectAll,
+            action: #selector(NSText.selectAll(_:))
         )
         menu.addItem(.separator())
 
@@ -325,6 +458,20 @@ public enum MainMenuBuilder {
         )
         addCommand(
             to: menu,
+            title: "Split Left",
+            command: .splitLeft,
+            shortcut: .splitLeft,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Split Up",
+            command: .splitUp,
+            shortcut: .splitUp,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
             title: "Zoom Pane",
             command: .zoomPane,
             shortcut: .zoomPane,
@@ -369,36 +516,48 @@ public enum MainMenuBuilder {
             shortcut: .focusDown,
             target: commandTarget
         )
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Focus Next Pane",
-            shortcut: .focusNextPane
+            command: .focusNextPane,
+            shortcut: .focusNextPane,
+            target: commandTarget
         )
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Focus Previous Pane",
-            shortcut: .focusPreviousPane
+            command: .focusPreviousPane,
+            shortcut: .focusPreviousPane,
+            target: commandTarget
         )
         panesMenu.addItem(.separator())
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Move Divider Left",
-            shortcut: .resizeLeft
+            command: .resizeLeft,
+            shortcut: .resizeLeft,
+            target: commandTarget
         )
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Move Divider Right",
-            shortcut: .resizeRight
+            command: .resizeRight,
+            shortcut: .resizeRight,
+            target: commandTarget
         )
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Move Divider Up",
-            shortcut: .resizeUp
+            command: .resizeUp,
+            shortcut: .resizeUp,
+            target: commandTarget
         )
-        addWorkspaceCommand(
+        addCommand(
             to: panesMenu,
             title: "Move Divider Down",
-            shortcut: .resizeDown
+            command: .resizeDown,
+            shortcut: .resizeDown,
+            target: commandTarget
         )
         panes.submenu = panesMenu
         menu.addItem(panes)
@@ -427,6 +586,57 @@ public enum MainMenuBuilder {
         menu.addItem(.separator())
         addCommand(
             to: menu,
+            title: "Scroll to Top",
+            command: .scrollToTop,
+            shortcut: .scrollToTop,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Scroll to Bottom",
+            command: .scrollToBottom,
+            shortcut: .scrollToBottom,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Scroll Page Up",
+            command: .scrollPageUp,
+            shortcut: .scrollPageUp,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Scroll Page Down",
+            command: .scrollPageDown,
+            shortcut: .scrollPageDown,
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+        addCommand(
+            to: menu,
+            title: "Dim Inactive Panes",
+            command: .toggleDimInactivePanes,
+            shortcut: .toggleDimInactivePanes,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Use Glass Panes",
+            command: .toggleGlassPanes,
+            shortcut: .toggleGlassPanes,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Always Show Pane Header Controls",
+            command: .togglePaneHeaderControls,
+            shortcut: .togglePaneHeaderControls,
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+        addCommand(
+            to: menu,
             title: "Enter Full Screen",
             command: .toggleFullScreen,
             shortcut: .toggleFullScreen,
@@ -438,7 +648,7 @@ public enum MainMenuBuilder {
 
     // MARK: - Window
 
-    private static func windowMenu() -> NSMenuItem {
+    private static func windowMenu(commandTarget: AnyObject?) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "Window")
         let minimize = menu.addItem(
@@ -447,17 +657,49 @@ public enum MainMenuBuilder {
             keyEquivalent: ""
         )
         minimize.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.minimizeWindow.rawValue)
-        menu.addItem(
+        let zoom = menu.addItem(
             withTitle: "Zoom",
             action: #selector(NSWindow.performZoom(_:)),
             keyEquivalent: ""
         )
+        zoom.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.zoomWindow.rawValue)
         menu.addItem(.separator())
-        menu.addItem(
+        addCommand(
+            to: menu,
+            title: "Show Main Window",
+            command: .showMainWindow,
+            shortcut: .showMainWindow,
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+        addCommand(
+            to: menu,
+            title: "Next Window",
+            command: .nextWindow,
+            shortcut: .nextWindow,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Previous Window",
+            command: .previousWindow,
+            shortcut: .previousWindow,
+            target: commandTarget
+        )
+        menu.addItem(.separator())
+        addCommand(
+            to: menu,
+            title: "Minimize All",
+            command: .minimizeAll,
+            shortcut: .minimizeAllWindows,
+            target: commandTarget
+        )
+        let bring = menu.addItem(
             withTitle: "Bring All to Front",
             action: #selector(NSApplication.arrangeInFront(_:)),
             keyEquivalent: ""
         )
+        bring.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.bringAllToFront.rawValue)
         item.submenu = menu
         return item
     }
@@ -478,6 +720,14 @@ public enum MainMenuBuilder {
             to: menu,
             title: "Keyboard Shortcuts",
             command: .keyboardShortcuts,
+            shortcut: .keyboardShortcuts,
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
+            title: "Diagnostics",
+            command: .diagnostics,
+            shortcut: .diagnostics,
             target: commandTarget
         )
         item.submenu = menu
@@ -509,27 +759,29 @@ public enum MainMenuBuilder {
         return item
     }
 
-    /// Pane commands without a `MenuCommand` case travel through the same
-    /// notification the shortcut dispatcher posts.
+    /// A Settings pane item. It always carries its catalogue identifier, so a
+    /// recorded chord shows in the submenu and opens that pane.
     @discardableResult
-    private static func addWorkspaceCommand(
+    private static func addSettingsCommand(
         to menu: NSMenu,
         title: String,
-        shortcut: ShortcutAction
+        command: MenuCommand,
+        shortcut: ShortcutAction,
+        target: AnyObject?
     ) -> NSMenuItem {
         let item = menu.addItem(
             withTitle: title,
-            action: #selector(WorkspaceCommandTarget.performWorkspaceCommand(_:)),
+            action: #selector(AppDelegate.performMenuCommand(_:)),
             keyEquivalent: ""
         )
-        item.representedObject = shortcut.rawValue
-        item.target = WorkspaceCommandTarget.shared
+        item.representedObject = command.rawValue
+        item.target = target
         item.identifier = NSUserInterfaceItemIdentifier(shortcut.rawValue)
         return item
     }
 
     /// Items that AppKit resolves through the responder chain, such as the
-    /// focused terminal pane's find and clipboard commands.
+    /// focused terminal pane's find commands.
     @discardableResult
     private static func addResponderCommand(
         to menu: NSMenu,
@@ -559,6 +811,24 @@ public enum MainMenuBuilder {
             )
         }
         #endif
+    }
+}
+
+extension ShortcutAction {
+    /// The numbered open-session action for a position, or nil outside 1...9.
+    public static func openSession(at position: Int) -> ShortcutAction? {
+        switch position {
+        case 1: .openSession1
+        case 2: .openSession2
+        case 3: .openSession3
+        case 4: .openSession4
+        case 5: .openSession5
+        case 6: .openSession6
+        case 7: .openSession7
+        case 8: .openSession8
+        case 9: .openSession9
+        default: nil
+        }
     }
 }
 

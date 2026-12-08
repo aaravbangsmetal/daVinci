@@ -209,6 +209,53 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         return findController
     }
 
+    /// True when the selection has at least one character. The Edit menu uses
+    /// it to decide whether Copy is available.
+    public var hasSelection: Bool {
+        !(selectionText()?.isEmpty ?? true)
+    }
+
+    /// View > Scroll to Top. The daemon clamps to the retained history, so the
+    /// app never invents a scroll position.
+    public func scrollToTop() {
+        guard streamID != 0 else { return }
+        scroll.update(
+            viewportLines: max(1, content.viewportRows),
+            totalLines: max(1, content.viewportRows) + 1_000_000
+        )
+        scroll.jumpToTop()
+        do {
+            try client.scroll(streamID: streamID, kind: .top)
+        } catch let error as DavinciClientError {
+            onError?(error)
+        } catch {
+            onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
+        }
+        lastSentScroll = Int(scroll.target.rounded())
+        updateScrollIndicator()
+    }
+
+    /// View > Scroll to Bottom. Typing and new output also return here.
+    public func scrollToBottom() {
+        guard streamID != 0 else { return }
+        do {
+            try client.scroll(streamID: streamID, kind: .bottom)
+        } catch let error as DavinciClientError {
+            onError?(error)
+        } catch {
+            onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
+        }
+        scroll.jumpToBottom()
+        lastSentScroll = 0
+        updateScrollIndicator()
+    }
+
+    /// View > Scroll Page Up and Scroll Page Down.
+    public func scrollPage(up: Bool) {
+        let rows = Double(max(1, content.viewportRows))
+        scrollTerminal(byLines: up ? rows : -rows)
+    }
+
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(copy(_:)):

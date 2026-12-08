@@ -8,43 +8,80 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case about
     case settings
     case checkForUpdates
+    case showMainWindow
+    case hide
+    case hideOthers
+    case showAll
+    case quit
     case newSession
     case newWindow
     case newTab
     case closeTab
-    case nextTab
-    case previousTab
+    case closeWindow
+    case minimizeWindow
+    case zoomWindow
+    case toggleFullScreen
+    case bringAllToFront
+    case minimizeAll
+    case nextWindow
+    case previousWindow
     case closeSession
     case renameSession
+    case nextTab
+    case previousTab
+    case firstSession
+    case lastSession
     case goToDirectory
     case addRemoteHost
-    case closeWindow
+    case closePane
     case reopen
+    case zoomPane
+    case equalizePanes
+    case splitRight
+    case splitDown
+    case splitLeft
+    case splitUp
+    case focusLeft
+    case focusRight
+    case focusUp
+    case focusDown
+    case focusNextPane
+    case focusPreviousPane
+    case resizeLeft
+    case resizeRight
+    case resizeUp
+    case resizeDown
+    case toggleDimInactivePanes
+    case toggleGlassPanes
+    case togglePaneHeaderControls
     case undo
     case redo
     case copy
     case paste
     case selectAll
     case find
-    case finder
-    case splitRight
-    case splitDown
-    case closePane
-    case focusLeft
-    case focusRight
-    case focusUp
-    case focusDown
-    case zoomPane
-    case equalizePanes
-    case toggleFullScreen
-    case appearanceSystem
-    case appearanceLight
-    case appearanceDark
     case increaseFont
     case decreaseFont
     case resetFont
+    case scrollToTop
+    case scrollToBottom
+    case scrollPageUp
+    case scrollPageDown
+    case settingsGeneral
+    case settingsInterface
+    case settingsThemes
+    case settingsTerminal
+    case settingsShortcuts
+    case settingsNotifications
+    case settingsRemoteHosts
+    case settingsDeveloper
     case help
     case keyboardShortcuts
+    case diagnostics
+    case finder
+    case appearanceSystem
+    case appearanceLight
+    case appearanceDark
 }
 
 /// Everything menu validation needs. It is a value, so a menu update cannot
@@ -58,6 +95,9 @@ public struct MenuContext: Equatable, Sendable {
     public var isZoomed: Bool
     public var isFullScreen: Bool
     public var appearance: AppearanceMode
+    public var paneDimInactive: Bool
+    public var paneMaterial: PaneMaterial
+    public var paneHeaderControls: PaneHeaderControls
     public var fontSize: Double
     public var hasUpdates: Bool
 
@@ -70,6 +110,9 @@ public struct MenuContext: Equatable, Sendable {
         isZoomed: Bool = false,
         isFullScreen: Bool = false,
         appearance: AppearanceMode = .system,
+        paneDimInactive: Bool = true,
+        paneMaterial: PaneMaterial = .glass,
+        paneHeaderControls: PaneHeaderControls = .focused,
         fontSize: Double = 13,
         hasUpdates: Bool = false
     ) {
@@ -81,6 +124,9 @@ public struct MenuContext: Equatable, Sendable {
         self.isZoomed = isZoomed
         self.isFullScreen = isFullScreen
         self.appearance = appearance
+        self.paneDimInactive = paneDimInactive
+        self.paneMaterial = paneMaterial
+        self.paneHeaderControls = paneHeaderControls
         self.fontSize = fontSize
         self.hasUpdates = hasUpdates
     }
@@ -98,20 +144,30 @@ public enum MenuValidation {
 
     public static func isEnabled(_ command: MenuCommand, in context: MenuContext) -> Bool {
         switch command {
-        case .about, .settings, .help, .keyboardShortcuts:
+        case .about, .settings, .help, .keyboardShortcuts, .diagnostics, .finder,
+             .showMainWindow, .hide, .hideOthers, .showAll, .quit, .newWindow,
+             .goToDirectory, .addRemoteHost,
+             .toggleDimInactivePanes, .toggleGlassPanes, .togglePaneHeaderControls,
+             .settingsGeneral, .settingsInterface, .settingsThemes, .settingsTerminal,
+             .settingsShortcuts, .settingsNotifications, .settingsRemoteHosts,
+             .settingsDeveloper, .appearanceSystem, .appearanceLight, .appearanceDark:
             return true
 
         case .checkForUpdates:
             return context.hasUpdates
 
-        case .newWindow, .goToDirectory, .addRemoteHost:
-            return true
+        case .closeWindow, .minimizeWindow, .zoomWindow, .toggleFullScreen,
+             .bringAllToFront, .minimizeAll, .nextWindow, .previousWindow:
+            return context.hasWindow
 
         case .newSession, .newTab, .closeTab, .nextTab, .previousTab,
-             .closeSession, .renameSession, .closeWindow,
-             .splitRight, .splitDown, .closePane,
+             .closeSession, .renameSession, .firstSession, .lastSession,
+             .splitRight, .splitDown, .splitLeft, .splitUp, .closePane,
              .focusLeft, .focusRight, .focusUp, .focusDown,
-             .zoomPane, .equalizePanes, .find:
+             .focusNextPane, .focusPreviousPane,
+             .resizeLeft, .resizeRight, .resizeUp, .resizeDown,
+             .zoomPane, .equalizePanes, .find, .selectAll,
+             .scrollToTop, .scrollToBottom, .scrollPageUp, .scrollPageDown:
             return context.hasWindow && context.hasPane
 
         case .reopen:
@@ -125,18 +181,6 @@ public enum MenuValidation {
 
         case .paste:
             return context.hasPane && context.canPaste
-
-        case .selectAll:
-            return context.hasPane
-
-        case .finder:
-            return true
-
-        case .toggleFullScreen:
-            return context.hasWindow
-
-        case .appearanceSystem, .appearanceLight, .appearanceDark:
-            return true
 
         case .increaseFont:
             return context.fontSize < maximumFontSize - 0.001
@@ -161,6 +205,12 @@ public enum MenuValidation {
             return context.isZoomed
         case .toggleFullScreen:
             return context.isFullScreen
+        case .toggleDimInactivePanes:
+            return context.paneDimInactive
+        case .toggleGlassPanes:
+            return context.paneMaterial == .glass
+        case .togglePaneHeaderControls:
+            return context.paneHeaderControls == .always
         default:
             return false
         }

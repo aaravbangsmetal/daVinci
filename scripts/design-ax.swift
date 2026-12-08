@@ -713,13 +713,27 @@ func checkMenuViewNoAppearance(_ report: inout Report, application: AXUIElement)
     }
 }
 
-func checkMenuSettings(_ report: inout Report, application: AXUIElement) {
-    guard let appItem = menuBarItems(application).first else {
-        report.fail("menu.settings", "missing element menu bar")
-        return
+/// The items inside a menu item's submenu. The Settings command lives in a
+/// submenu beside the pane commands, so the check looks one level deeper.
+func submenuItems(of item: AXUIElement) -> [AXUIElement] {
+    guard let menu = children(item).first(where: { role($0) == kAXMenuRole }) else {
+        return []
     }
-    let settings = menuItems(of: appItem).first { title($0).hasPrefix("Settings") }
-    guard let settings else {
+    return children(menu)
+}
+
+func settingsItems(in application: AXUIElement) -> (parent: AXUIElement?, items: [AXUIElement]) {
+    guard let appItem = menuBarItems(application).first else { return (nil, []) }
+    let top = menuItems(of: appItem)
+    if let parent = top.first(where: { title($0) == "Settings" }) {
+        return (parent, submenuItems(of: parent))
+    }
+    return (nil, top.filter { title($0).hasPrefix("Settings") })
+}
+
+func checkMenuSettings(_ report: inout Report, application: AXUIElement) {
+    let (_, items) = settingsItems(in: application)
+    guard let settings = items.first(where: { title($0).hasPrefix("Settings") }) else {
         report.fail("menu.settings", "missing Settings… in the app menu")
         return
     }
@@ -743,11 +757,14 @@ func allWindows(_ application: AXUIElement) -> [AXUIElement] {
 /// The selected row's grey fill is a pixel check in the render evidence,
 /// because AX exposes selection but not colour.
 func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
-    guard let appMenu = menuBarItems(application).first,
-          let item = menuItems(of: appMenu).first(where: { title($0).hasPrefix("Settings") })
-    else {
+    let (parent, items) = settingsItems(in: application)
+    guard let item = items.first(where: { title($0).hasPrefix("Settings") }) else {
         report.fail("settings.window", "missing Settings\u{2026} in the app menu")
         return
+    }
+    if let parent {
+        _ = AXUIElementPerformAction(parent, kAXPressAction as CFString)
+        usleep(200_000)
     }
     _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
     let opened = waitFor({

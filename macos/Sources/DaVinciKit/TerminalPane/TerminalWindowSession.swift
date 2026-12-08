@@ -780,6 +780,26 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
+    /// Reopen the most recent close the daemon is still retaining. The
+    /// daemon owns the closed layout and its programs, so this asks it to
+    /// restore and then reloads the layout instead of inventing content.
+    public func reopenClosedItem() {
+        guard isReady else { return }
+        let client = self.client
+        controlQueue.async { [weak self] in
+            do {
+                _ = try client.request(method: "pane.undo", params: [:])
+                Task { @MainActor in self?.reloadFromDaemon() }
+            } catch let DavinciClientError.daemon(code, _) where code == "not_found" {
+                NSSound.beep()
+            } catch {
+                Task { @MainActor in
+                    self?.reportControlFailure("Nothing could be reopened", error: error)
+                }
+            }
+        }
+    }
+
     private func finishPaneClose(tabID: String, paneID: String, revision: UInt64) {
         guard let workspace = tabWorkspaces[tabID],
               let pane = WorkspaceID(paneID),
@@ -905,6 +925,8 @@ public final class TerminalWindowSession: NSObject {
         switch action {
         case .splitRight: splitFocusedPane(.right)
         case .splitDown: splitFocusedPane(.down)
+        case .splitLeft: splitFocusedPane(.left)
+        case .splitUp: splitFocusedPane(.up)
         case .closePane: closeFocusedPane()
         case .focusLeft: focusDirection(.left)
         case .focusRight: focusDirection(.right)
