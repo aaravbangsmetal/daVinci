@@ -21,17 +21,29 @@ const Started = struct {
 
 /// Use a raw PTY and direct posix_spawn to isolate the scheduler. The PTY
 /// module's separate spawn tests cover daVinci's controlling-TTY launcher.
+///
+/// The child is adopted with a held slave, like the daemon's own spawn path.
 fn start(script: [*:0]const u8) !pty.Child {
-    return (try startObserved(script, false)).child;
+    return (try startObserved(script, false, true)).child;
+}
+
+/// A child without a held slave, so closing its last slave descriptor
+/// produces PTY EOF the way a daemon that holds no reference observes it.
+fn startUnheld(script: [*:0]const u8) !pty.Child {
+    return (try startObserved(script, false, false)).child;
 }
 
 /// With `observe`, fd 3 in the child is a pipe whose EOF means it has exited.
 /// This observes exit without consuming the status or touching the PTY buffer:
-/// a waitid(WNOWAIT) probe discards buffered output on Darwin.
-fn startObserved(script: [*:0]const u8, observe: bool) !Started {
+/// a waitid(WNOWAIT) probe discards buffered output on Darwin. With `hold`,
+/// ownership of the slave moves to the returned child.
+fn startObserved(script: [*:0]const u8, observe: bool, hold: bool) !Started {
     var opened = try pty.Pty.openWithSlave(size, null);
     errdefer opened.pty.close();
-    defer _ = c.close(opened.slave);
+    var slave_owned = true;
+    defer {
+        if (slave_owned) _ = c.close(opened.slave);
+    }
 
     var settings: c.termios = undefined;
     try testing.expectEqual(@as(c_int, 0), c.tcgetattr(opened.slave, &settings));
@@ -63,7 +75,11 @@ fn startObserved(script: [*:0]const u8, observe: bool) !Started {
         _ = c.close(notify[1]);
         notify[1] = -1;
     }
-    return .{ .child = .{ .pid = pid, .pty = opened.pty }, .exited = notify[0] };
+    if (hold) slave_owned = false;
+    return .{
+        .child = .{ .pid = pid, .pty = opened.pty, .slave = if (hold) opened.slave else null },
+        .exited = notify[0],
+    };
 }
 
 const Trace = struct {
@@ -150,6 +166,33 @@ fn adopt(loop: *EventLoop, child: pty.Child, expected: []const u8) !Trace {
     return .{ .handle = handle, .pid = child.pid, .expected = expected };
 }
 
+/// Waits for the child's exit note without reaping it, so the loop's first
+/// turn starts after a real exit while the child's held slave remains open.
+fn waitForExit(pid: c.pid_t, deadline: u64) !void {
+    const Queue = @import("kqueue.zig").Queue;
+    const queue = try Queue.open();
+    defer queue.close();
+    queue.change(.{
+        .ident = @intCast(pid),
+        .filter = c.EVFILT.PROC,
+        .flags = c.EV.ADD | c.EV.ONESHOT,
+        .fflags = c.NOTE.EXIT,
+        .data = 0,
+        .udata = 0,
+    }) catch |err| switch (err) {
+        // The child can finish before the watch exists.
+        error.ProcessGone => return,
+        else => return err,
+    };
+    var events: [1]c.Kevent = undefined;
+    while (true) {
+        const timeout: c.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        const ready = try queue.wait(&events, &timeout);
+        if (ready.len != 0) return;
+        if (try now() >= deadline) return error.ChildExitTimedOut;
+    }
+}
+
 test "10000 immediate PTY exits preserve output, reap once and release descriptors" {
     const baseline = openFdCount();
     {
@@ -177,10 +220,30 @@ test "10000 immediate PTY exits preserve output, reap once and release descripto
     try testing.expectEqual(baseline, openFdCount());
 }
 
+test "a child that exits before the first turn is drained before exit is published" {
+    var loop = try EventLoop.init(testing.allocator);
+    defer loop.deinit();
+    var started = try startObserved("printf 'last-bytes'; exit 73", true, true);
+    defer {
+        if (started.exited >= 0) _ = c.close(started.exited);
+    }
+    try waitForExit(started.child.pid, try now() + 2 * std.time.ns_per_s);
+
+    var trace = adopt(&loop, started.child, "last-bytes") catch |err| {
+        started.child.abort();
+        return err;
+    };
+    const end = try now() + 2 * std.time.ns_per_s;
+    try trace.untilExit(&loop, end);
+    try testing.expectEqual(pty.ExitStatus{ .exited = 73 }, trace.status.?);
+    try testing.expectEqual(trace.expected.len, trace.bytes_at_exit);
+    try loop.removePane(trace.handle);
+}
+
 test "adopting an already exited child drains output and reaps once" {
     var loop = try EventLoop.init(testing.allocator);
     defer loop.deinit();
-    var started = try startObserved("printf 'early'; exit 42", true);
+    var started = try startObserved("printf 'early'; exit 42", true, true);
     defer {
         if (started.exited >= 0) _ = c.close(started.exited);
     }
@@ -213,7 +276,7 @@ test "adopting an already exited child drains output and reaps once" {
 test "PTY EOF does not reap a stopped child, which reports its eventual signal exit" {
     var loop = try EventLoop.init(testing.allocator);
     defer loop.deinit();
-    var child = try start("exec 0<&- 1>&- 2>&-; kill -STOP $$");
+    var child = try startUnheld("exec 0<&- 1>&- 2>&-; kill -STOP $$");
     var trace = adopt(&loop, child, "") catch |err| {
         child.abort();
         return err;
