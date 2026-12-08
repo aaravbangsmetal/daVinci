@@ -4,19 +4,21 @@ import SwiftUI
 /// The settings sections in sidebar order. Each pane lists only controls the
 /// app actually reads, so search terms come from those controls.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
+    case server
     case general
+    case machines
     case interface
     case themes
     case terminal
     case shortcuts
     case notifications
-    case machines
     case developer
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .server: "Server"
         case .general: "General"
         case .interface: "Interface"
         case .themes: "Themes"
@@ -32,6 +34,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     /// system size, so it stays monochrome and matches the other list rows.
     var symbol: String {
         switch self {
+        case .server: "server.rack"
         case .general: "gearshape"
         case .interface: "macwindow"
         case .themes: "paintpalette"
@@ -48,6 +51,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     /// resolve in the system colour.
     var tileColor: NSColor {
         switch self {
+        case .server: DesignTokens.Color.settingsTileIndigo
         case .general: DesignTokens.Color.settingsTileBlue
         case .interface: DesignTokens.Color.settingsTileTeal
         case .themes: DesignTokens.Color.settingsTilePurple
@@ -63,6 +67,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     /// one pane, and the search terms are derived from the same list.
     var controls: Set<SettingsControl> {
         switch self {
+        case .server: []
         case .general: [.showWindowOnLaunch]
         case .interface: [
             .restoreWindowFrames, .dimInactivePanes, .paneMaterial,
@@ -78,16 +83,18 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Sidebar groups, separated by a gap as in System Settings. The groups
-    /// carry no headings, so every gap is the same.
+    /// Sidebar groups, separated by a gap as in System Settings. Server leads
+    /// because it describes the machine that runs every other section.
     static let groups: [[SettingsPane]] = [
-        [.general, .interface, .themes, .terminal],
-        [.shortcuts, .notifications, .machines],
+        [.server],
+        [.general, .machines, .interface, .themes, .terminal],
+        [.shortcuts, .notifications],
         [.developer],
     ]
 
     private var sectionKeywords: [String] {
         switch self {
+        case .server: ["daemon", "server", "local", "status", "socket", "log", "version", "pid", "running"]
         case .general: ["version", "update", "check", "launch", "window", "start"]
         case .interface: ["window", "restore", "position", "size"]
         case .themes: ["theme", "palette", "colors", "colours", "light", "dark"]
@@ -95,9 +102,9 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts:
             ["keyboard", "keys", "binding", "chord", "record"]
                 + ShortcutAction.allCases.map(\.title)
-        case .notifications: ["alerts", "finished", "permission", "sound"]
-        case .machines: ["ssh", "remote", "machines", "server", "host", "identity", "key"]
-        case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug"]
+        case .notifications: ["alerts", "finished", "permission", "sound", "system"]
+        case .machines: ["ssh", "remote", "machines", "host", "identity", "key", "connect", "agent"]
+        case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug", "log"]
         }
     }
 
