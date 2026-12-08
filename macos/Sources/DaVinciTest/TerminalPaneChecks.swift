@@ -15,6 +15,7 @@ enum TerminalPaneChecks {
         renderChecks(check)
         cursorPointerChecks(check)
         paperChecks(check)
+        scrollResizeChecks(check)
         liveSocketChecks(check)
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
             liveRenderChecks(check)
@@ -272,6 +273,82 @@ enum TerminalPaneChecks {
         )
 
         view.isRenderVisible = false
+    }
+
+    /// Wheel forwarding, the resize invalidation and the scroll clamp. The
+    /// pane does not need a daemon to exercise its model and its view.
+    private static func scrollResizeChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "pane: a live view stays at the bottom across a resize",
+            TerminalPaneView.resizedScrollOffset(
+                target: 0,
+                oldViewportRows: 24,
+                newViewportRows: 40,
+                maxOffset: 10_000
+            ) == 0
+        )
+        check(
+            "pane: a scrolled view keeps its top line across a resize",
+            TerminalPaneView.resizedScrollOffset(
+                target: 40,
+                oldViewportRows: 24,
+                newViewportRows: 40,
+                maxOffset: 10_000
+            ) == 24
+                && TerminalPaneView.resizedScrollOffset(
+                    target: 40,
+                    oldViewportRows: 24,
+                    newViewportRows: 10,
+                    maxOffset: 10_000
+                ) == 54
+        )
+        check(
+            "pane: a resize clamps the offset to the content limit",
+            TerminalPaneView.resizedScrollOffset(
+                target: 40,
+                oldViewportRows: 40,
+                newViewportRows: 10,
+                maxOffset: 30
+            ) == 30
+                && TerminalPaneView.resizedScrollOffset(
+                    target: -4,
+                    oldViewportRows: 24,
+                    newViewportRows: 40,
+                    maxOffset: 30
+                ) == 0
+        )
+
+        guard let client = try? DavinciClient(onWake: {}) else {
+            check("pane: an unattached pane allocates", false)
+            return
+        }
+        let pane = TerminalPaneView(client: client)
+        let metrics = pane.surface.renderer.metrics
+        pane.frame = NSRect(
+            x: 0,
+            y: 0,
+            width: 20 * metrics.cellWidth,
+            height: 18 * metrics.cellHeight
+        )
+        pane.scrollTerminal(byLines: 10)
+        check(
+            "pane: the wheel moves the scroll model without a stream",
+            pane.scrollbackDistance == 10
+        )
+        pane.frame = NSRect(
+            x: 0,
+            y: 0,
+            width: 20 * metrics.cellWidth,
+            height: 30 * metrics.cellHeight
+        )
+        check(
+            "pane: a resize invalidates the grid",
+            pane.surface.renderGate.pending
+        )
+        check(
+            "pane: a resize re-anchors the scrolled top line",
+            pane.scrollbackDistance == 0
+        )
     }
 
     /// Opt-in probe against the real daemon: attach a pane view, wait for the
@@ -614,6 +691,27 @@ enum TerminalPaneChecks {
                 .joined()
             check("pane: a fast burst keeps every character", burstText == burst)
             check("pane: a fast burst keeps its order", burstText.hasSuffix(burst))
+
+            // A pane resize must reach the daemon as a new view size so the
+            // grid reflows instead of staying at the old row count.
+            let metrics = pane.surface.renderer.metrics
+            pane.frame = NSRect(
+                x: 0,
+                y: 0,
+                width: 100 * metrics.cellWidth,
+                height: 30 * metrics.cellHeight
+            )
+            let resizeDeadline = Date().addingTimeInterval(2)
+            while server.lastAttach(for: paneID)?.rows != 30,
+                  Date() < resizeDeadline
+            {
+                usleep(20_000)
+            }
+            let resized = server.lastAttach(for: paneID)
+            check(
+                "pane: a resize reports the new view size",
+                resized?.cols == 100 && resized?.rows == 30
+            )
 
             try client.detach(streamID: stream)
             check("pane: live socket detaches", true)

@@ -57,6 +57,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         sink = self
         surface.frameSource = self
         surface.autoresizingMask = [.width, .height]
+        surface.scrollLinesHandler = { [weak self] lines in
+            self?.scrollTerminal(byLines: lines)
+        }
         mouseGeometryProvider = { [weak self] in self?.mouseGeometry() }
         selectionSink = self
         scrollSink = self
@@ -116,6 +119,25 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public override func layout() {
         super.layout()
+        reportMeasuredSizeIfNeeded()
+    }
+
+    /// A resize changes how many rows fit. Clamp the scroll position to the
+    /// new viewport, then invalidate and report the size so a fresh frame
+    /// arrives without waiting for output. A blank grid after a resize must
+    /// never need a relaunch to recover. A frame change during a resize is a
+    /// reflow, not program output.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed else { return }
+        muteActivity()
+        clampScrollAfterResize(height: newSize.height)
+        surface.invalidateFrame()
+        reportMeasuredSizeIfNeeded()
+    }
+
+    private func reportMeasuredSizeIfNeeded() {
         guard automaticallyReportsViewSize, streamID != 0 else { return }
         let size = measuredViewSize()
         guard size != lastSize else { return }
@@ -127,13 +149,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
-    }
-
-    /// A frame change during a resize is a reflow, not program output.
-    public override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize != frame.size
-        super.setFrameSize(newSize)
-        if changed { muteActivity() }
     }
 
     public override func becomeFirstResponder() -> Bool {
@@ -239,8 +254,8 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public func scrollToTop() {
         guard streamID != 0 else { return }
         scroll.update(
-            viewportLines: max(1, content.viewportRows),
-            totalLines: max(1, content.viewportRows) + 1_000_000
+            viewportLines: viewportRows,
+            totalLines: Self.scrollbackLineCeiling
         )
         scroll.jumpToTop()
         do {
@@ -251,7 +266,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
         lastSentScroll = Int(scroll.target.rounded())
-        updateScrollIndicator()
     }
 
     /// View > Scroll to Bottom. Typing and new output also return here.
@@ -266,13 +280,11 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
         scroll.jumpToBottom()
         lastSentScroll = 0
-        updateScrollIndicator()
     }
 
     /// View > Scroll Page Up and Scroll Page Down.
     public func scrollPage(up: Bool) {
-        let rows = Double(max(1, content.viewportRows))
-        scrollTerminal(byLines: up ? rows : -rows)
+        scrollTerminal(byLines: Double(viewportRows) * (up ? 1 : -1))
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -347,23 +359,76 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     // MARK: - Scrollback
 
+    /// How far above the live bottom the viewport sits, in lines. Zero means
+    /// the view follows live output.
+    public var scrollbackDistance: Double { scroll.target }
+
+    /// The scroll model's line ceiling. The mirror clamps every request to
+    /// its real scrollback; the model needs a roomy upper bound so a wheel
+    /// can cross history the mirror has not delivered as a frame yet. The
+    /// grid never draws a scrollbar, so this is bookkeeping only.
+    private static let scrollbackLineCeiling = 1_000_000
+
+    /// The rows a wheel step counts against. A frame reports the live grid;
+    /// before the first frame the measured view is the best estimate.
+    private var viewportRows: Int {
+        if content.viewportRows > 0 { return content.viewportRows }
+        return measuredViewSize().rows
+    }
+
     public func scrollTerminal(byLines lines: Double) {
-        guard streamID != 0, lines.isFinite, !mouse.alternateScreen else { return }
+        guard lines.isFinite, !mouse.alternateScreen else { return }
         scroll.update(
-            viewportLines: max(1, content.viewportRows),
-            totalLines: max(1, content.viewportRows) + 1_000_000
+            viewportLines: viewportRows,
+            totalLines: Self.scrollbackLineCeiling
         )
         scroll.scroll(byLines: lines)
         muteActivity()
+        guard streamID != 0 else { return }
         applyScrollTarget()
+    }
+
+    /// The offset a resize keeps: a live view stays pinned to the bottom, a
+    /// scrolled view keeps its top line, and the result never passes the
+    /// content limit. Exposed so the resize contract is testable without a
+    /// daemon.
+    public static func resizedScrollOffset(
+        target: Double,
+        oldViewportRows: Int,
+        newViewportRows: Int,
+        maxOffset: Double
+    ) -> Double {
+        guard target.isFinite, maxOffset.isFinite else { return 0 }
+        guard target > 0.000_001 else { return 0 }
+        let oldRows = max(1, oldViewportRows)
+        let newRows = max(1, newViewportRows)
+        // The top line stays put, so a taller viewport hides fewer lines
+        // below it and a shorter one hides more.
+        let anchored = target + Double(oldRows - newRows)
+        return min(max(0, anchored), max(0, maxOffset))
+    }
+
+    private func clampScrollAfterResize(height: CGFloat) {
+        let metrics = surface.renderer.metrics
+        let newRows = max(1, Int(height / max(1, metrics.cellHeight)))
+        let oldRows = max(1, scroll.viewportLines)
+        let ceiling = Self.scrollbackLineCeiling
+        let resized = Self.resizedScrollOffset(
+            target: scroll.target,
+            oldViewportRows: oldRows,
+            newViewportRows: newRows,
+            maxOffset: Double(max(0, ceiling - newRows))
+        )
+        scroll.reset(viewportLines: newRows, totalLines: ceiling)
+        scroll.scroll(toOffset: resized)
+        // The mirror keeps its own position across a resize; from here the
+        // next wheel step is measured from the same anchored row.
+        lastSentScroll = Int(resized.rounded())
     }
 
     private func applyScrollTarget() {
         let desired = Int(scroll.target.rounded())
-        guard desired != lastSentScroll else {
-            updateScrollIndicator()
-            return
-        }
+        guard desired != lastSentScroll else { return }
         let delta = desired - lastSentScroll
         let direction: TerminalScrollKind = delta > 0 ? .up : .down
         do {
@@ -378,7 +443,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
-        updateScrollIndicator()
     }
 
     private func jumpToBottomIfNeeded() {
@@ -392,22 +456,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             onError?(error)
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
-        }
-        updateScrollIndicator()
-    }
-
-    private func updateScrollIndicator() {
-        let offset = scroll.target
-        if offset <= 0.000_001 {
-            if surface.scrollIndicatorFraction != nil {
-                surface.scrollIndicatorFraction = nil
-            }
-            return
-        }
-        let rows = Double(max(1, content.viewportRows))
-        let fraction = min(1, offset / (offset + rows * 4))
-        if surface.scrollIndicatorFraction != fraction {
-            surface.scrollIndicatorFraction = fraction
         }
     }
 
@@ -471,6 +519,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private func apply(frame: TerminalFrame) {
         let next = TerminalFrameContent(frame: frame)
         mouse.alternateScreen = frame.screen == .alternate
+        surface.scrollsHistory = frame.screen != .alternate
         surface.mouseReportingEnabled = mouse.tracking.reportsButtons
         guard next != content else { return }
         content = next
@@ -480,10 +529,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
         scroll.update(
             viewportLines: max(1, next.viewportRows),
-            totalLines: max(1, next.viewportRows) + 1_000_000
+            totalLines: Self.scrollbackLineCeiling
         )
         updateSelectionHighlights()
-        updateScrollIndicator()
         scheduleFindRefresh()
     }
 
@@ -496,7 +544,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         lastSentScroll = 0
         surface.selectionHighlights = []
         surface.findHighlights = []
-        surface.scrollIndicatorFraction = nil
+        surface.scrollsHistory = true
         findController?.hide()
     }
 

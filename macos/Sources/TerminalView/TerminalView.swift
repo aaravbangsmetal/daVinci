@@ -89,11 +89,19 @@ public final class TerminalView: NSView {
         didSet { needsDisplay = true }
     }
 
-    /// Fraction above the live bottom, 0 at the bottom and 1 at the top. Nil
-    /// hides the indicator while the view follows live output.
-    public var scrollIndicatorFraction: Double? {
-        didSet { needsDisplay = true }
-    }
+    /// Moves the viewport by accumulated wheel lines. Positive means toward
+    /// history, matching the pane's scroll model. Nil leaves the wheel to the
+    /// responder chain.
+    public var scrollLinesHandler: ((Double) -> Void)?
+
+    /// True while the pane can scroll retained history. The alternate screen
+    /// has none, so its wheel goes back up the responder chain and the input
+    /// controller turns it into cursor keys.
+    public var scrollsHistory = true
+
+    /// The unused part of a precise scroll, kept across momentum events so a
+    /// slow trackpad gesture never loses motion.
+    private var scrollLineRemainder = 0.0
 
     /// False for a pane that does not have keyboard focus. Its cursor is a
     /// hollow block and never blinks; only the focused pane in a key window
@@ -134,6 +142,7 @@ public final class TerminalView: NSView {
     public var mouseReportingEnabled = false {
         didSet {
             guard mouseReportingEnabled != oldValue else { return }
+            scrollLineRemainder = 0
             window?.invalidateCursorRects(for: self)
         }
     }
@@ -340,7 +349,6 @@ public final class TerminalView: NSView {
             selections: selectionHighlightRects(for: frame, in: bounds)
         )
         drawFindHighlights(for: frame, in: context, bounds: bounds)
-        drawScrollIndicator(in: context)
         drawHoverPreview(in: context)
         updateCursorAnimation()
     }
@@ -501,42 +509,6 @@ public final class TerminalView: NSView {
             blue: accent.blue,
             alpha: alpha
         )
-    }
-
-    private func drawScrollIndicator(in context: CGContext) {
-        guard let fraction = scrollIndicatorFraction, fraction.isFinite else { return }
-        let clamped = CGFloat(min(max(fraction, 0), 1))
-        guard clamped > 0.001 else { return }
-        let width = max(4, bounds.width * 0.006)
-        let track = CGRect(
-            x: bounds.maxX - width - 3,
-            y: bounds.minY + 3,
-            width: width,
-            height: max(0, bounds.height - 6)
-        )
-        guard track.height > 8 else { return }
-        let thumbHeight = max(24, track.height * 0.18)
-        let travel = max(0, track.height - thumbHeight)
-        let thumb = CGRect(
-            x: track.minX,
-            y: track.minY + travel * (1 - clamped),
-            width: track.width,
-            height: min(thumbHeight, track.height)
-        )
-        context.saveGState()
-        defer { context.restoreGState() }
-        let ink = renderer.palette.foreground
-        context.setFillColor(
-            RGBAColor(red: ink.red, green: ink.green, blue: ink.blue, alpha: 0.22).cgColor
-        )
-        let path = CGPath(
-            roundedRect: thumb,
-            cornerWidth: thumb.width / 2,
-            cornerHeight: thumb.width / 2,
-            transform: nil
-        )
-        context.addPath(path)
-        context.fillPath()
     }
 
     /// Request one latest frame after damage. Coalesces with any pending
@@ -859,6 +831,35 @@ public final class TerminalView: NSView {
             if openLink(at: point) { return }
         }
         super.mouseDown(with: event)
+    }
+
+    /// A program that asked for mouse reporting owns the wheel: the event
+    /// goes back up the responder chain so its wheel buttons reach the
+    /// program. Otherwise the gesture moves the viewport through the pane's
+    /// scroll model.
+    public override func scrollWheel(with event: NSEvent) {
+        guard !mouseReportingEnabled, scrollsHistory, let scrollLinesHandler else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase.contains(.cancelled) {
+            scrollLineRemainder = 0
+            return
+        }
+        if event.phase.contains(.began) {
+            // A new gesture never inherits a stale fraction.
+            scrollLineRemainder = 0
+        }
+        let deltaY = Double(event.scrollingDeltaY)
+        guard deltaY.isFinite else { return }
+        let lines = event.hasPreciseScrollingDeltas
+            ? deltaY / Double(max(1, renderer.metrics.cellHeight))
+            : deltaY
+        let accumulated = scrollLineRemainder + lines
+        let whole = accumulated.rounded(.towardZero)
+        scrollLineRemainder = accumulated - whole
+        guard whole != 0 else { return }
+        scrollLinesHandler(whole)
     }
 
     public override func resetCursorRects() {

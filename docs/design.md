@@ -514,6 +514,10 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - Pointer: an I-beam over the grid; an arrow while the program has mouse
   reporting on; a pointing hand over ⌘-hovered links; hidden while typing
   until the mouse moves (`terminal.mouse.hideWhileTyping`, default on).
+- Scrolling: the trackpad and mouse wheel move the scrollback through the
+  pane's scroll model, and typing returns to the live bottom. The grid draws
+  no scrollbar, thumb or overlay indicator. A program that turns mouse
+  reporting on receives the wheel instead.
 
 ### Remote
 
