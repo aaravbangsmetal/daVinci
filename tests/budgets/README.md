@@ -15,8 +15,8 @@ harness named below.
 | Measure | Limit | Harness | Profile |
 |---|---|---|---|
 | Idle pacing wait, p99 | 1,000 µs (the fast path, not a frame wait) | [`tests/pacing`](../pacing/README.md) | ci and release |
-| Visible frame work, p50 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 1.5×, release: strict |
-| Visible frame work, p99 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 5×, release: strict |
+| Visible frame work, p50 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 2×, release: strict |
+| Visible frame work, p99 | 8,000 µs | [`tests/pacing`](../pacing/README.md) | ci: 6×, release: strict |
 | Parse latency, p99 | 3× the worst recorded baseline | [`tests/bench`](../bench/README.md) | ci and release |
 | Snapshot encode, p99 | 3× the worst recorded baseline | [`tests/bench`](../bench/README.md) | ci and release |
 | Snapshot decode, p99 | 3× the worst recorded baseline | [`tests/bench`](../bench/README.md) | ci and release |
@@ -25,9 +25,12 @@ harness named below.
 | Idle app + daemon CPU | 0.5% of one core | [`tests/power`](../power/README.md) | release |
 | Ten pages + ten terminals | 640 MiB | browser memory probe | release |
 
-The CI profile keeps the median frame work at the target and gives the p99 a
-5× allowance for scheduling spikes on a shared hosted runner; the release
-profile uses the target for both. The structural idle-pacing check and every
+The CI profile gives the median frame work a 2× allowance and the p99 a
+6× allowance for scheduling spikes on a shared hosted runner; the release
+profile uses the target for both. The wider CI allowance follows the
+measurements in issue #354: the same commit passed on its pull request and
+then measured 12.2–13.5 ms p50 and 40.6–41.6 ms p99 on the hosted runners.
+The release targets are unchanged. The structural idle-pacing check and every
 sample-count requirement are never scaled. The release profile uses the target itself. The terminal limits use a
 3× allowance over the worst of the three recorded runs because those runs were
 taken under high host load; they catch order-of-magnitude regressions rather
