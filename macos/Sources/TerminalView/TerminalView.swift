@@ -155,6 +155,30 @@ public final class TerminalView: NSView {
         }
     }
 
+    /// The paper behind the grid. Nil keeps the theme's background; a colour
+    /// lets the pane card tint the terminal without changing text, ANSI,
+    /// cursor or selection colours. The alpha is honoured, so a system
+    /// material behind the view shows through the paper.
+    public var surfaceColor: NSColor? {
+        didSet { applyBackgroundAppearance() }
+    }
+
+    /// The paper this view paints, after the theme fallback.
+    public var resolvedSurfaceColor: RGBAColor {
+        guard let surfaceColor else { return renderer.palette.background }
+        var resolved = RGBAColor(gray: 0)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let srgb = surfaceColor.usingColorSpace(.sRGB) ?? surfaceColor
+            resolved = RGBAColor(
+                red: srgb.redComponent,
+                green: srgb.greenComponent,
+                blue: srgb.blueComponent,
+                alpha: srgb.alphaComponent
+            )
+        }
+        return resolved
+    }
+
     /// Tests can exercise the Reduce Transparency path without changing the
     /// system setting. The card reads the same override through Workspace.
     public var reduceTransparencyOverride: Bool? {
@@ -231,7 +255,14 @@ public final class TerminalView: NSView {
 
     public override var isFlipped: Bool { false }
 
-    public override var isOpaque: Bool { effectiveBackgroundAlpha >= 1 }
+    public override var isOpaque: Bool { effectiveSurfaceColor.alpha >= 1 }
+
+    /// A semantic surface tint must re-resolve when the view's appearance
+    /// changes, even if the terminal palette did not.
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyBackgroundAppearance()
+    }
 
     /// A new size must show the latest frame at once; a pane that waited for
     /// output damage would keep its old bitmap through a divider drag.
@@ -268,8 +299,8 @@ public final class TerminalView: NSView {
             renderGate.didDraw()
         }
         guard let source = frameSource, var frame = source.acquireFrame() else {
-            if effectiveBackgroundAlpha >= 1 {
-                context.setFillColor(renderer.palette.background.cgColor)
+            if effectiveSurfaceColor.alpha >= 1 {
+                context.setFillColor(effectiveSurfaceColor.cgColor)
                 context.fill(bounds)
             }
             return
@@ -294,11 +325,13 @@ public final class TerminalView: NSView {
         let showCursor = shouldBlink ? cursorBlink.isOn : true
 
         var plan = renderer.plan(frame, in: bounds, showCursor: showCursor)
-        if effectiveBackgroundAlpha < 1 {
-            // The view's layer already paints the translucent paper. Painting
-            // it again here would composite the pane toward opaque.
-            plan.background.alpha = 0
-        }
+        let surface = effectiveSurfaceColor
+        // The layer already paints a translucent paper. Filling it again here
+        // would composite the pane toward opaque; an opaque paper is cheap to
+        // fill and keeps a standalone view correct without a layer.
+        plan.background = surface.alpha < 1
+            ? RGBAColor(red: surface.red, green: surface.green, blue: surface.blue, alpha: 0)
+            : surface
         lastPlan = plan
         renderer.draw(
             plan,
@@ -701,26 +734,30 @@ public final class TerminalView: NSView {
         return !renderGate.pending
     }
 
-    /// The paper alpha after Reduce Transparency. The system setting wins over
-    /// the pane setting, so text keeps a solid background for legibility.
-    private var effectiveBackgroundAlpha: CGFloat {
-        let reduce = reduceTransparencyOverride
+    /// The system setting wins over the pane setting and any card tint: text
+    /// keeps a solid background for legibility.
+    private var reducesTransparency: Bool {
+        reduceTransparencyOverride
             ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        guard !reduce else { return 1 }
-        return min(max(backgroundAlpha, 0), 1)
+    }
+
+    /// The theme paper or the pane's tint, with the pane's translucency
+    /// applied. A surface colour keeps its own alpha, so a card can let the
+    /// window material show through without changing the text colours.
+    private var effectiveSurfaceColor: RGBAColor {
+        var paper = resolvedSurfaceColor
+        guard !reducesTransparency else {
+            paper.alpha = 1
+            return paper
+        }
+        paper.alpha *= min(max(backgroundAlpha, 0), 1)
+        return paper
     }
 
     private func applyBackgroundAppearance() {
-        let alpha = effectiveBackgroundAlpha
-        let paper = renderer.palette.background
-        let color = RGBAColor(
-            red: paper.red,
-            green: paper.green,
-            blue: paper.blue,
-            alpha: paper.alpha * alpha
-        )
+        let color = effectiveSurfaceColor
         layer?.backgroundColor = color.cgColor
-        layer?.isOpaque = alpha >= 1
+        layer?.isOpaque = color.alpha >= 1
         needsDisplay = true
     }
 
