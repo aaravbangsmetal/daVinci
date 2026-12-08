@@ -35,12 +35,15 @@ extension TerminalFrame {
             screenRows.append(TerminalRow(cells: rowCells))
         }
 
+        let shape = Self.cursorShape(value.cursor_style)
+        let blinking = value.cursor_blinking != 0
         let cursor = TerminalCursor(
             column: Int(value.cursor_col),
             row: Int(value.cursor_row),
-            shape: Self.cursorShape(value.cursor_style),
+            shape: shape,
             visible: value.cursor_visible != 0,
-            blinking: value.cursor_blinking != 0,
+            blinking: blinking,
+            blinkOverride: blinking ? .blinking : (shape == .block ? nil : .steady),
             color: value.cursor_color_default != 0 ? nil : Self.color(value.cursor_color, isBackground: false)
         )
 

@@ -44,8 +44,10 @@ public struct TerminalPalette: Equatable, Sendable {
     public var background: RGBAColor
     public var cursor: RGBAColor
     public var cursorText: RGBAColor
-    /// Selection fill, blended over the drawn grid (see `selectionBlendsDarker`).
+    /// Selection fill for a key window, drawn behind the glyphs.
     public var selection: RGBAColor
+    /// Selection fill for a window that is not key, drawn behind the glyphs.
+    public var selectionInactive: RGBAColor
     public var ansi: [RGBAColor]
 
     public init(
@@ -54,6 +56,7 @@ public struct TerminalPalette: Equatable, Sendable {
         cursor: RGBAColor,
         cursorText: RGBAColor,
         selection: RGBAColor? = nil,
+        selectionInactive: RGBAColor? = nil,
         ansi: [RGBAColor]
     ) {
         precondition(ansi.count == 16, "the reference palette has 16 ANSI entries")
@@ -62,6 +65,7 @@ public struct TerminalPalette: Equatable, Sendable {
         self.cursor = cursor
         self.cursorText = cursorText
         self.selection = selection ?? cursor
+        self.selectionInactive = selectionInactive ?? self.selection
         self.ansi = ansi
     }
 

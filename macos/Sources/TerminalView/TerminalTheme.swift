@@ -78,9 +78,29 @@ public enum TerminalTheme {
             cursor: cursor,
             cursorText: cursorText,
             selection: resolve(.selectedTextBackgroundColor),
+            selectionInactive: resolve(.unemphasizedSelectedTextBackgroundColor),
             ansi: variant == .dark ? midnightANSI : daylightANSI
         )
     }
+
+    /// Used when the system does not report an insertion-point period.
+    public static let cursorBlinkFallback: TimeInterval = 0.5
+
+    private static let hoverPreviewFaceSize: CGFloat =
+        NSFont.preferredFont(forTextStyle: .caption1).pointSize
+
+    /// The hover preview sits inside the grid, so it uses the caption text
+    /// style rather than a terminal size of its own.
+    public static var hoverPreviewFont: NSFont {
+        NSFont.monospacedSystemFont(ofSize: hoverPreviewFaceSize, weight: .regular)
+    }
+
+    /// A semantic panel background; a real `NSVisualEffectView` cannot be
+    /// composited inside the grid's bitmap.
+    public static var hoverPreviewBackground: NSColor { .windowBackgroundColor }
+
+    public static let hoverPreviewInset: CGFloat = 6
+    public static let hoverPreviewCornerRadius: CGFloat = 4
 
     private static let daylightANSI: [RGBAColor] = [
         RGBAColor(red: 0x20 / 255, green: 0x26 / 255, blue: 0x2E / 255),

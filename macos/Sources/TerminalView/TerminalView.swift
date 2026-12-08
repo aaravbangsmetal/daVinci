@@ -48,6 +48,18 @@ public struct TerminalSelectionHighlight: Equatable, Sendable {
     }
 }
 
+/// One pointer region the view installs. Exposed so the pointer rules are
+/// testable without the window server's cursor rectangles.
+public struct TerminalCursorRegion: Equatable {
+    public var rect: CGRect
+    public var cursor: NSCursor
+
+    public init(rect: CGRect, cursor: NSCursor) {
+        self.rect = rect
+        self.cursor = cursor
+    }
+}
+
 /// AppKit host for the CoreText reference renderer. It draws one frame per
 /// display pass, never queues frames, and asks the source for a fresh snapshot
 /// each time AppKit needs pixels.
@@ -71,8 +83,8 @@ public final class TerminalView: NSView {
         didSet { needsDisplay = true }
     }
 
-    /// Selection runs are painted over the reference frame as one tinted
-    /// layer, keeping the renderer plan unchanged for fixtures.
+    /// Selection runs are painted behind the glyphs as one tinted layer,
+    /// keeping the renderer plan unchanged for fixtures.
     public var selectionHighlights: [TerminalSelectionHighlight] = [] {
         didSet { needsDisplay = true }
     }
@@ -83,25 +95,57 @@ public final class TerminalView: NSView {
         didSet { needsDisplay = true }
     }
 
-    /// False for a pane that does not have keyboard focus. Its cursor keeps
-    /// the program's shape and stays solid; only the focused pane blinks.
+    /// False for a pane that does not have keyboard focus. Its cursor is a
+    /// hollow block and never blinks; only the focused pane in a key window
+    /// blinks.
     public var isCursorFocused = true {
         didSet {
             guard isCursorFocused != oldValue else { return }
             cursorBlink.reset()
+            invalidateCursorCell()
+            updateCursorAnimation()
+        }
+    }
+
+    /// `terminal.cursor.blink`: blink the focused cursor unless the program
+    /// asks for a steady one.
+    public var cursorBlinkEnabled: Bool = true {
+        didSet {
+            guard cursorBlinkEnabled != oldValue else { return }
+            cursorBlink.reset()
+            invalidateCursorCell()
+            updateCursorAnimation()
+        }
+    }
+
+    /// `terminal.cursor.color`: fill the cursor with the accent instead of
+    /// the text colour.
+    public var cursorUsesAccentColor: Bool {
+        get { renderer.cursorUsesAccentColor }
+        set {
+            guard renderer.cursorUsesAccentColor != newValue else { return }
+            renderer.cursorUsesAccentColor = newValue
             invalidateFrame()
         }
     }
 
-    /// `terminal.cursor.blink`: blink the cursor until a program changes it.
-    public var cursorBlinkEnabled: Bool = true {
-        didSet { needsDisplay = true }
+    /// True while the program receives mouse reports. The pointer is an
+    /// arrow then, because clicks reach the program instead of the text.
+    public var mouseReportingEnabled = false {
+        didSet {
+            guard mouseReportingEnabled != oldValue else { return }
+            window?.invalidateCursorRects(for: self)
+        }
     }
 
-    /// `terminal.cursor.color`: fill the cursor with the accent instead of the text colour.
-    public var cursorUsesAccentColor: Bool = false {
-        didSet { needsDisplay = true }
-    }
+    /// Nil asks the window. A test sets it to exercise the inactive
+    /// appearance and selection colour without a key window.
+    public var windowIsKeyOverride: Bool?
+
+    /// The system's insertion-point periods. A test replaces the closure so
+    /// it does not read or change the user's defaults.
+    public var cursorBlinkPeriods: () -> (on: TimeInterval, off: TimeInterval) =
+        TerminalView.systemCursorBlinkPeriods
 
     /// `pane.translucent`: draw the paper at this alpha; glyphs stay opaque.
     public var backgroundAlpha: CGFloat = 1 {
@@ -116,7 +160,10 @@ public final class TerminalView: NSView {
     public private(set) var isCursorAnimationRunning = false
 
     private var cursorTimer: Timer?
-    private var lastFrameHasBlinkingCursor = false
+    private var lastFrameCursor: TerminalCursor?
+    private var lastCursorCellRect: CGRect?
+    private var cursorOnlyRepaint = false
+    private weak var keyObservedWindow: NSWindow?
     private var pacingDriver: TerminalPacingDriver?
     private var displayLink: (any TerminalDisplayLink)?
     private var isAsleep = false
@@ -193,7 +240,15 @@ public final class TerminalView: NSView {
     public override func draw(_ dirtyRect: NSRect) {
         guard renderGate.allowsDraw else { return }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        defer { renderGate.didDraw() }
+        let cursorOnly = cursorOnlyRepaint
+        cursorOnlyRepaint = false
+        if cursorOnly {
+            // A blink repaint touches one cell; a frame that arrived during it
+            // still needs its own full pass.
+            if renderGate.pending { needsDisplay = true }
+        } else {
+            renderGate.didDraw()
+        }
         guard let source = frameSource, var frame = source.acquireFrame() else {
             context.setFillColor(renderer.palette.background.cgColor)
             context.fill(bounds)
@@ -202,29 +257,86 @@ public final class TerminalView: NSView {
         defer { source.releaseFrame() }
 
         imageCache.ingest(frame.images)
-        if !isCursorFocused, var cursor = frame.cursor {
+        let rawCursor = frame.cursor
+        if !isCursorFocused || !isWindowKey, var cursor = rawCursor {
+            // An unfocused pane or an inactive window shows a hollow block
+            // whatever the program chose, and never blinks.
+            cursor.shape = .hollowBlock
             cursor.blinking = false
             frame.cursor = cursor
         }
-        lastFrameHasBlinkingCursor = frame.cursor?.blinking ?? false
-        if !lastFrameHasBlinkingCursor {
+        if rawCursor != lastFrameCursor {
             cursorBlink.reset()
         }
+        lastFrameCursor = rawCursor
+        lastCursorCellRect = cursorCellRect(for: frame)
+        let shouldBlink = blinkWanted(for: rawCursor)
+        let showCursor = shouldBlink ? cursorBlink.isOn : true
 
-        let plan = renderer.plan(frame, in: bounds, showCursor: cursorBlink.isOn)
+        let plan = renderer.plan(frame, in: bounds, showCursor: showCursor)
         lastPlan = plan
         renderer.draw(
-            frame,
+            plan,
             in: context,
-            bounds: bounds,
-            showCursor: cursorBlink.isOn,
-            imageCache: imageCache
+            imageCache: imageCache,
+            selections: selectionHighlightRects(for: frame, in: bounds)
         )
-        drawSelectionHighlights(for: frame, in: context, bounds: bounds)
         drawFindHighlights(for: frame, in: context, bounds: bounds)
         drawScrollIndicator(in: context)
         drawHoverPreview(in: context)
         updateCursorAnimation()
+    }
+
+    /// Whether the receiving window is key. A view outside a window is not
+    /// key, so a detached view never blinks or shows a focused fill.
+    private var isWindowKey: Bool {
+        windowIsKeyOverride ?? (window?.isKeyWindow == true)
+    }
+
+    /// Blink policy: focus and a key window gate it, then the program's
+    /// explicit choice wins over the client setting.
+    private func blinkWanted(for cursor: TerminalCursor?) -> Bool {
+        guard isCursorFocused, isWindowKey, renderGate.allowsDraw,
+              let cursor, cursor.visible
+        else { return false }
+        switch cursor.blinkOverride {
+        case .blinking:
+            return true
+        case .steady:
+            return false
+        case nil:
+            return cursor.blinking || cursorBlinkEnabled
+        }
+    }
+
+    private func cursorCellRect(for frame: TerminalFrame) -> CGRect? {
+        guard let cursor = frame.cursor, cursor.visible else { return nil }
+        let resolved = frame.resolve()
+        guard let row = resolved.cursorRow,
+              cursor.column >= 0,
+              cursor.column < frame.columns
+        else { return nil }
+        return renderer.metrics.cellRect(column: cursor.column, row: row, in: bounds)
+    }
+
+    /// Repaint only the cursor cell. A blink is one cell of change; the rest
+    /// of the grid is unchanged and stays in the layer.
+    private func invalidateCursorCell() {
+        guard let rect = lastCursorCellRect else {
+            invalidateFrame()
+            return
+        }
+        cursorOnlyRepaint = true
+        setNeedsDisplay(rect)
+    }
+
+    /// Restart the visible phase when the user types so the cursor is on
+    /// while input arrives.
+    public func noteInputActivity() {
+        cursorBlink.reset()
+        guard isCursorAnimationRunning else { return }
+        scheduleCursorTimer()
+        invalidateCursorCell()
     }
 
     /// Rectangles for the current find highlights, clipped to the viewport.
@@ -289,29 +401,17 @@ public final class TerminalView: NSView {
                         width: length,
                         in: area
                     ),
-                    color: renderer.palette.selection
+                    color: selectionColor
                 )
             )
         }
         return rects
     }
 
-    private func drawSelectionHighlights(
-        for frame: TerminalFrame,
-        in context: CGContext,
-        bounds: CGRect
-    ) {
-        let rects = selectionHighlightRects(for: frame, in: bounds)
-        guard !rects.isEmpty else { return }
-        // The system selection colour is opaque; blending keeps the glyphs
-        // drawn beneath it readable.
-        context.saveGState()
-        context.setBlendMode(renderer.palette.selectionBlendsDarker ? .darken : .lighten)
-        for painted in rects {
-            context.setFillColor(painted.color.cgColor)
-            context.fill(painted.rect)
-        }
-        context.restoreGState()
+    /// The key window uses the emphasised selection fill; an inactive window
+    /// uses the unemphasised one, as every macOS text view does.
+    private var selectionColor: RGBAColor {
+        isWindowKey ? renderer.palette.selection : renderer.palette.selectionInactive
     }
 
     private func drawFindHighlights(
@@ -451,7 +551,8 @@ public final class TerminalView: NSView {
     public func advanceCursorBlink() -> Bool {
         guard isCursorAnimationRunning else { return false }
         cursorBlink.advance()
-        invalidateFrame()
+        scheduleCursorTimer()
+        invalidateCursorCell()
         return true
     }
 
@@ -463,9 +564,52 @@ public final class TerminalView: NSView {
             installDisplayLinkIfNeeded()
         }
         updateOcclusionObservation()
+        updateWindowKeyObservation()
         refreshVisibility()
         if window != nil {
             imageCache.startMemoryPressureMonitoring()
+        }
+    }
+
+    /// Observe only the view's own window. A key change flips the hollow
+    /// cursor and the selection fill, so those cells repaint at once.
+    private func updateWindowKeyObservation() {
+        let center = NotificationCenter.default
+        if let observed = keyObservedWindow {
+            center.removeObserver(
+                self,
+                name: NSWindow.didBecomeKeyNotification,
+                object: observed
+            )
+            center.removeObserver(
+                self,
+                name: NSWindow.didResignKeyNotification,
+                object: observed
+            )
+        }
+        keyObservedWindow = window
+        guard let window else { return }
+        center.addObserver(
+            self,
+            selector: #selector(windowKeyStateChanged),
+            name: NSWindow.didBecomeKeyNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(windowKeyStateChanged),
+            name: NSWindow.didResignKeyNotification,
+            object: window
+        )
+    }
+
+    @objc private func windowKeyStateChanged(_ notification: Notification) {
+        cursorBlink.reset()
+        updateCursorAnimation()
+        if selectionHighlights.isEmpty {
+            invalidateCursorCell()
+        } else {
+            invalidateFrame()
         }
     }
 
@@ -630,8 +774,40 @@ public final class TerminalView: NSView {
 
     public override func resetCursorRects() {
         super.resetCursorRects()
-        guard hoveredLink != nil else { return }
-        addCursorRect(bounds, cursor: .pointingHand)
+        for region in cursorRegions() {
+            addCursorRect(region.rect, cursor: region.cursor)
+        }
+    }
+
+    /// The pointer over the grid: a hand over a Command-hovered link, an
+    /// arrow while the program receives mouse reports, and the text I-beam
+    /// otherwise.
+    public func cursorRegions() -> [TerminalCursorRegion] {
+        if let link = hoveredLink {
+            return [TerminalCursorRegion(rect: linkRect(for: link), cursor: .pointingHand)]
+        }
+        return [
+            TerminalCursorRegion(
+                rect: bounds,
+                cursor: mouseReportingEnabled ? .arrow : .iBeam
+            )
+        ]
+    }
+
+    private func linkRect(for link: TerminalLink) -> CGRect {
+        let metrics = renderer.metrics
+        let firstRow = max(0, min(link.row, link.endRow))
+        let lastRow = max(firstRow, min(link.row, link.endRow))
+        let firstColumn = max(0, min(link.column, link.endColumn))
+        let lastColumn = max(firstColumn, max(link.column, link.endColumn))
+        let rect = CGRect(
+            x: bounds.minX + CGFloat(firstColumn) * metrics.cellWidth,
+            y: metrics.rowMinY(firstRow, in: bounds),
+            width: CGFloat(lastColumn - firstColumn + 1) * metrics.cellWidth,
+            height: CGFloat(lastRow - firstRow + 1) * metrics.cellHeight
+        )
+        let clipped = rect.intersection(bounds)
+        return clipped.isNull || clipped.isEmpty ? bounds : clipped
     }
 
     /// Update the Command-hover preview. Exposed for tests and for hosts that
@@ -678,11 +854,11 @@ public final class TerminalView: NSView {
         let text = link.target.displayString
         guard !text.isEmpty else { return }
 
-        let inset: CGFloat = 6
+        let inset = TerminalTheme.hoverPreviewInset
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+            .font: TerminalTheme.hoverPreviewFont,
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: paragraph,
         ]
@@ -698,8 +874,12 @@ public final class TerminalView: NSView {
 
         context.saveGState()
         defer { context.restoreGState() }
-        NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
-        let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+        TerminalTheme.hoverPreviewBackground.setFill()
+        let path = NSBezierPath(
+            roundedRect: rect,
+            xRadius: TerminalTheme.hoverPreviewCornerRadius,
+            yRadius: TerminalTheme.hoverPreviewCornerRadius
+        )
         path.fill()
         NSColor.separatorColor.setStroke()
         path.lineWidth = 1
@@ -708,7 +888,7 @@ public final class TerminalView: NSView {
     }
 
     private func updateCursorAnimation() {
-        let wanted = renderGate.allowsDraw && lastFrameHasBlinkingCursor
+        let wanted = renderGate.allowsDraw && blinkWanted(for: lastFrameCursor)
         if wanted {
             startCursorAnimation()
         } else {
@@ -718,17 +898,28 @@ public final class TerminalView: NSView {
 
     private func startCursorAnimation() {
         guard cursorTimer == nil else { return }
+        let periods = cursorBlinkPeriods()
+        cursorBlink.onInterval = periods.on
+        cursorBlink.offInterval = periods.off
+        isCursorAnimationRunning = true
+        scheduleCursorTimer()
+    }
+
+    /// One one-shot timer per phase, because the on and off periods differ.
+    private func scheduleCursorTimer() {
+        cursorTimer?.invalidate()
+        guard isCursorAnimationRunning else { return }
+        let interval = cursorBlink.phaseInterval
         let timer = Timer(
-            timeInterval: cursorBlink.interval,
+            timeInterval: interval,
             target: self,
             selector: #selector(cursorBlinkFired(_:)),
             userInfo: nil,
-            repeats: true
+            repeats: false
         )
-        timer.tolerance = cursorBlink.interval * 0.2
+        timer.tolerance = interval * 0.2
         RunLoop.main.add(timer, forMode: .common)
         cursorTimer = timer
-        isCursorAnimationRunning = true
     }
 
     private func stopCursorAnimation() {
@@ -739,6 +930,21 @@ public final class TerminalView: NSView {
     }
 
     @objc private func cursorBlinkFired(_ timer: Timer) {
+        guard cursorTimer === timer else { return }
         advanceCursorBlink()
+    }
+
+    /// The system insertion-point periods, in milliseconds, with the
+    /// terminal's fallback when the system reports zero.
+    nonisolated public static func systemCursorBlinkPeriods() -> (on: TimeInterval, off: TimeInterval) {
+        let defaults = UserDefaults.standard
+        func period(_ key: String) -> TimeInterval {
+            let milliseconds = defaults.double(forKey: key)
+            return milliseconds > 0 ? milliseconds / 1000 : TerminalTheme.cursorBlinkFallback
+        }
+        return (
+            period("NSTextInsertionPointBlinkPeriodOn"),
+            period("NSTextInsertionPointBlinkPeriodOff")
+        )
     }
 }

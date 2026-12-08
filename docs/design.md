@@ -283,12 +283,14 @@ button and the first header's text.
 - Selection is drawn **behind** the glyphs, with
   `selectedTextBackgroundColor` when the window is key and
   `unemphasizedSelectedTextBackgroundColor` when it isn't. Find highlight =
-  accent @ 0.25.
+  accent @ 0.25, still above the text.
 - Cursor: a block in the text colour with the glyph under it in the
   background colour. `terminal.cursor.color = "accent"` uses the accent
   instead. A hollow block when the pane isn't focused or the window isn't
-  key. Blinks by default (`terminal.cursor.blink`), and programs may change
-  shape and blink.
+  key, and an unfocused cursor never blinks. Blinks by default
+  (`terminal.cursor.blink`) on the system's insertion-point on and off
+  periods, falling back to half a second; a program's blink or steady choice
+  wins. The blink repaints only the cursor cell.
 - Pointer: an I-beam over the grid; an arrow while the program has mouse
   reporting on; a pointing hand over ⌘-hovered links; hidden while typing
   until the mouse moves (`terminal.mouse.hideWhileTyping`, default on).

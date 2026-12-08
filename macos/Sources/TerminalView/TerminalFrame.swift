@@ -254,6 +254,16 @@ public enum CursorShape: String, Codable, Sendable {
     case hollowBlock = "hollow-block"
 }
 
+/// The program's blink choice when it made one. The engine reports a single
+/// blink flag, so a client can only tell the choices the shape distinguishes:
+/// a blinking style or mode 12 on sets `.blinking`, and a steady bar or
+/// underline sets `.steady`. A steady block reads like the default, so it
+/// leaves the client setting in charge.
+public enum CursorBlinkOverride: String, Codable, Sendable {
+    case blinking
+    case steady
+}
+
 public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
     public var column: Int
     public var row: Int
@@ -262,6 +272,9 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
     /// The engine may ask the cursor to blink. The view owns the phase; the
     /// frame only carries the request so a mirror stays a pure value.
     public var blinking: Bool
+    /// The program's explicit blink choice when it is distinguishable from
+    /// the engine default. Nil leaves blinking to the client setting.
+    public var blinkOverride: CursorBlinkOverride?
     /// An explicit cursor colour, or nil to use the client's palette.
     public var color: TerminalColor?
 
@@ -271,6 +284,7 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
         shape: CursorShape = .block,
         visible: Bool = true,
         blinking: Bool = false,
+        blinkOverride: CursorBlinkOverride? = nil,
         color: TerminalColor? = nil
     ) {
         self.column = column
@@ -278,11 +292,13 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
         self.shape = shape
         self.visible = visible
         self.blinking = blinking
+        self.blinkOverride = blinkOverride
         self.color = color
     }
 
     private enum CodingKeys: String, CodingKey {
         case column, row, shape, visible, blinking, color
+        case blinkOverride = "blink_override"
     }
 
     public init(from decoder: Decoder) throws {
@@ -292,6 +308,10 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
         self.shape = try container.decodeIfPresent(CursorShape.self, forKey: .shape) ?? .block
         self.visible = try container.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         self.blinking = try container.decodeIfPresent(Bool.self, forKey: .blinking) ?? false
+        self.blinkOverride = try container.decodeIfPresent(
+            CursorBlinkOverride.self,
+            forKey: .blinkOverride
+        )
         self.color = try container.decodeIfPresent(TerminalColor.self, forKey: .color)
     }
 
@@ -302,6 +322,7 @@ public struct TerminalCursor: Equatable, Hashable, Codable, Sendable {
         try container.encode(shape, forKey: .shape)
         try container.encode(visible, forKey: .visible)
         if blinking { try container.encode(blinking, forKey: .blinking) }
+        if let blinkOverride { try container.encode(blinkOverride, forKey: .blinkOverride) }
         if let color { try container.encode(color, forKey: .color) }
     }
 }

@@ -11,6 +11,7 @@ enum TerminalPaneChecks {
     static func run(_ check: (String, Bool) -> Void) {
         frameConversionChecks(check)
         renderChecks(check)
+        cursorPointerChecks(check)
         liveSocketChecks(check)
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
             liveRenderChecks(check)
@@ -81,6 +82,95 @@ enum TerminalPaneChecks {
             (capture?.backgroundPixels ?? 0) > (capture?.nonBackground ?? 0)
         )
         window.orderOut(nil as Any?)
+    }
+
+    /// The surface integration: cursor colour, focus and the pointer rules on
+    /// the real view the pane hosts.
+    private static func cursorPointerChecks(_ check: (String, Bool) -> Void) {
+        let renderer = CoreTextTerminalRenderer()
+        let frame = TerminalFrame(
+            columns: 4,
+            rows: 1,
+            screenRows: [TerminalRow(text: "abc")],
+            cursor: TerminalCursor(column: 0, row: 0)
+        )
+        let view = TerminalView(
+            frame: CGRect(
+                x: 0,
+                y: 0,
+                width: 4 * renderer.metrics.cellWidth,
+                height: renderer.metrics.cellHeight
+            ),
+            renderer: renderer,
+            imageCache: TerminalImageCache(byteBudget: 0)
+        )
+        let source = ScratchFrameSource(frame: frame)
+        view.frameSource = source
+        view.windowIsKeyOverride = true
+        view.cursorBlinkPeriods = { (0.5, 0.5) }
+
+        _ = capturePixels(of: view)
+        check(
+            "pane: the default cursor uses the text colour",
+            view.lastPlan?.cursor?.color == renderer.palette.foreground
+        )
+        check(
+            "pane: a focused cursor blinks by default",
+            view.isCursorAnimationRunning
+        )
+
+        view.cursorUsesAccentColor = true
+        _ = capturePixels(of: view)
+        check(
+            "pane: the accent setting fills the cursor with the accent",
+            view.lastPlan?.cursor?.color == renderer.palette.cursor
+        )
+
+        view.isCursorFocused = false
+        _ = capturePixels(of: view)
+        check(
+            "pane: an unfocused pane shows a hollow cursor",
+            view.lastPlan?.cursor?.shape == .hollowBlock
+        )
+        check(
+            "pane: an unfocused pane does not blink",
+            !view.isCursorAnimationRunning
+        )
+
+        view.isCursorFocused = true
+        view.windowIsKeyOverride = false
+        _ = capturePixels(of: view)
+        check(
+            "pane: an inactive window shows a hollow cursor",
+            view.lastPlan?.cursor?.shape == .hollowBlock
+        )
+
+        check(
+            "pane: the grid pointer is an I-beam",
+            view.cursorRegions().first?.cursor == .iBeam
+        )
+        view.mouseReportingEnabled = true
+        check(
+            "pane: mouse reporting uses the arrow",
+            view.cursorRegions().first?.cursor == .arrow
+        )
+        view.mouseReportingEnabled = false
+
+        view.windowIsKeyOverride = true
+        view.selectionHighlights = [TerminalSelectionHighlight(row: 0, column: 0, length: 2)]
+        let active = view.selectionHighlightRects(for: frame)
+        check(
+            "pane: a key window selects with the emphasised fill",
+            active.first?.color == renderer.palette.selection
+        )
+        view.windowIsKeyOverride = false
+        let inactive = view.selectionHighlightRects(for: frame)
+        check(
+            "pane: an inactive window selects with the unemphasised fill",
+            inactive.first?.color == renderer.palette.selectionInactive
+        )
+
+        view.isRenderVisible = false
     }
 
     /// Opt-in probe against the real daemon: attach a pane view, wait for the
