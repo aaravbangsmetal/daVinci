@@ -783,8 +783,8 @@ func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
     usleep(300_000)
     let elements = descendants(settings)
     let paneTitles = [
-        "General", "Interface", "Themes", "Terminal", "Shortcuts",
-        "Notifications", "Remote Hosts", "Developer",
+        "Server", "General", "Remote Hosts", "Interface", "Themes", "Terminal",
+        "Shortcuts", "Notifications", "Developer",
     ]
     if paneTitles.contains(title(settings)) {
         report.pass("settings.window")
@@ -859,6 +859,109 @@ func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
     } else {
         report.skip("settings.selection", "the AX tree exposes no selected row")
     }
+}
+
+/// The text an accessibility element exposes as its label. SwiftUI static
+/// text arrives in `AXValue` while AppKit controls use `AXTitle`.
+func elementText(_ element: AXUIElement) -> String {
+    let name = title(element)
+    if !name.isEmpty { return name }
+    return stringAttribute(element, kAXValueAttribute) ?? ""
+}
+
+/// Opens the Settings window, selects Remote Hosts in the sidebar and checks
+/// the empty state's one action. The profile must not have saved hosts, so a
+/// failure is a real state to inspect rather than a skipped check.
+func checkSettingsRemoteHosts(
+    _ report: inout Report,
+    application: AXUIElement,
+    allowClick: Bool
+) {
+    guard let appMenu = menuBarItems(application).first,
+          let item = menuItems(of: appMenu).first(where: { title($0).hasPrefix("Settings") })
+    else {
+        report.fail("settings.remoteHosts", "missing Settings\u{2026} in the app menu")
+        return
+    }
+    _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    let opened = waitFor({
+        allWindows(application).contains { window in
+            descendants(window).contains { subrole($0) == kAXSearchFieldSubrole }
+        }
+    }, seconds: 5)
+    guard opened,
+          let settings = allWindows(application).first(where: { window in
+              descendants(window).contains { subrole($0) == kAXSearchFieldSubrole }
+          }),
+          let windowFrame = frame(settings)
+    else {
+        report.fail("settings.remoteHosts", "Settings did not open within 5 s")
+        return
+    }
+    usleep(300_000)
+
+    // The sidebar row sits left of the detail area. Its text may be the row's
+    // own title or a static-text child, so match either.
+    let sidebarRight = windowFrame.minX + 250
+    let candidates = descendants(settings).filter { element in
+        elementText(element) == "Remote Hosts"
+            && (frame(element).map { $0.minX < sidebarRight && $0.width > 0 } ?? false)
+    }
+    guard let label = candidates.min(by: { a, b in
+        (frame(a)?.minX ?? 0) < (frame(b)?.minX ?? 0)
+    }) else {
+        report.fail("settings.remoteHosts", "no Remote Hosts row in the sidebar")
+        return
+    }
+
+    var pressable: AXUIElement? = label
+    for _ in 0..<4 {
+        guard let current = pressable else { break }
+        let currentRole = role(current)
+        if currentRole == kAXRowRole || currentRole == kAXCellRole
+            || currentRole == kAXButtonRole {
+            break
+        }
+        pressable = elementAttribute(current, kAXParentAttribute)
+    }
+
+    var pressed = false
+    if let pressable {
+        pressed = AXUIElementPerformAction(pressable, kAXPressAction as CFString) == .success
+    }
+    if !pressed, allowClick, let target = frame(label) {
+        click(at: CGPoint(x: target.midX, y: target.midY))
+        pressed = true
+    }
+    guard pressed else {
+        report.fail("settings.remoteHosts", "the Remote Hosts row is not pressable")
+        return
+    }
+
+    let showsEmpty = waitFor({
+        descendants(settings).contains { elementText($0) == "No Remote Hosts" }
+    }, seconds: 3)
+    guard showsEmpty else {
+        report.fail(
+            "settings.remoteHosts",
+            "no empty state; the profile may already have saved hosts"
+        )
+        return
+    }
+
+    let buttons = descendants(settings).filter { role($0) == kAXButtonRole }
+    guard let add = buttons.first(where: {
+        elementText($0) == "Add Remote Host\u{2026}"
+            || stringAttribute($0, kAXDescriptionAttribute) == "Add Remote Host\u{2026}"
+    }) else {
+        report.fail("settings.remoteHosts", "the empty state has no Add Remote Host action")
+        return
+    }
+    if boolAttribute(add, kAXEnabledAttribute) == false {
+        report.fail("settings.remoteHosts", "Add Remote Host is disabled")
+        return
+    }
+    report.pass("settings.remoteHosts")
 }
 
 func checkWindowMinimize(
@@ -1230,7 +1333,7 @@ let allChecks: Set<String> = [
     "menu.view.noAppearance", "menu.settings", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
-    "settings.navigation", "settings.selection",
+    "settings.navigation", "settings.selection", "settings.remoteHosts",
 ]
 if options.hasOnly {
     for name in options.only where !allChecks.contains(name) {
@@ -1329,6 +1432,9 @@ if options.click {
 if wants("settings.window") || wants("settings.size") || wants("settings.search")
     || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection") {
     checkSettingsWindow(&report, application: application)
+}
+if wants("settings.remoteHosts") {
+    checkSettingsRemoteHosts(&report, application: application, allowClick: options.click)
 }
 
 warpPointer(to: originalPointer)

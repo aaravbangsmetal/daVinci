@@ -43,8 +43,8 @@ The reasons are recorded in [decisions](decisions.md) D34–D37.
    Below macOS 26 the same surfaces use `NSVisualEffectView` with a semantic
    material. The pane header capsule is a normal control surface, not glass.
 9. **No decorative colour.** Colour comes from the accent, the Settings
-   category tiles, program icons and terminal content. Chrome is otherwise
-   monochrome.
+   category tiles, connection status dots, program icons and terminal content.
+   Chrome is otherwise monochrome.
 10. **Motion is quiet.** 0.15–0.25 s, ease in/out. Hover and pressed feedback
     uses `Motion.hover`. No scaling from 0.92, no springs on structural
     changes. Reduce Motion disables all of it.
@@ -132,6 +132,13 @@ colours, so Increase Contrast and the appearance apply automatically.
 | `Color.settingsTileRed` | `NSColor.systemRed` | a Settings sidebar tile |
 | `Color.settingsTileTeal` | `NSColor.systemTeal` | a Settings sidebar tile |
 | `Color.settingsTileIndigo` | `NSColor.systemIndigo` | a Settings sidebar tile |
+| `Color.settingsStatusConnected` | `NSColor.systemGreen` | a Remote Hosts connected dot |
+| `Color.settingsStatusConnecting` | `NSColor.systemOrange` | a Remote Hosts connecting dot |
+| `Color.settingsStatusFailed` | `NSColor.systemRed` | a Remote Hosts failed dot |
+
+The status dots are functional, not decorative: they report a connection
+fact. An idle host keeps the tertiary text colour, so a saved host that is not
+connected stays quiet.
 
 ### Text
 
@@ -217,6 +224,7 @@ band is the one that holds AppKit's standard window buttons.
 | `settingsWindow` | 900 × 620 | Settings window content size, and its minimum |
 | `settingsSidebar` | 240 | Settings sidebar width, fixed |
 | `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
+| `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
 
 ### Pane header
 
@@ -525,8 +533,9 @@ Increase Contrast uses the one separator hairline above, without an accent.
   This is a native macOS settings window, not a web form. Build the cards and
   rows from the grouped `Form`/`List` and system row views; do not draw a card
   with a custom view.
-- Panes, in order: General, Interface, Themes, Terminal, Shortcuts,
-  Notifications, Remote Hosts, Developer, Server/status.
+- Panes, in order: Server/status, General, Remote Hosts, Interface, Themes,
+  Terminal, Shortcuts, Notifications, Developer. Server leads because it
+  describes the machine that runs every other section.
   - General: app summary, the real update state and Check Now, Show window on
     launch, and Restore window size and position.
   - Interface: Dim inactive panes, Pane material (Glass/Paper; Reduce
@@ -547,13 +556,15 @@ Increase Contrast uses the one separator hairline above, without an accent.
     finished-command alert behaviour. Show the real state and a link to System
     Settings; do not add fake position, sound or badge controls.
   - Remote Hosts: a globe empty state with one caption and Add Remote Host…,
-    then saved SSH host rows with host, user, status, key path and
+    then saved SSH host rows with a status dot, host, user, key path and
     connect/remove, and an SSH agent section that says the system agent and
-    key files are used.
+    key files are used. Adding opens the quick-connect panel.
   - Developer: developer mode, the config file location and open action, the
-    daemon socket and status/log, diagnostics and the real experimental flags.
+    daemon socket and status/log, a diagnostics summary and the real
+    experimental flags. This build has none, so the pane says so.
   - Server/status: the local daemon's running state, version, socket, start
-    time, start/stop/restart, copy address and open log.
+    time, copy-socket and open-log actions. It has no start, stop or restart:
+    stopping the daemon ends the owner's sessions.
 - Do not add Integrations, iOS/iPadOS, Tailscale, device pairing or a web
   client. Every control reads and writes `config.toml` or opens a system
   panel, and a change applies live.
