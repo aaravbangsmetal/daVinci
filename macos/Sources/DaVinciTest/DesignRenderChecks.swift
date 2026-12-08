@@ -123,6 +123,7 @@ enum DesignRenderChecks {
             )
 
             let surfaces: [(String, Shot)] = [
+                ("find-bar", renderFindBar(appearance: appearance)),
                 ("first-run", renderFirstRun(appearance: appearance)),
                 ("failure-banner", renderFailure(.exited(.exited(code: 0)), appearance: appearance)),
                 ("failure-full", renderFailure(.daemonLost, appearance: appearance)),
@@ -394,6 +395,16 @@ enum DesignRenderChecks {
         view.frame = container.bounds
         container.addSubview(view)
         view.layoutSubtreeIfNeeded()
+        return snapshot(container, appearance: appearance)
+    }
+
+    static func renderFindBar(appearance: Appearance) -> Shot {
+        let size = NSRect(x: 0, y: 0, width: 640, height: 160)
+        let container = surface(size, appearance: appearance, fill: .textBackgroundColor)
+        let controller = FindBarController(host: container, source: nil)
+        controller.show()
+        controller.setQuery("alpha")
+        container.layoutSubtreeIfNeeded()
         return snapshot(container, appearance: appearance)
     }
 
