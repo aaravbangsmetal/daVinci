@@ -413,6 +413,18 @@ report fails the sample-count requirement. Five runs of the new harness found
 one 50.2 ms frame in the 60 Hz saturated case; p99 in that run was 15.1 ms and
 the median p99 across the five runs was 6.6 ms.
 
+Three hosted `budgets` runs measured 120 Hz idle p99 of 9,291, 17,672 and
+22,525 µs with the new counts, and all three passed. A fourth hosted run
+measured 48,001.6 µs on that case against the 48,000 µs ci limit, while its
+60 Hz idle p99 was 27,757 µs and its saturated p99s were 33,299 and 34,334 µs.
+The run-to-run spread on the shared runner is as wide as the within-run
+percentile width, so the gate now runs the harness three times and checks the
+median of each case's p99 across the runs. One loaded run out of three cannot
+fail it; two still can, and every run must still meet the sample counts and
+the idle fast path. A pacing run takes about 1.5 minutes on a loaded runner,
+so three runs fit the job's time budget. The self-test checks that one stalled
+run of three passes and that two slow runs of three fail.
+
 ## P15.6 idle power baseline
 
 Measured 3 Dec 2026 on a Mac14,2 (Apple M2, 8 GiB, arm64), macOS 26.5.1

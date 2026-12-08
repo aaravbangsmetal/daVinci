@@ -41,7 +41,9 @@ frames), and mixed sends 900 changes (about 810 frames). With that many frames
 the nearest-rank p99 is one of the six or seven worst frames, so a single
 scheduler stall moves `max` and not `p99`. The budget gate requires the
 500-frame minimum for this reason; an earlier 50-frame minimum made p99 the
-single worst frame.
+single worst frame. The gate runs the harness three times and checks the
+median of each case's p99 across the runs, so one loaded run cannot decide the
+result either.
 
 The report has `schema: davinci.pacing.v1`, the machine and OS strings, and a
 `cases` array with `hz`, `scenario`, `wait`, `present` and `inputToPresent`

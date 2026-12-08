@@ -38,9 +38,15 @@ than normal variation.
 
 Every pacing case must present at least 500 frames. The harness presents 600
 frames idle, about 700 saturated and about 810 mixed, so the nearest-rank p99
-is one of the six or seven worst frames. This follows issue #390: with the old
-50-frame minimum the saturated p99 was the single worst frame, and one 175 ms
-scheduler stall failed the gate while the same commit passed on a re-run.
+is one of the six or seven worst frames. The gate also runs the pacing harness
+three times and checks the median of each case's p50 and p99 across the runs,
+so one loaded or stalled run cannot fail it. This follows issue #390: with the
+old 50-frame minimum the saturated p99 was the single worst frame, and one
+175 ms scheduler stall failed the gate while the same commit passed on a
+re-run. After the sample bump a hosted run still measured 48,001.6 µs on
+120 Hz idle against the 48,000 µs limit, while the three other hosted runs of
+the same code measured 9.3, 17.7 and 22.5 ms on that case. Every run still has
+to meet the sample counts and the idle fast path.
 
 The parser also requires the expected schema and sample counts, so an empty,
 truncated or wrong report fails instead of passing.
@@ -62,10 +68,14 @@ tests/budgets/run --self-test
 Check reports produced elsewhere:
 
 ```sh
-tests/budgets/run --pacing pacing.json --terminal terminal.json
+tests/budgets/run --pacing pacing-1.json --pacing pacing-2.json \
+  --pacing pacing-3.json --terminal terminal.json
 tests/budgets/run --profile release --power power.json
 tests/budgets/run --profile release --memory memory.json
 ```
+
+Pass `--pacing` once to check a single report against the release target; pass
+it three times to check the median the same way CI does.
 
 `--profile release` applies the strict pacing target. The default is `ci`
 because the hosted workflow is a shared machine.
