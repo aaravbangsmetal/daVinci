@@ -7,6 +7,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     ObservableObject
 {
     private var window: NSWindow?
+    private var settingsWindowController: SettingsWindowController?
     private var configStore: ConfigStore?
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
@@ -33,6 +34,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         super.init()
     }
 
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        MainMenuBuilder.install(into: NSApplication.shared, delegate: self)
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         guard let raw = davinci_client_version() else {
             fail("davinci_client_version() returned NULL")
@@ -42,7 +47,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             fail("davinci_client_version() returned an empty string")
         }
 
-        DaVinciApplication.installMainMenu(delegate: self)
         startConfig()
         startLaunchAgent()
 
@@ -161,7 +165,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     @objc public func showSettings(_ sender: Any?) {
-        DaVinciApplication.openSettings()
+        guard let model = settingsModel else { return }
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController(model: model)
+        }
+        settingsWindowController?.show()
     }
 
     // MARK: - Menus

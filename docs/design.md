@@ -136,6 +136,12 @@ button and the first header's text.
 | `toast` | 32 |
 | `paneMinimum` | 80 |
 
+### Sizes
+
+| Token | Value | Use |
+|---|---|---|
+| `settingsWindow` | 720 × 520 | Settings window content size |
+
 ### Pane header
 
 | Token | Value | Use |
@@ -321,6 +327,7 @@ button and the first header's text.
     minimise or zoom, so AppKit dims them, as HIG settings.md requires.
   - `toolbarStyle = .unified`, frame autosave, centred on first open.
   - The title follows the pane, and the window restores the last pane.
+  - Content size `Size.settingsWindow` (720 × 520).
   - Content is `NSHostingController(rootView: SettingsView)` with
     `sceneBridgingOptions` for toolbars and title.
   - There is no SwiftUI `Settings` scene.

@@ -159,6 +159,7 @@ struct DaVinciTestMain {
         OpenHereChecks.run(check)
         FirstRunChecks.run(check)
         ChromeChecks.run(check)
+        AppLifecycleChecks.run(check)
         TerminalPaneChecks.run(check)
         TerminalUXChecks.run(check)
         TerminalSplitChecks.run(check)
