@@ -37,15 +37,28 @@ public struct TerminalRenderGate: Equatable, Sendable {
 }
 
 /// The phase of a blinking cursor. The view owns an `isOn` copy and flips it,
-/// which keeps cursor animation out of the immutable mirror frame.
+/// which keeps cursor animation out of the immutable mirror frame. On and off
+/// have separate periods, following the system's insertion-point defaults.
 public struct TerminalCursorBlink: Equatable, Sendable {
     public var isOn: Bool
-    public var interval: TimeInterval
+    public var onInterval: TimeInterval
+    public var offInterval: TimeInterval
 
-    public init(isOn: Bool = true, interval: TimeInterval = 0.5) {
+    public init(
+        isOn: Bool = true,
+        onInterval: TimeInterval = TerminalTheme.cursorBlinkFallback,
+        offInterval: TimeInterval = TerminalTheme.cursorBlinkFallback
+    ) {
         self.isOn = isOn
-        self.interval = max(0.1, interval)
+        self.onInterval = max(0.05, onInterval)
+        self.offInterval = max(0.05, offInterval)
     }
+
+    /// How long the new phase stays on screen.
+    public var phaseInterval: TimeInterval { isOn ? onInterval : offInterval }
+
+    /// The current phase's period. Kept for callers that show one number.
+    public var interval: TimeInterval { phaseInterval }
 
     @discardableResult
     public mutating func advance() -> Bool {

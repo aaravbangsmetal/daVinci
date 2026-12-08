@@ -179,6 +179,12 @@ public struct TerminalRenderPlan: Equatable, Sendable {
 public final class CoreTextTerminalRenderer {
     public private(set) var font: TerminalFont
     public var palette: TerminalPalette
+    /// `terminal.cursor.color = "accent"`: fill the cursor with the accent
+    /// instead of the foreground colour.
+    public var cursorUsesAccentColor = false
+    /// Plans built since the renderer was created. One frame draws one plan;
+    /// the counter lets a test prove the frame is not planned twice.
+    public private(set) var planBuilds = 0
     public private(set) var metrics: TerminalMetrics
     /// Backing pixels per point. Cell edges round to this grid, so a window
     /// moved to another display must report its new scale.
@@ -218,6 +224,7 @@ public final class CoreTextTerminalRenderer {
         in bounds: CGRect,
         showCursor: Bool = true
     ) -> TerminalRenderPlan {
+        planBuilds += 1
         let resolved = frame.resolve()
         let background = palette.resolve(
             frame.defaultBackground,
@@ -268,7 +275,22 @@ public final class CoreTextTerminalRenderer {
         showCursor: Bool = true,
         imageCache: TerminalImageCache? = nil
     ) {
-        let plan = plan(frame, in: bounds, showCursor: showCursor)
+        draw(
+            plan(frame, in: bounds, showCursor: showCursor),
+            in: context,
+            imageCache: imageCache
+        )
+    }
+
+    /// Draw a plan the caller already built. Selection bands sit behind the
+    /// glyphs so the text keeps its own colour; the find highlight is drawn
+    /// later by the view, above the text.
+    public func draw(
+        _ plan: TerminalRenderPlan,
+        in context: CGContext,
+        imageCache: TerminalImageCache? = nil,
+        selections: [PaintedRect] = []
+    ) {
         context.saveGState()
         defer { context.restoreGState() }
 
@@ -276,6 +298,11 @@ public final class CoreTextTerminalRenderer {
         context.fill(plan.bounds)
 
         for painted in plan.backgrounds {
+            context.setFillColor(painted.color.cgColor)
+            context.fill(painted.rect)
+        }
+
+        for painted in selections {
             context.setFillColor(painted.color.cgColor)
             context.fill(painted.rect)
         }
@@ -534,7 +561,7 @@ public final class CoreTextTerminalRenderer {
                 frameForeground: frame.defaultForeground,
                 frameBackground: frame.defaultBackground
             )
-        } ?? palette.cursor
+        } ?? (cursorUsesAccentColor ? palette.cursor : palette.foreground)
 
         return TerminalCursorPlan(
             row: row,
@@ -542,12 +569,22 @@ public final class CoreTextTerminalRenderer {
             shape: cursor.shape,
             rect: rect,
             color: cursorColor,
-            textColor: palette.cursorText,
+            textColor: cursorInk(on: cursorColor),
             placement: placement,
             stroked: stroked,
             widthCells: widthCells,
             heightCells: heightCells
         )
+    }
+
+    /// A block cursor inverts the glyph beneath it to whichever of the
+    /// background and foreground colours reads best on the fill. With the
+    /// default foreground fill that is the background colour.
+    private func cursorInk(on fill: RGBAColor) -> RGBAColor {
+        ThemeContrast.ratio(palette.background, fill)
+            >= ThemeContrast.ratio(palette.foreground, fill)
+            ? palette.background
+            : palette.foreground
     }
 
     /// Clip an image's cell rectangle to the visible frame. Placements outside
