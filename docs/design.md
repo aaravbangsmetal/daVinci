@@ -158,11 +158,11 @@ the header read as one row.
 | Token | Value | Use |
 |---|---|---|
 | `Space.panePadding` | 10 | leading and trailing inset |
-| `Space.s` | 6 | icon to title, title to path |
+| `Space.titleToPath` | 6 | title to path |
+| `Space.s` | 6 | text to the control cluster |
+| `Space.headerControls` | 4 | between the header controls |
 | `Space.afterWindowButtons` | 10 | zoom button's trailing edge to the first header's content |
 | `Height.paneControl` | 24 | square control box |
-| `Icon.paneHeader` | 14 | program mark, scaled with the title font |
-| `Icon.paneControl` | 14 | control glyph |
 | `Height.paneHeader` | 35 | header row; the window buttons are centred on it |
 
 ### Lines and alpha
@@ -256,15 +256,23 @@ the header read as one row.
 - Header `Height.paneHeader`, same fill as the pane, no separator, **no
   program icon**.
   - The title is the program name in the body text style, medium weight,
-    `labelColor`.
+    `labelColor`, truncated at its tail.
   - The path follows `Space.titleToPath` later, in the body style and
-    `secondaryLabelColor`, truncated in the middle.
+    `secondaryLabelColor`, truncated in the middle. Its tooltip shows the
+    full path.
+  - Title, path and the control cluster use Auto Layout inside the header,
+    so the text truncates before it can touch the controls. The header view
+    itself stays frame-placed by the card.
 - Controls: Split Right, Split Down and Close, plus a More pull-down
   (`ellipsis`) holding Zoom Pane (checked when zoomed) and New Window.
-  - Borderless symbol buttons at small control size and small symbol scale;
+  - Symbol buttons at small control size and small symbol scale;
     `borderShape = .circle` on macOS 26; `tertiaryLabelColor` at rest,
     `secondaryLabelColor` on hover; spacing `Space.headerControls`.
-  - On macOS 26 the cluster sits in one `GlassSurface` capsule.
+  - Each control carries an accessibility label and a tooltip with its
+    bound shortcut from the shortcut registry.
+  - On macOS 26 the cluster sits in one `GlassSurface` capsule with the
+    radius of half the control height. Earlier systems show the cluster
+    alone.
   - Visible on the focused pane and on hover; fades with `Motion.focus`,
     instantly with Reduce Motion.
 - Focus follows rule 14. Unfocused panes get a `Focus.veil` at
@@ -469,7 +477,7 @@ Every UI change is checked in:
   pane card (with its header) and the palette offscreen at 2× and asserts:
   - the pane edge is one uniform separator hairline;
   - focused and unfocused cards share one flat fill;
-  - the header is 35 pt, the title 13 pt and the program mark 14 pt;
+  - the header is 35 pt with a 13 pt medium title and a 13 pt regular path;
   - controls are visible on the focused pane and hidden otherwise;
   - the window capture shows the standard buttons on the first header row,
     centred on it, with the title starting after them.

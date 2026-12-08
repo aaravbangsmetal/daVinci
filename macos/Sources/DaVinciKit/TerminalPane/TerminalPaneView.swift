@@ -488,11 +488,23 @@ extension WorkspaceChrome {
         current = WorkspaceChrome(
             headerFont: tokens.Font.paneTitle,
             subtitleFont: tokens.Font.body,
+            titleToPath: tokens.Space.titleToPath,
             textGap: tokens.Space.s,
-            headerIconSize: tokens.Icon.paneHeader,
+            headerControls: tokens.Space.headerControls,
             controlSize: tokens.Height.paneControl,
-            controlSymbolSize: tokens.Icon.paneControl,
-            hoverDuration: tokens.Motion.hover.duration,
+            makeGlassCapsule: { content, cornerRadius in
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    return GlassSurface.make(
+                        content: content,
+                        cornerRadius: cornerRadius,
+                        style: .regular,
+                        interactive: true
+                    )
+                }
+                #endif
+                return content
+            },
             windowButtonGap: tokens.Space.afterWindowButtons,
             paneInset: tokens.Space.paneInset,
             paneGap: tokens.Space.paneGap,

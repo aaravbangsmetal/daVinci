@@ -100,6 +100,10 @@ public enum DesignTokens {
         /// header's content. Equal to the header padding, so the header reads
         /// as one row with the window buttons.
         public static let afterWindowButtons: CGFloat = panePadding
+        /// Space between two pane header controls.
+        public static let headerControls: CGFloat = 4
+        /// Space between a pane header's program name and its path.
+        public static let titleToPath: CGFloat = 6
     }
 
     // MARK: Radii
@@ -122,7 +126,7 @@ public enum DesignTokens {
     /// The title bar keeps AppKit's own height; the first header follows the
     /// buttons' measured line, so there is no title-bar height token.
     public enum Height {
-        /// The control box; the glyph inside is `Icon.paneControl`.
+        /// The square box around a pane header control's symbol.
         public static let paneControl: CGFloat = 24
         public static let paneHeader: CGFloat = 35
         public static let row: CGFloat = 28
@@ -174,10 +178,6 @@ public enum DesignTokens {
         public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.
         public static let emptyState: CGFloat = 28
-        /// Program mark in a pane header.
-        public static let paneHeader: CGFloat = 14
-        /// Glyph inside a pane header control.
-        public static let paneControl: CGFloat = 14
     }
 
     // MARK: Command palette
