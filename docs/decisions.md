@@ -218,3 +218,16 @@ SwiftPM 6.4 records the deployment target in `LC_BUILD_VERSION` instead of the S
 ## D35 — Design tokens are the only source of UI constants
 
 **Accepted.** Every font size, spacing, radius, height, alpha, colour and duration in app chrome comes from `DesignTokens.swift` and is documented in [design](design.md). Custom drawing is limited to surfaces AppKit does not provide: the tab strip's geometry, the daemon-owned split geometry and the terminal grid. Everything else uses system controls and materials. `scripts/design-lint` enforces the banned patterns against a shrinking baseline. This costs some freedom in one-off views. Revisit if a required surface cannot be built from system controls.
+
+## D36 — AppKit owns the window frame; chrome follows the system
+
+**Accepted.**
+- The app runs on the AppKit lifecycle and `MainMenuBuilder` owns the whole menu bar. Settings is an `NSWindowController` that hosts SwiftUI, because the SwiftUI `Settings` scene replaced the menu bar and forced the preference toolbar.
+- The standard window buttons stay in AppKit's title bar and the first pane header lines up with them, instead of moving the buttons into the header. Moving them broke clicks, full screen and accessibility, and depended on a private class name. The implementing PR records the alignment method here.
+- The window base is a system material, panes are the terminal paper, separation comes from that contrast rather than hairlines, and hover uses the system fills.
+- Focus is always visible: inactive panes dim (on by default, 20 %) and unfocused cursors are hollow. The cursor uses the text colour by default.
+- Liquid Glass is the functional layer only, with `NSVisualEffectView` below macOS 26. Translucent panes are an option, off by default.
+- There is one appearance control, in Settings.
+- New SDK API sits behind `#if compiler` and `#available` guards, so the deployment target stays macOS 14.
+
+This gives up exact pixel control of the buttons. The header follows AppKit's measured geometry, which can shift by a point between releases. Dimming lowers text contrast in inactive panes, so it is a setting. Revisit if AppKit adds public button placement, or if users want undimmed panes by default. This supersedes D35's mention of the tab strip.
