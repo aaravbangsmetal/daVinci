@@ -111,10 +111,12 @@ the menu title and the Finder row can change without breaking a user's file.
   terminal, including plain text, Control combinations and unbound Command
   combinations.
 
-`ShortcutDispatcher` installs a local event monitor, so a physical binding
-wins before AppKit turns the event into a layout-dependent menu equivalent.
-The app posts `.davinciShortcutAction` with the action; the workspace owner
-performs it, so this module never reaches into a pane or tab.
+The menu bar owns each chord. A command item shows the live binding from the
+registry, and selecting it posts `.davinciShortcutAction`; the workspace owner
+performs the action, so this module never reaches into a pane or tab.
+`ShortcutDispatcher` keeps a local monitor only for Control-Tab, because
+`NSWindow` moves the key view loop before the menu bar sees that event. Every
+other chord reaches its menu item through AppKit's normal key-equivalent path.
 
 ## Run
 
