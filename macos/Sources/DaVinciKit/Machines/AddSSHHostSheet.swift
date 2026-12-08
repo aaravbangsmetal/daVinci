@@ -8,7 +8,8 @@ public final class AddSSHHostSheet: NSObject {
     private let panel = QuickConnectPanel()
 
     /// Shows the quick-connect panel on `window`, or as a standalone panel
-    /// without one. The completion receives nil when the user dismisses it.
+    /// without one. The completion runs only when the user connects; a dismiss
+    /// leaves it uncalled, like choosing nothing in the old sheet.
     public static func present(on window: NSWindow?, completion: @escaping (SavedMachine?) -> Void) {
         QuickConnectPanel.present(from: window) { machine in
             completion(machine)
