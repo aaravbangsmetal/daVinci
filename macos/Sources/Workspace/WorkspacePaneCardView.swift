@@ -604,6 +604,8 @@ final class WorkspacePaneCardView: NSView {
     var veilAlphaValue: CGFloat { veil.alphaValue }
     /// The paper layer's alpha, for checks.
     var paperLayerAlpha: CGFloat { paperHost.layer?.backgroundColor?.alpha ?? 1 }
+    /// True when the paper view covers the whole card, for checks.
+    var paperCoversCard: Bool { paperHost.frame == bounds }
     /// The veil's own hit test, for checks that the mouse passes through.
     func veilHitTest(_ point: NSPoint) -> NSView? { veil.hitTest(point) }
 

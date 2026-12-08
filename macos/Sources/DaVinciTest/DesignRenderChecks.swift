@@ -168,10 +168,10 @@ enum DesignRenderChecks {
             }
 
             let translucent = renderTranslucentPane(appearance: appearance)
-            save(translucent, "pane-translucent-\(appearance.name)", in: out)
+            save(translucent.shot, "pane-translucent-\(appearance.name)", in: out)
             report(
                 "pane translucent \(appearance.name) draws one paper layer",
-                paperLayerProblems(translucent)
+                translucent.problems
             )
 
             if let band = renderTerminalBand(appearance: appearance) {
@@ -282,10 +282,10 @@ enum DesignRenderChecks {
         return snapshot(container, appearance: appearance)
     }
 
-    /// A pane card with Translucent panes on, over a distinct test backdrop.
-    /// The header paper and the terminal paper must composite to the same
-    /// pixel, which proves the body is not painted twice.
-    static func renderTranslucentPane(appearance: Appearance) -> Shot {
+    /// A Glass pane card over a distinct test backdrop. Offscreen renders
+    /// cannot show a real material, so the check is the layer invariant: the
+    /// card paints one paper over the whole card and the terminal paints none.
+    static func renderTranslucentPane(appearance: Appearance) -> (shot: Shot, problems: [String]) {
         let size = NSRect(x: 0, y: 0, width: 600, height: 400)
         let container = NSView(frame: size)
         container.appearance = appearance.appearance
@@ -307,18 +307,24 @@ enum DesignRenderChecks {
         terminal.surfaceColor = card.paperColor
         terminal.backgroundAlpha = 0
         card.layoutSubtreeIfNeeded()
-        return snapshot(container, appearance: appearance)
-    }
 
-    /// The header and the terminal body are both paper at the token alpha over
-    /// the same backdrop, so their pixels must agree.
-    static func paperLayerProblems(_ shot: Shot) -> [String] {
-        let header = shot[Int(400 * scale), Int(17 * scale)]
-        let body = shot[Int(400 * scale), Int(200 * scale)]
-        guard header.distance(to: body) <= 2 else {
-            return ["header \(header.hex) differs from body \(body.hex)"]
+        var problems: [String] = []
+        if abs(card.paperAlpha - DesignTokens.Surface.paneGlassAlpha) > 0.01 {
+            problems.append("the card alpha is \(card.paperAlpha)")
         }
-        return []
+        if abs(card.paperLayerAlpha - DesignTokens.Surface.paneGlassAlpha) > 0.01 {
+            problems.append("the card paper alpha is \(card.paperLayerAlpha)")
+        }
+        if !card.paperCoversCard {
+            problems.append("the card paper does not cover the header and the grid")
+        }
+        if (terminal.layer?.backgroundColor?.alpha ?? 1) > 0.01 {
+            problems.append("the terminal paints a second paper over the card")
+        }
+        if terminal.surfaceColor != card.paperColor {
+            problems.append("the terminal paper is not the card's paper")
+        }
+        return (snapshot(container, appearance: appearance), problems)
     }
 
     /// A whole window: AppKit's standard window buttons in their title bar,
