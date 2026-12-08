@@ -6,6 +6,7 @@ import Foundation
 enum AppLifecycleChecks {
     static func run(_ check: (String, Bool) -> Void) {
         menuChecks(check)
+        runningChecks(check)
         settingsWindowChecks(check)
         selectionChecks(check)
     }
@@ -15,7 +16,9 @@ enum AppLifecycleChecks {
     private static func menuChecks(_ check: (String, Bool) -> Void) {
         let app = NSApplication.shared
         let delegate = AppDelegate()
-        MainMenuBuilder.install(into: app, delegate: delegate)
+        delegate.applicationWillFinishLaunching(
+            Notification(name: NSApplication.willFinishLaunchingNotification)
+        )
 
         let titles = app.mainMenu?.items.compactMap { $0.submenu?.title } ?? []
         check(
@@ -50,6 +53,23 @@ enum AppLifecycleChecks {
             app.mainMenu?.items.first?.submenu?.items.contains {
                 $0.action == #selector(NSApplication.terminate(_:)) && $0.keyEquivalent == "q"
             } == true
+        )
+    }
+
+    // MARK: - Running policy
+
+    private static func runningChecks(_ check: (String, Bool) -> Void) {
+        let delegate = AppDelegate()
+        check(
+            "app lifecycle: hiding the last window does not quit",
+            !delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared)
+        )
+        check(
+            "app lifecycle: a Dock click reopens the app",
+            delegate.applicationShouldHandleReopen(
+                NSApplication.shared,
+                hasVisibleWindows: false
+            )
         )
     }
 
