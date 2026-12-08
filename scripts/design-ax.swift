@@ -1055,13 +1055,21 @@ func checkDeviceSwitcher(
         report.skip("device.switcher.savedHost", "the isolated profile has no saved host")
     }
 
-    pressKey(53)
-    _ = waitFor({
-        descendants(application).allSatisfy { element in
-            role(element) != kAXMenuRole
-                || !children(element).contains { title($0) == "Add Remote Host\u{2026}" }
+    if let add = children(menu).first(where: { title($0) == "Add Remote Host\u{2026}" }) {
+        _ = AXUIElementPerformAction(add, kAXPressAction as CFString)
+        let field = waitForElement("quick-connect.field", in: application, seconds: 3)
+        if field != nil {
+            report.pass("device.switcher.addHost")
+        } else {
+            report.fail("device.switcher.addHost", "the quick-connect field did not appear")
         }
-    }, seconds: 2)
+        pressKey(53)
+        _ = waitFor({
+            firstElement(withIdentifier: "quick-connect.field", in: application) == nil
+        }, seconds: 2)
+    } else {
+        report.fail("device.switcher.addHost", "the menu has no Add Remote Host… item")
+    }
 }
 
 // MARK: - Keyboard
@@ -1549,7 +1557,7 @@ let allChecks: Set<String> = [
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
     "device.switcher", "device.switcher.label", "device.switcher.clear",
-    "device.switcher.menu", "device.switcher.savedHost",
+    "device.switcher.menu", "device.switcher.savedHost", "device.switcher.addHost",
 ]
 if options.hasOnly {
     for name in options.only where !allChecks.contains(name) {
@@ -1659,7 +1667,7 @@ if wants("settings.remoteHosts") {
 }
 if wants("device.switcher") || wants("device.switcher.label")
     || wants("device.switcher.clear") || wants("device.switcher.menu")
-    || wants("device.switcher.savedHost")
+    || wants("device.switcher.savedHost") || wants("device.switcher.addHost")
 {
     checkDeviceSwitcher(&report, application: application, window: window)
 }
