@@ -11,7 +11,6 @@ macos/Sources/DaVinciKit/TerminalPane/TerminalWindowSession.swift:nsview-subclas
 macos/Sources/DaVinciKit/Undo/UndoToastView.swift:nsview-subclass
 macos/Sources/DaVinciKit/Windows/WindowChrome.swift:class-name-match
 macos/Sources/Input/TerminalInputView.swift:nsview-subclass
-macos/Sources/TerminalView/TerminalView.swift:font-size
 macos/Sources/TerminalView/TerminalView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass
 macos/Sources/Workspace/WorkspacePaneCardView.swift:nsview-subclass

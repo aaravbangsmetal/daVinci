@@ -337,6 +337,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func sendPaste(_ chunk: PasteChunk) {
         guard streamID != 0 else { return }
+        surface.noteInputActivity()
         do {
             try client.sendPaste(
                 streamID: streamID,
@@ -367,6 +368,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private func apply(frame: TerminalFrame) {
         let next = TerminalFrameContent(frame: frame)
         mouse.alternateScreen = frame.screen == .alternate
+        surface.mouseReportingEnabled = mouse.tracking.reportsButtons
         guard next != content else { return }
         content = next
         if retained.merge(next.lines) {
@@ -417,6 +419,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func send(_ event: TerminalInputEvent) {
         guard streamID != 0 else { return }
+        surface.noteInputActivity()
         jumpToBottomIfNeeded()
         do {
             switch event {
