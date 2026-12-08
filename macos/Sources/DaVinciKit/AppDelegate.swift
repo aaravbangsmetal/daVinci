@@ -542,6 +542,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .zoomPane: perform(.zoomPane)
         case .equalizePanes: perform(.equalizePanes)
         case .find: perform(.find)
+        case .findNext:
+            NSApp.sendAction(#selector(TerminalPaneView.findNext(_:)), to: nil, from: nil)
+        case .findPrevious:
+            NSApp.sendAction(#selector(TerminalPaneView.findPrevious(_:)), to: nil, from: nil)
+        case .useSelectionForFind:
+            NSApp.sendAction(#selector(TerminalPaneView.useSelectionForFind(_:)), to: nil, from: nil)
         case .increaseFontSize: perform(.increaseFont)
         case .decreaseFontSize: perform(.decreaseFont)
         case .resetFontSize: perform(.resetFont)
@@ -573,9 +579,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         dispatcher.start()
         shortcuts = dispatcher
         FinderPanelController.shared.shortcuts = store.config.shortcuts
+        if let menu = NSApp.mainMenu {
+            MainMenuBuilder.applyShortcuts(store.config.shortcuts, to: menu)
+        }
         store.onChange = { [weak self] config in
             NSApp.appearance = config.appearance.nsAppearance
             self?.shortcuts?.registry = config.shortcuts
+            if let menu = NSApp.mainMenu {
+                MainMenuBuilder.applyShortcuts(config.shortcuts, to: menu)
+            }
             FinderPanelController.shared.shortcuts = config.shortcuts
             self?.settingsModel?.applyExternal(config)
             self?.applyChromeConfig(config)
