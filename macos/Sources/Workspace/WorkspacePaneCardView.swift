@@ -26,6 +26,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var structuralDuration: TimeInterval
     /// The unfocused-pane veil colour: black in dark, white in light.
     public var focusVeil: NSColor
+    /// The pane paper alpha when Translucent panes is on.
+    public var translucentPaneAlpha: CGFloat
     /// Applies the token pane edge, or removes it, in the current appearance.
     public var applyEdge: @MainActor (NSView, Bool) -> Void
 
@@ -48,6 +50,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusDuration: TimeInterval,
         structuralDuration: TimeInterval,
         focusVeil: NSColor,
+        translucentPaneAlpha: CGFloat,
         applyEdge: @escaping @MainActor (NSView, Bool) -> Void
     ) {
         self.headerFont = headerFont
@@ -68,6 +71,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.focusDuration = focusDuration
         self.structuralDuration = structuralDuration
         self.focusVeil = focusVeil
+        self.translucentPaneAlpha = translucentPaneAlpha
         self.applyEdge = applyEdge
     }
 
@@ -94,6 +98,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusVeil: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
         },
+        translucentPaneAlpha: 0.82,
         applyEdge: { view, shows in
             view.wantsLayer = true
             guard let layer = view.layer else { return }
@@ -239,6 +244,7 @@ enum WorkspaceMotion {
     /// never touch the system setting.
     static var reduceMotionOverride: Bool?
     static var increaseContrastOverride: Bool?
+    static var reduceTransparencyOverride: Bool?
 
     static var reduceMotion: Bool {
         reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -246,6 +252,10 @@ enum WorkspaceMotion {
 
     static var increaseContrast: Bool {
         increaseContrastOverride ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    static var reduceTransparency: Bool {
+        reduceTransparencyOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     }
 
     static func animate(
@@ -297,10 +307,30 @@ final class WorkspacePaneCardView: NSView {
     var dimsInactivePanes = true {
         didSet { updateFocusVeil(animated: false) }
     }
+    /// `pane.translucent`: draw the paper at `translucentPaneAlpha` over the
+    /// window material. Off while Reduce Transparency is on.
+    var translucent = false {
+        didSet {
+            guard translucent != oldValue else { return }
+            needsDisplay = true
+            needsLayout = true
+        }
+    }
+
+    /// The paper alpha this card is drawing: 1 unless Translucent panes is on
+    /// and Reduce Transparency is off.
+    var paperAlpha: CGFloat {
+        guard translucent, !WorkspaceMotion.reduceTransparency else { return 1 }
+        return WorkspaceChrome.current.translucentPaneAlpha
+    }
 
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
     private let veil = PaneFocusVeil()
+    /// The paper around the body. It is a shape rather than the card layer's
+    /// background so the terminal's own translucent paper is not painted
+    /// twice underneath it.
+    private let paper = CAShapeLayer()
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
@@ -314,6 +344,8 @@ final class WorkspacePaneCardView: NSView {
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
+        paper.fillRule = .evenOdd
+        layer?.addSublayer(paper)
         addSubview(header)
         // The veil is the topmost layer: it covers the header and the content
         // but lets every mouse event through to them.
@@ -341,12 +373,32 @@ final class WorkspacePaneCardView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        guard let layer else { return }
+        updatePaperLayer()
+        updateEdge()
+    }
+
+    /// The paper fills the card except the terminal body, which draws its own
+    /// translucent paper. One layer over the window material, not two.
+    private func updatePaperLayer() {
+        let alpha = paperAlpha
         let fill = paneBackgroundColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer.backgroundColor = fill.cgColor
+            layer?.backgroundColor = alpha < 1 ? NSColor.clear.cgColor : fill.cgColor
         }
-        updateEdge()
+        paper.isHidden = alpha >= 1
+        guard alpha < 1 else {
+            paper.path = nil
+            return
+        }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            paper.fillColor = fill.withAlphaComponent(alpha).cgColor
+        }
+        paper.frame = bounds
+        let bodyRect = style.bodyRect(in: bounds.size)
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        path.addRect(bodyRect)
+        paper.path = path
     }
 
     func setBody(_ view: NSView) {
@@ -401,6 +453,7 @@ final class WorkspacePaneCardView: NSView {
         super.layout()
         layoutChildren()
         applyCornerRadius()
+        updatePaperLayer()
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -561,6 +614,7 @@ final class WorkspacePaneCardView: NSView {
         applyCornerRadius()
         header.padding = style.padding
         updateEdge()
+        updatePaperLayer()
         needsDisplay = true
         needsLayout = true
     }

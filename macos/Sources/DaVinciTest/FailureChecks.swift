@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
 
 @MainActor
@@ -7,6 +7,7 @@ enum FailureChecks {
     static func run(_ check: (String, Bool) -> Void) {
         stateChecks(check)
         testHookChecks(check)
+        DesignRenderChecks.paneTranslucencyChecks(check)
         voiceOverChecks(check)
         overlayChecks(check)
         controllerChecks(check)
@@ -97,6 +98,34 @@ enum FailureChecks {
         let overlay = PaneFailureOverlay()
         check("overlay: starts hidden", overlay.isHidden)
         check("overlay: starts without an accessibility element", !overlay.isAccessibilityElement())
+        check(
+            "overlay: failure uses the system glass",
+            DesignRenderChecks.glassProblems(
+                in: overlay,
+                content: overlay.glassContentView,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        check(
+            "overlay: failure draws no hand-made border",
+            DesignRenderChecks.borderProblems(in: overlay).isEmpty
+        )
+
+        GlassSurface.forcesFallback = true
+        let fallback = TerminalStatusOverlay()
+        check(
+            "overlay: status fallback is a popover material",
+            DesignRenderChecks.glassProblems(
+                in: fallback,
+                content: fallback.glassContentView,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        check(
+            "overlay: status fallback draws no hand-made border",
+            DesignRenderChecks.borderProblems(in: fallback).isEmpty
+        )
+        GlassSurface.forcesFallback = false
 
         overlay.apply(.exited(.exited(code: 0)))
         check("overlay: exited becomes visible", !overlay.isHidden)
@@ -137,6 +166,20 @@ enum FailureChecks {
     }
 
     private static func controllerChecks(_ check: (String, Bool) -> Void) {
+        let status = TerminalStatusOverlay()
+        check(
+            "overlay: status uses the system glass",
+            DesignRenderChecks.glassProblems(
+                in: status,
+                content: status.glassContentView,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        check(
+            "overlay: status draws no hand-made border",
+            DesignRenderChecks.borderProblems(in: status).isEmpty
+        )
+
         let controller = PaneFailureController()
         var restarts = 0
         var restores = 0
@@ -176,5 +219,14 @@ enum FailureChecks {
         controller.applyTestHook(.forceDaemonLost)
         container.layoutSubtreeIfNeeded()
         check("controller: lost covers the pane", controller.overlay.frame == container.bounds)
+
+        check(
+            "controller: the status overlay uses the system glass",
+            DesignRenderChecks.glassProblems(
+                in: controller.overlay,
+                content: controller.overlay.glassContentView,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
     }
 }

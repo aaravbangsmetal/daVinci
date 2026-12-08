@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Darwin
 import Foundation
 
@@ -167,6 +167,30 @@ enum FindChecks {
             "find: show installs the bar",
             controller.isVisible && controller.barView.superview === host
         )
+        check(
+            "find: the bar uses the system glass",
+            DesignRenderChecks.glassProblems(
+                in: controller.barView,
+                content: controller.glassContent,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        check(
+            "find: the bar draws no hand-made border",
+            DesignRenderChecks.borderProblems(in: controller.barView).isEmpty
+        )
+
+        GlassSurface.forcesFallback = true
+        let fallback = FindBarController(host: host, source: source)
+        check(
+            "find: the fallback is a popover material",
+            DesignRenderChecks.glassProblems(
+                in: fallback.barView,
+                content: fallback.glassContent,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        GlassSurface.forcesFallback = false
 
         controller.setQuery("alpha")
         check("find: bar query starts unscanned", controller.session.scannedLineCount == 0)

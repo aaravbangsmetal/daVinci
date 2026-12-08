@@ -16,22 +16,28 @@ public final class PaneFailureOverlay: NSView {
     public let titleLabel: NSTextField
     public let detailLabel: NSTextField
     public let actionButton: NSButton
-    private let glass = NSVisualEffectView()
+    private let glass: NSView
+    private let glassContent: NSView
     private let symbol = NSImageView()
 
     public init() {
         titleLabel = NSTextField(labelWithString: "")
         detailLabel = NSTextField(labelWithString: "")
         actionButton = NSButton(title: "", target: nil, action: nil)
+        let content = NSView()
+        self.glassContent = content
+        self.glass = GlassSurface.make(
+            content: content,
+            cornerRadius: DesignTokens.Radius.overlay,
+            interactive: true
+        )
         super.init(frame: .zero)
 
-        wantsLayer = true
-        OverlayTransition.styleGlass(glass, radius: 12)
         addSubview(glass)
         symbol.symbolConfiguration = .init(pointSize: 26, weight: .regular)
-        symbol.contentTintColor = .secondaryLabelColor
+        symbol.contentTintColor = DesignTokens.Text.secondary
         symbol.setAccessibilityElement(false)
-        addSubview(symbol)
+        glassContent.addSubview(symbol)
 
         titleLabel.font = NSFont.preferredFont(forTextStyle: .headline)
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -42,9 +48,9 @@ public final class PaneFailureOverlay: NSView {
         actionButton.target = self
         actionButton.action = #selector(performAction(_:))
 
-        addSubview(titleLabel)
-        addSubview(detailLabel)
-        addSubview(actionButton)
+        glassContent.addSubview(titleLabel)
+        glassContent.addSubview(detailLabel)
+        glassContent.addSubview(actionButton)
 
         apply(.running)
     }
@@ -137,7 +143,7 @@ public final class PaneFailureOverlay: NSView {
     public override func layout() {
         super.layout()
 
-        let inset: CGFloat = 14
+        let inset = DesignTokens.Space.l
         let buttonSize = actionButton.fittingSize
 
         switch state.presentation {
@@ -147,34 +153,33 @@ public final class PaneFailureOverlay: NSView {
             // A floating glass strip, so the pane's last output stays in view.
             glass.isHidden = false
             symbol.isHidden = true
-            glass.layer?.cornerRadius = 12
-            glass.frame = bounds.insetBy(dx: 8, dy: 6)
+            glass.frame = bounds.insetBy(dx: DesignTokens.Space.m, dy: DesignTokens.Space.s)
+            let area = NSRect(origin: .zero, size: glass.frame.size)
             let buttonHeight = max(22, buttonSize.height)
             actionButton.frame = NSRect(
-                x: bounds.width - buttonSize.width - inset,
-                y: (bounds.height - buttonHeight) / 2,
+                x: area.width - buttonSize.width - inset,
+                y: (area.height - buttonHeight) / 2,
                 width: buttonSize.width,
                 height: buttonHeight
             )
-            actionButton.frame.origin.x -= 8
-            let textX = inset + 8
-            let textWidth = max(0, actionButton.frame.minX - textX - 10)
-            titleLabel.frame = NSRect(x: textX, y: bounds.height / 2, width: textWidth, height: 17)
-            detailLabel.frame = NSRect(x: textX, y: bounds.height / 2 - 17, width: textWidth, height: 15)
+            let textX = inset
+            let textWidth = max(0, actionButton.frame.minX - textX - DesignTokens.Space.m)
+            titleLabel.frame = NSRect(x: textX, y: area.height / 2, width: textWidth, height: 17)
+            detailLabel.frame = NSRect(x: textX, y: area.height / 2 - 17, width: textWidth, height: 15)
         case .fullPane:
             glass.isHidden = false
-            glass.layer?.cornerRadius = 0
             glass.frame = bounds
             symbol.isHidden = false
             symbol.image = NSImage(systemSymbolName: "bolt.horizontal.circle", accessibilityDescription: nil)
-            symbol.frame = NSRect(x: bounds.midX - 18, y: bounds.midY + 46, width: 36, height: 36)
-            let contentWidth = min(max(0, bounds.width - 2 * inset), 520)
-            let contentX = (bounds.width - contentWidth) / 2
-            titleLabel.frame = NSRect(x: contentX, y: bounds.midY + 18, width: contentWidth, height: 20)
-            detailLabel.frame = NSRect(x: contentX, y: bounds.midY - 34, width: contentWidth, height: 44)
+            let area = NSRect(origin: .zero, size: glass.frame.size)
+            symbol.frame = NSRect(x: area.midX - 18, y: area.midY + 46, width: 36, height: 36)
+            let contentWidth = min(max(0, area.width - 2 * inset), 520)
+            let contentX = (area.width - contentWidth) / 2
+            titleLabel.frame = NSRect(x: contentX, y: area.midY + 18, width: contentWidth, height: 20)
+            detailLabel.frame = NSRect(x: contentX, y: area.midY - 34, width: contentWidth, height: 44)
             actionButton.frame = NSRect(
-                x: (bounds.width - buttonSize.width) / 2,
-                y: bounds.midY - 78,
+                x: (area.width - buttonSize.width) / 2,
+                y: area.midY - 78,
                 width: buttonSize.width,
                 height: max(22, buttonSize.height)
             )
@@ -195,6 +200,9 @@ public final class PaneFailureOverlay: NSView {
         }
         needsLayout = true
     }
+
+    /// The content the glass wraps, for the hierarchy checks.
+    var glassContentView: NSView { glassContent }
 
     @objc private func performAction(_ sender: Any?) {
         guard let action = state.action else { return }

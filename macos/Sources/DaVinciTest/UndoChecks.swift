@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
 
 @MainActor
@@ -170,6 +170,18 @@ enum UndoChecks {
     private static func toastViewChecks(_ check: (String, Bool) -> Void) {
         let view = UndoToastView()
         check("undo: toast view starts hidden", view.isHidden)
+        check(
+            "undo: toast uses the system glass",
+            DesignRenderChecks.glassProblems(
+                in: view,
+                content: view.glassContentView,
+                radius: DesignTokens.Radius.overlay
+            ).isEmpty
+        )
+        check(
+            "undo: toast draws no hand-made border",
+            DesignRenderChecks.borderProblems(in: view).isEmpty
+        )
 
         let item = ClosedItem(id: pane, scope: .pane, title: "build", sequence: 1, closedAt: 0)
         view.apply(UndoToast(item: item, at: 5))

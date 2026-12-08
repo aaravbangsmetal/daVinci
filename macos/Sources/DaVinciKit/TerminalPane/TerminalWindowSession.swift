@@ -307,7 +307,7 @@ public final class TerminalWindowSession: NSObject {
             view.surface.cursorBlinkEnabled = config.cursorBlink
             view.surface.cursorUsesAccentColor = config.cursorColor == .accent
             view.surface.backgroundAlpha =
-                config.paneTranslucent ? Self.translucentPaneAlpha : 1
+                config.paneTranslucent ? DesignTokens.Surface.translucentPaneAlpha : 1
             view.hidesPointerWhileTyping = config.hideMouseWhileTyping
             view.apply(
                 fontFamily: config.terminalFontFamily,
@@ -904,9 +904,6 @@ public final class TerminalWindowSession: NSObject {
     /// One keyboard divider move, as a share of the split. Small enough to
     /// fine-tune, large enough that a few presses make a visible change.
     private static let dividerStep = 0.05
-
-    /// The inert paper alpha for Translucent panes; T08 moves it to a token.
-    private static let translucentPaneAlpha: CGFloat = 0.82
 
     /// Cycles focus through the panes in reading order, wrapping at the ends.
     private func focusAdjacentPane(_ offset: Int) {

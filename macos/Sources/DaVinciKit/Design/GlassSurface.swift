@@ -1,67 +1,140 @@
 import AppKit
 
-/// A system material behind chrome.
+/// The system glass on the functional layer. Callers hand in their content;
+/// the surface wraps it so AppKit can apply the material to the content view
+/// rather than sitting the material behind it as a sibling.
 ///
-/// Callers choose a role and a corner radius; the backend is private so the
-/// newer system glass view can replace `NSVisualEffectView` without touching
-/// any caller. It never paints a fill, rim or shadow of its own.
+/// On macOS 26 and later this is `NSGlassEffectView`. Below that it is an
+/// `NSVisualEffectView` with the semantic fallback material. Neither backend
+/// paints a fill, rim, border or shadow of its own.
 @MainActor
-public final class GlassSurface: NSView {
-    public enum Material: Equatable, Sendable {
-        /// The title-bar band behind the toolbar.
-        case titlebar
-        /// Popovers, find bar and toasts.
-        case popover
-        /// Floating panels such as the command palette.
-        case panel
+public enum GlassSurface {
+    /// The two system glass variants. Text-heavy surfaces use `regular`.
+    public enum Style: Sendable {
+        case regular
+        case clear
+    }
 
-        var visualEffect: NSVisualEffectView.Material {
-            switch self {
-            case .titlebar: .titlebar
-            case .popover: .popover
-            case .panel: .hudWindow
-            }
+    /// Tests can force the pre-26 material on a newer system.
+    static var forcesFallback = false
+
+    /// Wraps `content` in the system glass, or the semantic material below
+    /// macOS 26. The returned view sizes itself; `content` is pinned to it.
+    public static func make(
+        content: NSView,
+        cornerRadius: CGFloat,
+        style: Style = .regular,
+        tint: NSColor? = nil,
+        interactive: Bool = false
+    ) -> NSView {
+        make(
+            content: content,
+            cornerRadius: cornerRadius,
+            style: style,
+            tint: tint,
+            interactive: interactive,
+            behindWindow: false
+        )
+    }
+
+    /// A glass surface that is the whole content of a floating panel, so the
+    /// pre-26 material blurs the windows behind it.
+    public static func makePanel(
+        content: NSView,
+        cornerRadius: CGFloat,
+        style: Style = .regular,
+        tint: NSColor? = nil,
+        interactive: Bool = false
+    ) -> NSView {
+        make(
+            content: content,
+            cornerRadius: cornerRadius,
+            style: style,
+            tint: tint,
+            interactive: interactive,
+            behindWindow: true
+        )
+    }
+
+    /// Groups nearby glass shapes so the system can merge and batch them.
+    /// Below macOS 26 the container is a plain view.
+    public static func container(spacing: CGFloat, content: NSView) -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !forcesFallback {
+            let container = NSGlassEffectContainerView()
+            container.spacing = spacing
+            container.contentView = content
+            pin(content, to: container)
+            container.setAccessibilityElement(false)
+            return container
         }
+        #endif
+        let container = NSView()
+        pin(content, to: container)
+        container.setAccessibilityElement(false)
+        return container
     }
 
-    public var material: Material {
-        didSet { backend.material = material.visualEffect }
+    private static func make(
+        content: NSView,
+        cornerRadius: CGFloat,
+        style: Style,
+        tint: NSColor?,
+        interactive: Bool,
+        behindWindow: Bool
+    ) -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !forcesFallback {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = cornerRadius
+            glass.tintColor = tint
+            glass.style = style == .regular ? .regular : .clear
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) {
+                glass.effectIsInteractive = interactive
+            }
+            #endif
+            glass.contentView = content
+            pin(content, to: glass)
+            glass.setAccessibilityElement(false)
+            return glass
+        }
+        #endif
+
+        let fallback = NSVisualEffectView()
+        fallback.material = DesignRules.glassFallbackMaterial
+        fallback.blendingMode = behindWindow ? .behindWindow : .withinWindow
+        fallback.state = .active
+        fallback.wantsLayer = true
+        fallback.layer?.cornerRadius = cornerRadius
+        fallback.layer?.cornerCurve = .continuous
+        fallback.layer?.masksToBounds = cornerRadius > 0
+        pin(content, to: fallback)
+        fallback.setAccessibilityElement(false)
+        return fallback
     }
 
-    /// Continuous-curve radius. Zero for a full-bleed band.
-    public var cornerRadius: CGFloat = 0 {
-        didSet { applyCornerRadius() }
+    /// Pin the content to all four edges of the material. The material itself
+    /// is sized by its caller or by the panel it fills.
+    private static func pin(_ content: NSView, to host: NSView) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        if content.superview !== host {
+            host.addSubview(content)
+        }
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 0),
+            content.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: 0),
+            content.topAnchor.constraint(equalTo: host.topAnchor, constant: 0),
+            content.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: 0),
+        ])
     }
+}
 
-    private let backend = NSVisualEffectView()
-
-    public init(material: Material, cornerRadius: CGFloat = 0) {
-        self.material = material
-        self.cornerRadius = cornerRadius
-        super.init(frame: .zero)
-        backend.material = material.visualEffect
-        backend.blendingMode = .withinWindow
-        backend.state = .followsWindowActiveState
-        backend.frame = bounds
-        backend.autoresizingMask = [.width, .height]
-        addSubview(backend)
-        wantsLayer = true
-        applyCornerRadius()
-        setAccessibilityElement(false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    /// Chrome behind it handles clicks; the material never takes them.
-    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    private func applyCornerRadius() {
-        guard let layer else { return }
-        layer.cornerRadius = cornerRadius
-        layer.cornerCurve = .continuous
-        layer.masksToBounds = cornerRadius > 0
+/// The one fallback value GlassSurface needs. Keeping it here means the
+/// design contract owns the material even though the view is in this file.
+@MainActor
+private enum DesignRules {
+    static var glassFallbackMaterial: NSVisualEffectView.Material {
+        DesignTokens.Glass.fallbackMaterial
     }
 }

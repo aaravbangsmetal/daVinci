@@ -32,7 +32,8 @@ public final class FinderPanelController: NSWindowController {
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
 
-    private let surface = NSVisualEffectView()
+    private let surface: NSView
+    private let paletteContent: NSView
     private let emptyState = NSStackView()
     private let footer = NSTextField(labelWithString: "")
 
@@ -56,6 +57,13 @@ public final class FinderPanelController: NSWindowController {
         panel.hidesOnDeactivate = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let content = NSView()
+        self.paletteContent = content
+        self.surface = GlassSurface.makePanel(
+            content: content,
+            cornerRadius: DesignTokens.Radius.palette,
+            interactive: true
+        )
         super.init(window: panel)
         panel.delegate = self
         configureContent()
@@ -76,7 +84,6 @@ public final class FinderPanelController: NSWindowController {
         } else {
             window.center()
         }
-        DesignTokens.applyPanelRim(to: surface)
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
@@ -161,18 +168,16 @@ public final class FinderPanelController: NSWindowController {
 
     // MARK: Content
 
+    /// The content the glass wraps, for the hierarchy checks.
+    var glassContent: NSView { paletteContent }
+    /// The panel's glass surface, for the hierarchy checks.
+    var glassSurface: NSView { surface }
+
     private func configureContent() {
         guard let panel = window else { return }
 
-        surface.material = .popover
-        surface.blendingMode = .behindWindow
-        surface.state = .active
-        surface.wantsLayer = true
-        surface.layer?.cornerRadius = DesignTokens.Radius.panel
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.masksToBounds = true
         panel.contentView = surface
-        let content = surface
+        let content = paletteContent
 
         searchField.placeholderString = "Search commands, panes, tabs and directories"
         searchField.delegate = self

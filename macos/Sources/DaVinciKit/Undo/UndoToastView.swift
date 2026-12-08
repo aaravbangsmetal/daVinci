@@ -7,22 +7,27 @@ import AppKit
 /// model this layer already tested.
 @MainActor
 public final class UndoToastView: NSView {
-    public static let height: CGFloat = 38
+    public static let height: CGFloat = DesignTokens.Height.toast
     public static let horizontalInset: CGFloat = 24
 
     public let messageLabel: NSTextField
     public let detailLabel: NSTextField
     public private(set) var toast: UndoToast?
-    private let glass = NSVisualEffectView()
+    private let glass: NSView
+    private let glassContent: NSView
 
     public init() {
         messageLabel = NSTextField(labelWithString: "")
         detailLabel = NSTextField(labelWithString: "")
+        let content = NSView()
+        self.glassContent = content
+        self.glass = GlassSurface.make(
+            content: content,
+            cornerRadius: DesignTokens.Radius.overlay
+        )
         super.init(frame: .zero)
 
         wantsLayer = true
-        OverlayTransition.styleGlass(glass, radius: Self.height / 2)
-        glass.material = .hudWindow
         addSubview(glass)
 
         messageLabel.font = NSFont.preferredFont(forTextStyle: .callout)
@@ -36,8 +41,8 @@ public final class UndoToastView: NSView {
         detailLabel.alignment = .right
         detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        addSubview(messageLabel)
-        addSubview(detailLabel)
+        glassContent.addSubview(messageLabel)
+        glassContent.addSubview(detailLabel)
         apply(nil)
     }
 
@@ -45,6 +50,9 @@ public final class UndoToastView: NSView {
     public required init?(coder: NSCoder) {
         nil
     }
+
+    /// The content the glass wraps, for the hierarchy checks.
+    var glassContentView: NSView { glassContent }
 
     /// Render a toast, or hide the view when there is nothing to undo.
     public func apply(_ newToast: UndoToast?) {

@@ -44,7 +44,8 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
 
     private weak var source: (any FindContentSource)?
     private let host: NSView
-    private let bar = NSVisualEffectView()
+    private let bar: NSView
+    private let barContent: NSView
     private let searchField = FindSearchField(frame: .zero)
     private let countLabel = NSTextField(labelWithString: "")
     private let previousButton = FindBarController.symbolButton("chevron.up", label: "Previous match")
@@ -61,6 +62,13 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         self.host = host
         self.source = source
         self.session = session
+        let content = NSView()
+        self.barContent = content
+        self.bar = GlassSurface.make(
+            content: content,
+            cornerRadius: DesignTokens.Radius.overlay,
+            interactive: true
+        )
         super.init()
         buildBar()
     }
@@ -71,6 +79,9 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
 
     /// The bar itself. Tests inspect the hierarchy through this view.
     public var barView: NSView { bar }
+
+    /// The content the glass wraps, for the hierarchy checks.
+    var glassContent: NSView { barContent }
 
     public var countText: String { countLabel.stringValue }
 
@@ -159,11 +170,9 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
     }
 
     private func buildBar() {
-        OverlayTransition.styleGlass(bar, radius: 12)
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.shadow = nil
         searchField.controlSize = .small
-        searchField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        searchField.font = DesignTokens.Font.caption1
 
         searchField.placeholderString = "Find"
         searchField.delegate = self
@@ -181,8 +190,11 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         }
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        countLabel.textColor = .secondaryLabelColor
+        countLabel.font = .monospacedDigitSystemFont(
+            ofSize: DesignTokens.Font.caption1.pointSize,
+            weight: .regular
+        )
+        countLabel.textColor = DesignTokens.Text.secondary
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setAccessibilityLabel("Find result count")
 
@@ -203,12 +215,14 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         stack.setCustomSpacing(8, after: searchField)
         stack.setCustomSpacing(6, after: countLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(stack)
+        let inset = DesignTokens.Space.panePadding
+        let vertical = DesignTokens.Space.xs
+        barContent.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
-            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -5),
+            stack.leadingAnchor.constraint(equalTo: barContent.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: barContent.trailingAnchor, constant: -inset),
+            stack.topAnchor.constraint(equalTo: barContent.topAnchor, constant: vertical),
+            stack.bottomAnchor.constraint(equalTo: barContent.bottomAnchor, constant: -vertical),
             searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
     }
@@ -219,7 +233,7 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         button.isBordered = false
         button.bezelStyle = .accessoryBarAction
         button.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
-        button.contentTintColor = .secondaryLabelColor
+        button.contentTintColor = DesignTokens.Text.secondary
         button.toolTip = label
         button.setAccessibilityLabel(label)
         return button

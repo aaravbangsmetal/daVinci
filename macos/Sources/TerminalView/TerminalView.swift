@@ -149,7 +149,19 @@ public final class TerminalView: NSView {
 
     /// `pane.translucent`: draw the paper at this alpha; glyphs stay opaque.
     public var backgroundAlpha: CGFloat = 1 {
-        didSet { needsDisplay = true }
+        didSet {
+            guard backgroundAlpha != oldValue else { return }
+            applyBackgroundAppearance()
+        }
+    }
+
+    /// Tests can exercise the Reduce Transparency path without changing the
+    /// system setting. The card reads the same override through Workspace.
+    public var reduceTransparencyOverride: Bool? {
+        didSet {
+            guard reduceTransparencyOverride != oldValue else { return }
+            applyBackgroundAppearance()
+        }
     }
 
     public private(set) var lastPlan: TerminalRenderPlan?
@@ -177,7 +189,7 @@ public final class TerminalView: NSView {
         self.imageCache = imageCache
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = renderer.palette.background.cgColor
+        applyBackgroundAppearance()
         // Redraw at the new size during a resize instead of stretching the
         // previous bitmap, which reads as the text wobbling under a drag.
         layerContentsRedrawPolicy = .duringViewResize
@@ -194,6 +206,12 @@ public final class TerminalView: NSView {
             self,
             selector: #selector(systemDidWake),
             name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        workspace.addObserver(
+            self,
+            selector: #selector(accessibilityDisplayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil
         )
     }
@@ -213,7 +231,7 @@ public final class TerminalView: NSView {
 
     public override var isFlipped: Bool { false }
 
-    public override var isOpaque: Bool { true }
+    public override var isOpaque: Bool { effectiveBackgroundAlpha >= 1 }
 
     /// A new size must show the latest frame at once; a pane that waited for
     /// output damage would keep its old bitmap through a divider drag.
@@ -250,8 +268,10 @@ public final class TerminalView: NSView {
             renderGate.didDraw()
         }
         guard let source = frameSource, var frame = source.acquireFrame() else {
-            context.setFillColor(renderer.palette.background.cgColor)
-            context.fill(bounds)
+            if effectiveBackgroundAlpha >= 1 {
+                context.setFillColor(renderer.palette.background.cgColor)
+                context.fill(bounds)
+            }
             return
         }
         defer { source.releaseFrame() }
@@ -273,7 +293,12 @@ public final class TerminalView: NSView {
         let shouldBlink = blinkWanted(for: rawCursor)
         let showCursor = shouldBlink ? cursorBlink.isOn : true
 
-        let plan = renderer.plan(frame, in: bounds, showCursor: showCursor)
+        var plan = renderer.plan(frame, in: bounds, showCursor: showCursor)
+        if effectiveBackgroundAlpha < 1 {
+            // The view's layer already paints the translucent paper. Painting
+            // it again here would composite the pane toward opaque.
+            plan.background.alpha = 0
+        }
         lastPlan = plan
         renderer.draw(
             plan,
@@ -507,7 +532,7 @@ public final class TerminalView: NSView {
     public func apply(_ palette: TerminalPalette) {
         guard renderer.palette != palette else { return }
         renderer.palette = palette
-        layer?.backgroundColor = palette.background.cgColor
+        applyBackgroundAppearance()
         invalidateFrame()
     }
 
@@ -674,6 +699,33 @@ public final class TerminalView: NSView {
         needsDisplay = true
         displayIfNeeded()
         return !renderGate.pending
+    }
+
+    /// The paper alpha after Reduce Transparency. The system setting wins over
+    /// the pane setting, so text keeps a solid background for legibility.
+    private var effectiveBackgroundAlpha: CGFloat {
+        let reduce = reduceTransparencyOverride
+            ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        guard !reduce else { return 1 }
+        return min(max(backgroundAlpha, 0), 1)
+    }
+
+    private func applyBackgroundAppearance() {
+        let alpha = effectiveBackgroundAlpha
+        let paper = renderer.palette.background
+        let color = RGBAColor(
+            red: paper.red,
+            green: paper.green,
+            blue: paper.blue,
+            alpha: paper.alpha * alpha
+        )
+        layer?.backgroundColor = color.cgColor
+        layer?.isOpaque = alpha >= 1
+        needsDisplay = true
+    }
+
+    @objc private func accessibilityDisplayOptionsChanged() {
+        applyBackgroundAppearance()
     }
 
     @objc private func systemWillSleep() {
