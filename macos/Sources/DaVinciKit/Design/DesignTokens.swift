@@ -81,6 +81,11 @@ public enum DesignTokens {
         public static var settingsTileRed: NSColor { .systemRed }
         public static var settingsTileTeal: NSColor { .systemTeal }
         public static var settingsTileIndigo: NSColor { .systemIndigo }
+        /// Remote-host status. A dot reports a connection fact, not decoration:
+        /// green is connected, orange is working, red needs attention.
+        public static var settingsStatusConnected: NSColor { .systemGreen }
+        public static var settingsStatusConnecting: NSColor { .systemOrange }
+        public static var settingsStatusFailed: NSColor { .systemRed }
     }
 
     // MARK: Text colour
@@ -217,6 +222,8 @@ public enum DesignTokens {
         public static let settingsSidebar: CGFloat = 240
         /// A Settings sidebar row's colored symbol tile.
         public static let settingsTile: CGFloat = 28
+        /// The connection dot in a Remote Hosts row.
+        public static let settingsStatusDot: CGFloat = 8
     }
 
     // MARK: Lines and alpha
