@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 /// The settings window content: a searchable sidebar of sections and a
-/// grouped form for the selected one. The `Settings` scene owns the window,
-/// so the sidebar and toolbar take the system materials. All validation and
-/// merging lives in `SettingsModel` and `ConfigWriter`.
+/// grouped form for the selected one. `SettingsWindowController` owns the
+/// window, so the sidebar and toolbar take the system materials. All
+/// validation and merging lives in `SettingsModel` and `ConfigWriter`.
 public struct SettingsView: View {
     @ObservedObject private var model: SettingsModel
     @AppStorage(SettingsSelection.lastPaneKey) private var lastPane = SettingsPane.general.rawValue
@@ -26,12 +26,38 @@ public struct SettingsView: View {
     }
 
     /// Every section's raw name, in sidebar order.
-    public static var sectionNames: [String] { SettingsPane.allCases.map(\.rawValue) }
+    public static var sectionNames: [String] { SettingsPane.groups.flatMap { $0.map(\.rawValue) } }
+
+    /// The sidebar's groups of section names, for checks.
+    public static var sectionGroups: [[String]] { SettingsPane.groups.map { $0.map(\.rawValue) } }
+
+    /// The symbol a section's sidebar row uses, for checks that it resolves.
+    public static func symbol(for section: String) -> String? {
+        SettingsPane(rawValue: section)?.symbol
+    }
+
+    /// The window title a section shows, for captures and checks.
+    public static func title(for section: String) -> String? {
+        SettingsPane(rawValue: section)?.title
+    }
+
+    /// The settings a section presents, for checks that each control lives
+    /// in one place.
+    public static func controls(in section: String) -> Set<String> {
+        guard let pane = SettingsPane(rawValue: section) else { return [] }
+        return Set(pane.controls.map(\.rawValue))
+    }
 
     public var body: some View {
         NavigationSplitView {
             sidebar
-                .navigationSplitViewColumnWidth(min: 200, ideal: 215, max: 260)
+                .frame(width: DesignTokens.Size.settingsSidebar)
+                .navigationSplitViewColumnWidth(
+                    min: DesignTokens.Size.settingsSidebar,
+                    ideal: DesignTokens.Size.settingsSidebar,
+                    max: DesignTokens.Size.settingsSidebar
+                )
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             detail
         }
@@ -52,8 +78,13 @@ public struct SettingsView: View {
 
     private var visibleGroups: [[SettingsPane]] {
         SettingsPane.groups
-            .map { $0.filter { $0.matches(query) } }
+            .map { $0.filter { matches($0, query) } }
             .filter { !$0.isEmpty }
+    }
+
+    private func matches(_ pane: SettingsPane, _ search: String) -> Bool {
+        if pane == .shortcuts, ShortcutFilter.matches(search, model: model) { return true }
+        return pane.matches(search)
     }
 
     private var sidebar: some View {
@@ -64,7 +95,8 @@ public struct SettingsView: View {
                         Label {
                             Text(pane.title)
                         } icon: {
-                            SettingsSidebarIcon(pane: pane)
+                            Image(systemName: pane.symbol)
+                                .foregroundStyle(Color(nsColor: .controlAccentColor))
                         }
                         .tag(pane)
                     }
@@ -87,7 +119,7 @@ public struct SettingsView: View {
             case .interface: InterfacePane(model: model)
             case .themes: ThemesPane(model: model)
             case .terminal: TerminalPane(model: model)
-            case .shortcuts: ShortcutsPane(model: model)
+            case .shortcuts: ShortcutsPane(model: model, query: query)
             case .notifications: NotificationsPane()
             case .developer: DeveloperPane(model: model)
             }
@@ -260,23 +292,5 @@ public enum SettingsSelection {
     /// The raw name of the pane to show, for checks.
     public static func restoredPaneName(from defaults: UserDefaults = .standard) -> String {
         restoredPane(from: defaults).rawValue
-    }
-}
-
-extension AppearanceMode {
-    var settingsTitle: String {
-        switch self {
-        case .system: "System"
-        case .light: "Light"
-        case .dark: "Dark"
-        }
-    }
-
-    var settingsSymbol: String {
-        switch self {
-        case .system: "circle.lefthalf.filled"
-        case .light: "sun.max"
-        case .dark: "moon"
-        }
     }
 }
