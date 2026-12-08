@@ -57,6 +57,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         sink = self
         surface.frameSource = self
         surface.autoresizingMask = [.width, .height]
+        surface.scrollLinesHandler = { [weak self] lines in
+            self?.scrollTerminal(byLines: lines)
+        }
         mouseGeometryProvider = { [weak self] in self?.mouseGeometry() }
         selectionSink = self
         scrollSink = self
@@ -116,6 +119,23 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public override func layout() {
         super.layout()
+        reportMeasuredSizeIfNeeded()
+    }
+
+    /// A resize changes how many rows fit. Clamp the scroll position to the
+    /// new viewport, then invalidate and report the size so a fresh frame
+    /// arrives without waiting for output. A blank grid after a resize must
+    /// never need a relaunch to recover.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed else { return }
+        clampScrollAfterResize(height: newSize.height)
+        surface.invalidateFrame()
+        reportMeasuredSizeIfNeeded()
+    }
+
+    private func reportMeasuredSizeIfNeeded() {
         guard automaticallyReportsViewSize, streamID != 0 else { return }
         let size = measuredViewSize()
         guard size != lastSize else { return }
@@ -347,23 +367,68 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     // MARK: - Scrollback
 
+    /// How far above the live bottom the viewport sits, in lines. Zero means
+    /// the view follows live output.
+    public var scrollbackDistance: Double { scroll.target }
+
+    /// The scroll model's line ceiling. The mirror clamps every request to
+    /// its real scrollback; the model needs a roomy upper bound so a wheel
+    /// can cross history the mirror has not delivered as a frame yet. The
+    /// grid never draws a scrollbar, so this is bookkeeping only.
+    private static let scrollbackLineCeiling = 1_000_000
+
     public func scrollTerminal(byLines lines: Double) {
-        guard streamID != 0, lines.isFinite, !mouse.alternateScreen else { return }
+        guard lines.isFinite, !mouse.alternateScreen else { return }
         scroll.update(
             viewportLines: max(1, content.viewportRows),
-            totalLines: max(1, content.viewportRows) + 1_000_000
+            totalLines: Self.scrollbackLineCeiling
         )
         scroll.scroll(byLines: lines)
         muteActivity()
+        guard streamID != 0 else { return }
         applyScrollTarget()
+    }
+
+    /// The offset a resize keeps: inside the rows the mirror has delivered
+    /// and never past the new viewport's top. Exposed so the resize contract
+    /// is testable without a daemon.
+    public static func clampedScrollOffset(
+        target: Double,
+        viewportRows: Int,
+        knownLines: Int
+    ) -> Double {
+        guard target.isFinite else { return 0 }
+        let rows = max(1, viewportRows)
+        let maxOffset = Double(max(0, max(rows, knownLines) - rows))
+        return min(max(0, target), maxOffset)
+    }
+
+    private func clampScrollAfterResize(height: CGFloat) {
+        let metrics = surface.renderer.metrics
+        let rows = max(1, Int(height / max(1, metrics.cellHeight)))
+        let known = max(rows, retained.lines.count)
+        let clamped = Self.clampedScrollOffset(
+            target: scroll.target,
+            viewportRows: rows,
+            knownLines: known
+        )
+        scroll.reset(
+            viewportLines: rows,
+            totalLines: Self.scrollbackLineCeiling
+        )
+        scroll.scroll(toOffset: clamped)
+        if streamID != 0 {
+            // Move the mirror to the clamped row so the next wheel step is
+            // measured from the same place the model shows.
+            applyScrollTarget()
+        } else {
+            lastSentScroll = Int(clamped.rounded())
+        }
     }
 
     private func applyScrollTarget() {
         let desired = Int(scroll.target.rounded())
-        guard desired != lastSentScroll else {
-            updateScrollIndicator()
-            return
-        }
+        guard desired != lastSentScroll else { return }
         let delta = desired - lastSentScroll
         let direction: TerminalScrollKind = delta > 0 ? .up : .down
         do {
@@ -378,7 +443,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
-        updateScrollIndicator()
     }
 
     private func jumpToBottomIfNeeded() {
@@ -392,22 +456,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             onError?(error)
         } catch {
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
-        }
-        updateScrollIndicator()
-    }
-
-    private func updateScrollIndicator() {
-        let offset = scroll.target
-        if offset <= 0.000_001 {
-            if surface.scrollIndicatorFraction != nil {
-                surface.scrollIndicatorFraction = nil
-            }
-            return
-        }
-        let rows = Double(max(1, content.viewportRows))
-        let fraction = min(1, offset / (offset + rows * 4))
-        if surface.scrollIndicatorFraction != fraction {
-            surface.scrollIndicatorFraction = fraction
         }
     }
 
@@ -480,10 +528,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         }
         scroll.update(
             viewportLines: max(1, next.viewportRows),
-            totalLines: max(1, next.viewportRows) + 1_000_000
+            totalLines: Self.scrollbackLineCeiling
         )
         updateSelectionHighlights()
-        updateScrollIndicator()
         scheduleFindRefresh()
     }
 
@@ -496,7 +543,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         lastSentScroll = 0
         surface.selectionHighlights = []
         surface.findHighlights = []
-        surface.scrollIndicatorFraction = nil
         findController?.hide()
     }
 
