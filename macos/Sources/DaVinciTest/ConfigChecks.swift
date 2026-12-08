@@ -1,11 +1,16 @@
 import DaVinciKit
 import Foundation
+import Input
+import TerminalView
+import Workspace
 
 @MainActor
 enum ConfigChecks {
     static func run(_ check: (String, Bool) -> Void) {
         betaChecks(check)
         parserChecks(check)
+        interfaceSettingChecks(check)
+        stubChecks(check)
         fileChecks(check)
         retentionChecks(check)
         liveReloadChecks(check)
@@ -216,7 +221,122 @@ enum ConfigChecks {
                 && ConfigLoader.defaultFile.contains("terminal.font.family =")
                 && ConfigLoader.defaultFile.contains("terminal.font.size =")
                 && ConfigLoader.defaultFile.contains("history.save =")
+                && ConfigLoader.defaultFile.contains("# pane.dimInactive =")
+                && ConfigLoader.defaultFile.contains("# pane.translucent =")
+                && ConfigLoader.defaultFile.contains("# terminal.cursor.color =")
+                && ConfigLoader.defaultFile.contains("# terminal.cursor.blink =")
+                && ConfigLoader.defaultFile.contains("# terminal.mouse.hideWhileTyping =")
                 && ConfigLoader.defaultFile.contains("#")
+        )
+    }
+
+    private static func interfaceSettingChecks(_ check: (String, Bool) -> Void) {
+        let defaults = AppConfig.default
+        check(
+            "config: native chrome settings default on or off as documented",
+            defaults.paneDimInactive
+                && !defaults.paneTranslucent
+                && defaults.cursorColor == .text
+                && defaults.cursorBlink
+                && defaults.hideMouseWhileTyping
+        )
+
+        let parsed = """
+        pane.dimInactive = false
+        pane.translucent = true
+        terminal.cursor.color = "accent"
+        terminal.cursor.blink = false
+        terminal.mouse.hideWhileTyping = false
+
+        """
+        do {
+            let config = try ConfigLoader.parse(Data(parsed.utf8))
+            check(
+                "config: the native chrome settings parse",
+                !config.paneDimInactive
+                    && config.paneTranslucent
+                    && config.cursorColor == .accent
+                    && !config.cursorBlink
+                    && !config.hideMouseWhileTyping
+            )
+        } catch {
+            check("config: the native chrome settings parse", false)
+        }
+
+        check(
+            "config: an invalid pane switch is rejected on its line",
+            parseError("appearance = \"system\"\npane.dimInactive = maybe\n")?.line == 2
+        )
+        check(
+            "config: an invalid cursor colour is rejected on its line",
+            parseError("terminal.cursor.color = \"green\"\n")?.line == 1
+        )
+        check(
+            "config: an invalid cursor blink is rejected on its line",
+            parseError("terminal.cursor.blink = 1\n")?.line == 1
+        )
+        check(
+            "config: an invalid pointer switch is rejected on its line",
+            parseError("terminal.mouse.hideWhileTyping = perhaps\n")?.line == 1
+        )
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-config-interface-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent(ConfigFile.fileName)
+
+        let roundTrips: [(ConfigEdit, @Sendable (AppConfig) -> Bool)] = [
+            (.boolean("pane.dimInactive", false), { !$0.paneDimInactive }),
+            (.boolean("pane.translucent", true), { $0.paneTranslucent }),
+            (.string("terminal.cursor.color", "accent"), { $0.cursorColor == .accent }),
+            (.boolean("terminal.cursor.blink", false), { !$0.cursorBlink }),
+            (.boolean("terminal.mouse.hideWhileTyping", false), { !$0.hideMouseWhileTyping }),
+        ]
+        for (edit, matches) in roundTrips {
+            switch ConfigWriter.write([edit], to: url) {
+            case .success:
+                switch ConfigFile.load(at: url, createIfMissing: false) {
+                case .success(let config):
+                    check("config: \(edit.key) writes and reads back", matches(config))
+                case .failure:
+                    check("config: \(edit.key) writes and reads back", false)
+                }
+            case .failure:
+                check("config: \(edit.key) writes and reads back", false)
+            }
+        }
+    }
+
+    private static func stubChecks(_ check: (String, Bool) -> Void) {
+        let terminal = TerminalView()
+        let input = TerminalInputView()
+        let workspace = SplitWorkspaceView(splitLayout: SplitLayout(pane: .random()))
+        let defaults = AppConfig.default
+        check(
+            "config: view stubs default to the config defaults",
+            terminal.cursorBlinkEnabled == defaults.cursorBlink
+                && terminal.cursorUsesAccentColor == (defaults.cursorColor == .accent)
+                && terminal.backgroundAlpha == 1
+                && input.hidesPointerWhileTyping == defaults.hideMouseWhileTyping
+                && workspace.dimsInactivePanes == defaults.paneDimInactive
+                && workspace.translucentPanes == defaults.paneTranslucent
+        )
+
+        terminal.cursorBlinkEnabled = false
+        terminal.cursorUsesAccentColor = true
+        terminal.backgroundAlpha = 0.5
+        input.hidesPointerWhileTyping = false
+        workspace.dimsInactivePanes = false
+        workspace.translucentPanes = true
+        check(
+            "config: setting each view stub is inert and safe",
+            !terminal.cursorBlinkEnabled
+                && terminal.cursorUsesAccentColor
+                && terminal.backgroundAlpha == 0.5
+                && !input.hidesPointerWhileTyping
+                && !workspace.dimsInactivePanes
+                && workspace.translucentPanes
         )
     }
 
