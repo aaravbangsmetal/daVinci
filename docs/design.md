@@ -177,7 +177,7 @@ Full screen drops the pane inset to **0**.
 | `Space.paneGap` | `paneInset` | gap between cards and the split divider |
 | `Space.panePadding` | 10 | header and grid padding at the sides and bottom |
 | `Space.paneContentGap` | 6 | header to terminal grid |
-| `Space.windowButtonClearance` | 10 | minimum gap from the standard window buttons to the first header's content; the v2 name for `Space.afterWindowButtons` |
+| `Space.windowButtonClearance` | 10 | minimum gap from the standard window buttons to the top-row headers' content; the v2 name for `Space.afterWindowButtons` |
 | `Space.afterWindowButtons` | 10, alias of `windowButtonClearance` | the pre-v2 name |
 | `Space.headerControls` | 4 | between two pane header controls |
 | `Space.titleToPath` | 6 | pane title to path |
@@ -198,6 +198,7 @@ Full screen drops the pane inset to **0**.
 
 | Token | Value |
 |---|---|
+| `titlebarBand` | 28 |
 | `paneHeader` | 35 |
 | `paneControl` | 26 |
 | `row` | 28 |
@@ -205,6 +206,9 @@ Full screen drops the pane inset to **0**.
 | `paletteRow` | 28 |
 | `toast` | 32 |
 | `paneMinimum` | 80 |
+
+`titlebarBand` is the band at the top of each top-row header. The first card's
+band is the one that holds AppKit's standard window buttons.
 
 ### Sizes
 
@@ -222,7 +226,7 @@ Full screen drops the pane inset to **0**.
 | `Space.titleToPath` | 6 | title to path |
 | `Space.s` | 6 | text to the control cluster |
 | `Space.headerControls` | 4 | between the header controls |
-| `Space.windowButtonClearance` | 10 | standard buttons to the first header's content |
+| `Space.windowButtonClearance` | 10 | standard buttons to the top-row headers' content |
 | `Height.paneControl` | 26 | the square control box and the capsule height |
 | `Height.paneHeader` | 35 | header row |
 | `Icon.paneControl` | 13 | a header control's symbol |
@@ -282,12 +286,14 @@ Increase Contrast uses the one separator hairline above, without an accent.
   hides, re-parents or frame-nudges them.
 - There is no toolbar. The top row of panes is inset `Space.windowTopInset`
   (8), equal to the side and bottom `Space.paneInset`, so the window frame is
-  even on every edge. The first pane's header is the title row: it lays its
-  content around the buttons' real frames with `Space.windowButtonClearance`
-  (10) as the minimum gap from the buttons to the header's text and controls.
-  Measure with `WindowChrome.buttonsFrame(in:)` and recompute on resize, full
-  screen, screen and backing changes, and button frame changes, as recorded in
-  D36.
+  even on every edge. Top-row headers carry a `Height.titlebarBand` (28) band
+  at their top, so their title rows align. AppKit's buttons float over the
+  first card's band inside the pane's paper, and the title and controls sit on
+  the row below it, clear of the buttons by at least
+  `Space.windowButtonClearance` (10). Measure with
+  `WindowChrome.buttonsFrame(in:)`; the band grows when the measured buttons
+  need more room. Recompute on resize, full screen, screen and backing changes,
+  and button frame changes, as recorded in D36.
 - The method must use public API only. If no public method can put the buttons
   inside the first pane's paper while keeping them clickable, the fallback is a
   thin standard title band above the panes with a uniform pane inset below it.
@@ -335,6 +341,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
   when Dim inactive panes is off, because the focused paper differs.
 - Outer inset `Space.paneInset` on the sides and bottom, `Space.windowTopInset`
   on top, both 8; gaps `Space.paneGap`, equal to the inset; full screen 0.
+  A top-row header adds the `Height.titlebarBand` band above its title row so
+  the row clears the standard window buttons.
 - No hairline at rest. With Increase Contrast, one `separatorColor` edge of
   `Line.paneEdge`. There is no accent focus edge.
 - Corners follow rule 5, with continuous curve.
@@ -666,7 +674,7 @@ Every UI change is checked in:
     `Color.settingsSelection`, not accent blue.
 - `scripts/design-ax` — launches the dev bundle and checks the live window
   through the Accessibility tree: the standard window and its buttons, their
-  owner and hit areas, the first header's alignment and clearance, the menu
+  owner and hit areas, the first pane's titlebar band and clearance, the menu
   bar and its File, Edit, View and Settings items, minimise and full screen,
   and with `--click` the split control, a header drag and the title-bar
   double-click preference. Offscreen renders cannot show glass, title bars or
