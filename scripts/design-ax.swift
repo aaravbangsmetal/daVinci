@@ -981,6 +981,10 @@ func checkDeviceSwitcher(
         report.fail("device.switcher", "missing element window")
         return
     }
+    // The menu item opens a floating panel that hides when the app loses
+    // focus, so bring the app forward before pressing anything.
+    _ = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    usleep(250_000)
     guard let switcher = firstElement(withIdentifier: "device.switcher", in: window) else {
         report.fail("device.switcher", "no element device.switcher in the title bar")
         return
