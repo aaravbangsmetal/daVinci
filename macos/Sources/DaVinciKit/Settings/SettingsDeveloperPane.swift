@@ -26,7 +26,7 @@ struct DeveloperPane: View {
                     detail: "Show daemon files, diagnostics and connection details."
                 )
             } header: {
-                Text("Developer")
+                Text("Developer Mode")
             } footer: {
                 SettingsFooterNote("This build has no experimental settings.")
             }

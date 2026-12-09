@@ -52,6 +52,24 @@ public struct DaemonStatusFile: Equatable, Sendable {
     }
 }
 
+/// The live state the sidebar's Server row shows. It is derived from the same
+/// socket and status file the Server pane reads, never from a fixed string.
+public enum DaemonSidebarState: Equatable {
+    case running
+    case starting
+    case notRunning
+    case versionMismatch
+
+    public var label: String {
+        switch self {
+        case .running: "Running"
+        case .starting: "Starting\u{2026}"
+        case .notRunning: "Not running"
+        case .versionMismatch: "Version mismatch"
+        }
+    }
+}
+
 /// Reads the local daemon's status file and socket off the main actor. The
 /// socket's presence is what "running" means: the daemon unlinks it on a clean
 /// stop, while the status file may remain as the last snapshot.
@@ -83,6 +101,17 @@ public final class DaemonStatusModel: ObservableObject {
     }
 
     public var isRunning: Bool { socketExists }
+
+    /// The four states the Server row names. A status file this build cannot
+    /// parse was written by a different daemon build, which reads as a version
+    /// mismatch rather than an error. A socket without a snapshot yet is still
+    /// starting.
+    public var sidebarState: DaemonSidebarState {
+        guard checkedAt != nil else { return .starting }
+        guard socketExists else { return .notRunning }
+        guard let status else { return statusExists ? .versionMismatch : .starting }
+        return status.phase == "running" ? .running : .starting
+    }
 
     /// True when the runtime directory holds any of the daemon's files, so a
     /// Finder reveal has something to show.
@@ -122,15 +151,10 @@ public final class DaemonStatusModel: ObservableObject {
 }
 
 /// Server: the local daemon that owns this Mac's sessions. It shows the real
-/// status file and socket, and only the actions that are safe from here.
+/// status file and socket, and only the actions that are safe from here. The
+/// window owns the model, so the sidebar's status row observes the same state.
 struct ServerPane: View {
-    @StateObject private var daemon = DaemonStatusModel()
-
-    private let refresh = Timer.publish(
-        every: DaemonStatusModel.refreshInterval,
-        on: .main,
-        in: .common
-    ).autoconnect()
+    @ObservedObject var daemon: DaemonStatusModel
 
     var body: some View {
         Form {
@@ -212,13 +236,6 @@ struct ServerPane: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .task { daemon.refresh() }
-        .onReceive(refresh) { _ in
-            daemon.refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            daemon.refresh()
-        }
     }
 
     private var statusText: String {

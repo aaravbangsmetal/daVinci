@@ -210,8 +210,8 @@ public enum DesignTokens {
         public static let paneControl: CGFloat = 26
         public static let paneHeader: CGFloat = 35
         public static let row: CGFloat = 28
-        /// A Settings row.
-        public static let settingsRow: CGFloat = 38
+        /// A Settings sidebar row.
+        public static let settingsRow: CGFloat = 32
         public static let paletteRow: CGFloat = 28
         /// A quick-connect result row: one line of title text.
         public static let quickConnectRow: CGFloat = 28
@@ -226,12 +226,16 @@ public enum DesignTokens {
 
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
-        /// The Settings window's content size, and its minimum, in points.
-        public static let settingsWindow = NSSize(width: 900, height: 620)
+        /// The Settings window's content size in points.
+        public static let settingsWindow = NSSize(width: 900, height: 720)
+        /// The smallest Settings window. A saved frame may restore this size.
+        public static let settingsWindowMinimum = NSSize(width: 820, height: 600)
         /// The Settings sidebar's fixed width.
-        public static let settingsSidebar: CGFloat = 240
+        public static let settingsSidebar: CGFloat = 220
         /// A Settings sidebar row's colored symbol tile.
-        public static let settingsTile: CGFloat = 28
+        public static let settingsTile: CGFloat = 20
+        /// The Server status row's colored symbol tile.
+        public static let settingsStatusTile: CGFloat = 28
         /// The connection dot in a Remote Hosts row.
         public static let settingsStatusDot: CGFloat = 8
         /// A pane's layout slot must keep this width: the four 26 pt header
@@ -267,6 +271,8 @@ public enum DesignTokens {
     public enum Icon {
         /// Monochrome sidebar symbol in Settings.
         public static let sidebar: CGFloat = 16
+        /// A Settings sidebar row's symbol, inside the 20 pt tile.
+        public static let settingsTile: CGFloat = 11
         /// A pane header control's symbol.
         public static let paneControl: CGFloat = 13
         /// The app icon in the Settings version row.

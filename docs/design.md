@@ -183,7 +183,6 @@ the only exception.
 | `title3` | 15 semibold | overlay title |
 | `headline` | 13 semibold | section header |
 | `settingsSection` | 13 semibold, alias of `headline` | a Settings section title outside a card |
-| `settingsTitle` | 17 semibold | the Settings detail header title |
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
@@ -229,7 +228,7 @@ Full screen drops the pane inset to **0**.
 | `paneHeader` | 35 |
 | `paneControl` | 26 |
 | `row` | 28 |
-| `settingsRow` | 38 |
+| `settingsRow` | 32 |
 | `paletteRow` | 28 |
 | `toast` | 32 |
 | `paneMinimumHeight` | 160 |
@@ -241,9 +240,11 @@ band is the one that holds AppKit's standard window buttons.
 
 | Token | Value | Use |
 |---|---|---|
-| `settingsWindow` | 900 × 620 | Settings window content size, and its minimum |
-| `settingsSidebar` | 240 | Settings sidebar width, fixed |
-| `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
+| `settingsWindow` | 900 × 720 | Settings window content size |
+| `settingsWindowMinimum` | 820 × 600 | the smallest Settings window; saved frames restore |
+| `settingsSidebar` | 220 | Settings sidebar width, fixed |
+| `settingsTile` | 20 | a Settings sidebar row's colored symbol tile |
+| `settingsStatusTile` | 28 | the Server status row's colored symbol tile |
 | `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
 | `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
 
@@ -280,7 +281,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `Icon.sidebar` | 16 | sidebar symbol |
+| `Icon.sidebar` | 16 | sidebar symbol, including the Server status tile |
+| `Icon.settingsTile` | 11 | a Settings sidebar row's symbol inside its 20 pt tile |
 | `Icon.paneControl` | 13 | pane header control symbol |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
@@ -629,31 +631,44 @@ Increase Contrast uses the one separator hairline above, without an accent.
   - Style mask `[.titled, .closable, .fullSizeContentView]`. There is no
     minimise or zoom, so AppKit dims them, as HIG settings.md requires.
   - `toolbarStyle = .unified`, frame autosave, centred on first open.
-  - The title follows the pane, and the window restores the last pane.
-  - Content size `Size.settingsWindow`, 900 × 620, which is the minimum.
+  - The window buttons, the navigation controls and the pane title share one
+    toolbar row. The title is shown once, in the toolbar, and follows the pane.
+  - Content size `Size.settingsWindow` (900 × 720); the minimum is
+    `Size.settingsWindowMinimum` (820 × 600). A saved frame still restores.
   - Content is `NSHostingController(rootView: SettingsView)` with
     `sceneBridgingOptions` for toolbars and title.
   - There is no SwiftUI `Settings` scene.
+- The toolbar's navigation item is one `ControlGroup` with Back and Forward,
+  `.controlGroupStyle(.navigation)` and ⌘[ / ⌘]. macOS 26 draws the pair in one
+  glass capsule; earlier systems draw the same native group. Back and Forward
+  keep the pane history.
 - `NavigationSplitView` with `List(.sidebar)`, `.toolbar(removing: .sidebarToggle)`,
-  `Size.settingsSidebar` as the fixed width, and a search field at the top of
-  the sidebar, above the first row.
-- Sidebar rows carry a `Size.settingsTile` (28) rounded-square symbol tile in
-  one of the `Color.settingsTile*` category tints with the section's SF
-  Symbol in `alternateSelectedControlTextColor`, then the title. The selected
-  row is filled with `Color.settingsSelection`
-  (`unemphasizedSelectedContentBackgroundColor`), never the blue
-  `selectedContentBackgroundColor`. Row groups follow the pane list below.
-- The detail header has Back and Forward in a navigation `ControlGroup` at
-  the leading edge, then the pane title. Content scrolls below it.
-- Content is grouped cards: a section title outside the card in
-  `Font.settingsSection` (13 semibold), a rounded card with
-  `Radius.settingsCard` (10) and `Space.settingsCard` (16) inner padding,
-  separators between rows, `Height.settingsRow` (38) rows, a one-line detail
-  under a row title, and a footnote under the card in `Font.caption1` and
-  `textSecondary`. Trailing controls use `LabeledContent`-style alignment.
-  This is a native macOS settings window, not a web form. Build the cards and
-  rows from the grouped `Form`/`List` and system row views; do not draw a card
-  with a custom view.
+  `Size.settingsSidebar` (220) as the fixed width, and
+  `.searchable(placement: .sidebar, prompt: "Find a setting")`. The search
+  filters the sidebar rows and the pane controls as the user types.
+- The first sidebar row is the Server status row. It carries a
+  `Size.settingsStatusTile` (28) rounded-square symbol tile in the Server tint,
+  the title, and the live daemon state below in `Font.caption1` and
+  `textSecondary`: Running, Starting…, Not running or Version mismatch. It
+  observes the same `DaemonStatusModel` the Server pane shows, never a fixed
+  string. Selecting it opens the Server pane, so Server is not repeated in the
+  groups below.
+- Sidebar rows below it carry a `Size.settingsTile` (20) rounded-square symbol
+  tile in one of the `Color.settingsTile*` category tints, with the section's
+  SF Symbol at `Icon.settingsTile` (11) semibold, then the title in `body` on a
+  `Height.settingsRow` (32) row. Groups are separated by spacing and have no
+  headings.
+- The selected row is filled with one grey rounded `Color.settingsSelection`
+  (`unemphasizedSelectedContentBackgroundColor`) at `Radius.control`, never
+  the blue `selectedContentBackgroundColor`, and it has no border, focus ring
+  or second highlight. Hover uses `Fill.hover` only on an unselected row.
+- There is no detail header. Content is native grouped cards: a section title
+  outside the card, the system card, separators between rows, a row title with
+  an optional one-line description below it (`SettingsRowLabel` or a two-`Text`
+  `LabeledContent` label), controls at the trailing edge, and a footnote under
+  the card in `Font.caption1` and `textSecondary`. A section heading never
+  repeats its pane's title. Build the cards and rows from the grouped
+  `Form`/`List` and system row views; do not draw a card with a custom view.
 - Panes, in order: Server/status, General, Remote Hosts, Interface, Themes,
   Terminal, Shortcuts, Notifications, Developer. Server leads because it
   describes the machine that runs every other section.
@@ -811,8 +826,9 @@ Every UI change is checked in:
     hides when idle and never moves the title;
   - the header capsule is 26 pt with 13 pt symbols, visible on the focused
     pane and on hover, and filled with the header-control tokens;
-  - Settings uses the 240 pt sidebar, 38 pt rows, 10 pt cards and the grey
-    `Color.settingsSelection`, not accent blue.
+  - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
+    toolbar's Back/Forward group, the live Server status row, and the grey
+    `Color.settingsSelection` with no accent hue.
 - `scripts/design-ax` — launches the dev bundle and checks the live window
   through the Accessibility tree: the standard window and its buttons, their
   owner and hit areas, the first pane's titlebar band and clearance, the menu
