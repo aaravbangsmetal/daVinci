@@ -200,6 +200,10 @@ public final class TerminalWindowSession: NSObject {
     /// False once the daemon answers `unsupported`, so an older daemon is
     /// asked only once.
     private var paneInfoSupported = true
+    /// Declares the viewer's terminal colours to the daemon. Nil until init.
+    private var themeSync: TerminalThemeSync?
+    /// True once an older daemon answered `unknown_method`; logged once.
+    private var themeUnsupported = false
 
     public init(
         endpoint: Endpoint = .local,
@@ -230,11 +234,22 @@ public final class TerminalWindowSession: NSObject {
         }
         overlay.onAction = { [weak self] in self?.start() }
 
+        themeSync = TerminalThemeSync { [weak self] params in
+            self?.deliverTheme(params)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(accessibilityDisplayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+
         observeWorkspaceCommands()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         MainActor.assumeIsolated {
             paneInfoTimer?.invalidate()
         }
@@ -258,6 +273,7 @@ public final class TerminalWindowSession: NSObject {
             self.chrome = chrome
         }
         updateWindowChromeLayout()
+        syncTheme(force: true)
     }
 
     /// Hand every workspace the buttons' current frame so the top row can
@@ -299,6 +315,7 @@ public final class TerminalWindowSession: NSObject {
         for workspace in tabWorkspaces.values {
             workspace.view.refreshHeaders()
         }
+        syncTheme()
     }
 
     public func apply(theme: SystemTheme) {
@@ -308,6 +325,7 @@ public final class TerminalWindowSession: NSObject {
         for view in paneViews.values where view !== paneView {
             applyAppearance(to: view)
         }
+        syncTheme()
     }
 
     /// The window base is the behind-window material in the workspace, so the
@@ -316,6 +334,60 @@ public final class TerminalWindowSession: NSObject {
         guard let window else { return }
         window.isOpaque = false
         window.backgroundColor = .clear
+    }
+
+    /// Ask the coalescer to declare the current colours to the daemon.
+    private func syncTheme(force: Bool = false) {
+        guard isReady, let themeSync else { return }
+        guard let appearance = window?.effectiveAppearance ?? NSApp?.effectiveAppearance else {
+            return
+        }
+        let palette = paneView.surface.renderer.palette
+        let cursor = config?.cursorColor == .accent
+            ? palette.cursor
+            : palette.foreground
+        themeSync.update(
+            TerminalThemeResolver.params(
+                palette: palette,
+                cursor: cursor,
+                background: nil,
+                appearance: appearance
+            ),
+            force: force
+        )
+    }
+
+    /// Runs on the control queue: the socket call must not touch the main
+    /// thread. An older daemon answers `unknown_method`; that is not an error
+    /// the user needs to see.
+    private func deliverTheme(_ params: TerminalThemeParams) {
+        let client = self.client
+        controlQueue.async { [weak self] in
+            do {
+                _ = try client.request(
+                    method: "theme.set",
+                    params: params.jsonObject,
+                    timeout: 2
+                )
+            } catch let DavinciClientError.daemon(code, _) where code == "unknown_method" {
+                Task { @MainActor in self?.noteThemeUnsupported() }
+            } catch {
+                // A remote or interrupted connection keeps drawing locally;
+                // the next connect or appearance hook tries again.
+            }
+        }
+    }
+
+    private func noteThemeUnsupported() {
+        guard !themeUnsupported else { return }
+        themeUnsupported = true
+        FileHandle.standardError.write(
+            Data("daVinci: the daemon does not support theme.set; programs use its defaults.\n".utf8)
+        )
+    }
+
+    @objc private func accessibilityDisplayOptionsChanged() {
+        syncTheme()
     }
 
     private func applyAppearance(to view: TerminalPaneView) {
@@ -385,6 +457,7 @@ public final class TerminalWindowSession: NSObject {
         case let .ready(layout):
             isReady = true
             applyLayout(layout, selectLast: false)
+            syncTheme(force: true)
             onConnectionStateChange?(.connected)
         case let .failure(failure):
             let presented = failure.terminalFailure
@@ -741,6 +814,7 @@ public final class TerminalWindowSession: NSObject {
         if window?.isKeyWindow != false {
             window?.makeFirstResponder(view)
         }
+        syncTheme()
         notifyUpdate()
     }
 
@@ -1177,6 +1251,7 @@ public final class TerminalWindowSession: NSObject {
             let size = view.measuredViewSize()
             let stream = try view.client.attach(paneID: paneID, size: size)
             view.begin(streamID: stream)
+            syncTheme()
             return true
         } catch let error as DavinciClientError {
             showError(
