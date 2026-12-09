@@ -79,6 +79,10 @@ PTY draining never depends on a client. Live queues have a byte limit. On overfl
 
 On `NOTE_EXIT`, drain the PTY to EOF or no-data, then reap and publish `EXIT` after its last output. A descendant may keep the PTY open after the shell exits; keep the pane readable until PTY EOF or explicit close. macOS can discard undrained output shortly after exit; see [evidence](evidence.md).
 
+### Login shell
+
+A default pane starts `/usr/bin/login` as the same user (`-flp -l`) so macOS prints its login record, writes utmpx and reads `.hushlogin`. `-p` keeps the pane's environment and `-l` keeps the working directory. `login` forks the shell and exits 0, so a supervisor process (the daemon's direct child) starts `login`, and a wrapper waits for the shell and returns its status through a private FIFO. The supervisor still starts in its own session with the PTY as its controlling terminal, so termination, draining and exit reporting are unchanged. When `/usr/bin/login` is unavailable, the pane starts the shell directly.
+
 ## Mirroring invariants
 
 - `OUTPUT`, `RESIZE`, `RESET` and `EXIT` share a contiguous per-pane `u64` sequence.
