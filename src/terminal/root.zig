@@ -2061,6 +2061,30 @@ test "the declared theme becomes the engine's default colors" {
     }
 }
 
+test "authority answers foreground, background, cursor and palette queries with the theme" {
+    const queue = try Effects.Queue.init(testing.allocator);
+    defer queue.deinit(testing.allocator);
+    const authority = try Authority.initQueued(testing.allocator, test_size, test_limits, queue);
+    defer authority.deinit();
+    try authority.setTheme(test_theme_dark);
+
+    var recorder: ReplyRecorder = .{};
+    const sinks = recorder.sinks();
+    const examples = [_]struct { query: []const u8, reply: []const u8 }{
+        .{ .query = "\x1b]10;?\x1b\\", .reply = "\x1b]10;rgb:e6e6/e9e9/ecec\x1b\\" },
+        .{ .query = "\x1b]11;?\x1b\\", .reply = "\x1b]11;rgb:1212/1616/1b1b\x1b\\" },
+        .{ .query = "\x1b]12;?\x1b\\", .reply = "\x1b]12;rgb:7f7f/d1d1/c1c1\x1b\\" },
+        .{ .query = "\x1b]4;1;?\x1b\\", .reply = "\x1b]4;1;rgb:f0f0/7a7a/8282\x1b\\" },
+    };
+    for (examples) |example| {
+        recorder.reset();
+        try authority.write(example.query);
+        _ = try authority.drain(sinks);
+        try testing.expectEqual(@as(usize, 1), recorder.count);
+        try testing.expectEqualStrings(example.reply, recorder.text());
+    }
+}
+
 test "a theme report that cannot be staged fails rather than truncate the child's input" {
     const queue = try Effects.Queue.init(testing.allocator);
     defer queue.deinit(testing.allocator);
