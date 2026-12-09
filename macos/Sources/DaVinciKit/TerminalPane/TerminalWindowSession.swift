@@ -1127,7 +1127,6 @@ public final class TerminalWindowSession: NSObject {
         }
         view.minimumPaneWidth = DesignTokens.Size.paneMinimumWidth
         view.minimumPaneHeight = DesignTokens.Height.paneMinimumHeight
-        view.titlebarBand = DesignTokens.Height.titlebarBand
         view.paneBackgroundColor = paneView.backgroundColor
         view.dimsInactivePanes = config?.paneDimInactive ?? true
         view.paneMaterial = config?.paneMaterial == .paper ? .paper : .glass

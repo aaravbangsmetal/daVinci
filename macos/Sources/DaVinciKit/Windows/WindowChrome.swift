@@ -1,7 +1,7 @@
 import AppKit
 
-/// Watches AppKit's standard window buttons so the workspace can keep the
-/// first pane's top band clear of them.
+/// Watches AppKit's standard window buttons so the workspace can place the
+/// first pane's header around them.
 ///
 /// The window keeps its title bar and its buttons; AppKit owns their layout,
 /// hover and accessibility. This observer only measures them, and tells the
