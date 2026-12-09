@@ -1,12 +1,18 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
+import SwiftUI
 
 @MainActor
 enum SettingsChecks {
     static func run(_ check: (String, Bool) -> Void) {
         sidebarChecks(check)
         shellTokenChecks(check)
+        historyChecks(check)
+        sidebarStatusChecks(check)
+        searchFilterChecks(check)
+        sidebarNavigationChecks(check)
+        selectionColorChecks(check)
         sourceChecks(check)
         terminalCatalogChecks(check)
         paneMaterialChecks(check)
@@ -25,7 +31,6 @@ enum SettingsChecks {
 
     private static func sidebarChecks(_ check: (String, Bool) -> Void) {
         let expected = [
-            ["server"],
             ["general", "machines", "interface", "themes", "terminal"],
             ["shortcuts", "notifications"],
             ["developer"],
@@ -98,31 +103,166 @@ enum SettingsChecks {
                 && !SettingsView.matches("no such setting", section: "interface")
         )
         check(
-            "settings sidebar: the Server pane leads and Developer ends",
-            SettingsView.sectionNames.first == "server"
-                && SettingsView.sectionNames.last == "developer"
-                && SettingsView.sectionNames == [
-                    "server", "general", "machines", "interface", "themes",
-                    "terminal", "shortcuts", "notifications", "developer",
-                ]
+            "settings sidebar: the Server status row leads and is not repeated",
+            SettingsView.statusSection == "server"
+                && SettingsView.sectionNames.first == "server"
+                && !SettingsView.sectionGroups.flatMap { $0 }.contains("server")
+        )
+        check(
+            "settings sidebar: the section order follows the contract",
+            SettingsView.sectionNames == [
+                "server", "general", "machines", "interface", "themes",
+                "terminal", "shortcuts", "notifications", "developer",
+            ]
         )
     }
 
     private static func shellTokenChecks(_ check: (String, Bool) -> Void) {
         check(
-            "settings shell: the window and sidebar sizes",
+            "settings shell: the window, sidebar and tile sizes",
             DesignTokens.Size.settingsWindow.width == 900
-                && DesignTokens.Size.settingsWindow.height == 620
-                && DesignTokens.Size.settingsSidebar == 240
-                && DesignTokens.Size.settingsTile == 28
+                && DesignTokens.Size.settingsWindow.height == 720
+                && DesignTokens.Size.settingsWindowMinimum.width == 820
+                && DesignTokens.Size.settingsWindowMinimum.height == 600
+                && DesignTokens.Size.settingsSidebar == 220
+                && DesignTokens.Size.settingsTile == 20
+                && DesignTokens.Size.settingsStatusTile == 28
                 && DesignTokens.Size.settingsStatusDot == 8
         )
         check(
             "settings shell: rows, cards and their spacing use the contract",
-            DesignTokens.Height.settingsRow == 38
+            DesignTokens.Height.settingsRow == 32
+                && DesignTokens.Icon.settingsTile == 11
                 && DesignTokens.Radius.settingsCard == 10
                 && DesignTokens.Space.settingsCard == 16
         )
+    }
+
+    /// Renders the sidebar offscreen with and without a selected row. Every
+    /// pixel that changes belongs to the selection fill; the accent would give
+    /// it a hue, so the saturation must stay near zero.
+    private static func sidebarNavigationChecks(_ check: (String, Bool) -> Void) {
+        let panes: [SettingsPane] = [.server, .general, .machines, .shortcuts]
+        check(
+            "settings sidebar: the arrow keys move through the visible rows",
+            SettingsSidebarNavigation.next(after: nil, in: panes, direction: .down) == .server
+                && SettingsSidebarNavigation.next(after: .server, in: panes, direction: .down) == .general
+                && SettingsSidebarNavigation.next(after: .general, in: panes, direction: .up) == .server
+                && SettingsSidebarNavigation.next(after: .shortcuts, in: panes, direction: .up) == .machines
+        )
+        check(
+            "settings sidebar: the arrow keys stop at both ends",
+            SettingsSidebarNavigation.next(after: .server, in: panes, direction: .up) == nil
+                && SettingsSidebarNavigation.next(after: .shortcuts, in: panes, direction: .down) == nil
+                && SettingsSidebarNavigation.next(after: .general, in: panes, direction: .left) == nil
+                && SettingsSidebarNavigation.next(after: .general, in: [], direction: .down) == nil
+        )
+    }
+
+    private static func selectionColorChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { config in
+            let daemon = DaemonStatusModel(
+                socketPath: config.deletingLastPathComponent()
+                    .appendingPathComponent("run/davincid.sock").path
+            )
+            guard let selected = renderSidebar(selection: .general, daemon: daemon),
+                  let unselected = renderSidebar(selection: nil, daemon: daemon),
+                  selected.pixelsWide == unselected.pixelsWide,
+                  selected.pixelsHigh == unselected.pixelsHigh
+            else {
+                check("settings selection: the sidebar renders for the colour check", false)
+                return
+            }
+            // Read the fill at the trailing side of the row, away from the
+            // tinted tile and the title, where only the selection fill changes.
+            let firstColumn = selected.pixelsWide * 7 / 10
+            let lastColumn = selected.pixelsWide * 92 / 100
+            var fillPixels = 0
+            var maxSaturation: CGFloat = 0
+            var fillTop: Int?
+            var fillBottom: Int?
+            for y in 0..<selected.pixelsHigh {
+                for x in firstColumn..<lastColumn {
+                    guard let first = selected.colorAt(x: x, y: y)?
+                            .usingColorSpace(.deviceRGB),
+                          let second = unselected.colorAt(x: x, y: y)?
+                            .usingColorSpace(.deviceRGB)
+                    else { continue }
+                    let changed =
+                        abs(first.redComponent - second.redComponent) > 0.02
+                        || abs(first.greenComponent - second.greenComponent) > 0.02
+                        || abs(first.blueComponent - second.blueComponent) > 0.02
+                    guard changed else { continue }
+                    fillPixels += 1
+                    fillTop = min(fillTop ?? y, y)
+                    fillBottom = max(fillBottom ?? y, y)
+                    maxSaturation = max(maxSaturation, first.saturationComponent)
+                }
+            }
+            check(
+                "settings selection: the selected row draws one fill",
+                fillPixels > 1000
+            )
+            let scale = CGFloat(selected.pixelsWide) / DesignTokens.Size.settingsSidebar
+            let fillHeight = CGFloat((fillBottom ?? 0) - (fillTop ?? 0) + 1)
+            check(
+                "settings selection: the fill is one row tall",
+                abs(fillHeight - DesignTokens.Height.settingsRow * scale) <= 2 * scale
+            )
+            check(
+                "settings selection: the selected row has no accent hue",
+                maxSaturation < 0.1
+            )
+        }
+    }
+
+    private static func renderSidebar(
+        selection: SettingsPane?,
+        daemon: DaemonStatusModel
+    ) -> NSBitmapImageRep? {
+        let appearance = NSAppearance(named: .darkAqua)
+        let previous = NSApp.appearance
+        NSApp.appearance = appearance
+        defer { NSApp.appearance = previous }
+        let view = NSHostingView(
+            rootView: SettingsSidebar(
+                selection: .constant(selection),
+                groups: SettingsPane.groups,
+                showsStatus: true,
+                daemon: daemon
+            )
+        )
+        view.frame = NSRect(
+            x: 0,
+            y: 0,
+            width: DesignTokens.Size.settingsSidebar,
+            height: 480
+        )
+        view.appearance = appearance
+        let window = NSWindow(
+            contentRect: view.bounds,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = view
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        view.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            window.contentView = nil
+            window.close()
+            return nil
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        window.contentView = nil
+        window.close()
+        return rep
     }
 
     private static func sourceChecks(_ check: (String, Bool) -> Void) {
@@ -145,6 +285,9 @@ enum SettingsChecks {
                 && split.allSatisfy { names.contains($0) }
         )
 
+        func source(_ name: String) -> String {
+            (try? String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)) ?? ""
+        }
         let text = names
             .filter { $0.hasSuffix(".swift") }
             .compactMap { try? String(contentsOf: sources.appendingPathComponent($0), encoding: .utf8) }
@@ -158,11 +301,156 @@ enum SettingsChecks {
                 && !text.contains("Record Shortcut")
                 && !text.contains("Translucent panes")
         )
+        let shell = source("SettingsShell.swift")
+        let view = source("SettingsView.swift")
         check(
             "settings source: the shell removes the sidebar toggle",
-            text.contains("toolbar(removing: .sidebarToggle)")
-                && text.contains("Color(nsColor: DesignTokens.Color.settingsSelection)")
+            view.contains("toolbar(removing: .sidebarToggle)")
+                && shell.contains("Color(nsColor: DesignTokens.Color.settingsSelection)")
+                && shell.contains(".focusEffectDisabled()")
         )
+        check(
+            "settings source: the search is the system sidebar search",
+            !text.contains("SettingsSearchField")
+                && view.contains(
+                    ".searchable(text: $query, placement: .sidebar, prompt: \"Find a setting\")"
+                )
+        )
+        check(
+            "settings source: Back and Forward sit in the navigation toolbar",
+            !text.contains("SettingsDetailHeader")
+                && view.contains("ToolbarItem(placement: .navigation)")
+                && view.contains(".controlGroupStyle(.navigation)")
+                && view.contains("keyboardShortcut(\"[\"")
+                && view.contains("keyboardShortcut(\"]\"")
+        )
+        check(
+            "settings source: the pane title is shown once",
+            view.components(separatedBy: ".navigationTitle(").count == 2
+                && !view.contains("SettingsDetailHeader")
+                && !text.contains("detail header")
+        )
+        check(
+            "settings source: no section heading repeats its pane title",
+            !source("SettingsRemoteHostsPane.swift").contains("Text(\"Remote Hosts\")")
+                && source("SettingsRemoteHostsPane.swift").contains("Text(\"Saved Hosts\")")
+                && !source("SettingsDeveloperPane.swift").contains("Text(\"Developer\")")
+                && source("SettingsDeveloperPane.swift").contains("Text(\"Developer Mode\")")
+        )
+        check(
+            "settings source: the native list selection is not drawn twice",
+            !shell.contains(".listRowBackground(")
+        )
+    }
+
+    private static func historyChecks(_ check: (String, Bool) -> Void) {
+        var history = SettingsNavigationHistory(current: .general)
+        history.visit(.terminal)
+        history.visit(.themes)
+        let afterVisit = history.current == .themes
+            && history.canGoBack
+            && !history.canGoForward
+        let back = history.goBack()
+        let afterBack = back == .terminal
+            && history.current == .terminal
+            && history.canGoForward
+        let forward = history.goForward()
+        let afterForward = forward == .themes
+            && history.current == .themes
+            && history.canGoBack
+        check(
+            "settings history: visits fill Back and Forward moves between them",
+            afterVisit && afterBack && afterForward
+        )
+        history.visit(.shortcuts)
+        check(
+            "settings history: a new visit clears Forward",
+            history.current == .shortcuts
+                && !history.canGoForward
+                && history.canGoBack
+        )
+        var empty = SettingsNavigationHistory(current: .general)
+        check(
+            "settings history: a fresh window has nowhere to go",
+            !empty.canGoBack
+                && !empty.canGoForward
+                && empty.goBack() == nil
+                && empty.goForward() == nil
+        )
+    }
+
+    private static func sidebarStatusChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "settings server row: the four live states have labels",
+            DaemonSidebarState.running.label == "Running"
+                && DaemonSidebarState.starting.label == "Starting\u{2026}"
+                && DaemonSidebarState.notRunning.label == "Not running"
+                && DaemonSidebarState.versionMismatch.label == "Version mismatch"
+        )
+        let json = """
+        {"daemon_id":"0123456789abcdeffedcba9876543210","pid":4242,
+         "started_wall_ms":1700000000000,"started_mono_ms":1000,
+         "crash_recovered":true,"phase":"running","clients":2,"panes":3,
+         "log_failures":0}
+        """
+        withTemporaryConfig { config in
+            let runtime = config.deletingLastPathComponent()
+                .appendingPathComponent("run", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: runtime,
+                withIntermediateDirectories: true
+            )
+            let socket = runtime.appendingPathComponent("davincid.sock")
+            let status = runtime.appendingPathComponent("davincid.status.json")
+            let model = DaemonStatusModel(socketPath: socket.path)
+
+            model.refresh()
+            _ = waitUntil(2) { model.checkedAt != nil }
+            let notRunning = model.sidebarState
+
+            FileManager.default.createFile(atPath: socket.path, contents: Data())
+            model.refresh()
+            _ = waitUntil(2) { model.socketExists }
+            let starting = model.sidebarState
+
+            write(json, to: status)
+            model.refresh()
+            _ = waitUntil(2) { model.status != nil }
+            let running = model.sidebarState
+
+            write("not json", to: status)
+            model.refresh()
+            _ = waitUntil(2) { model.statusExists && model.status == nil }
+            let mismatch = model.sidebarState
+
+            check(
+                "settings server row: the state follows the socket and status file",
+                notRunning == .notRunning
+                    && starting == .starting
+                    && running == .running
+                    && mismatch == .versionMismatch
+            )
+        }
+    }
+
+    private static func searchFilterChecks(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { url in
+            _ = ConfigWriter.write([], to: url)
+            let model = SettingsModel(url: url, config: .default)
+            let font = SettingsView.visibleSections(matching: "monospaced", model: model)
+                .flatMap { $0 }
+            let identity = SettingsView.visibleSections(matching: "identity", model: model)
+                .flatMap { $0 }
+            let none = SettingsView.visibleSections(matching: "no such setting", model: model)
+            check(
+                "settings search: the visible rows follow the query",
+                font == [.terminal]
+                    && identity == [.machines]
+                    && none.isEmpty
+                    && SettingsView.visibleSections(matching: "", model: model)
+                        == SettingsPane.groups
+            )
+        }
     }
 
     private static func terminalCatalogChecks(_ check: (String, Bool) -> Void) {

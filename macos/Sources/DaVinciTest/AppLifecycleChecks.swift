@@ -108,7 +108,7 @@ enum AppLifecycleChecks {
                 && controller.hosting.sceneBridgingOptions.contains(.title)
         )
         check(
-            "app lifecycle: Settings content is 720 by 520",
+            "app lifecycle: Settings content uses the token size",
             window.contentView?.frame.size == DesignTokens.Size.settingsWindow
         )
         check(

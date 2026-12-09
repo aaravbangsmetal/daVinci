@@ -51,7 +51,7 @@ struct MachinesPane: View {
                     }
                 }
             } header: {
-                Text("Remote Hosts")
+                Text("Saved Hosts")
             } footer: {
                 if !list.machines.isEmpty {
                     HStack {

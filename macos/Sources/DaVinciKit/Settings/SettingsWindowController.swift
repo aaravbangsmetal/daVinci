@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Owns the one Settings window. AppKit owns the frame, the title bar and the
-/// standard buttons; SwiftUI supplies the panes, the title and the content
-/// through scene bridging. The window has no toolbar of its own: the pane
-/// title and Back/Forward live in the detail header.
+/// standard buttons; SwiftUI supplies the panes and the unified toolbar through
+/// scene bridging, so the window buttons, Back/Forward and the pane title share
+/// one row.
 @MainActor
 public final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// The SwiftUI host, exposed so the window's bridging can be inspected.
@@ -20,6 +20,14 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     /// Opens on the named section, for visual checks and deep links.
     public convenience init(model: SettingsModel, section: String) {
         self.init(model: model, view: SettingsView(model: model, section: section))
+    }
+
+    /// Opens on the named section with a search already typed, for captures.
+    public convenience init(model: SettingsModel, section: String, search: String) {
+        self.init(
+            model: model,
+            view: SettingsView(model: model, section: section, search: search)
+        )
     }
 
     private init(model: SettingsModel, view: SettingsView) {
@@ -55,8 +63,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
         window.collectionBehavior = [.fullScreenNone]
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
-        // `Size.settingsWindow` is both the content size and the minimum.
-        window.contentMinSize = DesignTokens.Size.settingsWindow
+        window.contentMinSize = DesignTokens.Size.settingsWindowMinimum
 
         hosting.sceneBridgingOptions = [.toolbars, .title]
         hosting.sizingOptions = []

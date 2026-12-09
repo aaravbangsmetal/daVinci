@@ -83,10 +83,13 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Sidebar groups, separated by a gap as in System Settings. Server leads
-    /// because it describes the machine that runs every other section.
+    /// The first sidebar row. It is drawn as a two-line status row rather than
+    /// one of the group rows, so Server appears once and leads the list.
+    static let statusPane: SettingsPane = .server
+
+    /// Sidebar groups, separated by a gap as in System Settings. Server is not
+    /// here; the status row above the groups owns it.
     static let groups: [[SettingsPane]] = [
-        [.server],
         [.general, .machines, .interface, .themes, .terminal],
         [.shortcuts, .notifications],
         [.developer],

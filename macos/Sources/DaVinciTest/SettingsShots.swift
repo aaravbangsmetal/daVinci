@@ -68,6 +68,22 @@ enum SettingsShots {
             }
         }
 
+        // The system search field filters the sidebar and the pane rows. One
+        // capture per appearance shows the window with a query typed.
+        for (appearanceName, appearance) in appearances where appearanceName != "high-contrast" {
+            expected += 1
+            if render(
+                section: "terminal",
+                appearance: appearance,
+                name: "settings-terminal-search-\(appearanceName)",
+                directory: directory,
+                scratch: scratch,
+                search: "font"
+            ) {
+                written += 1
+            }
+        }
+
         // The populated host state is a second pass over the same pane, with a
         // scratch machines.toml. Empty and populated are both part of the
         // evidence for this pane.
@@ -115,11 +131,16 @@ enum SettingsShots {
         name: String,
         directory: URL,
         scratch: URL,
-        config: AppConfig = .default
+        config: AppConfig = .default,
+        search: String = ""
     ) -> Bool {
         NSApp.appearance = NSAppearance(named: appearance)
         let model = SettingsModel(url: scratch, config: config)
-        let controller = SettingsWindowController(model: model, section: section)
+        let controller = SettingsWindowController(
+            model: model,
+            section: section,
+            search: search
+        )
         guard let window = controller.window else { return false }
         window.appearance = NSAppearance(named: appearance)
         window.title = SettingsView.title(for: section) ?? section
