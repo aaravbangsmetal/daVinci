@@ -133,7 +133,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusDim: 0.2,
         focusDuration: 0.15,
         structuralDuration: 0.2,
-        focusVeil: .underPageBackgroundColor,
+        focusVeil: fallbackWindowTone,
         panePaper: fallbackPanePaper,
         focusedPaper: fallbackPanePaper,
         paneTintAlpha: 0.84,
@@ -163,6 +163,22 @@ public struct WorkspaceChrome: @unchecked Sendable {
             layer.borderWidth = 0.5
         }
     )
+
+    /// The window base tone with the behind-window material's measured step,
+    /// without importing the token module into the standalone Workspace build.
+    static var fallbackWindowTone: NSColor {
+        NSColor(name: nil) { appearance in
+            var result = NSColor.windowBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                result = NSColor.windowBackgroundColor.blended(
+                    withFraction: 0.05,
+                    of: dark ? .white : .black
+                ) ?? result
+            }
+            return result
+        }
+    }
 
     /// The pane paper with the one dark-appearance tone step, without
     /// importing the token module into the standalone Workspace build.

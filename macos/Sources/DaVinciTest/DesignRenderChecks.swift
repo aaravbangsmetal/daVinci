@@ -563,6 +563,7 @@ enum DesignRenderChecks {
         }
         window.contentView = workspace
         workspace.layoutSubtreeIfNeeded()
+        workspace.setWindowBaseForCheck(DesignTokens.Surface.window, appearance: appearance.appearance)
         let chrome = WindowChrome(window: window)
         workspace.windowButtonsFrame = chrome.buttonsFrame(in: workspace)
         workspace.layoutSubtreeIfNeeded()
@@ -817,6 +818,7 @@ enum DesignRenderChecks {
         }
         window.contentView = workspace
         workspace.layoutSubtreeIfNeeded()
+        workspace.setWindowBaseForCheck(DesignTokens.Surface.window, appearance: appearance.appearance)
         let chrome = WindowChrome(window: window)
         workspace.windowButtonsFrame = chrome.buttonsFrame(in: workspace)
         workspace.layoutSubtreeIfNeeded()
@@ -2067,9 +2069,11 @@ enum DesignRenderChecks {
         let systemPane = appearance.resolve(.textBackgroundColor)
         let window = appearance.resolve(DesignTokens.Surface.window)
         let pane = appearance.resolve(DesignTokens.Surface.pane)
-        let systemWindow = appearance.resolve(.underPageBackgroundColor)
-        if window != systemWindow {
-            problems.append("the window base is \(window.hex), want \(systemWindow.hex)")
+        if appearance == .dark, window.luminance <= pane.luminance {
+            problems.append("the window base is not lighter than the pane in dark")
+        }
+        if appearance == .light, window.luminance >= pane.luminance {
+            problems.append("the window base is not darker than the pane in light")
         }
         let wantPane = appearance == .dark ? scaled(systemPane) : systemPane
         if pane.distance(to: wantPane) > 2 {

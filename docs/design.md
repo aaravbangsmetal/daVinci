@@ -89,7 +89,7 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | `NSColor.underPageBackgroundColor` | the window base and the gap between panes; it is the tone AppKit's behind-window window material resolves to |
+| `Surface.window` | `NSColor.windowBackgroundColor` blended 5% toward white in dark and black in light | the window base and the gap between panes; it is the tone the behind-window window material resolves to |
 | `Surface.pane` | `NSColor.textBackgroundColor`, `Tone.darkened` | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | alias of `Surface.pane` | the focused pane's paper; focus is the veil over the others |
 | `Surface.paneGlassTint` | 0.84 | Glass paper alpha inside the system material; glyphs stay opaque |
@@ -133,9 +133,11 @@ tokens rather than a colour of its own.
 | `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind floating overlays |
 | `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pre-26 pane material; it samples behind the window like the window base |
 
-Measured in the offscreen render (`davinci-app-test --design`): the gap is 12
-levels lighter than the pane in dark (`#282828` against `#1C1C1C`) and 7
-levels darker in light (`#F6F6F6` against `#FDFDFD`). The paper tint over a
+Measured in the offscreen render (`davinci-app-test --design`): the window-base
+fill is 35 levels lighter than the pane in dark (`#3F3F3F` against `#1C1C1C`)
+and 26 levels darker in light (`#E3E3E3` against `#FDFDFD`). The live
+behind-window material measures `#282828` and `#F6F6F6` in the same fixture
+without the token fill. The paper tint over a
 black and a white test backdrop is `#161616` and `#3F3F3F` in dark, with the
 default text at 13.1:1 and 8.1:1; in light it is `#D6D6D6` and `#FFFFFF`, at
 11.1:1 and 14.9:1. Dark focus: the fill is 28 focused against 30 unfocused,

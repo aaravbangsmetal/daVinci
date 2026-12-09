@@ -122,6 +122,9 @@ public final class SplitWorkspaceView: NSView {
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
+    /// A plain token fill behind the material for offscreen renders, where
+    /// WindowServer cannot draw a material.
+    private let windowBaseForCheck = NSView()
     private var contentViews: [WorkspaceID: NSView] = [:]
     private var placeholders: [WorkspaceID: WorkspacePanePlaceholderView] = [:]
     private var pendingRatios: [WorkspaceID: Double] = [:]
@@ -622,6 +625,26 @@ public final class SplitWorkspaceView: NSView {
     func setFullScreenForCheck(_ value: Bool) {
         forcedFullScreenForCheck = value
         setFullScreen(value)
+    }
+
+    /// Test access: an offscreen render cannot show the behind-window
+    /// material, so it paints the window base token instead.
+    func setWindowBaseForCheck(_ color: NSColor?, appearance: NSAppearance) {
+        material.isHidden = color != nil
+        guard let color else {
+            windowBaseForCheck.removeFromSuperview()
+            return
+        }
+        windowBaseForCheck.frame = bounds
+        windowBaseForCheck.autoresizingMask = [.width, .height]
+        windowBaseForCheck.wantsLayer = true
+        if windowBaseForCheck.superview == nil {
+            addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
+        }
+        appearance.performAsCurrentDrawingAppearance {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            windowBaseForCheck.layer?.backgroundColor = resolved.cgColor
+        }
     }
 
     var isFullScreenForChecks: Bool { isFullScreen }

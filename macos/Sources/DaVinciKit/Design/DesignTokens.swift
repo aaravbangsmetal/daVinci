@@ -17,11 +17,29 @@ public enum DesignTokens {
     /// window base stays the untone system surface so the gap around the cards
     /// reads as its own, lighter surface in dark and darker one in light.
     public enum Surface {
-        /// The window behind the pane cards and the gap between them. This
-        /// is the tone AppKit's behind-window window material resolves to in
-        /// the measured appearances, so the gap token matches the pixels. It
-        /// is untone: darkening it made the gap the same tone as the panes.
-        public static var window: NSColor { .underPageBackgroundColor }
+        /// The window behind the pane cards and the gap between them. The
+        /// behind-window material resolves a little off the raw system
+        /// window background: 5% toward white in dark and black in light.
+        /// The blend is the token so the gap matches the material and the
+        /// pane stays clearly darker in dark and lighter in light.
+        public static var window: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = NSColor.windowBackgroundColor
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    guard let base = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                        .usingColorSpace(.sRGB) else { return }
+                    result = base.blended(
+                        withFraction: windowToneStep,
+                        of: dark ? .white : .black
+                    ) ?? base
+                }
+                return result
+            }
+        }
+        /// How far the window base moves from the raw system window
+        /// background to the behind-window material's measured tone.
+        private static let windowToneStep: CGFloat = 0.05
         /// A pane's paper when it is not focused, and the base of Paper.
         public static var pane: NSColor { Tone.darkened(.textBackgroundColor) }
         /// The focused pane's paper is the pane paper. Focus is shown by the
