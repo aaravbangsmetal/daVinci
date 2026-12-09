@@ -16,6 +16,52 @@ public enum RemoteChecks {
         profileChecks(check)
         fileDropChecks(check)
         uploadSessionChecks(check)
+        connectionReasonChecks(check)
+    }
+
+    private static func connectionReasonChecks(_ check: (String, Bool) -> Void) {
+        func reason(_ detail: String, port: UInt16? = nil) -> String {
+            TerminalFailure.remoteUnreachable(detail: detail).connectionReason(port: port)
+        }
+
+        check(
+            "remote reason: an unresolved host becomes one sentence",
+            reason("ssh: Could not resolve hostname build.example: nodename nor servname provided, or not known")
+                == "The host name could not be found."
+        )
+        check(
+            "remote reason: a refused connection names the port",
+            reason("ssh: connect to host build.example port 2222: Connection refused", port: 2222)
+                == "The connection was refused on port 2222."
+        )
+        check(
+            "remote reason: a refused connection without a port stays short",
+            reason("ssh: connect to host build.example port 22: Connection refused")
+                == "The connection was refused."
+        )
+        check(
+            "remote reason: a timeout becomes one sentence",
+            reason("ssh: connect to host build.example port 22: Operation timed out")
+                == "The connection timed out."
+        )
+        check(
+            "remote reason: a changed host key is named",
+            reason("Host key verification failed.") == "The saved host key does not match this machine."
+        )
+        check(
+            "remote reason: a rejected login is named",
+            reason("Permission denied (publickey).") == "The server rejected the login."
+        )
+        check(
+            "remote reason: unknown text passes through unchanged",
+            reason("The SSH transport could not start.")
+                == "The SSH transport could not start."
+        )
+        check(
+            "remote reason: an engine mismatch keeps its own detail",
+            TerminalFailure.versionMismatch(detail: "The terminal engines differ.")
+                .connectionReason() == "The terminal engines differ."
+        )
     }
 
     private static func hostChecks(_ check: (String, Bool) -> Void) {

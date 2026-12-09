@@ -72,7 +72,7 @@ enum ChromeChecks {
         )
         check(
             "chrome: File lists, renames and closes sessions",
-            file?.items.contains { $0.title == "Open Session" } == true
+            file?.items.contains { $0.title == "Sessions" } == true
                 && file?.items.contains { $0.title == "Rename Session\u{2026}" } == true
                 && file?.items.first { $0.title == "Close Session" }?.keyEquivalent == "w"
         )

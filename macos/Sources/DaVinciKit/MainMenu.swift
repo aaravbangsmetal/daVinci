@@ -70,7 +70,7 @@ public enum MainMenuBuilder {
         }
     }
 
-    /// Set one item from its action. The dynamic Open Session items call this
+    /// Set one item from its action. The dynamic Sessions items call this
     /// after they are rebuilt from the live session list.
     public static func fixKeyEquivalent(
         of item: NSMenuItem,
@@ -254,7 +254,7 @@ public enum MainMenuBuilder {
         )
         menu.addItem(.separator())
 
-        menu.addItem(openSessionItem(commandTarget: commandTarget))
+        menu.addItem(sessionsItem(commandTarget: commandTarget))
 
         addCommand(
             to: menu,
@@ -328,29 +328,27 @@ public enum MainMenuBuilder {
     }
 
     /// The placeholder list. With a delegate installed, AppKit calls
-    /// `menuNeedsUpdate` and the delegate replaces these with the live session
-    /// names. The placeholders keep every open-session action in the shortcut
-    /// catalogue even before a daemon answers.
-    private static func openSessionItem(commandTarget: AnyObject?) -> NSMenuItem {
-        let open = NSMenuItem(title: "Open Session", action: nil, keyEquivalent: "")
-        let sessions = NSMenu(title: "Open Session")
+    /// `menuNeedsUpdate` and the delegate rebuilds it into one section per
+    /// machine. The numbered placeholders keep every open-session action in
+    /// the shortcut catalogue even before a daemon answers.
+    private static func sessionsItem(commandTarget: AnyObject?) -> NSMenuItem {
+        let sessionsItem = NSMenuItem(title: "Sessions", action: nil, keyEquivalent: "")
+        let sessions = NSMenu(title: "Sessions")
         sessions.autoenablesItems = false
         sessions.delegate = commandTarget as? NSMenuDelegate
         for index in 0..<9 {
             guard let action = ShortcutAction.openSession(at: index + 1) else { continue }
             let item = NSMenuItem(
                 title: "Session \(index + 1)",
-                action: #selector(AppDelegate.openSession(_:)),
+                action: nil,
                 keyEquivalent: ""
             )
-            item.target = commandTarget
-            item.representedObject = NSNumber(value: index)
             item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
             item.isEnabled = false
             sessions.addItem(item)
         }
-        open.submenu = sessions
-        return open
+        sessionsItem.submenu = sessions
+        return sessionsItem
     }
 
     // MARK: - Edit

@@ -50,15 +50,15 @@ enum MenuChecks {
             "menu: File keeps the session list and adds the navigation commands",
             itemTitles(menu.items[1].submenu) == [
                 "New Session", "New Window", "Add Remote Host\u{2026}",
-                "Go to Directory\u{2026}", "Open Session", "Next Session",
+                "Go to Directory\u{2026}", "Sessions", "Next Session",
                 "Previous Session", "First Session", "Last Session",
                 "Rename Session\u{2026}", "Close Session",
                 "Close Pane", "Close Window", "Reopen Closed Pane",
             ]
         )
         check(
-            "menu: Open Session offers nine numbered placeholders before a daemon answers",
-            (submenu(titled: "Open Session", in: menu)?.items ?? []).map(\.title)
+            "menu: Sessions offers nine numbered placeholders before a daemon answers",
+            (submenu(titled: "Sessions", in: menu)?.items ?? []).map(\.title)
                 == (1...9).map { "Session \($0)" }
         )
         check(

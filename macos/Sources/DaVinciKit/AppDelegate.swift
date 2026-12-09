@@ -73,7 +73,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         FinderPanelController.shared.connectionCandidate = { query in
             MachineHost.candidate(from: query).map { FinderItem.connectMachine(host: $0) }
         }
-        // The device switcher lists this Mac's sessions too. They live on the
+        // The Sessions menu lists this Mac's sessions too. They live on the
         // delegate, so lend them to the controller instead of copying the
         // window registry.
         machines.windowSession = { [weak self] candidate in
@@ -81,6 +81,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             if candidate === self.window { return self.terminalSession }
             return self.extraSessions[ObjectIdentifier(candidate)]
         }
+        machines.makeLocalWindow = { [weak self] in self?.openWindow() }
+        machines.shortcuts = configStore?.config.shortcuts ?? .defaults
         self.machines = machines
 
         let container = NSView(frame: window.contentLayoutRect)
@@ -510,42 +512,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     // MARK: - Sessions
 
-    /// Rebuild the open-session list from the key window's session. AppKit
-    /// calls this just before the menu appears, so no polling is needed. Each
-    /// item carries the live chord of its numbered action, so a rebind shows
-    /// here even though the list itself is rebuilt from session names.
+    /// Rebuild File › Sessions from the machine workspace. AppKit calls this
+    /// just before the menu appears, so no polling is needed. The controller
+    /// assigns the live numbered chords, so a rebind shows here too.
     public func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu.title == "Open Session" else { return }
-        menu.removeAllItems()
-        guard let session = activeTerminalSession else { return }
-        let registry = configStore?.config.shortcuts ?? .defaults
-        for (index, name) in session.sessionNames.enumerated() {
-            let item = NSMenuItem(
-                title: name,
-                action: #selector(openSession(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = NSNumber(value: index)
-            if let action = ShortcutAction.openSession(at: index + 1) {
-                item.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
-                MainMenuBuilder.fixKeyEquivalent(
-                    of: item,
-                    binding: registry.binding(for: action)
-                )
-            }
-            item.state = index == session.selectedTabIndex ? .on : .off
-            item.isEnabled = true
-            menu.addItem(item)
-        }
-    }
-
-    @objc public func openSession(_ sender: Any?) {
-        guard let index = (sender as? NSMenuItem)?.representedObject as? NSNumber,
-              let session = activeTerminalSession
-        else { return }
-        session.selectTab(at: index.intValue)
-        activeWindow?.makeKeyAndOrderFront(nil)
+        guard menu.title == "Sessions" else { return }
+        machines?.rebuildSessionsMenu(menu, currentWindow: activeWindow)
     }
 
     private func selectRelativeSession(_ delta: Int) {
@@ -827,6 +799,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 MainMenuBuilder.applyShortcuts(config.shortcuts, to: menu)
             }
             FinderPanelController.shared.shortcuts = config.shortcuts
+            self?.machines?.shortcuts = config.shortcuts
             self?.settingsModel?.applyExternal(config)
             self?.applyChromeConfig(config)
         }

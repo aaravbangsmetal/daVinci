@@ -14,11 +14,11 @@ enum MachineChecks {
         remoteWindowChecks(check)
         savedMachineChecks(check)
         quickConnectChecks(check)
-        switcherChecks(check)
-        switcherWindowChecks(check)
+        menuModelChecks(check)
+        sessionMenuChecks(check)
     }
 
-    private static func switcherChecks(_ check: (String, Bool) -> Void) {
+    private static func menuModelChecks(_ check: (String, Bool) -> Void) {
         let localID = MachineID()
         let remoteID = MachineID()
         let otherID = MachineID()
@@ -26,7 +26,7 @@ enum MachineChecks {
               let otherHost = MachineHost(rawValue: "ops@web.example"),
               let savedHost = MachineHost(rawValue: "saved.example")
         else {
-            check("device switcher: test hosts parse", false)
+            check("sessions menu: test hosts parse", false)
             return
         }
 
@@ -54,195 +54,226 @@ enum MachineChecks {
             ),
         ]
         let devices = [
-            MachineSwitcherDevice(
+            MachineMenuDevice(
                 id: localID, displayName: "This Mac", state: .connected,
                 isLocal: true, host: nil, sessions: localSessions
             ),
-            MachineSwitcherDevice(
+            MachineMenuDevice(
                 id: remoteID, displayName: host.displayName, state: .connected,
                 isLocal: false, host: host, sessions: remoteSessions
             ),
-            MachineSwitcherDevice(
+            MachineMenuDevice(
                 id: otherID, displayName: otherHost.displayName,
                 state: .connecting(attempt: 1), isLocal: false, host: otherHost,
                 sessions: []
             ),
         ]
 
-        let sections = MachineSwitcherModel.sections(
+        let sections = MachineMenuModel.sections(
             currentMachine: localID,
             devices: devices,
             savedHosts: [host, savedHost],
             currentWindow: currentWindow
         )
-        check("device switcher: the current device comes first", sections.first?.title == "This Mac")
+        check("sessions menu: the current machine comes first", sections.first?.title == "This Mac")
         check(
-            "device switcher: the current local device lists every session and window",
+            "sessions menu: the current machine lists every session and window",
             sections[0].items.map(\.title) == ["sirius", "vega", "altair"]
         )
         check(
-            "device switcher: only the current window's selected session is checked",
+            "sessions menu: only the current window's selected session is checked",
             sections[0].items.map(\.isChecked) == [true, false, false]
         )
         check(
-            "device switcher: the other connected machine follows with its session",
+            "sessions menu: the current local section offers no disconnect",
+            !sections[0].items.contains {
+                $0.command == .disconnect(localID) || $0.command == .connect(localID)
+            }
+        )
+        check(
+            "sessions menu: another connected machine follows with its session",
             sections[1].title == host.displayName
-                && sections[1].items.map(\.title) == ["andromeda"]
+                && sections[1].items.map(\.title) == ["andromeda", MachineMenuModel.disconnectTitle]
         )
         check(
-            "device switcher: a connecting machine shows its state before its sessions",
-            sections[2].items.map(\.title) == ["Connecting\u{2026}", MachineSwitcherModel.noSessionsTitle]
-                && sections[2].items.allSatisfy { $0.command == nil && !$0.isEnabled }
+            "sessions menu: a connecting machine shows its state before its sessions",
+            sections[2].items.map(\.title)
+                == ["Connecting\u{2026}", MachineMenuModel.noSessionsTitle, MachineMenuModel.disconnectTitle]
+                && sections[2].items.first?.command == nil
+                && sections[2].items.first?.isEnabled == false
         )
         check(
-            "device switcher: saved hosts exclude the machines already open",
+            "sessions menu: saved hosts exclude the machines already open",
             sections.contains { section in
-                section.title == MachineSwitcherModel.savedHostsTitle
+                section.title == MachineMenuModel.savedHostsTitle
                     && section.items.map(\.title) == ["saved.example"]
                     && section.items.first?.command == .connectHost(savedHost)
             }
         )
         check(
-            "device switcher: This Mac offers Add Remote Host but no disconnect",
-            sections.last?.items.map(\.title) == [MachineSwitcherModel.addRemoteHostTitle]
+            "sessions menu: the last group offers Add Remote Host",
+            sections.last?.items.map(\.title) == [MachineMenuModel.addRemoteHostTitle]
                 && sections.last?.items.first?.command == .addRemoteHost
         )
 
-        let remoteCurrent = MachineSwitcherModel.sections(
+        let remoteCurrent = MachineMenuModel.sections(
             currentMachine: remoteID,
             devices: devices,
             savedHosts: [],
             currentWindow: remoteWindow
         )
-        check("device switcher: the current remote machine moves to the top", remoteCurrent.first?.title == host.displayName)
+        check("sessions menu: the current remote machine moves to the top", remoteCurrent.first?.title == host.displayName)
         check(
-            "device switcher: the current remote session is checked",
+            "sessions menu: the current remote session is checked",
             remoteCurrent.first?.items.first?.isChecked == true
         )
         check(
-            "device switcher: the current remote machine offers Disconnect",
-            remoteCurrent.last?.items.contains {
-                $0.title == "Disconnect" && $0.command == .disconnect(remoteID)
+            "sessions menu: the current remote machine offers Disconnect",
+            remoteCurrent.first?.items.contains {
+                $0.title == MachineMenuModel.disconnectTitle
+                    && $0.command == .disconnect(remoteID)
             } == true
         )
 
         let closedRemote = [
             devices[0],
-            MachineSwitcherDevice(
+            MachineMenuDevice(
                 id: remoteID, displayName: host.displayName,
                 state: .disconnected(reason: .closed), isLocal: false, host: host,
                 sessions: []
             ),
         ]
-        let closed = MachineSwitcherModel.sections(
+        let closed = MachineMenuModel.sections(
             currentMachine: remoteID,
             devices: closedRemote,
             savedHosts: [],
             currentWindow: nil
         )
         check(
-            "device switcher: a disconnected machine shows its quiet state and no sessions",
-            closed.first?.items.map(\.title) == ["Disconnected", MachineSwitcherModel.noSessionsTitle]
+            "sessions menu: a disconnected machine shows its quiet state and no sessions",
+            closed.first?.items.map(\.title)
+                == ["Disconnected", MachineMenuModel.noSessionsTitle, MachineMenuModel.connectTitle]
         )
         check(
-            "device switcher: a disconnected current machine offers Connect",
-            closed.last?.items.contains {
-                $0.title == "Connect" && $0.command == .connect(remoteID)
+            "sessions menu: a disconnected current machine offers Connect",
+            closed.first?.items.contains {
+                $0.title == MachineMenuModel.connectTitle && $0.command == .connect(remoteID)
             } == true
         )
-
-        let closedElsewhere = MachineSwitcherModel.sections(
-            currentMachine: localID,
-            devices: closedRemote,
-            savedHosts: [],
-            currentWindow: currentWindow
-        )
         check(
-            "device switcher: a disconnected machine elsewhere can be connected",
-            closedElsewhere.contains { section in
-                section.title == host.displayName
-                    && section.items.contains {
-                        $0.title == "Connect" && $0.command == .connect(remoteID)
-                    }
-            }
+            "sessions menu: a disconnected machine elsewhere can be connected",
+            {
+                let elsewhere = MachineMenuModel.sections(
+                    currentMachine: localID,
+                    devices: closedRemote,
+                    savedHosts: [],
+                    currentWindow: currentWindow
+                )
+                return elsewhere.contains { section in
+                    section.title == host.displayName
+                        && section.items.contains {
+                            $0.title == MachineMenuModel.connectTitle
+                                && $0.command == .connect(remoteID)
+                        }
+                }
+            }()
         )
     }
 
-    private static func switcherWindowChecks(_ check: (String, Bool) -> Void) {
+    private static func sessionMenuChecks(_ check: (String, Bool) -> Void) {
         let controller = MachineWorkspaceController(version: "test", windowMenu: nil)
         let window = AppWindow.make(version: "test")
         controller.adopt(window)
-
-        check("device switcher: adopting a window adds one title bar accessory", window.titlebarAccessoryViewControllers.count == 1)
         check(
-            "device switcher: the accessory sits at the trailing edge",
-            window.titlebarAccessoryViewControllers.first?.layoutAttribute == .trailing
+            "sessions menu: adopting a window adds no title bar accessory",
+            window.titlebarAccessoryViewControllers.isEmpty
         )
-        if let accessory = window.titlebarAccessoryViewControllers.first,
-           let popup = accessory.view as? NSPopUpButton {
-            check("device switcher: the control is a pull-down button", popup.pullsDown)
-            check("device switcher: the control has its accessibility identifier", popup.accessibilityIdentifier() == "device.switcher")
-            check(
-                "device switcher: the control has a label and value",
-                popup.accessibilityLabel() == "Device"
-                    && (popup.accessibilityValue() as? String)?.contains("This Mac") == true
-            )
-            check(
-                "device switcher: the button names the current device",
-                popup.menu?.items.first?.title == "This Mac"
-            )
-            check(
-                "device switcher: the accessory is not part of the standard buttons",
-                window.standardWindowButton(.closeButton)?.superview !== popup
-                    && !(popup.isDescendant(of: window.standardWindowButton(.closeButton) ?? NSView()))
-            )
-        } else {
-            check("device switcher: the accessory holds a pull-down button", false)
+        check(
+            "sessions menu: an unbound window belongs to This Mac",
+            controller.machine(for: window).isLocal
+        )
+        check(
+            "sessions menu: the current window has one session row",
+            controller.sessions(for: controller.localMachineID).count == 1
+        )
+
+        let file = NSMenu(title: "File")
+        let sessions = NSMenu(title: "Sessions")
+        let sessionsItem = NSMenuItem(title: "Sessions", action: nil, keyEquivalent: "")
+        sessionsItem.submenu = sessions
+        file.addItem(sessionsItem)
+        controller.rebuildSessionsMenu(sessions, currentWindow: window)
+        let headers = sessions.items
+            .filter { $0.isSeparatorItem == false && $0.action == nil && $0.isEnabled }
+            .map(\.title)
+        check(
+            "sessions menu: this Mac leads the live menu",
+            headers.first == "This Mac"
+        )
+        check(
+            "sessions menu: the live menu keeps Add Remote Host last",
+            sessions.items.last?.title == MachineMenuModel.addRemoteHostTitle
+        )
+        let numbered = sessions.items.filter {
+            $0.identifier.map { ShortcutAction(rawValue: $0.rawValue) != nil } ?? false
         }
-        check("device switcher: an unbound window belongs to This Mac", controller.machine(for: window).isLocal)
-        check("device switcher: the current window has one session row", controller.sessions(for: controller.localMachineID).count == 1)
+        check(
+            "sessions menu: the live session rows keep the number keys",
+            numbered.contains {
+                $0.identifier?.rawValue == ShortcutAction.openSession1.rawValue
+                    && $0.keyEquivalent == "1"
+            }
+        )
+        let count = sessions.items.count
+        controller.rebuildSessionsMenu(sessions, currentWindow: window)
+        check(
+            "sessions menu: a rebuild replaces rather than appends",
+            sessions.items.count == count
+        )
 
         let second = AppWindow.make(version: "test")
         second.title = "rigel"
         controller.adopt(second)
         check(
-            "device switcher: a second local window joins the session list",
+            "sessions menu: a second local window joins the session list",
             controller.sessions(for: controller.localMachineID).map(\.title).contains("rigel")
         )
         if let summary = controller.sessions(for: controller.localMachineID)
             .first(where: { $0.title == "rigel" }) {
             check(
-                "device switcher: selecting a session brings its window forward",
+                "sessions menu: selecting a session brings its window forward",
                 controller.selectSession(windowID: summary.windowID, tabIndex: summary.tabIndex)
             )
         } else {
-            check("device switcher: selecting a session brings its window forward", false)
+            check("sessions menu: selecting a session brings its window forward", false)
         }
         second.orderOut(nil)
 
         let host = MachineHost(rawValue: "guest;invalid@build.example")!
-        let remoteWindow = controller.connect(to: host)
+        let remoteWindow = controller.connect(to: host, from: window)
         let remoteID = controller.machine(for: remoteWindow).id
-        check("device switcher: a connected host joins the machine order", controller.machinesInOrder.contains { $0.id == remoteID && $0.host == host })
-        check("device switcher: the remote window has one session row", controller.sessions(for: remoteID).count == 1)
         check(
-            "device switcher: the remote window has its own device control",
-            remoteWindow.titlebarAccessoryViewControllers.count == 1
+            "sessions menu: a connected host joins the machine order",
+            controller.machinesInOrder.contains { $0.id == remoteID && $0.host == host }
+        )
+        check(
+            "sessions menu: the remote window has no title bar accessory",
+            remoteWindow.titlebarAccessoryViewControllers.isEmpty
         )
 
         controller.disconnect(remoteID)
         check(
-            "device switcher: disconnecting releases the remote session",
+            "sessions menu: disconnecting releases the remote session",
             controller.sessions(for: remoteID).isEmpty
         )
         check(
-            "device switcher: disconnecting marks the machine disconnected",
+            "sessions menu: disconnecting marks the machine disconnected",
             controller.machinesInOrder.first { $0.id == remoteID }?.state
                 == .disconnected(reason: .closed)
         )
-        check("device switcher: disconnecting hides the remote window", !remoteWindow.isVisible)
+        check("sessions menu: disconnecting hides the remote window", !remoteWindow.isVisible)
         check(
-            "device switcher: a disconnected machine stays in the menu",
+            "sessions menu: a disconnected machine stays in the menu",
             controller.machinesInOrder.contains { $0.id == remoteID && $0.host == host }
         )
         window.orderOut(nil)
@@ -263,15 +294,27 @@ enum MachineChecks {
         check("quick connect: empty is rejected", parse("  ") == nil)
 
         let panel = QuickConnectPanel()
-        check("quick connect: the field names every form", panel.placeholder.contains("ssh://user@host")
-            && panel.placeholder.contains("user@host")
-            && panel.placeholder.contains("saved host"))
-        check("quick connect: an empty query has no rows", panel.rows.isEmpty && panel.caption == nil)
+        check("quick connect: the placeholder names the accepted forms",
+            panel.placeholder == "user@host or a saved host")
+        check(
+            "quick connect: the field is a large native search field",
+            panel.fieldControlSize == .large
+        )
+        check("quick connect: the field has no focus ring", panel.fieldFocusRingType == .none)
+        check("quick connect: an empty query has no rows", panel.rows.isEmpty)
+        check(
+            "quick connect: an empty query shows the SSH hint",
+            panel.hint == "Type an SSH destination, like user@host:22"
+        )
         panel.enter("a.example")
         check(
-            "quick connect: a typed host shows the connect row",
+            "quick connect: a typed host shows the destination row first",
             panel.rows.first == .connect(MachineHost(rawValue: "a.example")!)
                 && panel.selectedRow == panel.rows.first
+        )
+        check(
+            "quick connect: the row names the SSH destination",
+            panel.rows.first?.title == "SSH to \u{201C}a.example\u{201D}"
         )
         panel.enter("deploy@build.example:2222")
         check(
@@ -281,13 +324,13 @@ enum MachineChecks {
 
         let invalid = QuickConnectPanel()
         invalid.enter("bad host")
-        check("quick connect: invalid text shows no connect row", !invalid.rows.contains {
-            if case .connect = $0 { return true }
-            return false
-        })
-        check("quick connect: invalid text shows a quiet caption", invalid.caption != nil)
+        check("quick connect: invalid text shows no rows", invalid.rows.isEmpty)
+        check(
+            "quick connect: invalid text shows the error line",
+            invalid.hint == "Not an SSH destination. Use user@host or ssh://user@host:port"
+        )
         invalid.enter("")
-        check("quick connect: an empty query is quiet", invalid.caption == nil)
+        check("quick connect: clearing the field returns the hint", invalid.hint != nil && invalid.rows.isEmpty)
 
         guard let saved = SavedMachine.make(
             address: "build.example", user: "deploy", port: "2222", identityFile: "~/.ssh/id_ed25519"
@@ -296,30 +339,73 @@ enum MachineChecks {
             return
         }
         let withSaved = QuickConnectPanel(savedMachines: [saved])
-        check("quick connect: saved hosts are listed below the field", withSaved.rows == [.saved(saved)])
-        check("quick connect: a saved host is first on open", withSaved.selectedRow == .saved(saved))
-        withSaved.enter("deploy@build.example:2222")
-        check("quick connect: an exact saved match is selected first", withSaved.selectedRow == .saved(saved))
+        check(
+            "quick connect: saved hosts wait until the user types",
+            withSaved.rows.isEmpty && withSaved.hint != nil
+        )
+        withSaved.enter("bad host")
+        check(
+            "quick connect: text that is not a destination shows the error line",
+            withSaved.rows.isEmpty && withSaved.hint?.hasPrefix("Not an SSH destination") == true
+        )
+        withSaved.enter("build")
+        check(
+            "quick connect: a substring matches a saved host below the typed row",
+            withSaved.rows.count == 2 && withSaved.rows.last?.isSaved == true
+        )
         withSaved.enter("build.example")
-        check("quick connect: a saved address is selected first", withSaved.selectedRow == .saved(saved))
-        check("quick connect: the selected saved host keeps its key", withSaved.activateSelected() == saved)
-        let afterActivation = QuickConnectPanel(savedMachines: [saved])
-        afterActivation.enter("new.example")
-        check("quick connect: the connect row is first otherwise", afterActivation.selectedRow == .connect(MachineHost(rawValue: "new.example")!))
-        check("quick connect: moving the selection reaches the saved host", {
-            afterActivation.moveSelection(by: 1)
-            return afterActivation.selectedRow == .saved(saved)
-        }())
+        check(
+            "quick connect: a matching saved host follows the typed row",
+            withSaved.rows == [.connect(MachineHost(rawValue: "build.example")!), .saved(saved)]
+        )
+        check(
+            "quick connect: the saved row shows its name and the quiet saved label",
+            withSaved.rows.last?.title == "build.example" && withSaved.rows.last?.isSaved == true
+        )
+        check(
+            "quick connect: the typed row stays selected first",
+            withSaved.selectedRow == .connect(MachineHost(rawValue: "build.example")!)
+        )
+        withSaved.hover(row: 1)
+        check("quick connect: hover moves the selection", withSaved.selectedRow == .saved(saved))
+        withSaved.moveSelection(by: -1)
+        check("quick connect: the keyboard still moves the selection", withSaved.selection == 0)
+        check(
+            "quick connect: the saved host keeps its key",
+            {
+                withSaved.hover(row: 1)
+                return withSaved.activateSelected() == saved
+            }()
+        )
 
         let many = (0..<9).compactMap { index in
             SavedMachine.make(address: "host\(index).example", user: "", port: "", identityFile: "")
         }
         let capped = QuickConnectPanel(savedMachines: many)
-        check("quick connect: the panel shows up to six rows", capped.rows.count == 6)
+        capped.enter("host")
+        check(
+            "quick connect: at most five saved hosts match",
+            capped.rows.filter(\.isSaved).count == 5
+        )
+
+        let tracking = QuickConnectPanel()
+        tracking.enter("a.example")
+        check(
+            "quick connect: every row tracks the pointer",
+            tracking.rowHasTrackingArea(0)
+        )
 
         check(
             "quick connect: the panel uses the token width",
             abs(panel.contentSize.width - DesignTokens.QuickConnect.width) < 0.5
+        )
+        check(
+            "quick connect: the outer radius is concentric with the field",
+            abs(
+                panel.outerCornerRadius
+                    - (panel.fieldHeight / 2 + DesignTokens.Space.m)
+            ) < 0.01
+                && panel.fieldHeight > 0
         )
         check(
             "quick connect: the panel stays compact",

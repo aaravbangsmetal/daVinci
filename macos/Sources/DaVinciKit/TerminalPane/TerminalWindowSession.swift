@@ -126,6 +126,9 @@ public final class TerminalWindowSession: NSObject {
     /// Reports the machine state the title should show. A version mismatch is
     /// a reachable machine, so it stays connected instead of looking offline.
     public var onConnectionStateChange: ((MachineConnectionState) -> Void)?
+    /// Reports a first connection that failed before the window could be shown.
+    /// The cause is the same `TerminalFailure` the overlay would display.
+    public var onStartFailure: ((TerminalFailure) -> Void)?
 
     /// True once the first `window.list` round trip has produced a window.
     public private(set) var isReady = false
@@ -469,6 +472,7 @@ public final class TerminalWindowSession: NSObject {
                 onConnectionStateChange?(.connected)
             } else {
                 onConnectionStateChange?(.disconnected(reason: .network))
+                onStartFailure?(presented)
             }
             presentFailure(presented)
         }
