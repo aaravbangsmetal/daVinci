@@ -25,6 +25,12 @@ enum DesignRenderChecks {
         }
         print("design: writing PNGs to \(out.path)")
         WorkspaceChrome.installDesignTokens()
+        // WindowServer owns the pane material; an offscreen render shows the
+        // paper tint that sits over it. Use a plain host so the pixel checks
+        // are the same on every runner.
+        WorkspaceChrome.current.makePaneSurface = { _, _, _ in
+            WorkspacePaneSurface(view: NSView(), appliesTint: false, installsContent: false)
+        }
         // The offscreen evidence shows the Glass design even on a runner that
         // turns Reduce Transparency on. The fallback has its own check below.
         WorkspaceMotion.reduceTransparencyOverride = false
@@ -1207,7 +1213,9 @@ enum DesignRenderChecks {
         view.appearance = appearance.appearance
         view.wantsLayer = true
         appearance.appearance.performAsCurrentDrawingAppearance {
-            view.layer?.backgroundColor = DesignTokens.Surface.window.cgColor
+            let resolved = DesignTokens.Surface.window.usingColorSpace(.sRGB)
+                ?? NSColor.windowBackgroundColor
+            view.layer?.backgroundColor = resolved.withAlphaComponent(1).cgColor
         }
         return view
     }

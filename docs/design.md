@@ -134,14 +134,14 @@ tokens rather than a colour of its own.
 | `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pre-26 pane material; it samples behind the window like the window base |
 
 Measured in the offscreen render (`davinci-app-test --design`): the window-base
-fill is 35 levels lighter than the pane in dark (`#3F3F3F` against `#1C1C1C`)
-and 26 levels darker in light (`#E3E3E3` against `#FDFDFD`). The live
+fill is 31 levels lighter than the pane in dark (`#3F3F3F` against `#202020`)
+and 23 levels darker in light (`#E3E3E3` against `#FAFAFA`). The live
 behind-window material measures `#282828` and `#F6F6F6` in the same fixture
 without the token fill. The paper tint over a
 black and a white test backdrop is `#161616` and `#3F3F3F` in dark, with the
 default text at 13.1:1 and 8.1:1; in light it is `#D6D6D6` and `#FFFFFF`, at
-11.1:1 and 14.9:1. Dark focus: the fill is 28 focused against 30 unfocused,
-and the title ink 250 against 175. The first text line's glyph top is 3 pt into
+11.1:1 and 14.9:1. Dark focus: the fill is 32 focused against 39 unfocused,
+and the title ink 250 against 180. The first text line's glyph top is 3 pt into
 its cell, so it sits about 45 pt below the pane top with the live measured
 40 pt header (and about 47 pt in the offscreen non-key fixture, whose buttons
 measure 2 pt lower and make a 42 pt header).
