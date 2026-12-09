@@ -42,6 +42,17 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     var marker = lifecycle.CrashMarker.begin(listener.runtime_fd);
     defer marker.clean();
 
+    // The theme record lives beside the runtime directory, so a custom
+    // profile keeps its own theme instead of touching the account state.
+    const state_fd = std.posix.openat(listener.runtime_fd, "..", .{
+        .DIRECTORY = true,
+        .NOFOLLOW = true,
+        .CLOEXEC = true,
+    }, 0) catch -1;
+    defer if (state_fd >= 0) {
+        _ = c.close(state_fd);
+    };
+
     var home_buffer: [c.PATH_MAX]u8 = undefined;
     var socket_path_buffer: [c.PATH_MAX]u8 = undefined;
     const home = daemon.socket.accountHome(&home_buffer) catch "";
@@ -55,6 +66,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     var service = daemon.service.Service.init(std.heap.c_allocator, listener, .{
         .inherited_env = init.environ.block.view().slice,
         .socket_path = socket_path,
+        .theme_store = if (state_fd >= 0) daemon.persist.ThemeStore.init(state_fd) else null,
     }) catch |err| {
         std.debug.print("davincid: could not start the peer service ({s})\n", .{@errorName(err)});
         return 1;
@@ -73,6 +85,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     logger.event(.info, if (marker.previous_crash) "daemon.recovered" else "daemon.start", &.{
         .{ .name = "pid", .value = .{ .number = c.getpid() } },
     });
+    if (service.themeLoad() == .corrupt) logger.event(.warn, "theme.unreadable", &.{});
 
     var relay = daemon.signals.Relay.install(&daemon.signals.termination) catch {
         logger.event(.err, "daemon.signal_install_failed", &.{});
