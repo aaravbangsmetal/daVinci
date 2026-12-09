@@ -584,7 +584,12 @@ enum DesignRenderChecks {
         theme.cacheDisplay(in: theme.bounds, to: rep)
         var problems = reportWindowButtons(window: window, workspace: workspace, rep: rep)
         problems += windowChromeProblems(window: window, workspace: workspace)
-        problems += gapProblems(appearance: appearance, workspace: workspace, rep: rep)
+        // The gap/pane pixels come from a layer render of the workspace: the
+        // window-server material and the title-bar hierarchy are not needed,
+        // and `cacheDisplay` cannot draw the glass paper offscreen on every
+        // runner.
+        let gapShot = snapshot(workspace, appearance: appearance)
+        problems += gapProblems(appearance: appearance, workspace: workspace, shot: gapShot)
         window.contentView = nil
         window.close()
         return WindowRender(shot: rep, problems: problems)
@@ -695,21 +700,17 @@ enum DesignRenderChecks {
     private static func gapProblems(
         appearance: Appearance,
         workspace: SplitWorkspaceView,
-        rep: NSBitmapImageRep
+        shot: Shot
     ) -> [String] {
-        guard let theme = workspace.superview else { return ["no theme frame"] }
-        let shot = shot(from: rep, appearance: appearance)
-        func pixel(x: CGFloat, y: CGFloat) -> RGB {
-            let point = workspace.convert(NSPoint(x: x, y: y), to: theme)
-            let yTop = theme.isFlipped ? point.y : theme.bounds.maxY - point.y
-            return shot[Int(point.x * scale), Int(yTop * scale)]
-        }
         guard let card = workspace.paneCard(workspace.focusedPaneID) else {
             return ["no focused card"]
         }
         let cardFrame = card.convert(card.bounds, to: workspace)
-        let gap = pixel(x: 3, y: workspace.bounds.height / 2)
-        let pane = pixel(x: cardFrame.midX, y: cardFrame.minY + 8)
+        let gap = shot[Int(3 * scale), Int((workspace.bounds.height / 2) * scale)]
+        let pane = shot[
+            Int(cardFrame.midX * scale),
+            Int((cardFrame.minY + 8) * scale)
+        ]
         let delta = abs(gap.luminance - pane.luminance)
         var problems: [String] = []
         if delta < 6 {
@@ -728,27 +729,6 @@ enum DesignRenderChecks {
             appearance.name, gap.hex, gap.luminance, pane.hex, pane.luminance, delta
         ))
         return problems
-    }
-
-    /// Copy a cached bitmap into the top-left `Shot` the other checks read.
-    private static func shot(from rep: NSBitmapImageRep, appearance: Appearance) -> Shot {
-        let width = rep.pixelsWide
-        let height = rep.pixelsHigh
-        var shot = Shot(width: width, height: height, appearance: appearance)
-        guard let data = rep.bitmapData, rep.samplesPerPixel >= 4 else { return shot }
-        let rowBytes = rep.bytesPerRow
-        let samples = rep.samplesPerPixel
-        for y in 0..<min(height, rep.pixelsHigh) {
-            for x in 0..<min(width, rep.pixelsWide) {
-                let source = y * rowBytes + x * samples
-                let target = (y * width + x) * 4
-                shot.pixels[target] = data[source]
-                shot.pixels[target + 1] = data[source + 1]
-                shot.pixels[target + 2] = data[source + 2]
-                shot.pixels[target + 3] = data[source + 3]
-            }
-        }
-        return shot
     }
 
     struct SplitLimitsRender {

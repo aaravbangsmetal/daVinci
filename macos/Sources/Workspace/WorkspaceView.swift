@@ -647,7 +647,10 @@ public final class SplitWorkspaceView: NSView {
             addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
         }
         appearance.performAsCurrentDrawingAppearance {
-            windowBaseForCheck.fillColor = color.usingColorSpace(.sRGB) ?? color
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            windowBaseForCheck.fillColor = resolved
+            wantsLayer = true
+            layer?.backgroundColor = resolved.cgColor
         }
     }
 
