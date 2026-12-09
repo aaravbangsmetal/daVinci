@@ -1,4 +1,5 @@
 import AppKit
+import Workspace
 
 /// The system glass on the functional layer. Callers hand in their content;
 /// the surface wraps it so AppKit can apply the material to the content view
@@ -37,6 +38,39 @@ public enum GlassSurface {
             behindWindow: false,
             cornerCurve: cornerCurve
         )
+    }
+
+    /// A pane card's surface. It fills its host and keeps the card's header
+    /// and body together; the card paints the paper tint itself when the
+    /// backend does not apply one.
+    public static func makePane(
+        content: NSView,
+        cornerRadius: CGFloat,
+        tint: NSColor?
+    ) -> WorkspacePaneSurface {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !forcesFallback {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = cornerRadius
+            glass.tintColor = tint
+            glass.style = .regular
+            glass.contentView = content
+            fill(content, in: glass)
+            glass.setAccessibilityElement(false)
+            return WorkspacePaneSurface(view: glass, appliesTint: true, installsContent: true)
+        }
+        #endif
+
+        let fallback = NSVisualEffectView()
+        fallback.material = DesignRules.paneFallbackMaterial
+        fallback.blendingMode = .behindWindow
+        fallback.state = .followsWindowActiveState
+        fallback.wantsLayer = true
+        fallback.layer?.cornerRadius = cornerRadius
+        fallback.layer?.cornerCurve = .continuous
+        fallback.layer?.masksToBounds = cornerRadius > 0
+        fallback.setAccessibilityElement(false)
+        return WorkspacePaneSurface(view: fallback, appliesTint: false, installsContent: false)
     }
 
     /// A glass surface that is the whole content of a floating panel, so the
@@ -133,6 +167,18 @@ public enum GlassSurface {
             content.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: 0),
         ])
     }
+
+    /// Frame-fill for the pane surface. A pane card can move its content back
+    /// to the card when the material switches to Paper, and constraints that
+    /// still named the old material would then conflict.
+    private static func fill(_ content: NSView, in host: NSView) {
+        content.translatesAutoresizingMaskIntoConstraints = true
+        content.frame = host.bounds
+        content.autoresizingMask = [.width, .height]
+        if content.superview !== host {
+            host.addSubview(content)
+        }
+    }
 }
 
 /// The one fallback value GlassSurface needs. Keeping it here means the
@@ -141,5 +187,9 @@ public enum GlassSurface {
 private enum DesignRules {
     static var glassFallbackMaterial: NSVisualEffectView.Material {
         DesignTokens.Glass.fallbackMaterial
+    }
+
+    static var paneFallbackMaterial: NSVisualEffectView.Material {
+        DesignTokens.Glass.paneFallbackMaterial
     }
 }

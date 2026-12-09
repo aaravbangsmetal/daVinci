@@ -13,47 +13,58 @@ public enum DesignTokens {
 
     /// Semantic system surfaces. The window, pane edges and overlays take
     /// their tone from AppKit, so a theme switch is one appearance change.
-    /// In dark they are one `Tone.darkModeScale` deeper; light does not move.
+    /// The panes take one `Tone.darkModeScale` step deeper in dark; the
+    /// window base stays the untone system surface so the gap around the cards
+    /// reads as its own, lighter surface in dark and darker one in light.
     public enum Surface {
-        /// The window behind the pane cards and the gap between them.
-        public static var window: NSColor { Tone.darkened(.windowBackgroundColor) }
-        /// A pane's paper when it is not focused, and the base of Paper.
-        public static var pane: NSColor { Tone.darkened(.textBackgroundColor) }
-        /// The focused pane's paper. It reads as a raised sheet: a little
-        /// lighter in dark and a little warmer in light. It is built only
-        /// from the semantic text background and label colours, so light and
-        /// dark and Increase Contrast resolve without a fixed value. Resolve
-        /// it inside `performAsCurrentDrawingAppearance`.
-        public static var paneFocused: NSColor {
+        /// The window behind the pane cards and the gap between them. The
+        /// behind-window material resolves a little off the raw system
+        /// window background: 5% toward white in dark and black in light.
+        /// The blend is the token so the gap matches the material and the
+        /// pane stays clearly darker in dark and lighter in light.
+        public static var window: NSColor {
             NSColor(name: nil) { appearance in
-                var paper = NSColor.textBackgroundColor
+                var result = NSColor.windowBackgroundColor
                 appearance.performAsCurrentDrawingAppearance {
-                    let dark =
-                        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    let base = dark ? Tone.deeper(.textBackgroundColor) : .textBackgroundColor
-                    let mix: CGFloat = dark ? 0.06 : 0.04
-                    paper = base.blended(
-                        withFraction: mix,
-                        of: NSColor.labelColor
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    guard let base = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                        .usingColorSpace(.sRGB) else { return }
+                    result = base.blended(
+                        withFraction: windowToneStep,
+                        of: dark ? .white : .black
                     ) ?? base
                 }
-                return paper
+                return result
             }
         }
+        /// How far the window base moves from the raw system window
+        /// background to the behind-window material's measured tone.
+        private static let windowToneStep: CGFloat = 0.05
+        /// A pane's paper when it is not focused, and the base of Paper.
+        public static var pane: NSColor { Tone.darkened(.textBackgroundColor) }
+        /// The focused pane's paper is the pane paper. Focus is shown by the
+        /// veil over the other panes, not by lifting this one, so a focused
+        /// pane can never read lighter than its neighbours.
+        public static var paneFocused: NSColor { pane }
         /// Panels and popovers.
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
-        /// The pane paper's alpha over the system material when the pane
-        /// material is Glass. Glyphs stay fully opaque; Paper draws at 1.
-        public static let paneGlassAlpha: CGFloat = 0.82
-        /// The pre-v2 name for `paneGlassAlpha`. Existing callers keep the
-        /// same value while the name moves.
-        public static let translucentPaneAlpha: CGFloat = paneGlassAlpha
+        /// The pane paper's alpha inside the glass card. The system material
+        /// supplies the rim and the backdrop shift; this tint keeps the paper
+        /// and text legible. 0.84 is the measured value that keeps the default
+        /// text at 7:1 over the darkest and the brightest test backdrop; the
+        /// measurement is in `docs/design.md`.
+        public static let paneGlassTint: CGFloat = 0.84
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use
-    /// this semantic material; neither path draws an edge of its own.
+    /// these semantic materials; neither path draws an edge of its own.
     public enum Glass {
+        /// Floating overlays that sit over the app's content.
         public static var fallbackMaterial: NSVisualEffectView.Material { .popover }
+        /// A pane card samples the desktop behind the window, like the window
+        /// base does. `underWindowBackground` is the semantic material meant
+        /// to sit beneath a window background.
+        public static var paneFallbackMaterial: NSVisualEffectView.Material { .underWindowBackground }
     }
 
     /// The system fills for pointer states. They differ from the pane paper in
@@ -65,13 +76,27 @@ public enum DesignTokens {
         /// The selected quick-connect row. Quiet grey in both appearances; the
         /// accent fill is never used here.
         public static var selected: NSColor { .tertiarySystemFill }
-        /// The pane header capsule at rest. The capsule is a normal control
-        /// surface, not glass.
-        public static var headerControl: NSColor { .quaternarySystemFill }
-        /// The pane header capsule on hover.
-        public static var headerControlHover: NSColor { .tertiarySystemFill }
-        /// The pane header capsule while pressed.
-        public static var headerControlPressed: NSColor { .secondarySystemFill }
+        /// The rounded hover fill under one pane header control. It is the
+        /// pane paper blended toward the label colour, so it follows light,
+        /// dark and Increase Contrast without a fixed colour.
+        public static var headerControlHover: NSColor { paperFill(0.10) }
+        /// The pressed header-control fill, a little further toward the label.
+        public static var headerControlPressed: NSColor { paperFill(0.16) }
+
+        /// Resolve the paper and the label inside the appearance, then blend.
+        /// `blended(withFraction:of:)` needs both inputs already resolved.
+        private static func paperFill(_ fraction: CGFloat) -> NSColor {
+            NSColor(name: nil) { appearance in
+                var result = Surface.pane
+                appearance.performAsCurrentDrawingAppearance {
+                    result = Surface.pane.blended(
+                        withFraction: fraction,
+                        of: .labelColor
+                    ) ?? Surface.pane
+                }
+                return result
+            }
+        }
     }
 
     /// Settings sidebar tints. They are the only decorative chrome colour and
@@ -153,29 +178,28 @@ public enum DesignTokens {
         public static let huge: CGFloat = 32
 
         public static let gap: CGFloat = m
-        /// Inset from the window edge to the first pane card on the sides and
-        /// bottom.
-        public static let paneInset: CGFloat = m
-        /// Top inset from the window edge. Equal to the sides and bottom, so
-        /// the window frame reads as one even margin.
-        public static let windowTopInset: CGFloat = paneInset
+        /// Inset from the window edge to the first pane card on every side.
+        /// The top edge is derived from AppKit's window-button frame; this is
+        /// the value that frame currently resolves to.
+        public static let paneInset: CGFloat = s
         /// Space between two pane cards. It equals the inset and the split
         /// divider, so the window's rhythm is one value.
         public static let paneGap: CGFloat = paneInset
-        public static let panePadding: CGFloat = 10
+        /// Header leading, trailing and bottom inset. It also aligns the
+        /// header mark above column 0 of the terminal text.
+        public static let panePadding: CGFloat = l
         /// Space between the pane header and its terminal grid.
-        public static let paneContentGap: CGFloat = s
+        public static let paneContentGap: CGFloat = xxs
         /// Minimum gap between the standard window buttons and the top-row
-        /// headers' content. The v2 name for `afterWindowButtons`.
-        public static let windowButtonClearance: CGFloat = afterWindowButtons
-        /// Gap between the zoom button's trailing edge and the first pane
-        /// header's content. Equal to the header padding, so the header reads
-        /// as one row with the window buttons. The pre-v2 name.
-        public static let afterWindowButtons: CGFloat = panePadding
-        /// Space between two pane header controls.
-        public static let headerControls: CGFloat = 4
+        /// header's content.
+        public static let windowButtonClearance: CGFloat = l
+        /// Space between the header's kind mark and the title.
+        public static let paneTitleMark: CGFloat = s
+        /// Space between two pane header controls. The pitch is
+        /// `Height.paneControl + headerControls`.
+        public static let headerControls: CGFloat = xxs
         /// Space between a pane header's program name and its path.
-        public static let titleToPath: CGFloat = 6
+        public static let titleToPath: CGFloat = s
         /// A Settings card's inner padding.
         public static let settingsCard: CGFloat = xl
     }
@@ -200,15 +224,13 @@ public enum DesignTokens {
     // MARK: Heights
 
     public enum Height {
-        /// The band at the top of each top-row pane header, so the title rows
-        /// align under AppKit's standard window buttons. The band grows when
-        /// the measured buttons and `Space.windowButtonClearance` need more
-        /// room.
-        public static let titlebarBand: CGFloat = 28
-        /// The pane header capsule's height. Each control is a square of this
-        /// size, and the capsule radius is half of it.
-        public static let paneControl: CGFloat = 26
-        public static let paneHeader: CGFloat = 35
+        /// The pane header row. All panes share it: the measured window
+        /// buttons set the row centre, and the header is twice that centre
+        /// until AppKit reports a different frame.
+        public static let paneHeader: CGFloat = 40
+        /// A pane header control's square box. The four controls plus their
+        /// spacing fit the minimum pane width.
+        public static let paneControl: CGFloat = 22
         public static let row: CGFloat = 28
         /// A Settings sidebar row.
         public static let settingsRow: CGFloat = 32
@@ -255,15 +277,11 @@ public enum DesignTokens {
     public enum Focus {
         /// How far an unfocused pane's veil dims its content.
         public static let inactiveDim: CGFloat = 0.2
-        /// A dimming layer for an unfocused pane. It is black in dark
-        /// appearances and white in light ones, so text contrast falls in both.
-        /// Resolve it inside `performAsCurrentDrawingAppearance`.
-        public static var veil: NSColor {
-            NSColor(name: nil) { appearance in
-                let match = appearance.bestMatch(from: [.darkAqua, .aqua])
-                return match == .darkAqua ? .black : .white
-            }
-        }
+        /// The veil is the window base tone, the same dynamic colour as the
+        /// gap. Over the pane paper it makes an unfocused pane slightly
+        /// lighter and greyer in dark, and greyer in light, so the focused
+        /// pane is the slightly darker, crisper one.
+        public static var veil: NSColor { Surface.window }
     }
 
     // MARK: Icons
@@ -273,8 +291,8 @@ public enum DesignTokens {
         public static let sidebar: CGFloat = 16
         /// A Settings sidebar row's symbol, inside the 20 pt tile.
         public static let settingsTile: CGFloat = 11
-        /// A pane header control's symbol.
-        public static let paneControl: CGFloat = 13
+        /// A pane header control's symbol. Small and quiet next to the title.
+        public static let paneControl: CGFloat = 11
         /// The app icon in the Settings version row.
         public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.

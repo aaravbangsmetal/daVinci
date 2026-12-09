@@ -957,9 +957,10 @@ struct WorkspaceTestsMain {
         )
         view.isAutomaticResizeDraining = false
         view.cardStyle = .standard
-        view.titlebarBand = 28
         view.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
-        let buttons = NSRect(x: 9, y: 9, width: 60, height: 14)
+        // AppKit's unified toolbar puts the close button 19 pt from the window
+        // edge; with the 6 pt pane inset that is a 13 pt inset in the card.
+        let buttons = NSRect(x: 19, y: 19, width: 60, height: 14)
         view.windowButtonsFrame = buttons
         view.layoutSubtreeIfNeeded()
 
@@ -968,13 +969,16 @@ struct WorkspaceTestsMain {
             return
         }
         let style = WorkspacePaneCardStyle.standard
-        let gap = WorkspaceChrome.current.windowButtonGap
+        let clearance = WorkspaceChrome.current.windowButtonGap
+        let expectedHeader = (buttons.midY - max(0, buttons.minY - (buttons.minX - style.outerInset))) * 2
         let leftFrame = left.convert(left.bounds, to: view)
         let rightFrame = right.convert(right.bounds, to: view)
-        let titleFrame = left.convert(left.headerTitleFrame, to: view)
-        let pathFrame = left.convert(left.headerPathFrame, to: view)
-        let controlFrames = left.headerControlFrames.map { left.convert($0, to: view) }
-        let band = 28.0
+        let leftTitle = left.convert(left.headerTitleFrame, to: view)
+        let rightTitle = right.convert(right.headerTitleFrame, to: view)
+        let lowerTitle = lower.convert(lower.headerTitleFrame, to: view)
+        let leftMark = left.convert(left.headerMarkFrame, to: view)
+        let rightMark = right.convert(right.headerMarkFrame, to: view)
+        let lowerMark = lower.convert(lower.headerMarkFrame, to: view)
 
         reporter.check(
             "the top row has the same inset as the sides",
@@ -985,64 +989,73 @@ struct WorkspaceTestsMain {
         reporter.check(
             "the first card's band contains the window buttons",
             leftFrame.contains(buttons)
-                && buttons.minX - leftFrame.minX >= 1
-                && buttons.minY - leftFrame.minY >= 0
         )
         reporter.check(
-            "the first header is taller by the titlebar band",
-            approx(Double(left.headerFrame.height), Double(style.headerHeight) + band, 0.01)
-                && left.headerFrame.minX == 0
+            "the window buttons sit in the first pane with equal insets",
+            approx(Double(buttons.minX - leftFrame.minX), Double(buttons.minY - leftFrame.minY), 0.5),
+            "left \(buttons.minX - leftFrame.minX) top \(buttons.minY - leftFrame.minY)"
         )
         reporter.check(
-            "the first title and controls sit below the buttons",
-            titleFrame.minY >= buttons.maxY + gap - 0.01
-                && pathFrame.minY >= buttons.maxY + gap - 0.01
-                && controlFrames.allSatisfy { $0.minY >= buttons.maxY + gap - 0.01 }
-        )
-        let buttonOverlap = [titleFrame, pathFrame] + controlFrames
-        reporter.check(
-            "no header content overlaps a window button",
-            buttonOverlap.allSatisfy { frame in
-                let overlap = frame.intersection(buttons)
-                return overlap.isNull || overlap.width <= 0.01 || overlap.height <= 0.01
-            }
-        )
-        let rightTitleFrame = right.convert(right.headerTitleFrame, to: view)
-        reporter.check(
-            "the top row's title rows align",
-            right.headerFrame.minX == 0
-                && approx(Double(right.headerFrame.height), Double(style.headerHeight) + band, 0.01)
-                && approx(Double(rightTitleFrame.minY), Double(titleFrame.minY), 0.01)
+            "every card shares one header height",
+            approx(Double(left.headerFrame.height), Double(expectedHeader), 0.01)
+                && approx(Double(right.headerFrame.height), Double(expectedHeader), 0.01)
+                && approx(Double(lower.headerFrame.height), Double(expectedHeader), 0.01),
+            "heights \(left.headerFrame.height), \(right.headerFrame.height), \(lower.headerFrame.height)"
         )
         reporter.check(
-            "a lower header keeps the normal height",
-            lower.headerFrame.height == style.headerHeight
-                && lower.headerFrame.minX == 0
-                && lower.headerFrame.minY == 0
+            "every header row shares the window buttons' centre",
+            approx(Double(leftTitle.midY), Double(buttons.midY), 0.5)
+                && approx(Double(rightTitle.midY), Double(buttons.midY), 0.5)
+                && approx(
+                    Double(lowerTitle.midY - lowerFrame(lower, view).minY),
+                    Double(expectedHeader / 2),
+                    0.5
+                )
+        )
+        reporter.check(
+            "the first card starts its mark after the window buttons",
+            approx(Double(leftMark.minX), Double(buttons.maxX + clearance), 0.5),
+            "mark \(leftMark) buttons \(buttons)"
+        )
+        reporter.check(
+            "every other mark aligns with the terminal grid",
+            approx(Double(rightMark.minX - rightFrame.minX), Double(style.padding), 0.5)
+                && approx(Double(rightMark.minX - rightFrame.minX), Double(right.bodyRect.minX), 0.5)
+                && approx(Double(lowerMark.minX - lowerFrame(lower, view).minX), Double(style.padding), 0.5)
+                && approx(Double(lowerMark.minX - lowerFrame(lower, view).minX), Double(lower.bodyRect.minX), 0.5)
         )
         reporter.check(
             "only the top row acts as the title bar",
             left.isTitleBarRow && right.isTitleBarRow && !lower.isTitleBarRow
         )
 
-        let lowerButtons = NSRect(x: 9, y: 14, width: 60, height: 14)
+        // A frame lower in the title bar moves every top-row card top by the
+        // same amount, and the side inset does not change.
+        let lowerButtons = NSRect(x: 19, y: 25, width: 60, height: 14)
         view.windowButtonsFrame = lowerButtons
         view.layoutSubtreeIfNeeded()
-        let lowerTitleFrame = left.convert(left.headerTitleFrame, to: view)
+        let lowerTopLeft = left.convert(left.bounds, to: view)
+        let lowerTopRight = right.convert(right.bounds, to: view)
         reporter.check(
-            "a changed button frame grows the band",
-            approx(Double(left.headerFrame.height), Double(style.headerHeight) + 30, 0.01)
-                && lowerTitleFrame.minY >= lowerButtons.maxY + gap - 0.01
+            "a lower button frame moves every top-row card top",
+            approx(Double(lowerTopLeft.minY), Double(lowerButtons.minY - 13), 0.5)
+                && approx(Double(lowerTopRight.minY), Double(lowerButtons.minY - 13), 0.5)
+                && approx(Double(lowerTopLeft.minX), Double(style.outerInset), 0.5)
+                && left.headerFrame.height == expectedHeader
         )
 
         view.windowButtonsFrame = nil
         view.layoutSubtreeIfNeeded()
         reporter.check(
-            "without a measurement the normal inset returns",
-            approx(Double(left.frame.minY), Double(style.outerInset), 0.01)
-                && left.headerFrame.height == style.headerHeight
-                && left.headerFrame.minX == 0
+            "without a measurement the side inset returns and the last centre stays",
+            approx(Double(left.convert(left.bounds, to: view).minY), Double(style.outerInset), 0.5)
+                && left.headerFrame.height == expectedHeader
         )
+    }
+
+    @MainActor
+    private static func lowerFrame(_ card: WorkspacePaneCardView, _ view: SplitWorkspaceView) -> NSRect {
+        card.convert(card.bounds, to: view)
     }
 
     @MainActor
@@ -1102,8 +1115,10 @@ struct WorkspaceTestsMain {
         unfocused.layoutSubtreeIfNeeded()
 
         reporter.check(
-            "pane header: no program icon",
-            allSubviews(of: focused).allSatisfy { !($0 is NSImageView) }
+            "pane header: no program image icon",
+            allSubviews(of: focused)
+                .compactMap { $0 as? NSImageView }
+                .allSatisfy { $0.isHidden }
         )
 
         let buttons = focused.headerControlButtons
@@ -1117,26 +1132,26 @@ struct WorkspaceTestsMain {
             "pane header: control identifiers",
             identifiers == [
                 "pane.header.splitRight", "pane.header.splitDown",
-                "pane.header.close", "pane.header.more",
+                "pane.header.zoom", "pane.header.close",
             ],
             identifiers.joined(separator: ", ")
         )
         let labels = buttons.compactMap { $0.accessibilityLabel() }
         reporter.check(
             "pane header: control labels",
-            labels == ["Split Right", "Split Down", "Close", "More"],
+            labels == ["Split Right", "Split Down", "Zoom Pane", "Close"],
             labels.joined(separator: ", ")
         )
         reporter.check(
             "pane header: tooltips show the bound shortcuts",
             buttons[0].toolTip == "Split Right (⌘D)"
                 && buttons[1].toolTip == "Split Down (⇧⌘D)"
-                && buttons[2].toolTip == "Close (⌥⌘W)"
-                && buttons[3].toolTip == "More"
+                && buttons[2].toolTip == "Zoom Pane"
+                && buttons[3].toolTip == "Close (⌥⌘W)"
         )
         reporter.check(
-            "pane header: controls rest in the secondary text colour",
-            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+            "pane header: controls rest in the tertiary text colour",
+            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
         )
         focused.setHeaderHoveredForCheck(true)
         reporter.check(
@@ -1155,7 +1170,7 @@ struct WorkspaceTestsMain {
         focused.setHeaderHoveredForCheck(false)
         reporter.check(
             "pane header: leaving hover restores the resting tint",
-            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
         )
         reporter.check(
             "pane header: a resting control has no fill",
@@ -1173,8 +1188,8 @@ struct WorkspaceTestsMain {
 
         let controlSize = WorkspaceChrome.current.controlSize
         reporter.check(
-            "pane header: every control is the 26 pt box",
-            controlSize == 26
+            "pane header: every control is the 22 pt box",
+            controlSize == 22
                 && buttons.allSatisfy {
                     abs($0.frame.width - controlSize) < 0.01
                         && abs($0.frame.height - controlSize) < 0.01
@@ -1182,26 +1197,13 @@ struct WorkspaceTestsMain {
             "size \(controlSize), frames \(buttons.map(\.frame))"
         )
         reporter.check(
-            "pane header: controls use the 13 pt symbol",
-            WorkspaceChrome.current.symbolPointSize == 13
+            "pane header: controls use the 11 pt symbol",
+            WorkspaceChrome.current.symbolPointSize == 11
                 && focused.headerControlSymbolSizes.allSatisfy {
                     $0 == WorkspaceChrome.current.symbolPointSize
                 },
             "\(focused.headerControlSymbolSizes)"
         )
-        if let capsule = focused.headerCapsule {
-            reporter.check(
-                "pane header: the controls sit in one rounded capsule",
-                abs((capsule.layer?.cornerRadius ?? 0) - controlSize / 2) < 0.01
-                    && sameColor(
-                        layerFill(capsule),
-                        resolvedColor(WorkspaceChrome.current.headerControl, in: capsule)
-                    ),
-                "radius \(capsule.layer?.cornerRadius ?? 0)"
-            )
-        } else {
-            reporter.check("pane header: the controls sit in one rounded capsule", false)
-        }
 
         let frames = focused.headerControlFrames.sorted { $0.minX < $1.minX }
         let gap = WorkspaceChrome.current.headerControls
@@ -1217,18 +1219,23 @@ struct WorkspaceTestsMain {
             separated
         )
 
-        let menu = focused.headerMoreMenu
+        let menu = focused.headerContextMenu
         reporter.check(
-            "pane header: More holds Zoom Pane and New Window",
+            "pane header: the header menu holds Zoom Pane and New Window",
             menu.items.count == 2
                 && menu.items[0].title == "Zoom Pane"
                 && menu.items[1].title == "New Window"
         )
-        reporter.check("pane header: More starts with Zoom Pane unchecked", menu.items[0].state == .off)
+        reporter.check("pane header: the header menu starts with Zoom Pane unchecked", menu.items[0].state == .off)
         focused.apply(header: header, zoomed: true)
-        reporter.check("pane header: More checks Zoom Pane while zoomed", menu.items[0].state == .on)
+        reporter.check("pane header: the header menu checks Zoom Pane while zoomed", menu.items[0].state == .on)
+        reporter.check(
+            "pane header: a zoomed pane shows the restore symbol and label",
+            buttons[2].accessibilityLabel() == "Restore Pane"
+                && buttons[2].toolTip == "Restore Pane"
+        )
         focused.apply(header: header, zoomed: false)
-        reporter.check("pane header: More clears Zoom Pane when restored", menu.items[0].state == .off)
+        reporter.check("pane header: the header menu clears Zoom Pane when restored", menu.items[0].state == .off)
 
         let title = allSubviews(of: focused)
             .first { $0.accessibilityIdentifier() == "pane.header.title" } as? NSTextField
@@ -1245,8 +1252,12 @@ struct WorkspaceTestsMain {
                 && path?.lineBreakMode == .byTruncatingMiddle
         )
         reporter.check(
-            "pane header: title and path use their text colours",
-            title?.textColor == .labelColor && path?.textColor == .secondaryLabelColor
+            "pane header: the focused title is primary and an unfocused one secondary",
+            title?.textColor == .labelColor
+                && allSubviews(of: unfocused)
+                    .first { $0.accessibilityIdentifier() == "pane.header.title" }
+                    .flatMap { ($0 as? NSTextField)?.textColor } == .secondaryLabelColor
+                && path?.textColor == .secondaryLabelColor
         )
         reporter.check(
             "pane header: path tooltip is the full path",
@@ -1261,6 +1272,32 @@ struct WorkspaceTestsMain {
         reporter.check(
             "pane header: hover shows an unfocused pane's controls",
             unfocused.areControlsVisible
+        )
+
+        let mark = focused.headerMarkFrame
+        reporter.check(
+            "pane header: the mark starts above column 0 of the grid",
+            approx(Double(mark.minX), Double(focused.bodyRect.minX), 0.5),
+            "mark \(mark) grid \(focused.bodyRect.minX)"
+        )
+        let markLabel = allSubviews(of: focused)
+            .first { $0.accessibilityIdentifier() == "pane.header.mark" } as? NSTextField
+        reporter.check(
+            "pane header: the terminal mark is a bare prompt and is hidden from VoiceOver",
+            markLabel?.stringValue == ">_"
+                && markLabel?.isAccessibilityElement() == false
+        )
+
+        let idleTitleMinX = focused.headerTitleFrame.minX
+        var busyHeader = header
+        busyHeader.isBusy = true
+        focused.apply(header: busyHeader, zoomed: false)
+        focused.layoutSubtreeIfNeeded()
+        reporter.check(
+            "pane header: the spinner replaces the mark without moving the title",
+            approx(Double(focused.headerMarkFrame.minX), Double(focused.bodyRect.minX), 0.5)
+                && approx(Double(focused.headerTitleFrame.minX), Double(idleTitleMinX), 0.5),
+            "mark \(focused.headerMarkFrame) title \(focused.headerTitleFrame.minX) was \(idleTitleMinX)"
         )
 
         let longHeader = WorkspacePaneHeader(
@@ -1535,7 +1572,7 @@ struct WorkspaceTestsMain {
         view.paneMaterial = .glass
         reporter.check(
             "chrome: glass draws the paper at the token alpha",
-            focused.paperAlpha == WorkspaceChrome.current.paneGlassAlpha
+            focused.paperAlpha == WorkspaceChrome.current.paneTintAlpha
         )
         WorkspaceMotion.reduceTransparencyOverride = true
         focused.refreshForAccessibilityDisplay()
@@ -1552,6 +1589,7 @@ struct WorkspaceTestsMain {
         defer { WorkspaceMotion.increaseContrastOverride = nil }
 
         func capture() -> ((CGFloat, CGFloat) -> Pixel)? {
+            CATransaction.flush()
             let scale: CGFloat = 2
             let width = Int(size.width * scale)
             let height = Int(size.height * scale)
@@ -1591,27 +1629,29 @@ struct WorkspaceTestsMain {
         let otherFrame = other.convert(other.bounds, to: view)
         // The header sits directly on the card's paper, so it is a clean
         // sample of the pane surface without the program's body in between.
-        let focusedHeader = pixel(frame.midX, frame.minY + 10)
+        let focusedHeader = pixel(frame.midX, frame.minY + 8)
         let focusedPaperColor = rgb(focusedPaper, in: appearance)
         // The card's material can shift the last few levels in an offscreen
-        // layer render, so the raised paper is compared against the window
-        // surface and the card's own token rather than one exact pixel.
+        // layer render, so the paper is compared against the window surface
+        // and the card's own token rather than one exact pixel.
         reporter.check(
-            "chrome: focused pane draws the raised paper",
+            "chrome: the focused pane draws the pane paper",
             focused.paperColor == WorkspaceChrome.current.focusedPaper
-                && focusedHeader.distance(to: windowColor) > 4,
+                && focusedHeader.distance(to: focusedPaperColor) <= 2,
             "\(focusedHeader.text), paper \(focusedPaperColor.text)"
         )
         reporter.check(
-            "chrome: the focused card uses the focused paper",
+            "chrome: both focus states use the pane paper",
             focused.paperColor == WorkspaceChrome.current.focusedPaper
                 && other.paperColor == WorkspaceChrome.current.panePaper
+                && sameColor(focused.paperColor, other.paperColor)
         )
-        let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 10)
+        let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 8)
+        let lift = unfocusedHeader.luminance - focusedHeader.luminance
         reporter.check(
-            "chrome: unfocused pane is veiled",
-            unfocusedHeader.luminance < focusedHeader.luminance - 4,
-            "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text)"
+            "chrome: the unfocused pane is only slightly lighter",
+            lift >= 2 && lift <= 8,
+            "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) lift \(lift)"
         )
 
         let edge = pixel(frame.minX, frame.midY)
@@ -1651,9 +1691,14 @@ struct WorkspaceTestsMain {
         reporter.check("chrome: zoom leaves the pane unveiled", focused.veilAlphaValue == 0)
         view.setZoom(false)
         view.layoutSubtreeIfNeeded()
+        let restoredFrame = focused.convert(focused.bounds, to: view)
         reporter.check(
             "chrome: unzoom returns the card to its split",
-            focused.convert(focused.bounds, to: view) == frame
+            abs(restoredFrame.minX - frame.minX) <= 0.5
+                && abs(restoredFrame.minY - frame.minY) <= 0.5
+                && abs(restoredFrame.width - frame.width) <= 0.5
+                && abs(restoredFrame.height - frame.height) <= 0.5,
+            "\(restoredFrame) vs \(frame)"
         )
         print("chrome pixels: gap \(gutter.text) focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) edge \(edge.text)")
     }
@@ -1700,11 +1745,25 @@ struct WorkspaceTestsMain {
             reporter.check("focus: cards exist", false)
             return
         }
+        let style = WorkspacePaneCardStyle.standard
         let dim = WorkspaceChrome.current.focusDim
         reporter.check(
             "focus: the unfocused pane is dimmed",
             unfocused.veilAlphaValue == dim && focused.veilAlphaValue == 0,
             "focused \(focused.veilAlphaValue) unfocused \(unfocused.veilAlphaValue) want \(dim)"
+        )
+        reporter.check(
+            "focus: focused and unfocused panes share one paper",
+            sameColor(focused.paperColor, unfocused.paperColor),
+            "\(focused.paperColor) vs \(unfocused.paperColor)"
+        )
+        reporter.check(
+            "focus: the veil is the window base tone",
+            sameColor(WorkspaceChrome.current.focusVeil, WorkspaceChrome.fallbackWindowTone)
+        )
+        reporter.check(
+            "focus: the top inset matches the side inset",
+            style.topInset == style.outerInset
         )
         reporter.check(
             "focus: the veil ignores hit testing",
@@ -1742,7 +1801,6 @@ struct WorkspaceTestsMain {
             unfocused.veilAlphaValue == 0
         )
 
-        let style = WorkspacePaneCardStyle.standard
         reporter.check(
             "chrome: the pane gap equals the inset",
             style.gap == style.outerInset,

@@ -117,23 +117,15 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
-    /// The minimum band at the top of a top-row header that holds AppKit's
-    /// standard window buttons. The app installs `Height.titlebarBand`; the
-    /// band still grows when the measured buttons and
-    /// `Space.windowButtonClearance` need more room. Zero uses the measurement
-    /// alone, which the standalone tests rely on.
-    public var titlebarBand: CGFloat = 0 {
-        didSet {
-            guard titlebarBand != oldValue else { return }
-            updateFrames()
-        }
-    }
-
     private let coalescer: PaneResizeCoalescer
     private let zoomHost = NSView(frame: .zero)
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
+    /// A token fill behind the material for offscreen renders, where
+    /// WindowServer cannot draw a material. `NSBox` draws it through the
+    /// normal view tree, so `cacheDisplay` includes it too.
+    private let windowBaseForCheck = NSBox()
     private var contentViews: [WorkspaceID: NSView] = [:]
     private var placeholders: [WorkspaceID: WorkspacePanePlaceholderView] = [:]
     private var pendingRatios: [WorkspaceID: Double] = [:]
@@ -151,6 +143,15 @@ public final class SplitWorkspaceView: NSView {
     private var isDraggingDivider = false
     private var hasLaidOutCards = false
     private var isFullScreen = false
+    /// A test renders the full-screen layout without entering a real space,
+    /// so the window's style must not undo it when the fixture attaches.
+    private var forcedFullScreenForCheck = false
+    /// The header row's centre below a card's top edge, measured from AppKit's
+    /// window buttons. It is kept through full screen and before a first
+    /// measurement the token height supplies it.
+    private var measuredHeaderCentre: CGFloat?
+    /// The top inset AppKit's buttons imply for the top-row cards.
+    private var measuredTopInset: CGFloat?
 
     public init(
         frame: NSRect = .zero,
@@ -179,8 +180,8 @@ public final class SplitWorkspaceView: NSView {
         updateFrames()
     }
 
-    /// Full screen has no window edge, so the cards sit flush with the
-    /// screen and the system owns the window buttons again.
+    /// Full screen keeps the same gap around the panes; only the window-button
+    /// logic switches off because the system takes the buttons back.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
@@ -191,10 +192,11 @@ public final class SplitWorkspaceView: NSView {
                 self, selector: #selector(windowFullScreenChanged(_:)), name: name, object: window
             )
         }
-        setFullScreen(window.styleMask.contains(.fullScreen))
+        setFullScreen(forcedFullScreenForCheck || window.styleMask.contains(.fullScreen))
     }
 
     @objc private func windowFullScreenChanged(_ note: Notification) {
+        guard !forcedFullScreenForCheck else { return }
         setFullScreen(window?.styleMask.contains(.fullScreen) ?? false)
     }
 
@@ -506,6 +508,7 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func updateFrames(animated: Bool = false) {
+        refreshHeaderMetrics()
         let size = viewport
         let placements = WorkspaceGeometry.panes(of: splitLayout, in: size, minimum: paneMinimum)
         let visible = Set(placements.map(\.pane))
@@ -586,18 +589,72 @@ public final class SplitWorkspaceView: NSView {
         window != nil && !inLiveResize && !isDraggingDivider && hasLaidOutCards
     }
 
-    /// Full screen drops the window edge inset so the cards reach the screen
-    /// at the top, matching the system's full-screen titlebar reveal.
+    /// Full screen changes only the window-button logic: the system owns the
+    /// buttons again, while the cards keep the same gap on every edge.
     private var effectiveCardStyle: WorkspacePaneCardStyle? {
         guard var style = cardStyle else { return nil }
-        if isFullScreen { style.outerInset = 0 }
+        if let centre = measuredHeaderCentre {
+            style.headerHeight = centre * 2
+        }
+        if let top = measuredTopInset, !isFullScreen, windowButtonsFrame != nil {
+            style.topInset = top
+        }
         return style
+    }
+
+    /// Read the buttons AppKit owns and derive the first card's top inset, the
+    /// shared header centre and the title offset from them. Nothing is moved;
+    /// the cards adapt. With no buttons, the last measurement stays or the
+    /// token header height supplies the centre until one exists.
+    private func refreshHeaderMetrics() {
+        guard !isFullScreen,
+              let buttons = windowButtonsFrame,
+              let style = cardStyle
+        else { return }
+        let buttonInset = buttons.minX - style.outerInset
+        let top = max(0, buttons.minY - buttonInset)
+        measuredTopInset = top
+        measuredHeaderCentre = buttons.midY - top
     }
 
     /// The card for a pane, for offscreen chrome checks.
     func paneCard(_ pane: WorkspaceID) -> WorkspacePaneCardView? {
         cards[pane]
     }
+
+    /// Test access: render the full-screen layout without a real space.
+    func setFullScreenForCheck(_ value: Bool) {
+        forcedFullScreenForCheck = value
+        setFullScreen(value)
+    }
+
+    /// Test access: an offscreen render cannot show the behind-window
+    /// material, so it paints the window base token instead.
+    func setWindowBaseForCheck(_ color: NSColor?, appearance: NSAppearance) {
+        material.isHidden = color != nil
+        guard let color else {
+            windowBaseForCheck.removeFromSuperview()
+            return
+        }
+        windowBaseForCheck.frame = bounds
+        windowBaseForCheck.autoresizingMask = [.width, .height]
+        windowBaseForCheck.boxType = .custom
+        windowBaseForCheck.titlePosition = .noTitle
+        windowBaseForCheck.borderWidth = 0
+        windowBaseForCheck.contentViewMargins = .zero
+        windowBaseForCheck.isTransparent = false
+        if windowBaseForCheck.superview == nil {
+            addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
+        }
+        appearance.performAsCurrentDrawingAppearance {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            windowBaseForCheck.fillColor = resolved
+            wantsLayer = true
+            layer?.backgroundColor = resolved.cgColor
+        }
+    }
+
+    var isFullScreenForChecks: Bool { isFullScreen }
 
     /// Test access: a split view's divider coordinate in its own bounds.
     func dividerPositionForCheck(_ split: WorkspaceID) -> CGFloat? {
@@ -624,7 +681,7 @@ public final class SplitWorkspaceView: NSView {
         if let card = cards[pane.id] {
             return card
         }
-        let card = WorkspacePaneCardView(pane: pane.id, style: cardStyle ?? .standard)
+        let card = WorkspacePaneCardView(pane: pane.id, kind: pane.kind, style: cardStyle ?? .standard)
         card.paneBackgroundColor = paneBackgroundColor
         card.dimsInactivePanes = dimsInactivePanes
         card.paneMaterial = paneMaterial
@@ -857,9 +914,8 @@ public final class SplitWorkspaceView: NSView {
         for placement in placements {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
             let card = card(for: pane)
-            let paneStyle = paneCardStyle(for: placement, base: style)
-            if card.style != paneStyle {
-                card.style = paneStyle
+            if card.style != style {
+                card.style = style
             }
             let slot = slot(for: pane, style: style)
             slot.edges = WorkspaceEdgeFlags(
@@ -924,11 +980,11 @@ public final class SplitWorkspaceView: NSView {
         updateWindowButtonInsets(placements, style: style)
     }
 
-    /// The top row stands in for the title bar. Its headers share a band at the
-    /// top for AppKit's buttons, so their title rows align; the first card's
-    /// band is the one the buttons sit over. The headers drag the window and
-    /// follow the double-click preference. Full screen has no band because the
-    /// system takes the buttons back.
+    /// The top row stands in for the title bar. The standard window buttons
+    /// sit inside the first card with equal leading and top insets, and the
+    /// header row shares their vertical centre in every pane, so every header
+    /// has the same geometry. The headers drag the window and follow the
+    /// double-click preference; full screen has no buttons and no title row.
     private func updateWindowButtonInsets(
         _ placements: [WorkspacePanePlacement],
         style: WorkspacePaneCardStyle
@@ -938,37 +994,15 @@ public final class SplitWorkspaceView: NSView {
             guard let card = cards[placement.pane] else { continue }
             let isTopRow = !isFullScreen && placement.rect.y <= 0
             card.isTitleBarRow = isTopRow
-            card.windowButtonLeading = 0
-            guard isTopRow, buttons != nil else {
-                card.titleBarContentCentre = nil
-                continue
+            let isTopLeft = isTopRow && placement.rect.x <= 0
+            if isTopLeft, let buttons {
+                let frame = cardFrame(placement.rect, style: style)
+                let clearance = WorkspaceChrome.current.windowButtonGap
+                card.titleLeading = max(style.padding, buttons.maxX - frame.minX + clearance)
+            } else {
+                card.titleLeading = style.padding
             }
-            let paneStyle = paneCardStyle(for: placement, base: style)
-            let band = paneStyle.headerHeight - style.headerHeight
-            card.titleBarContentCentre = band + style.headerHeight / 2
         }
-    }
-
-    /// A top-row header keeps a band for AppKit's buttons. The band covers
-    /// the measured button frame plus `windowButtonClearance` and never drops
-    /// below `titlebarBand`, so every top-row title row sits on the same line.
-    /// The buttons stay AppKit's own views; only the cards' paper grows.
-    private func paneCardStyle(
-        for placement: WorkspacePanePlacement,
-        base: WorkspacePaneCardStyle
-    ) -> WorkspacePaneCardStyle {
-        guard !isFullScreen,
-              placement.rect.y <= 0,
-              let buttons = windowButtonsFrame
-        else { return base }
-        let frame = cardFrame(placement.rect, style: base)
-        let clearance = WorkspaceChrome.current.windowButtonGap
-        let measured = max(0, buttons.maxY - frame.minY) + clearance
-        let band = max(titlebarBand, measured)
-        guard band > 0 else { return base }
-        var style = base
-        style.headerHeight += band
-        return style
     }
 
     private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
@@ -976,7 +1010,7 @@ public final class SplitWorkspaceView: NSView {
         // edges; only the window edge gets the outer inset.
         let half = style.gap / 2
         let left = rect.x <= 0 ? style.outerInset : half
-        let top = rect.y <= 0 ? style.outerInset : half
+        let top = rect.y <= 0 ? style.topInset : half
         let right = rect.maxX >= viewport.width ? style.outerInset : half
         let bottom = rect.maxY >= viewport.height ? style.outerInset : half
         return NSRect(
@@ -992,7 +1026,7 @@ public final class SplitWorkspaceView: NSView {
         style: WorkspacePaneCardStyle
     ) -> WorkspaceRect {
         let frame = cardFrame(placement.rect, style: style)
-        let body = paneCardStyle(for: placement, base: style).bodyRect(in: frame.size)
+        let body = style.bodyRect(in: frame.size)
         return WorkspaceRect(
             x: Int(frame.minX + body.minX),
             y: Int(frame.minY + body.minY),
@@ -1209,14 +1243,15 @@ private final class WorkspacePaneSlotView: NSView {
 
     override func layout() {
         super.layout()
+        let top = edges.top ? style.topInset : 0
         card.frame = NSRect(
             x: edges.leading ? style.outerInset : 0,
-            y: edges.top ? style.outerInset : 0,
+            y: top,
             width: max(0, bounds.width
                 - (edges.leading ? style.outerInset : 0)
                 - (edges.trailing ? style.outerInset : 0)),
             height: max(0, bounds.height
-                - (edges.top ? style.outerInset : 0)
+                - top
                 - (edges.bottom ? style.outerInset : 0))
         )
     }

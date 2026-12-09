@@ -11,10 +11,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var titleToPath: CGFloat
     /// Space between the text and the control cluster.
     public var textGap: CGFloat
+    /// Space between the header's kind mark and the title.
+    public var titleMark: CGFloat
     /// Space between two header controls.
     public var headerControls: CGFloat
     public var controlSize: CGFloat
-    /// A header control's symbol size inside the 26 pt box.
+    /// A header control's symbol size inside the control box.
     public var symbolPointSize: CGFloat
     /// The rounded hover and pressed fill under one control.
     public var headerControlRadius: CGFloat
@@ -30,17 +32,22 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var focusDim: CGFloat
     public var focusDuration: TimeInterval
     public var structuralDuration: TimeInterval
-    /// The unfocused-pane veil colour: black in dark, white in light.
+    /// The unfocused-pane veil colour: the window base tone.
     public var focusVeil: NSColor
-    /// A pane's paper when it is not focused.
+    /// A pane's paper. The focused pane uses the same paper; focus is the
+    /// veil over the others.
     public var panePaper: NSColor
-    /// The focused pane's raised paper.
+    /// Kept for hosts that still set the pre-v3 name. The card reads
+    /// `panePaper` for both focus states.
     public var focusedPaper: NSColor
-    /// The paper alpha over the card material when the pane material is Glass.
-    public var paneGlassAlpha: CGFloat
-    /// The header control capsule at rest, on hover and while pressed. The
-    /// capsule is a normal control surface, so it has no glass.
-    public var headerControl: NSColor
+    /// The paper alpha inside a Glass card's system material.
+    public var paneTintAlpha: CGFloat
+    /// The pane paper at `paneTintAlpha`, for the glass tint.
+    public var paneGlassTint: NSColor { panePaper.withAlphaComponent(paneTintAlpha) }
+    /// The system pane surface. The app installs `GlassSurface.makePane`; the
+    /// fallback keeps the standalone tests on the semantic material.
+    public var makePaneSurface: @MainActor (NSView, CGFloat, NSColor) -> WorkspacePaneSurface
+    /// The rounded hover and pressed fills under one control.
     public var headerControlHover: NSColor
     public var headerControlPressed: NSColor
     /// Applies the token pane edge, or removes it, in the current appearance.
@@ -51,6 +58,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         subtitleFont: NSFont,
         titleToPath: CGFloat,
         textGap: CGFloat,
+        titleMark: CGFloat,
         headerControls: CGFloat,
         controlSize: CGFloat,
         symbolPointSize: CGFloat,
@@ -68,8 +76,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusVeil: NSColor,
         panePaper: NSColor,
         focusedPaper: NSColor,
-        paneGlassAlpha: CGFloat,
-        headerControl: NSColor,
+        paneTintAlpha: CGFloat,
+        makePaneSurface: @escaping @MainActor (NSView, CGFloat, NSColor) -> WorkspacePaneSurface,
         headerControlHover: NSColor,
         headerControlPressed: NSColor,
         applyEdge: @escaping @MainActor (NSView, Bool) -> Void
@@ -78,6 +86,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.subtitleFont = subtitleFont
         self.titleToPath = titleToPath
         self.textGap = textGap
+        self.titleMark = titleMark
         self.headerControls = headerControls
         self.controlSize = controlSize
         self.symbolPointSize = symbolPointSize
@@ -95,8 +104,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.focusVeil = focusVeil
         self.panePaper = panePaper
         self.focusedPaper = focusedPaper
-        self.paneGlassAlpha = paneGlassAlpha
-        self.headerControl = headerControl
+        self.paneTintAlpha = paneTintAlpha
+        self.makePaneSurface = makePaneSurface
         self.headerControlHover = headerControlHover
         self.headerControlPressed = headerControlPressed
         self.applyEdge = applyEdge
@@ -109,27 +118,36 @@ public struct WorkspaceChrome: @unchecked Sendable {
         subtitleFont: NSFont.preferredFont(forTextStyle: .body),
         titleToPath: 6,
         textGap: 6,
-        headerControls: 4,
-        controlSize: 26,
-        symbolPointSize: 13,
+        titleMark: 6,
+        headerControls: 2,
+        controlSize: 22,
+        symbolPointSize: 11,
         headerControlRadius: 6,
-        windowButtonGap: 10,
-        paneInset: 8,
-        paneGap: 8,
+        windowButtonGap: 12,
+        paneInset: 6,
+        paneGap: 6,
         paneRadius: 10,
-        paneHeaderHeight: 35,
-        panePadding: 10,
-        paneContentGap: 6,
+        paneHeaderHeight: 40,
+        panePadding: 12,
+        paneContentGap: 2,
         focusDim: 0.2,
         focusDuration: 0.15,
         structuralDuration: 0.2,
-        focusVeil: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+        focusVeil: fallbackWindowTone,
+        panePaper: fallbackPanePaper,
+        focusedPaper: fallbackPanePaper,
+        paneTintAlpha: 0.84,
+        makePaneSurface: { _, radius, _ in
+            let fallback = NSVisualEffectView()
+            fallback.material = .underWindowBackground
+            fallback.blendingMode = .behindWindow
+            fallback.state = .followsWindowActiveState
+            fallback.wantsLayer = true
+            fallback.layer?.cornerRadius = radius
+            fallback.layer?.cornerCurve = .continuous
+            fallback.layer?.masksToBounds = true
+            return WorkspacePaneSurface(view: fallback, appliesTint: false, installsContent: false)
         },
-        panePaper: .textBackgroundColor,
-        focusedPaper: fallbackFocusedPaper,
-        paneGlassAlpha: 0.82,
-        headerControl: .quaternarySystemFill,
         headerControlHover: .tertiarySystemFill,
         headerControlPressed: .secondarySystemFill,
         applyEdge: { view, shows in
@@ -146,26 +164,59 @@ public struct WorkspaceChrome: @unchecked Sendable {
         }
     )
 
-    /// The token value without importing the token module: the text
-    /// background lifted toward the label colour in both appearances.
-    static var fallbackFocusedPaper: NSColor {
+    /// The window base tone with the behind-window material's measured step,
+    /// without importing the token module into the standalone Workspace build.
+    static var fallbackWindowTone: NSColor {
+        NSColor(name: nil) { appearance in
+            var result = NSColor.windowBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                result = NSColor.windowBackgroundColor.blended(
+                    withFraction: 0.05,
+                    of: dark ? .white : .black
+                ) ?? result
+            }
+            return result
+        }
+    }
+
+    /// The pane paper with the one dark-appearance tone step, without
+    /// importing the token module into the standalone Workspace build.
+    static var fallbackPanePaper: NSColor {
         NSColor(name: nil) { appearance in
             var paper = NSColor.textBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
-                let mix: CGFloat =
-                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? 0.06
-                    : 0.04
+                guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
+                    return
+                }
                 paper = NSColor.textBackgroundColor.blended(
-                    withFraction: mix,
-                    of: NSColor.labelColor
-                ) ?? NSColor.textBackgroundColor
+                    withFraction: 0.1,
+                    of: .black
+                ) ?? paper
             }
             return paper
         }
     }
 
     @MainActor public static var current = WorkspaceChrome.fallback
+}
+
+/// The system surface behind a card's content. `appliesTint` is true when the
+/// backend applies the pane paper tint itself, as the system glass does; a
+/// fallback material leaves the tint to the card.
+public struct WorkspacePaneSurface {
+    public let view: NSView
+    public let appliesTint: Bool
+    /// True when the surface took the card's content as its `contentView`,
+    /// as system glass requires. A fallback material leaves the content to
+    /// the card so the paper tint can sit between them.
+    public let installsContent: Bool
+
+    public init(view: NSView, appliesTint: Bool, installsContent: Bool) {
+        self.view = view
+        self.appliesTint = appliesTint
+        self.installsContent = installsContent
+    }
 }
 
 /// The pane surface behind the terminal paper. Glass lets the system
@@ -179,8 +230,13 @@ public enum PaneMaterial: Equatable, Sendable {
 /// Spacing and shape for panes drawn as cards. A workspace without a style
 /// tiles its content edge to edge, which is what the geometry tests expect.
 public struct WorkspacePaneCardStyle: Equatable, Sendable {
-    /// Inset from the window edge to the first pane card.
+    /// Inset from the window edge to the first pane card on the sides and
+    /// bottom.
     public var outerInset: CGFloat
+    /// Top inset from the window edge. It is derived from AppKit's standard
+    /// window buttons so the button row sits inside the first card with equal
+    /// insets; `outerInset` is the value before a measurement exists.
+    public var topInset: CGFloat
     /// Space between two pane cards.
     public var gap: CGFloat
     public var cornerRadius: CGFloat
@@ -193,6 +249,7 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
 
     public init(
         outerInset: CGFloat,
+        topInset: CGFloat,
         gap: CGFloat,
         cornerRadius: CGFloat,
         headerHeight: CGFloat,
@@ -200,6 +257,7 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
         contentTopGap: CGFloat
     ) {
         self.outerInset = outerInset
+        self.topInset = topInset
         self.gap = gap
         self.cornerRadius = cornerRadius
         self.headerHeight = headerHeight
@@ -225,6 +283,7 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
         let chrome = WorkspaceChrome.current
         return WorkspacePaneCardStyle(
             outerInset: chrome.paneInset,
+            topInset: chrome.paneInset,
             gap: chrome.paneGap,
             cornerRadius: chrome.paneRadius,
             headerHeight: chrome.paneHeaderHeight,
@@ -373,6 +432,7 @@ public protocol WorkspacePaneFocusable: AnyObject {
 @MainActor
 final class WorkspacePaneCardView: NSView {
     let pane: WorkspaceID
+    let kind: WorkspacePaneKind
     var style: WorkspacePaneCardStyle {
         didSet { applyStyle() }
     }
@@ -389,11 +449,12 @@ final class WorkspacePaneCardView: NSView {
         didSet { updateFocusVeil(animated: false) }
     }
     /// The pane surface. Glass lets the system material show through the
-    /// paper; Paper paints it opaque. Reduce Transparency forces Paper.
+    /// paper; Paper paints it opaque. Reduce Transparency and Increase
+    /// Contrast force Paper.
     var paneMaterial: PaneMaterial = .glass {
         didSet {
             guard paneMaterial != oldValue else { return }
-            updatePaperLayer()
+            configureSurface()
             updateBodyPaper()
             needsLayout = true
         }
@@ -409,20 +470,21 @@ final class WorkspacePaneCardView: NSView {
         set { paneMaterial = newValue ? .glass : .paper }
     }
 
-    /// The material this card is drawing after Reduce Transparency.
+    /// The material this card is drawing after the accessibility fallbacks.
     var effectivePaneMaterial: PaneMaterial {
-        WorkspaceMotion.reduceTransparency ? .paper : paneMaterial
+        WorkspaceMotion.reduceTransparency || WorkspaceMotion.increaseContrast
+            ? .paper
+            : paneMaterial
     }
 
-    /// The paper alpha this card is drawing: 1 in Paper, the glass alpha over
-    /// the material in Glass.
+    /// The paper alpha this card draws: 1 in Paper, the glass tint over the
+    /// material in Glass.
     var paperAlpha: CGFloat {
-        effectivePaneMaterial == .glass ? WorkspaceChrome.current.paneGlassAlpha : 1
+        effectivePaneMaterial == .glass ? WorkspaceChrome.current.paneTintAlpha : 1
     }
 
-    /// The card's paper: the focused colour while it is active, the normal
-    /// pane paper otherwise. A lone pane is active, so it never reads duller
-    /// than the paper of a focused pane.
+    /// The card's paper. Both focus states use the same paper; focus is the
+    /// veil over the other panes.
     var paperColor: NSColor {
         isActive ? WorkspaceChrome.current.focusedPaper : WorkspaceChrome.current.panePaper
     }
@@ -430,41 +492,36 @@ final class WorkspacePaneCardView: NSView {
     private(set) var body: NSView?
     private let header = WorkspacePaneHeaderView()
     private let veil = PaneFocusVeil()
-    /// The system material behind a Glass card's paper. It covers the whole
-    /// card, so the header and the terminal read as one surface, and the
-    /// window material shows through the paper alpha.
-    private let cardMaterial = NSVisualEffectView()
-    /// The paper above the material. The card paints it once for the whole
-    /// card and the terminal stays transparent on top, so the header and the
-    /// grid cannot differ by a double composite.
+    /// The header and the body share one content view, so the system glass
+    /// takes it as its `contentView` and the paper is painted once.
+    private let contentHost = NSView()
+    /// The paper for Paper and the pre-26 fallback tint.
     private let paperHost = NSView()
+    /// The system pane surface while the material is Glass.
+    private var surfaceHost: NSView?
+    private var surfaceAppliesTint = false
+    private var configuredMaterial: PaneMaterial?
     private var isFocused = false
     private var showsFocus = false
     private var tracking: NSTrackingArea?
 
     private var isActive: Bool { isFocused || !showsFocus }
 
-    init(pane: WorkspaceID, style: WorkspacePaneCardStyle) {
+    init(pane: WorkspaceID, kind: WorkspacePaneKind = .terminal, style: WorkspacePaneCardStyle) {
         self.pane = pane
+        self.kind = kind
         self.style = style
+        self.titleLeading = style.padding
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
-        cardMaterial.material = .contentBackground
-        cardMaterial.blendingMode = .withinWindow
-        cardMaterial.state = .followsWindowActiveState
-        cardMaterial.autoresizingMask = [.width, .height]
-        cardMaterial.isHidden = true
-        addSubview(cardMaterial)
-        // The paper sits above the material and below the header, content and
-        // veil.
+        contentHost.wantsLayer = true
+        contentHost.autoresizingMask = [.width, .height]
         paperHost.wantsLayer = true
         paperHost.autoresizingMask = [.width, .height]
-        addSubview(paperHost)
-        addSubview(header)
-        // The veil is the topmost layer: it covers the header and the content
-        // but lets every mouse event through to them.
+        header.kind = kind
+        contentHost.addSubview(header)
         addSubview(veil)
         header.onCommand = { [weak self] command in
             self?.onCommand?(command)
@@ -476,6 +533,7 @@ final class WorkspacePaneCardView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("pane.card")
         header.padding = style.padding
+        configureSurface(force: true)
         applyStyle()
     }
 
@@ -493,58 +551,128 @@ final class WorkspacePaneCardView: NSView {
         updateEdge()
     }
 
-    /// The card paints one paper for the header, the padding and the grid.
-    /// In Glass it sits at the token alpha over the card material; in Paper
-    /// it is opaque. The terminal stays transparent on top.
-    private func updatePaperLayer() {
-        let alpha = paperAlpha
-        cardMaterial.isHidden = alpha >= 1
+    /// Build the material, then paint the paper once. The system glass applies
+    /// the tint itself; the pre-26 material leaves it to the card.
+    private func configureSurface(force: Bool = false) {
+        let material = effectivePaneMaterial
+        guard force || material != configuredMaterial else {
+            updatePaperLayer()
+            return
+        }
+        configuredMaterial = material
+        if contentHost.superview !== self {
+            contentHost.removeFromSuperview()
+        }
+        surfaceHost?.removeFromSuperview()
+        surfaceHost = nil
+        surfaceAppliesTint = false
+        for child in [paperHost, contentHost, veil] where child.superview === self {
+            child.removeFromSuperview()
+        }
+
+        switch material {
+        case .paper:
+            addSubview(paperHost)
+            addSubview(contentHost)
+            addSubview(veil)
+        case .glass:
+            let surface = WorkspaceChrome.current.makePaneSurface(
+                contentHost,
+                style.cornerRadius,
+                resolvedGlassTint()
+            )
+            surfaceHost = surface.view
+            surfaceAppliesTint = surface.appliesTint
+            if surface.installsContent {
+                addSubview(surface.view)
+            } else {
+                // The pre-26 material cannot take the content through a
+                // `contentView`, so the paper tint and the content sit above
+                // it as siblings and the material stays behind both.
+                addSubview(surface.view)
+                addSubview(paperHost)
+                addSubview(contentHost)
+            }
+            addSubview(veil)
+        }
+        layoutChildren()
+        needsLayout = true
+        updatePaperLayer()
+    }
+
+    /// The tint has to be resolved for the appearance before it reaches a
+    /// layer or the glass; the card re-resolves it when the appearance does.
+    private func resolvedGlassTint() -> NSColor {
+        var tint = WorkspaceChrome.current.paneGlassTint
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            paperHost.layer?.backgroundColor = paperColor.withAlphaComponent(alpha).cgColor
+            tint = WorkspaceChrome.current.paneGlassTint.usingColorSpace(.sRGB)
+                ?? WorkspaceChrome.current.paneGlassTint
+        }
+        return tint
+    }
+
+    /// One paper for the header, the padding and the grid. In Paper it is
+    /// opaque; in Glass the system material owns it and the content stays
+    /// clear. The terminal stays transparent in Glass so nothing is painted
+    /// twice.
+    private func updatePaperLayer() {
+        let material = effectivePaneMaterial
+        effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.clear.cgColor
+            if material == .paper {
+                paperHost.layer?.backgroundColor = paperColor.cgColor
+                contentHost.layer?.backgroundColor = NSColor.clear.cgColor
+            } else if surfaceAppliesTint {
+                paperHost.layer?.backgroundColor = NSColor.clear.cgColor
+                contentHost.layer?.backgroundColor = NSColor.clear.cgColor
+            } else {
+                paperHost.layer?.backgroundColor =
+                    paperColor.withAlphaComponent(paperAlpha).cgColor
+                contentHost.layer?.backgroundColor = NSColor.clear.cgColor
+            }
         }
     }
 
     func setBody(_ view: NSView) {
         guard body !== view else { return }
-        if let body, body.superview === self {
+        if let body, body.superview === contentHost {
             body.removeFromSuperview()
         }
         body = view
-        addSubview(view, positioned: .below, relativeTo: header)
+        contentHost.addSubview(view, positioned: .below, relativeTo: header)
         (view as? WorkspacePaneFocusable)?.workspacePaneFocusChanged(isActive)
         updateBodyPaper()
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
 
-    /// The card paints the paper for the whole card, so the body stays
-    /// transparent and shows it. A placeholder does the same; the card's own
-    /// paper is the surface.
+    /// The card paints the paper for the whole card. In Paper the terminal
+    /// paints it too, so its Metal layer can stay opaque; in Glass the
+    /// terminal is clear and the material shows through the tint.
     private func updateBodyPaper() {
         guard let body else { return }
+        let bodyAlpha = effectivePaneMaterial == .paper ? paperAlpha : 0
         if let focusable = body as? WorkspacePaneFocusable {
-            focusable.workspacePanePaperChanged(paperColor, bodyAlpha: 0)
+            focusable.workspacePanePaperChanged(paperColor, bodyAlpha: bodyAlpha)
         } else if let placeholder = body as? WorkspacePanePlaceholderView {
-            placeholder.setPaper(paperColor, alpha: 0)
+            placeholder.setPaper(paperColor, alpha: bodyAlpha)
         }
     }
 
     func removeBody(_ view: NSView) {
         guard body === view else { return }
-        if view.superview === self {
+        if view.superview === contentHost {
             view.removeFromSuperview()
         }
         body = nil
     }
 
-    /// Space, in points from the card's leading edge, that the header leaves
-    /// for the standard window buttons. Only the top-left card reserves any;
-    /// the header view itself starts after the reservation, so no header
-    /// element ever sits under a button.
-    var windowButtonLeading: CGFloat = 0 {
+    /// Space, in points from the card's leading edge, where the header's text
+    /// starts. The first card reserves the standard window buttons; every
+    /// other card starts at the padding.
+    var titleLeading: CGFloat = 0 {
         didSet {
-            guard windowButtonLeading != oldValue else { return }
+            guard titleLeading != oldValue else { return }
             needsLayout = true
         }
     }
@@ -553,12 +681,6 @@ final class WorkspacePaneCardView: NSView {
     /// and follow the double-click preference.
     var isTitleBarRow = false {
         didSet { header.isTitleBarRow = isTitleBarRow }
-    }
-
-    /// The line, in the card's coordinates, that the header's content follows
-    /// so it meets the standard window buttons. Nil keeps the normal centre.
-    var titleBarContentCentre: CGFloat? {
-        didSet { if titleBarContentCentre != oldValue { needsLayout = true } }
     }
 
     /// The content area in the card's own coordinates.
@@ -581,25 +703,43 @@ final class WorkspacePaneCardView: NSView {
     }
 
     private func layoutChildren() {
-        let leading = min(max(0, windowButtonLeading), bounds.width)
-        cardMaterial.frame = bounds
+        surfaceHost?.frame = bounds
         paperHost.frame = bounds
-        header.frame = NSRect(
-            x: leading,
-            y: 0,
-            width: max(0, bounds.width - leading),
-            height: min(style.headerHeight, bounds.height)
+        contentHost.frame = bounds
+        let headerSize = NSSize(
+            width: max(0, contentHost.bounds.width),
+            height: min(style.headerHeight, contentHost.bounds.height)
         )
+        place(NSRect(origin: .zero, size: headerSize), in: contentHost, view: header)
         header.padding = style.padding
-        header.contentCentre = titleBarContentCentre.map { $0 - header.frame.minY }
-        body?.frame = bodyRect
+        header.titleLeading = titleLeading
+        if let body {
+            place(bodyRect, in: contentHost, view: body)
+        }
         veil.frame = bounds
+    }
+
+    /// The card is flipped; the content host and the system glass content
+    /// view are not. Place a top-left rectangle in the host's coordinates.
+    private func place(_ rect: NSRect, in host: NSView, view: NSView) {
+        guard !host.isFlipped else {
+            view.frame = rect
+            return
+        }
+        view.frame = NSRect(
+            x: rect.minX,
+            y: host.bounds.height - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
     }
 
     /// The header's height, for render checks.
     var headerFrameHeight: CGFloat { header.frame.height }
     /// The header's title frame in the card's coordinates, for checks.
     var headerTitleFrame: NSRect { convert(header.titleFrame, from: header) }
+    /// The header's kind mark in the card's coordinates, for checks.
+    var headerMarkFrame: NSRect { convert(header.markFrame, from: header) }
     /// The header's frame in the card's coordinates, for checks.
     var headerFrame: NSRect { header.frame }
     /// The pane's content inset, so a check can confirm the grid clears the
@@ -607,12 +747,32 @@ final class WorkspacePaneCardView: NSView {
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
     /// The focus veil's current alpha, for checks.
     var veilAlphaValue: CGFloat { veil.alphaValue }
-    /// The paper layer's alpha, for checks.
-    var paperLayerAlpha: CGFloat { paperHost.layer?.backgroundColor?.alpha ?? 1 }
-    /// True when the paper view covers the whole card, for checks.
-    var paperCoversCard: Bool { paperHost.frame == bounds }
+    /// The tint layer's alpha, for checks. The system glass applies its own.
+    var paperLayerAlpha: CGFloat {
+        switch effectivePaneMaterial {
+        case .paper:
+            return paperHost.layer?.backgroundColor?.alpha ?? 1
+        case .glass:
+            if surfaceAppliesTint { return WorkspaceChrome.current.paneTintAlpha }
+            return paperHost.layer?.backgroundColor?.alpha
+                ?? WorkspaceChrome.current.paneTintAlpha
+        }
+    }
+    /// True when the card's paper covers the whole card, for checks.
+    var paperCoversCard: Bool {
+        switch effectivePaneMaterial {
+        case .paper:
+            return paperHost.frame == bounds
+        case .glass:
+            return surfaceAppliesTint
+                ? contentHost.frame == bounds
+                : paperHost.frame == bounds
+        }
+    }
     /// The veil's own hit test, for checks that the mouse passes through.
     func veilHitTest(_ point: NSPoint) -> NSView? { veil.hitTest(point) }
+    /// True for the focused pane and a lone pane, for checks.
+    var isPaneActiveForChecks: Bool { isActive }
 
     func apply(header model: WorkspacePaneHeader, zoomed: Bool) {
         header.apply(model, zoomed: zoomed)
@@ -675,14 +835,16 @@ final class WorkspacePaneCardView: NSView {
     }
     /// The controls' configured symbol sizes, for checks.
     var headerControlSymbolSizes: [CGFloat] { header.controlSymbolPointSizes }
-    /// The header's More menu, for checks.
-    var headerMoreMenu: NSMenu { header.moreMenuForTesting }
+    /// The header's right-click menu, for checks.
+    var headerContextMenu: NSMenu { header.contextMenuForTesting }
     /// The path label's tooltip, for checks.
     var headerPathToolTip: String? { header.pathToolTip }
     /// The path label's frame in the card's coordinates, for checks.
     var headerPathFrame: NSRect { convert(header.pathFrame, from: header) }
-    /// The rounded capsule around the header controls, for checks.
-    var headerCapsule: NSView? { header.controlCapsule }
+    /// The rounded hover fill under one control, for checks.
+    func headerControlLayerFill(_ index: Int) -> NSColor? {
+        header.controlLayerFill(at: index)
+    }
     /// Code-level hover for the offscreen evidence renders.
     func setHeaderHoveredForCheck(_ hovered: Bool) {
         header.setHoverPreviewForCheck(hovered)
@@ -694,9 +856,6 @@ final class WorkspacePaneCardView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // AppKit attaches the effect view's own layers when the card enters a
-        // window; put the paper back above them so the header shares it.
-        addSubview(paperHost, positioned: .above, relativeTo: cardMaterial)
         let center = NSWorkspace.shared.notificationCenter
         center.removeObserver(
             self,
@@ -725,6 +884,9 @@ final class WorkspacePaneCardView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        // The resolved glass tint and the fallback paper tint follow the
+        // appearance, so build the surface again with the new values.
+        configureSurface(force: true)
         applyStyle()
     }
 
@@ -765,6 +927,7 @@ final class WorkspacePaneCardView: NSView {
     private func applyStyle() {
         applyCornerRadius()
         header.padding = style.padding
+        configureSurface()
         updateEdge()
         updatePaperLayer()
         updateBodyPaper()
@@ -831,7 +994,7 @@ private final class HeaderButton: NSButton {
     var symbolPointSize: CGFloat = 0
 
     /// A header control's clickable box is exactly the token square. The
-    /// default alignment insets would stretch it past the capsule.
+    /// default alignment insets would stretch it past the row.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -874,10 +1037,11 @@ private final class HeaderButton: NSButton {
         updateFill()
     }
 
-    /// The rest state is clear; hover and press use the header-control fills.
+    /// At rest the control is a dim glyph with no fill. Hover and press lift
+    /// the glyph and add the rounded paper blend underneath.
     func updateFill() {
         let chrome = WorkspaceChrome.current
-        contentTintColor = isHovering || isPressed ? .labelColor : .secondaryLabelColor
+        contentTintColor = isHovering || isPressed ? .labelColor : .tertiaryLabelColor
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.cornerRadius = chrome.headerControlRadius
@@ -895,60 +1059,71 @@ private final class HeaderButton: NSButton {
     }
 }
 
-/// The title line: program name and folder, then the control cluster. The
-/// title and path share a horizontal stack; the cluster sits at the trailing
-/// edge. Auto Layout decides how much text fits, so the controls never overlap
-/// it, and the header view itself stays frame-placed by the card.
+/// The title line: a kind mark, the program name, the folder, then the
+/// control cluster. The mark and the title share a horizontal stack; the
+/// cluster sits at the trailing edge. Auto Layout decides how much text fits,
+/// so the controls never overlap it, and the header view itself stays
+/// frame-placed by the card.
 ///
 /// Controls show on the active pane and while the pointer is over the pane.
 @MainActor
 private final class WorkspacePaneHeaderView: NSView {
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
-    var padding: CGFloat = 10 {
+    var padding: CGFloat = 12 {
         didSet {
             guard padding != oldValue else { return }
-            updateControlAnchors()
+            updateControlAnchors(force: true)
+            needsUpdateConstraints = true
+        }
+    }
+    /// Space from the header's leading edge to the kind mark. The first card
+    /// sets it past AppKit's window buttons; every other card uses `padding`.
+    var titleLeading: CGFloat = 12 {
+        didSet {
+            guard titleLeading != oldValue else { return }
+            updateControlAnchors(force: true)
             needsUpdateConstraints = true
         }
     }
     /// Only the top row's headers act as the title bar.
     var isTitleBarRow = false
-    /// The content line in the header's coordinates, when it must meet the
-    /// standard window buttons instead of the header's own centre.
-    var contentCentre: CGFloat? {
+    /// The pane kind decides the mark: the prompt glyph for a terminal, a
+    /// globe for a browser.
+    var kind: WorkspacePaneKind = .terminal {
         didSet {
-            guard contentCentre != oldValue else { return }
-            needsUpdateConstraints = true
+            guard kind != oldValue else { return }
+            updateMark()
         }
     }
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
+    private let markHost = NSView()
+    private let markLabel = NSTextField(labelWithString: ">_")
+    private let markImage = NSImageView()
     private let activity = NSProgressIndicator()
     private let controlStack: NSStackView
-    /// The rounded control surface around the stack. It is a plain view with a
-    /// layer fill, never glass.
-    private let capsule = NSView()
-    private let controlsHost: NSView
     private let buttons: [NSButton]
+    private var zoomButton: NSButton { buttons[2] }
     private var isHovering = false
     private var isActive = true
     private var showsActivity = false
     private var zoomed = false
     private let clusterWidth: CGFloat
+    private var markSlotWidth: CGFloat = 0
+    private var usesTrailingAnchor = true
+    private var reservesMark = true
+    private var markLeading: NSLayoutConstraint?
+    private var markWidth: NSLayoutConstraint?
     private var textLeading: NSLayoutConstraint?
-    private var textAfterActivity: NSLayoutConstraint?
+    private var textAfterMark: NSLayoutConstraint?
     private var controlsLeading: NSLayoutConstraint?
     private var controlsTrailing: NSLayoutConstraint?
-    private var textCentre: NSLayoutConstraint?
-    private var controlsCentre: NSLayoutConstraint?
-    private var activityCentre: NSLayoutConstraint?
-    private var usesTrailingAnchor = true
-    private var reservesActivity = true
 
-    private lazy var moreMenu: NSMenu = makeMoreMenu()
+    private lazy var contextMenu: NSMenu = makeContextMenu()
+    private var zoomMenuItem: NSMenuItem? { contextMenu.item(at: 0) }
 
     init() {
         let chrome = WorkspaceChrome.current
@@ -962,17 +1137,17 @@ private final class WorkspacePaneHeaderView: NSView {
             label: "Split Down",
             identifier: "pane.header.splitDown"
         )
+        let zoom = Self.makeButton(
+            symbol: "arrow.up.left.and.arrow.down.right",
+            label: "Zoom Pane",
+            identifier: "pane.header.zoom"
+        )
         let close = Self.makeButton(
             symbol: "xmark",
             label: "Close",
             identifier: "pane.header.close"
         )
-        let more = Self.makeButton(
-            symbol: "ellipsis",
-            label: "More",
-            identifier: "pane.header.more"
-        )
-        let allButtons = [splitRight, splitDown, close, more]
+        let allButtons = [splitRight, splitDown, zoom, close]
         buttons = allButtons
         clusterWidth = CGFloat(allButtons.count) * chrome.controlSize
             + CGFloat(allButtons.count - 1) * chrome.headerControls
@@ -986,23 +1161,6 @@ private final class WorkspacePaneHeaderView: NSView {
         controlStack.setContentHuggingPriority(.required, for: .horizontal)
         controlStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         controlStack.setAccessibilityElement(false)
-
-        capsule.wantsLayer = true
-        capsule.layer?.cornerCurve = .continuous
-        capsule.layer?.cornerRadius = chrome.controlSize / 2
-        capsule.layer?.masksToBounds = true
-        capsule.translatesAutoresizingMaskIntoConstraints = false
-        capsule.setAccessibilityElement(false)
-        capsule.addSubview(controlStack)
-        NSLayoutConstraint.activate([
-            controlStack.leadingAnchor.constraint(equalTo: capsule.leadingAnchor),
-            controlStack.trailingAnchor.constraint(equalTo: capsule.trailingAnchor),
-            controlStack.topAnchor.constraint(equalTo: capsule.topAnchor),
-            controlStack.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
-        ])
-        controlsHost = capsule
-        controlsHost.translatesAutoresizingMaskIntoConstraints = false
-        controlsHost.setAccessibilityElement(false)
 
         super.init(frame: .zero)
 
@@ -1040,10 +1198,33 @@ private final class WorkspacePaneHeaderView: NSView {
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(subtitleLabel)
 
-        // A native spinner before the title. It keeps its intrinsic width
-        // while stopped, so showing or hiding it never shifts the title.
-        // AppKit draws the small spinner in its standard secondary chrome
-        // tone; NSProgressIndicator has no tint property.
+        // The kind mark and the activity spinner share one leading slot, so
+        // starting work replaces the mark without moving the title.
+        markLabel.font = Self.markFont(from: chrome.headerFont)
+        markLabel.textColor = .secondaryLabelColor
+        markLabel.maximumNumberOfLines = 1
+        markLabel.setAccessibilityElement(false)
+        markLabel.setAccessibilityIdentifier("pane.header.mark")
+        markImage.contentTintColor = .secondaryLabelColor
+        markImage.imageScaling = .scaleProportionallyDown
+        markImage.setAccessibilityElement(false)
+        markImage.setAccessibilityIdentifier("pane.header.markImage")
+
+        markHost.translatesAutoresizingMaskIntoConstraints = false
+        markHost.setAccessibilityElement(false)
+        markHost.addSubview(markLabel)
+        markHost.addSubview(markImage)
+        markLabel.translatesAutoresizingMaskIntoConstraints = false
+        markImage.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            markLabel.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
+            markLabel.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+            markImage.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
+            markImage.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+        ])
+
+        // A native spinner for a busy program. It keeps its intrinsic width
+        // while stopped and sits in the mark's slot, so the title never shifts.
         activity.style = .spinning
         activity.controlSize = .small
         activity.isDisplayedWhenStopped = false
@@ -1051,78 +1232,84 @@ private final class WorkspacePaneHeaderView: NSView {
         activity.setAccessibilityLabel("Program running")
         activity.setAccessibilityIdentifier("pane.header.activity")
         activity.setAccessibilityElement(false)
+        markHost.addSubview(activity)
+        NSLayoutConstraint.activate([
+            activity.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
+            activity.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+        ])
 
-        addSubview(activity)
+        addSubview(markHost)
         addSubview(textStack)
-        addSubview(controlsHost)
+        addSubview(controlStack)
 
         for (button, action) in [
             (splitRight, #selector(splitRightPressed(_:))),
             (splitDown, #selector(splitDownPressed(_:))),
+            (zoom, #selector(zoomPressed(_:))),
             (close, #selector(closePressed(_:))),
-            (more, #selector(showMoreMenu(_:))),
         ] {
             button.target = self
             button.action = action
         }
 
-        let textLeading = textStack.leadingAnchor.constraint(
+        markLeading = markHost.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: titleLeading
+        )
+        markWidth = markHost.widthAnchor.constraint(equalToConstant: markSlotWidth)
+        textLeading = textStack.leadingAnchor.constraint(
+            equalTo: leadingAnchor,
+            constant: titleLeading
+        )
+        textAfterMark = textStack.leadingAnchor.constraint(
+            equalTo: markHost.trailingAnchor,
+            constant: chrome.titleMark
+        )
+        controlsLeading = controlStack.leadingAnchor.constraint(
             equalTo: leadingAnchor,
             constant: padding
         )
-        let activityLeading = activity.leadingAnchor.constraint(
-            equalTo: leadingAnchor,
-            constant: padding
-        )
-        let textAfterActivity = textStack.leadingAnchor.constraint(
-            equalTo: activity.trailingAnchor,
-            constant: chrome.headerControls / 4
-        )
-        let controlsLeading = controlsHost.leadingAnchor.constraint(
-            equalTo: leadingAnchor,
-            constant: padding
-        )
-        let controlsTrailing = controlsHost.trailingAnchor.constraint(
+        controlsTrailing = controlStack.trailingAnchor.constraint(
             equalTo: trailingAnchor,
             constant: -padding
         )
-        activityLeading.isActive = true
-        textAfterActivity.isActive = true
-        self.textLeading = textLeading
-        self.textAfterActivity = textAfterActivity
-        self.controlsLeading = controlsLeading
-        self.controlsTrailing = controlsTrailing
+        markLeading?.isActive = true
+        markWidth?.isActive = true
+        controlsTrailing?.isActive = true
 
         // The text yields to the cluster, so the two never overlap. The
         // cluster keeps its button count, control size and spacing exactly.
         let textTrailing = textStack.trailingAnchor.constraint(
-            lessThanOrEqualTo: controlsHost.leadingAnchor,
+            lessThanOrEqualTo: controlStack.leadingAnchor,
             constant: -chrome.textGap
         )
         textTrailing.priority = NSLayoutConstraint.Priority(rawValue: 999)
         textTrailing.isActive = true
 
-        controlsHost.widthAnchor.constraint(equalToConstant: clusterWidth).isActive = true
-        controlsHost.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
+        controlStack.widthAnchor.constraint(equalToConstant: clusterWidth).isActive = true
+        controlStack.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
 
-        let textCentre = textStack.centerYAnchor.constraint(equalTo: centerYAnchor)
-        let controlsCentre = controlsHost.centerYAnchor.constraint(equalTo: centerYAnchor)
-        let activityCentre = activity.centerYAnchor.constraint(equalTo: centerYAnchor)
-        textCentre.isActive = true
-        controlsCentre.isActive = true
-        activityCentre.isActive = true
-        self.textCentre = textCentre
-        self.controlsCentre = controlsCentre
-        self.activityCentre = activityCentre
+        NSLayoutConstraint.activate([
+            markHost.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            controlStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
 
+        updateMark()
         updateControlAnchors(force: true)
         updateControls(animated: false)
-        updateCapsuleFill()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
+    }
+
+    /// The prompt mark uses the title's face in its monospaced design, so the
+    /// two characters sit on the type scale instead of a fixed size.
+    private static func markFont(from font: NSFont) -> NSFont {
+        guard let descriptor = font.fontDescriptor.withDesign(.monospaced) else { return font }
+        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
     }
 
     private static func makeButton(symbol: String, label: String, identifier: String) -> HeaderButton {
@@ -1152,7 +1339,9 @@ private final class WorkspacePaneHeaderView: NSView {
         return "\(label) (\(shortcut))"
     }
 
-    private func makeMoreMenu() -> NSMenu {
+    /// The pane's own commands. The View and File menus still hold the same
+    /// two commands; this menu is the pointer shortcut on the header.
+    private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let zoom = NSMenuItem(
@@ -1175,12 +1364,8 @@ private final class WorkspacePaneHeaderView: NSView {
     override var isFlipped: Bool { true }
 
     override func updateConstraints() {
-        let centre = contentCentre ?? bounds.height / 2
-        let offset = centre - bounds.height / 2
-        textCentre?.constant = offset
-        controlsCentre?.constant = offset
-        activityCentre?.constant = offset
-        textLeading?.constant = padding
+        markLeading?.constant = titleLeading
+        textLeading?.constant = titleLeading
         controlsLeading?.constant = padding
         controlsTrailing?.constant = -padding
         super.updateConstraints()
@@ -1194,21 +1379,58 @@ private final class WorkspacePaneHeaderView: NSView {
 
     /// The cluster follows the trailing edge while it fits beside the padding.
     /// Below that it starts at the leading edge and clips at the card, so it
-    /// never spills over the neighbouring pane. Split Right stays reachable.
+    /// never spills over the neighbouring pane. The mark is dropped before
+    /// the cluster.
     private func updateControlAnchors(force: Bool = false) {
         let fits = bounds.width >= padding * 2 + clusterWidth
-        let activityWidth = activity.intrinsicContentSize.width
-        let activityGap = WorkspaceChrome.current.headerControls / 4
+        let markWidthValue = markSlotWidth
+        // Keep a readable title slot beside the cluster; below that, drop the
+        // kind mark so the title can use the leading padding.
+        let titleMinimum = WorkspaceChrome.current.controlSize
         let reserves = fits
-            && bounds.width >= padding * 2 + activityWidth + activityGap + clusterWidth
-        guard force || fits != usesTrailingAnchor || reserves != reservesActivity else { return }
+            && bounds.width >= titleLeading + markWidthValue
+                + WorkspaceChrome.current.titleMark + clusterWidth
+                + WorkspaceChrome.current.textGap + titleMinimum
+        guard force || fits != usesTrailingAnchor || reserves != reservesMark else { return }
         usesTrailingAnchor = fits
-        reservesActivity = reserves
+        reservesMark = reserves
         controlsTrailing?.isActive = fits
         controlsLeading?.isActive = !fits
-        activity.isHidden = !reserves
-        textAfterActivity?.isActive = reserves
+        markLeading?.isActive = reserves
+        markWidth?.constant = markWidthValue
+        markHost.isHidden = !reserves
+        textAfterMark?.isActive = reserves
         textLeading?.isActive = !reserves
+        updateMarkVisibility()
+    }
+
+    /// The mark is the kind glyph while idle and the spinner while busy.
+    private func updateMark() {
+        let chrome = WorkspaceChrome.current
+        markLabel.isHidden = kind != .terminal
+        markImage.isHidden = kind != .browser
+        if kind == .browser {
+            markImage.image = NSImage(
+                systemSymbolName: "globe",
+                accessibilityDescription: nil
+            )
+            markImage.symbolConfiguration = .init(
+                pointSize: chrome.symbolPointSize,
+                weight: .regular
+            )
+        } else {
+            markLabel.font = Self.markFont(from: chrome.headerFont)
+        }
+        let markWidthValue = max(
+            max(markLabel.intrinsicContentSize.width, markImage.intrinsicContentSize.width),
+            activity.intrinsicContentSize.width
+        )
+        activity.isHidden = !showsActivity
+        if abs(markWidthValue - markSlotWidth) > 0.01 {
+            markSlotWidth = markWidthValue
+            updateControlAnchors(force: true)
+        }
+        updateMarkVisibility()
     }
 
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
@@ -1224,22 +1446,42 @@ private final class WorkspacePaneHeaderView: NSView {
             } else {
                 activity.stopAnimation(nil)
             }
+            updateMarkVisibility()
         }
         self.zoomed = zoomed
-        moreMenu.item(at: 0)?.state = zoomed ? .on : .off
+        zoomMenuItem?.state = zoomed ? .on : .off
+        let zoomTitle = zoomed ? "Restore Pane" : "Zoom Pane"
+        zoomMenuItem?.title = zoomTitle
+        zoomButton.toolTip = Self.tooltip(zoomTitle, model.shortcuts[.toggleZoom])
+        zoomButton.setAccessibilityLabel(zoomTitle)
+        zoomButton.image = NSImage(
+            systemSymbolName: zoomed
+                ? "arrow.down.right.and.arrow.up.left"
+                : "arrow.up.left.and.arrow.down.right",
+            accessibilityDescription: zoomTitle
+        )
         for (button, command, label) in [
             (buttons[0], WorkspacePaneHeaderCommand.splitRight, "Split Right"),
             (buttons[1], .splitDown, "Split Down"),
-            (buttons[2], .close, "Close"),
+            (buttons[3], .close, "Close"),
         ] {
             button.toolTip = Self.tooltip(label, model.shortcuts[command])
         }
         needsLayout = true
     }
 
-    /// Text keeps its colour on an unfocused pane; the controls hide.
+    private func updateMarkVisibility() {
+        let showsMark = reservesMark && !showsActivity
+        markLabel.isHidden = !showsMark || kind != .terminal
+        markImage.isHidden = !showsMark || kind != .browser
+        activity.isHidden = !reservesMark || !showsActivity
+    }
+
+    /// Text and the mark follow the pane's focus: the focused pane's title is
+    /// the primary colour, an unfocused one is secondary. The controls hide.
     func setActive(_ active: Bool, animated: Bool) {
         isActive = active
+        titleLabel.textColor = active ? .labelColor : .secondaryLabelColor
         updateControls(animated: animated)
     }
 
@@ -1272,29 +1514,35 @@ private final class WorkspacePaneHeaderView: NSView {
         (buttons.first as? HeaderButton)?.setPressed(pressed)
     }
 
-    /// The rounded capsule around the controls, for checks.
-    var controlCapsule: NSView { capsule }
+    /// The right-click menu on the header, for checks.
+    var contextMenuForTesting: NSMenu { contextMenu }
 
-    /// The semantic fill has to be resolved again for the current appearance.
-    private func updateCapsuleFill() {
-        capsule.layer?.cornerRadius = WorkspaceChrome.current.controlSize / 2
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            capsule.layer?.backgroundColor = WorkspaceChrome.current.headerControl.cgColor
+    /// One control's rounded-layer fill, for checks.
+    func controlLayerFill(at index: Int) -> NSColor? {
+        guard buttons.indices.contains(index), let fill = buttons[index].layer?.backgroundColor else {
+            return nil
         }
-        for button in buttons {
-            (button as? HeaderButton)?.updateFill()
-        }
+        return NSColor(cgColor: fill)
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateCapsuleFill()
+        for button in buttons {
+            (button as? HeaderButton)?.updateFill()
+        }
     }
 
     var controlsVisible: Bool { showsControlsAlways || isActive || isHovering }
 
     /// The title label's frame, for checks.
     var titleFrame: NSRect { convert(titleLabel.bounds, from: titleLabel) }
+    /// The kind mark's frame, for checks. A text field's frame extends past
+    /// its alignment rect, so the visible leading edge uses that rect.
+    var markFrame: NSRect {
+        let view: NSView = (kind == .browser && !markImage.isHidden) ? markImage : markLabel
+        let rect = view.alignmentRect(forFrame: view.bounds)
+        return convert(rect, from: view)
+    }
     /// The path label's frame, for checks.
     var pathFrame: NSRect { convert(subtitleLabel.bounds, from: subtitleLabel) }
     /// The path label's tooltip, for checks.
@@ -1309,8 +1557,6 @@ private final class WorkspacePaneHeaderView: NSView {
     var controlFrames: [NSRect] {
         buttons.map { convert($0.bounds, from: $0) }
     }
-    /// The More menu, for checks.
-    var moreMenuForTesting: NSMenu { moreMenu }
 
     private func updateControls(animated: Bool) {
         let alpha: CGFloat = controlsVisible ? 1 : 0
@@ -1318,10 +1564,10 @@ private final class WorkspacePaneHeaderView: NSView {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = WorkspaceChrome.current.focusDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                controlsHost.animator().alphaValue = alpha
+                controlStack.animator().alphaValue = alpha
             }
         } else {
-            controlsHost.alphaValue = alpha
+            controlStack.alphaValue = alpha
         }
         needsLayout = true
     }
@@ -1386,6 +1632,13 @@ private final class WorkspacePaneHeaderView: NSView {
         return super.accessibilityHitTest(point)
     }
 
+    /// Right-clicking the header offers the same two commands the View and
+    /// File menus carry.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        zoomMenuItem?.state = zoomed ? .on : .off
+        return contextMenu
+    }
+
     private var doubleClickAction: TitleBarDoubleClickAction {
         TitleBarDoubleClickAction(
             preference: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
@@ -1404,21 +1657,9 @@ private final class WorkspacePaneHeaderView: NSView {
         return self
     }
 
-    @objc private func showMoreMenu(_ sender: NSButton) {
-        moreMenu.item(at: 0)?.state = zoomed ? .on : .off
-        if let event = NSApp.currentEvent {
-            NSMenu.popUpContextMenu(moreMenu, with: event, for: sender)
-        } else {
-            let point = NSPoint(
-                x: 0,
-                y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY
-            )
-            moreMenu.popUp(positioning: nil, at: point, in: sender)
-        }
-    }
-
     @objc private func splitRightPressed(_ sender: Any?) { onCommand?(.splitRight) }
     @objc private func splitDownPressed(_ sender: Any?) { onCommand?(.splitDown) }
+    @objc private func zoomPressed(_ sender: Any?) { onCommand?(.toggleZoom) }
     @objc private func closePressed(_ sender: Any?) { onCommand?(.close) }
     @objc private func toggleZoomFromMenu(_ sender: Any?) { onCommand?(.toggleZoom) }
     @objc private func newWindowFromMenu(_ sender: Any?) { onCommand?(.newWindow) }

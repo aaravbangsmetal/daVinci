@@ -15,20 +15,21 @@ enum ChromeChecks {
         windowMetricsChecks(check)
     }
 
-    /// The window inset and titlebar band are one contract; a change to one
+    /// The window inset and header row are one contract; a change to one
     /// without the others leaves the top row attached or the buttons covered.
     private static func windowMetricsChecks(_ check: (String, Bool) -> Void) {
         check(
-            "chrome: the window top inset matches the side inset",
-            DesignTokens.Space.windowTopInset == DesignTokens.Space.paneInset
-        )
-        check(
-            "chrome: the pane gap matches the inset",
+            "chrome: the pane inset is one gap around the window",
             DesignTokens.Space.paneGap == DesignTokens.Space.paneInset
         )
         check(
-            "chrome: the titlebar band clears the button clearance",
-            DesignTokens.Height.titlebarBand > DesignTokens.Space.windowButtonClearance
+            "chrome: the header row is twice the measured centre",
+            DesignTokens.Height.paneHeader >= DesignTokens.Height.paneControl + DesignTokens.Space.xxs * 2
+        )
+        check(
+            "chrome: the header mark aligns with the grid",
+            DesignTokens.Space.paneTitleMark > 0
+                && DesignTokens.Space.panePadding > 0
         )
     }
 
@@ -291,8 +292,10 @@ enum ChromeChecks {
                 && window.standardWindowButton(.zoomButton) != nil
         )
         check(
-            "chrome: the window has no toolbar",
-            window.toolbar == nil
+            "chrome: the window has an empty unified toolbar",
+            window.toolbar != nil
+                && window.toolbar?.items.isEmpty == true
+                && window.toolbarStyle == .unified
         )
         check(
             "chrome: the window has no titlebar separator",

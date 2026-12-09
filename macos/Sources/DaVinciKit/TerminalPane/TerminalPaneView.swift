@@ -736,6 +736,7 @@ extension WorkspaceChrome {
             subtitleFont: tokens.Font.body,
             titleToPath: tokens.Space.titleToPath,
             textGap: tokens.Space.s,
+            titleMark: tokens.Space.paneTitleMark,
             headerControls: tokens.Space.headerControls,
             controlSize: tokens.Height.paneControl,
             symbolPointSize: tokens.Icon.paneControl,
@@ -753,8 +754,10 @@ extension WorkspaceChrome {
             focusVeil: tokens.Focus.veil,
             panePaper: tokens.Surface.pane,
             focusedPaper: tokens.Surface.paneFocused,
-            paneGlassAlpha: tokens.Surface.paneGlassAlpha,
-            headerControl: tokens.Fill.headerControl,
+            paneTintAlpha: tokens.Surface.paneGlassTint,
+            makePaneSurface: { content, radius, tint in
+                GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+            },
             headerControlHover: tokens.Fill.headerControlHover,
             headerControlPressed: tokens.Fill.headerControlPressed,
             applyEdge: { view, shows in tokens.applyPaneEdge(to: view, showsEdge: shows) }

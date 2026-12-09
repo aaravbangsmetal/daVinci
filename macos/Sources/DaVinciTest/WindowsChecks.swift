@@ -470,7 +470,6 @@ enum WindowsChecks {
             splitLayout: layout
         )
         workspace.cardStyle = .standard
-        workspace.titlebarBand = DesignTokens.Height.titlebarBand
         workspace.headerProvider = { _ in WorkspacePaneHeader(title: "zsh", subtitle: "~") }
         for pane in layout.paneIDs {
             workspace.setContentView(NSView(), for: pane)
@@ -513,36 +512,42 @@ enum WindowsChecks {
         let topCard = workspace.paneCard(leading)
         let leftFrame = topCard.map { $0.convert($0.bounds, to: workspace) }
         let titleFrame = topCard.map { $0.convert($0.headerTitleFrame, to: workspace) }
-        let pathFrame = topCard.map { $0.convert($0.headerPathFrame, to: workspace) }
+        let markFrame = topCard.map { $0.convert($0.headerMarkFrame, to: workspace) }
         let controlFrames = topCard.map { card in
             card.headerControlFrames.map { card.convert($0, to: workspace) }
         }
         if let leftFrame {
+            let top = max(0, (buttonsFrame?.minY ?? 0) - ((buttonsFrame?.minX ?? 0) - style.outerInset))
             check(
-                "windows: the first card starts at the pane inset",
-                abs(leftFrame.minY - style.outerInset) <= 0.5
-                    && abs(leftFrame.minX - style.outerInset) <= 0.5
+                "windows: the first card follows the window buttons",
+                abs(leftFrame.minX - style.outerInset) <= 0.5
+                    && abs(leftFrame.minY - top) <= 0.5
             )
         } else {
-            check("windows: the first card starts at the pane inset", false)
+            check("windows: the first card follows the window buttons", false)
         }
-        if let buttonsFrame, let leftFrame, let titleFrame, let pathFrame, let controlFrames,
+        if let buttonsFrame, let leftFrame, let titleFrame, let markFrame, let controlFrames,
            let topCard {
-            let expectedBand = max(
-                DesignTokens.Height.titlebarBand,
-                buttonsFrame.maxY - leftFrame.minY + DesignTokens.Space.windowButtonClearance
+            check(
+                "windows: the window buttons sit in the first pane with equal insets",
+                buttonsFrame.minX - leftFrame.minX >= 0
+                    && abs(
+                        (buttonsFrame.minX - leftFrame.minX)
+                            - (buttonsFrame.minY - leftFrame.minY)
+                    ) <= 0.5
+            )
+            let headerHeight = (buttonsFrame.midY - leftFrame.minY) * 2
+            check(
+                "windows: the header row shares the window buttons' centre",
+                abs(titleFrame.midY - buttonsFrame.midY) <= 0.5
+                    && controlFrames.allSatisfy { abs($0.midY - buttonsFrame.midY) <= 0.5 }
+                    && abs(topCard.headerFrame.height - headerHeight) <= 0.5
             )
             check(
-                "windows: the first header carries the titlebar band",
-                abs(topCard.headerFrame.height - (style.headerHeight + expectedBand)) <= 0.5
+                "windows: the first title starts after the window buttons",
+                markFrame.minX >= buttonsFrame.maxX + DesignTokens.Space.windowButtonClearance - 0.5
             )
-            check(
-                "windows: the header content clears the window buttons",
-                titleFrame.minY >= buttonsFrame.maxY
-                    && pathFrame.minY >= buttonsFrame.maxY
-                    && controlFrames.allSatisfy { $0.minY >= buttonsFrame.maxY }
-            )
-            let content = [titleFrame, pathFrame] + controlFrames
+            let content = [titleFrame, markFrame] + controlFrames
             check(
                 "windows: no header content sits under a window button",
                 content.allSatisfy { frame in
@@ -551,20 +556,21 @@ enum WindowsChecks {
                 }
             )
         } else {
-            check("windows: the first header carries the titlebar band", false)
-            check("windows: the header content clears the window buttons", false)
+            check("windows: the window buttons sit in the first pane with equal insets", false)
+            check("windows: the header row shares the window buttons' centre", false)
+            check("windows: the first title starts after the window buttons", false)
             check("windows: no header content sits under a window button", false)
         }
         let rightCard = workspace.paneCard(right)
         let rightTitleFrame = rightCard.map { $0.convert($0.headerTitleFrame, to: workspace) }
         if let rightTitleFrame, let titleFrame, let rightCard, let topCard {
             check(
-                "windows: the top row's title rows align",
-                abs(rightTitleFrame.minY - titleFrame.minY) <= 0.5
+                "windows: every header has the same geometry",
+                abs(rightTitleFrame.midY - titleFrame.midY) <= 0.5
                     && abs(rightCard.headerFrame.height - topCard.headerFrame.height) <= 0.5
             )
         } else {
-            check("windows: the top row's title rows align", false)
+            check("windows: every header has the same geometry", false)
         }
 
         let material = workspace.subviews.compactMap { $0 as? NSVisualEffectView }.first {
