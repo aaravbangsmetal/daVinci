@@ -1,7 +1,7 @@
 # Brand
 
-The name, the icon and the site are original to daVinci and are recorded here so
-a later change is a decision, not an accident. See [D30](decisions.md#d30--keep-the-working-name-davinci-with-a-release-rename-gate)
+The name and the site are original to daVinci and are recorded here so a later
+change is a decision, not an accident. See [D30](decisions.md#d30--keep-the-working-name-davinci-with-a-release-rename-gate)
 for the recorded decision and [product](product.md) for the product voice.
 
 This page records a search, not a legal opinion. A clearance opinion is part of
@@ -64,46 +64,24 @@ same broad class. Vector Informatik's Class 42 mark covers software-development
 services. A terminal multiplexer is not film editing, identity SaaS or retail
 software, but the spellings are identical and confusion is possible.
 
-The project therefore uses a distinct one-word spelling, its own copy and an
-original icon, never uses `Resolve` or film/video language, and claims no
+The project therefore uses a distinct one-word spelling and its own copy, never
+uses `Resolve` or film/video language, and claims no
 trademark rights. It keeps `daVinci` only as the pre-release working name. The
 first public release (P16.4) is gated on a written clearance opinion or a
 rename. If a rights holder objects, rename rather than argue.
 
 ## Icon
 
-The app icon is original artwork drawn for this project; no third-party icon
-was copied, traced or recoloured. It shows a two-tone `V` made from two rounded
-terminal-pane arms, with a mint cursor block at the vertex. The palette follows
-the project's own [themes](../macos/README.md#themes): mint `#7FD1C1` and
-midnight ink `#12161B` are the Midnight cursor and background, and the warm
-paper `#F1ECE2` is a deeper variant of the Daylight background.
+The app ships macOS's generic application icon. The owner chose that the app
+has no custom icon ([D39](decisions.md#d39--no-custom-app-icon)), which
+supersedes the icon part of D34. `scripts/bundle` writes no `CFBundleIconName`
+or `CFBundleIconFile` and copies no `Assets.car` or `.icns`, so the system
+draws the generic icon for the bundle. In-app uses of
+`NSApp.applicationIconImage` show the same generic icon.
 
-| File | Role |
-|---|---|
-| `brand/AppIcon.icon/` | Editable Icon Composer document; the app icon source |
-| `brand/icon.svg` | Flat source art the layers are derived from |
-| `brand/davinci-icon-1024.png` | Raster master for the site and store listings |
-
-The bundle ships the icon through the macOS 26 pipeline (D34). The `.icon`
-document carries the background fill and three foreground layers: the mint
-arm, the paper arm and the cursor block. It has no baked rounded square, rim
-or background plate because the system applies the shape, glass and the dark
-and tinted variants.
-
-### Icon pipeline
-
-`scripts/bundle` compiles `brand/AppIcon.icon` with `actool` into `Assets.car`
-for macOS 26 and later and `AppIcon.icns` for macOS 14-15, then sets
-`CFBundleIconName` and `CFBundleIconFile` in `Info.plist`. A toolchain whose
-`actool` is missing or does not produce both resources prints one warning and
-builds the bundle without an icon, so the build never depends on Xcode.
-`tests/package` checks the compiled resources when the same probe succeeds.
-
-`ictool` from Icon Composer exports a PNG preview:
-`ictool brand/AppIcon.icon --export-image --output-file icon.png --platform
-macOS --rendition Default --width 1024 --height 1024 --scale 2`. Do not add the
-Leonardo likeness, another owner's mark or a film/video motif.
+There is no icon artwork in `brand/` or a separate icon pipeline. The site's
+wordmark and product illustration are inline SVG in `site/index.html`, so no
+image file is copied beside the page.
 
 ## Site
 
@@ -113,5 +91,5 @@ it. The copy is original and links to the repository and documentation. It is
 source-controlled so the words and layout can be reviewed with the code; a
 domain and hosting are part of P16.4, not this task.
 
-Publish it from the repository root or copy `brand/` beside it so the icon path
-resolves. Keep the page usable without JavaScript.
+The page is self-contained, with its wordmark and illustration as inline SVG,
+so it needs no image file beside it. Keep it usable without JavaScript.

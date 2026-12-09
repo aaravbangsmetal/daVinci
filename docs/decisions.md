@@ -315,3 +315,14 @@ This gives up exact pixel control of the first header around the buttons, and
 lands some tokens before their implementing tasks. Revisit if Glass panes hurt
 legibility, if the Settings shell cannot be built from system views, or if
 AppKit adds public window-button placement.
+
+## D39 — No custom app icon
+
+**Accepted.** The app ships the system's generic application icon. The owner
+asked for the generic icon, so `scripts/bundle` writes no `CFBundleIconName` or
+`CFBundleIconFile` and copies no `Assets.car` or `.icns`, and `brand/` carries
+no icon artwork. In-app uses of `NSApp.applicationIconImage` therefore show the
+generic icon. This supersedes the icon part of D34 and the icon statements in
+D30 and [brand](brand.md). A release that needs a store icon makes a new
+decision. Revisit only if the system's generic icon is not acceptable for a
+signed distribution.
