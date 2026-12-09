@@ -21,6 +21,7 @@ const subscriptions = @import("subscriptions.zig");
 const lifecycle = @import("lifecycle.zig");
 const signals = @import("signals.zig");
 const terminal = @import("terminal");
+const persist = @import("persist");
 
 const EventLoop = event_loop.EventLoop;
 const ControlHandle = event_loop.ControlHandle;
@@ -42,7 +43,13 @@ pub const Options = struct {
     /// Injected by tests so a control request does not start the user's shell.
     spawn: ?Spawn = null,
     default_size: pty.Size = .{ .cols = 80, .rows = 24 },
+    /// Borrows the daemon state directory for the last theme record. Null
+    /// keeps the theme in memory only, which is what a test without a state
+    /// directory asks for.
+    theme_store: ?persist.ThemeStore = null,
 };
+
+pub const ThemeLoad = enum { missing, loaded, corrupt };
 
 /// A control request may need a terminal. Production spawns a login shell and
 /// hands back the child; a test may open a bare PTY with no child process.
@@ -122,6 +129,11 @@ pub const Service = struct {
     wake: ?*signals.Relay = null,
     wake_handle: ?ControlHandle = null,
     input: input_mod.Input,
+    /// The last theme any client declared, applied to every live pane and
+    /// every pane created afterwards.
+    theme: ?terminal.Theme = null,
+    theme_store: ?persist.ThemeStore = null,
+    theme_load: ThemeLoad = .missing,
 
     /// Takes ownership of `listener` on success. On error the caller still
     /// owns it and must close it.
@@ -145,6 +157,19 @@ pub const Service = struct {
         var state = model.State.init(allocator, csprng.random());
         errdefer state.deinit();
 
+        var theme: ?terminal.Theme = null;
+        var theme_load: ThemeLoad = .missing;
+        if (options.theme_store) |store| {
+            switch (store.load()) {
+                .loaded => |record| {
+                    theme = themeFromRecord(record);
+                    theme_load = .loaded;
+                },
+                .corrupt => theme_load = .corrupt,
+                .missing => {},
+            }
+        }
+
         return .{
             .allocator = allocator,
             .loop = loop,
@@ -161,6 +186,9 @@ pub const Service = struct {
             .default_size = options.default_size,
             .state = state,
             .input = input_mod.Input.init(allocator, .{}),
+            .theme = theme,
+            .theme_store = options.theme_store,
+            .theme_load = theme_load,
         };
     }
 
@@ -209,6 +237,12 @@ pub const Service = struct {
 
     pub fn stopReason(self: *const Service) ?StopReason {
         return self.stop_reason;
+    }
+
+    /// Whether the last theme record was loaded, absent or unreadable. A
+    /// corrupt record is reported once by the caller without its values.
+    pub fn themeLoad(self: *const Service) ThemeLoad {
+        return self.theme_load;
     }
 
     /// Borrow a signal relay's read end as a control descriptor. The relay
@@ -285,7 +319,7 @@ pub const Service = struct {
             owned.abort();
             return error.PaneLimit;
         };
-        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.pty.size) catch |err| {
+        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.pty.size, self.theme) catch |err| {
             owned.abort();
             return err;
         };
@@ -312,7 +346,7 @@ pub const Service = struct {
             owned.close();
             return error.PaneLimit;
         };
-        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.size) catch |err| {
+        const runtime = panes.Pane.create(self.allocator, &self.loop, id, owned.size, self.theme) catch |err| {
             owned.close();
             return err;
         };
@@ -744,6 +778,7 @@ pub const Service = struct {
             .rejected => |rejection| try self.replyError(entry, request.request_id, @tagName(rejection), "The request was rejected."),
             .call => |call| switch (call.method) {
                 .@"server.status" => try self.replyStatus(entry, request.request_id),
+                .@"theme.set" => try self.setTheme(entry, request.request_id, call.params),
                 .@"server.stop" => try self.stopDaemon(entry, request.request_id, call.params),
                 .@"window.list" => try self.listWindows(entry, request.request_id, call.params),
                 .@"window.create" => try self.createWindow(entry, request.request_id, call.params),
@@ -772,6 +807,32 @@ pub const Service = struct {
         lifecycle.writeId(&self.daemon_id, &id);
         const Result = struct { daemon_id: []const u8, revision: u64 };
         try self.replyResult(entry, request_id, Result{ .daemon_id = &id, .revision = self.state.revision });
+    }
+
+    /// Apply one viewer's theme to every live pane, remember it for panes
+    /// created later and persist it. The schema has already validated the
+    /// shape; this reads the values and rejects anything the engine cannot
+    /// receive. A pane that cannot stage its mode-2031 report does not stop
+    /// the others from receiving the new theme.
+    fn setTheme(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const value = readThemeParams(params) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The theme is invalid.");
+        self.theme = value;
+        var applied = true;
+        for (&self.pane_slots) |*slot| {
+            const pane = slot.* orelse continue;
+            pane.setTheme(value) catch {
+                applied = false;
+            };
+        }
+        if (self.theme_store) |store| {
+            // The live panes already show the theme. A disk failure keeps
+            // that behaviour and retries on the next successful save.
+            store.save(themeRecord(value)) catch {};
+        }
+        if (!applied) return self.replyError(entry, request_id, "internal", "The theme could not be applied to every pane.");
+        const Empty = struct {};
+        try self.replyResult(entry, request_id, Empty{});
     }
 
     fn stopDaemon(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
@@ -1597,6 +1658,73 @@ fn collectPanes(allocator: std.mem.Allocator, node: *const model.Node, out: *std
             .kind = @tagName(pane.content),
         }),
     }
+}
+
+fn readThemeParams(params: std.json.ObjectMap) ?terminal.Theme {
+    const foreground = jsonThemeColor(params, "foreground") orelse return null;
+    const background = jsonThemeColor(params, "background") orelse return null;
+    const cursor = jsonThemeColor(params, "cursor") orelse return null;
+    const scheme_text = jsonString(params, "scheme") orelse return null;
+    const scheme: terminal.ColorScheme = std.meta.stringToEnum(terminal.ColorScheme, scheme_text) orelse return null;
+
+    const palette_value = params.get("palette") orelse return null;
+    if (palette_value != .array or palette_value.array.items.len != 16) return null;
+    var palette: [16]terminal.ThemeColor = undefined;
+    for (palette_value.array.items, 0..) |entry, index| {
+        if (entry != .string) return null;
+        palette[index] = parseThemeColor(entry.string) orelse return null;
+    }
+
+    return .{
+        .foreground = foreground,
+        .background = background,
+        .cursor = cursor,
+        .palette = palette,
+        .scheme = scheme,
+    };
+}
+
+fn jsonThemeColor(params: std.json.ObjectMap, key: []const u8) ?terminal.ThemeColor {
+    const text = jsonString(params, key) orelse return null;
+    return parseThemeColor(text);
+}
+
+fn parseThemeColor(text: []const u8) ?terminal.ThemeColor {
+    if (text.len != 7 or text[0] != '#') return null;
+    const r = std.fmt.parseInt(u8, text[1..3], 16) catch return null;
+    const g = std.fmt.parseInt(u8, text[3..5], 16) catch return null;
+    const b = std.fmt.parseInt(u8, text[5..7], 16) catch return null;
+    return .{ .r = r, .g = g, .b = b };
+}
+
+fn themeFromRecord(record: persist.ThemeRecord) terminal.Theme {
+    var palette: [16]terminal.ThemeColor = undefined;
+    for (record.palette, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
+    return .{
+        .foreground = .{ .r = record.foreground.r, .g = record.foreground.g, .b = record.foreground.b },
+        .background = .{ .r = record.background.r, .g = record.background.g, .b = record.background.b },
+        .cursor = .{ .r = record.cursor.r, .g = record.cursor.g, .b = record.cursor.b },
+        .palette = palette,
+        .scheme = switch (record.scheme) {
+            .light => .light,
+            .dark => .dark,
+        },
+    };
+}
+
+fn themeRecord(value: terminal.Theme) persist.ThemeRecord {
+    var palette: [16]persist.ThemeColor = undefined;
+    for (value.palette, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
+    return .{
+        .foreground = .{ .r = value.foreground.r, .g = value.foreground.g, .b = value.foreground.b },
+        .background = .{ .r = value.background.r, .g = value.background.g, .b = value.background.b },
+        .cursor = .{ .r = value.cursor.r, .g = value.cursor.g, .b = value.cursor.b },
+        .palette = palette,
+        .scheme = switch (value.scheme) {
+            .light => .light,
+            .dark => .dark,
+        },
+    };
 }
 
 fn jsonString(object: std.json.ObjectMap, key: []const u8) ?[]const u8 {
@@ -2539,7 +2667,7 @@ test "service routes PTY output through the pane authority and replies" {
         opened.pty.close();
         return err;
     };
-    const runtime = try panes.Pane.init(testing.allocator, &service.loop, handle, model.Id.fromInt(1), size);
+    const runtime = try panes.Pane.init(testing.allocator, &service.loop, handle, model.Id.fromInt(1), size, null);
     try service.adoptPaneRuntime(runtime);
     try testing.expectEqual(@as(usize, 1), service.paneCount());
 
@@ -2606,6 +2734,85 @@ fn waitForScreen(service: *Service, pane: *panes.Pane, needle: []const u8) !void
         if (found) return;
     }
     return error.Timeout;
+}
+
+const test_theme: terminal.Theme = .{
+    .foreground = .{ .r = 0xE6, .g = 0xE9, .b = 0xEC },
+    .background = .{ .r = 0x1C, .g = 0x1C, .b = 0x1C },
+    .cursor = .{ .r = 0x7F, .g = 0xD1, .b = 0xC1 },
+    .palette = .{
+        .{ .r = 0x01, .g = 0x02, .b = 0x03 },
+        .{ .r = 0x11, .g = 0x12, .b = 0x13 },
+        .{ .r = 0x21, .g = 0x22, .b = 0x23 },
+        .{ .r = 0x31, .g = 0x32, .b = 0x33 },
+        .{ .r = 0x41, .g = 0x42, .b = 0x43 },
+        .{ .r = 0x51, .g = 0x52, .b = 0x53 },
+        .{ .r = 0x61, .g = 0x62, .b = 0x63 },
+        .{ .r = 0x71, .g = 0x72, .b = 0x73 },
+        .{ .r = 0x81, .g = 0x82, .b = 0x83 },
+        .{ .r = 0x91, .g = 0x92, .b = 0x93 },
+        .{ .r = 0xA1, .g = 0xA2, .b = 0xA3 },
+        .{ .r = 0xB1, .g = 0xB2, .b = 0xB3 },
+        .{ .r = 0xC1, .g = 0xC2, .b = 0xC3 },
+        .{ .r = 0xD1, .g = 0xD2, .b = 0xD3 },
+        .{ .r = 0xE1, .g = 0xE2, .b = 0xE3 },
+        .{ .r = 0xF1, .g = 0xF2, .b = 0xF3 },
+    },
+    .scheme = .dark,
+};
+
+const theme_request = "{\"request_id\":20,\"method\":\"theme.set\",\"params\":{\"foreground\":\"#e6e9ec\",\"background\":\"#1c1c1c\",\"cursor\":\"#7fd1c1\",\"palette\":[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#a1a2a3\",\"#b1b2b3\",\"#c1c2c3\",\"#d1d2d3\",\"#e1e2e3\",\"#f1f2f3\"],\"scheme\":\"dark\"}}";
+
+fn expectSlaveReply(service: *Service, slave: c.fd_t, query: []const u8, expected: []const u8) !void {
+    try writeSlave(slave, query);
+    var received: std.ArrayList(u8) = .empty;
+    defer received.deinit(testing.allocator);
+    const deadline = peer.monotonicMs() + 2_000;
+    while (received.items.len < expected.len and peer.monotonicMs() < deadline) {
+        try service.step(&wait);
+        var buffer: [256]u8 = undefined;
+        while (true) {
+            const count = c.read(slave, &buffer, buffer.len);
+            if (count > 0) {
+                try received.appendSlice(testing.allocator, buffer[0..@intCast(count)]);
+                continue;
+            }
+            if (count < 0 and c.errno(count) == .AGAIN) break;
+            if (count == 0) break;
+            if (c.errno(count) == .INTR) continue;
+            return error.ReadFailed;
+        }
+    }
+    try testing.expectEqualStrings(expected, received.items);
+}
+
+/// Opens one PTY per spawned device and remembers its slave, so a test can
+/// talk to several panes on one service.
+const MultiDeviceSpawn = struct {
+    slaves: [8]c.fd_t = @splat(-1),
+    count: usize = 0,
+
+    fn deinit(self: *MultiDeviceSpawn) void {
+        for (self.slaves) |slave| {
+            if (slave >= 0) _ = c.close(slave);
+        }
+        self.count = 0;
+    }
+
+    fn run(context: ?*anyopaque, _: std.mem.Allocator, request: SpawnRequest) anyerror!Spawned {
+        const self: *MultiDeviceSpawn = @ptrCast(@alignCast(context.?));
+        if (self.count >= self.slaves.len) return error.TooManyPanes;
+        const opened = try pty.Pty.openWithSlave(request.size, null);
+        self.slaves[self.count] = opened.slave;
+        self.count += 1;
+        return .{ .device = opened.pty };
+    }
+};
+
+fn openStateDir(home_path: []const u8) !c.fd_t {
+    var buffer: [c.PATH_MAX]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buffer, "{s}/Library/Application Support/daVinci", .{home_path}, 0);
+    return std.posix.openat(std.posix.AT.FDCWD, path, .{ .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0);
 }
 
 fn createDevicePane(service: *Service, client: c.fd_t, buffer: []u8) ![32]u8 {
@@ -2960,4 +3167,111 @@ test "a pending wait is freed when its peer disconnects" {
     const deadline = peer.monotonicMs() + 2_000;
     while (service.peerCount() != 0 and peer.monotonicMs() < deadline) try service.step(&wait);
     try testing.expectEqual(@as(usize, 0), service.peerCount());
+}
+
+test "theme.set reaches live panes, a later pane and the colour-scheme query" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-theme.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: MultiDeviceSpawn = .{};
+    defer spawner.deinit();
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = MultiDeviceSpawn.run },
+    });
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":2,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+    try testing.expectEqual(@as(usize, 2), spawner.count);
+    try rawDescriptor(spawner.slaves[0]);
+    try rawDescriptor(spawner.slaves[1]);
+
+    const declared = try callControl(&service, client, &buffer, theme_request);
+    defer declared.deinit();
+    try testing.expect(declared.value.object.get("result") != null);
+
+    try expectSlaveReply(&service, spawner.slaves[0], "\x1b]11;?\x1b\\", "\x1b]11;rgb:1c1c/1c1c/1c1c\x1b\\");
+    try expectSlaveReply(&service, spawner.slaves[1], "\x1b]4;1;?\x1b\\", "\x1b]4;1;rgb:1111/1212/1313\x1b\\");
+    try expectSlaveReply(&service, spawner.slaves[0], "\x1b[?996n", "\x1b[?997;1n");
+
+    // A pane created after the declaration starts with the same theme.
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":3,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try testing.expect(parsed.value.object.get("result") != null);
+    }
+    try testing.expectEqual(@as(usize, 3), spawner.count);
+    try rawDescriptor(spawner.slaves[2]);
+    try expectSlaveReply(&service, spawner.slaves[2], "\x1b]11;?\x1b\\", "\x1b]11;rgb:1c1c/1c1c/1c1c\x1b\\");
+}
+
+test "a persisted theme answers a pane created before any client connects" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-theme-restart.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    {
+        const listener = try socket.Listener.open(home_path, 4);
+        const state_fd = try openStateDir(home_path);
+        defer _ = c.close(state_fd);
+        var spawner: MultiDeviceSpawn = .{};
+        defer spawner.deinit();
+        var service = try Service.init(testing.allocator, listener, .{
+            .daemon_id = @splat(5),
+            .spawn = .{ .context = &spawner, .run = MultiDeviceSpawn.run },
+            .theme_store = persist.ThemeStore.init(state_fd),
+        });
+        defer service.deinit();
+        const client = try openTestClient(&service, home_path);
+        defer _ = c.close(client);
+
+        var buffer: [8192]u8 = undefined;
+        {
+            const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+            defer parsed.deinit();
+            try testing.expect(parsed.value.object.get("result") != null);
+        }
+        const declared = try callControl(&service, client, &buffer, theme_request);
+        defer declared.deinit();
+        try testing.expect(declared.value.object.get("result") != null);
+    }
+
+    // A fresh daemon reads the record at startup. No peer connects.
+    const listener = try socket.Listener.open(home_path, 4);
+    const state_fd = try openStateDir(home_path);
+    defer _ = c.close(state_fd);
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(6),
+        .theme_store = persist.ThemeStore.init(state_fd),
+    });
+    defer service.deinit();
+    try testing.expectEqual(ThemeLoad.loaded, service.themeLoad());
+
+    const opened = try pty.Pty.openWithSlave(.{ .cols = 80, .rows = 24 }, null);
+    defer _ = c.close(opened.slave);
+    try rawDescriptor(opened.slave);
+    _ = try service.adoptDevicePane(model.Id.fromInt(0x77), opened.pty);
+    try expectSlaveReply(&service, opened.slave, "\x1b]11;?\x1b\\", "\x1b]11;rgb:1c1c/1c1c/1c1c\x1b\\");
 }

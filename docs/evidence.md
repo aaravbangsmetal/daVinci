@@ -821,3 +821,24 @@ argv[0]. `login(1)` forks the program and always exits 0 after it, so the
 daemon runs a supervisor that starts `login` plus a wrapper that waits for the
 shell; `exit 7` reaches the pane as 7. `.hushlogin` is read from the passwd
 home, not `$HOME`, and suppresses the record when it exists.
+
+## E01 terminal colour replies (batch14), 9 Dec 2026
+
+Measured on the same Mac14,2 (Apple M2, 8 GiB), macOS 27.2, Xcode 27.2 and SDK
+27.2, with Zig 0.17.1 and the pinned libghostty-vt 1.0.2.
+
+- The daemon test `a real child reads the OSC 11 reply from its pane within
+  250 ms` runs `/bin/sh` on a pane's real PTY. The shell writes
+  `ESC ] 11 ; ? ESC \`, reads exactly the 25-byte reply with `dd`, and exits 0
+  only when all 25 bytes arrived. Round trip from `posix_spawn` to child exit:
+  **16–21 ms across three runs**. The assertion is `< 250 ms`, the interval
+  such programs wait.
+- The Authority tests pin the reply bytes for `OSC 10`, `OSC 11`, `OSC 12`
+  and `OSC 4 ; 1 ; ?` to the test theme's values, e.g.
+  `rgb:1212/1616/1b1b` for its background.
+- The service tests apply `theme.set` to two live panes and to a pane created
+  afterwards, and a restarted service answers `OSC 11` in a pane created before
+  any client connects from the persisted record.
+
+These are local measurements on one arm64 host and do not include SSH or a
+remote daemon.

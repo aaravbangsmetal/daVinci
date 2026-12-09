@@ -83,11 +83,14 @@ pub const Pane = struct {
 
     /// Allocates the authority and its bounded effect queue. The pane joins
     /// the event loop through `attachHandle` once it owns a PaneHandle.
-    pub fn create(gpa: Allocator, loop: *EventLoop, id: model.Id, size: pty.Size) !*Pane {
+    pub fn create(gpa: Allocator, loop: *EventLoop, id: model.Id, size: pty.Size, theme: ?terminal.Theme) !*Pane {
         const effects = try terminal.Effects.Queue.init(gpa);
         errdefer effects.deinit(gpa);
         const authority = try terminal.Authority.initQueued(gpa, terminalSize(size), terminal_limits, effects);
         errdefer authority.deinit();
+        // The viewer's theme is applied before the child can write its first
+        // query. A pane created with no theme yet keeps the engine defaults.
+        if (theme) |value| try authority.setTheme(value);
 
         const self = try gpa.create(Pane);
         self.* = .{
@@ -102,8 +105,8 @@ pub const Pane = struct {
         return self;
     }
 
-    pub fn init(gpa: Allocator, loop: *EventLoop, handle: PaneHandle, id: model.Id, size: pty.Size) !*Pane {
-        const self = try create(gpa, loop, id, size);
+    pub fn init(gpa: Allocator, loop: *EventLoop, handle: PaneHandle, id: model.Id, size: pty.Size, theme: ?terminal.Theme) !*Pane {
+        const self = try create(gpa, loop, id, size, theme);
         self.attachHandle(handle);
         return self;
     }
@@ -152,6 +155,25 @@ pub const Pane = struct {
             try self.publish(.{ .output = slice });
             offset = end;
         }
+    }
+
+    /// Apply the viewer's theme to this pane. A changed scheme stages the
+    /// mode-2031 report through the same bounded reply queue as query answers,
+    /// then drains it into the pane's shared input FIFO. A pane whose child is
+    /// gone keeps the new defaults but has no program to notify.
+    pub fn setTheme(self: *Pane, value: terminal.Theme) FeedError!void {
+        if (self.closed) return error.PaneClosed;
+        try self.authority.setTheme(value);
+        if (self.handle == null) return;
+        self.reply_error = null;
+        const drained = try self.authority.drain(.{
+            .context = self,
+            .reply = stageReply,
+            .effect = countEffect,
+            .clipboard_write = dropClipboard,
+        });
+        if (drained.reply_overflow) return error.ReplyOverflow;
+        if (self.reply_error) |err| return err;
     }
 
     /// Queue committed user bytes through the same per-pane FIFO as replies.
@@ -280,6 +302,8 @@ const Fixture = struct {
     pane: *Pane,
     handle: PaneHandle,
     slave: c.fd_t,
+    slave_path: [128:0]u8 = @splat(0),
+    slave_path_len: usize = 0,
 
     fn init() !Fixture {
         // The pane retains this address, so the loop must outlive the local
@@ -303,7 +327,7 @@ const Fixture = struct {
         };
         errdefer loop.removePane(handle) catch {};
 
-        const pane = try Pane.init(testing.allocator, loop, handle, test_id, test_size);
+        const pane = try Pane.init(testing.allocator, loop, handle, test_id, test_size, null);
         errdefer pane.deinit();
 
         const flags = c.fcntl(opened.slave, c.F.GETFL);
@@ -311,7 +335,12 @@ const Fixture = struct {
         const nonblock: c_int = @bitCast(c.O{ .NONBLOCK = true });
         if (c.fcntl(opened.slave, c.F.SETFL, flags | nonblock) == -1) return error.DescriptorFlags;
 
-        return .{ .loop = loop, .pane = pane, .handle = handle, .slave = opened.slave };
+        const path = opened.pty.slavePath();
+        const len = @min(path.len, 127);
+        var fixture: Fixture = .{ .loop = loop, .pane = pane, .handle = handle, .slave = opened.slave };
+        @memcpy(fixture.slave_path[0..len], path[0..len]);
+        fixture.slave_path_len = len;
+        return fixture;
     }
 
     fn deinit(self: *Fixture) void {
@@ -481,9 +510,108 @@ test "pane creation releases everything after allocation failure" {
 
     const Run = struct {
         fn create(allocator: Allocator, event_loop_ptr: *EventLoop) !void {
-            const pane = try Pane.create(allocator, event_loop_ptr, test_id, test_size);
+            const pane = try Pane.create(allocator, event_loop_ptr, test_id, test_size, null);
             pane.deinit();
         }
     };
     try testing.checkAllAllocationFailures(testing.allocator, Run.create, .{&loop});
+}
+
+const quit_test_theme: terminal.Theme = .{
+    .foreground = .{ .r = 0xE6, .g = 0xE9, .b = 0xEC },
+    .background = .{ .r = 0x1C, .g = 0x1C, .b = 0x1C },
+    .cursor = .{ .r = 0x7F, .g = 0xD1, .b = 0xC1 },
+    .palette = .{
+        .{ .r = 0x01, .g = 0x02, .b = 0x03 },
+        .{ .r = 0x11, .g = 0x12, .b = 0x13 },
+        .{ .r = 0x21, .g = 0x22, .b = 0x23 },
+        .{ .r = 0x31, .g = 0x32, .b = 0x33 },
+        .{ .r = 0x41, .g = 0x42, .b = 0x43 },
+        .{ .r = 0x51, .g = 0x52, .b = 0x53 },
+        .{ .r = 0x61, .g = 0x62, .b = 0x63 },
+        .{ .r = 0x71, .g = 0x72, .b = 0x73 },
+        .{ .r = 0x81, .g = 0x82, .b = 0x83 },
+        .{ .r = 0x91, .g = 0x92, .b = 0x93 },
+        .{ .r = 0xA1, .g = 0xA2, .b = 0xA3 },
+        .{ .r = 0xB1, .g = 0xB2, .b = 0xB3 },
+        .{ .r = 0xC1, .g = 0xC2, .b = 0xC3 },
+        .{ .r = 0xD1, .g = 0xD2, .b = 0xD3 },
+        .{ .r = 0xE1, .g = 0xE2, .b = 0xE3 },
+        .{ .r = 0xF1, .g = 0xF2, .b = 0xF3 },
+    },
+    .scheme = .dark,
+};
+
+const pane_sink = struct {
+    pane: *Pane,
+
+    pub fn onControl(_: *@This(), _: *EventLoop, _: event_loop.ControlHandle, _: event_loop.ControlReady) !void {
+        return error.UnexpectedControl;
+    }
+
+    pub fn onOutput(self: *@This(), _: *EventLoop, _: PaneHandle, bytes: []const u8) !void {
+        try self.pane.processOutput(bytes);
+    }
+
+    pub fn onStop(_: *@This(), _: *EventLoop, _: PaneHandle, _: event_loop.Stop, _: bool) !void {}
+
+    pub fn onChildExit(_: *@This(), _: *EventLoop, _: PaneHandle, _: pty.ExitStatus) !void {}
+};
+
+test "a real child reads the OSC 11 reply from its pane within 250 ms" {
+    const peer = @import("peer.zig");
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    try fixture.pane.setTheme(quit_test_theme);
+
+    var actions: c.posix_spawn_file_actions_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawn_file_actions_init(&actions));
+    defer _ = c.posix_spawn_file_actions_destroy(&actions);
+    const open_flags: c.O = .{ .ACCMODE = .RDWR, .NOCTTY = true };
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawn_file_actions_addopen(
+        &actions,
+        0,
+        @ptrCast(&fixture.slave_path),
+        @bitCast(open_flags),
+        0,
+    ));
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawn_file_actions_adddup2(&actions, 0, 1));
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawn_file_actions_adddup2(&actions, 0, 2));
+
+    var attr: c.posix_spawnattr_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawnattr_init(&attr));
+    defer _ = c.posix_spawnattr_destroy(&attr);
+
+    const script = "printf '\\033]11;?\\033\\\\'; n=$(dd bs=1 count=25 2>/dev/null | wc -c); [ \"$n\" -eq 25 ]";
+    const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", script, null };
+    const env = [_:null]?[*:0]const u8{ "PATH=/usr/bin:/bin", null };
+    var pid: c.pid_t = 0;
+    const started = peer.monotonicMs();
+    try testing.expectEqual(@as(c_int, 0), c.posix_spawn(&pid, "/bin/sh", &actions, &attr, &argv, &env));
+
+    var sink: pane_sink = .{ .pane = fixture.pane };
+    var status: c_int = 0;
+    var exited = false;
+    while (true) {
+        try fixture.loop.runOnce(&poll, &sink);
+        const rc = c.waitpid(pid, &status, c.W.NOHANG);
+        if (rc == pid) {
+            exited = true;
+            break;
+        }
+        if (rc == -1 and c.errno(rc) != .INTR) return error.WaitFailed;
+        if (peer.monotonicMs() - started >= 250) break;
+        _ = c.poll(&[0]c.pollfd{}, 0, 1);
+    }
+    const elapsed = peer.monotonicMs() - started;
+    if (!exited) {
+        _ = c.kill(pid, .KILL);
+        var ignored: c_int = 0;
+        _ = c.waitpid(pid, &ignored, 0);
+        return error.ReplyTimedOut;
+    }
+    try testing.expectEqual(@as(c_int, 0), status & 0x7f);
+    try testing.expectEqual(@as(c_int, 0), (status >> 8) & 0xff);
+    std.debug.print("OSC 11 reply round trip: {d} ms\n", .{elapsed});
+    try testing.expect(elapsed < 250);
 }

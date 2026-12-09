@@ -25,9 +25,13 @@ pub const LoadOutcome = store.LoadOutcome;
 pub const LoadError = store.LoadError;
 pub const SaveError = store.SaveError;
 pub const max_file_bytes = store.max_file_bytes;
-pub const HistoryStore = history.Store;
-pub const HistoryPolicy = history.Policy;
-pub const HistoryTimer = history.Timer;
+pub const HistoryStore = @import("history.zig").Store;
+pub const HistoryPolicy = @import("history.zig").Policy;
+pub const HistoryTimer = @import("history.zig").Timer;
+pub const ThemeStore = @import("theme.zig").Store;
+pub const ThemeRecord = @import("theme.zig").Record;
+pub const ThemeColor = @import("theme.zig").Color;
+pub const ThemeScheme = @import("theme.zig").Scheme;
 
 test {
     _ = snapshot;
@@ -35,6 +39,7 @@ test {
     _ = debounce;
     _ = store;
     _ = history;
+    _ = @import("theme.zig");
     _ = @import("fault.zig");
     _ = @import("decode-test.zig");
 }
