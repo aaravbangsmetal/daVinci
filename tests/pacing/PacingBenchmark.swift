@@ -154,8 +154,20 @@ private func measurePacing(
 
     var generator = SeededGenerator(seed: seed)
     var eventTime = 0.0
-    let samples = scenario == .idle ? 400 : 900
-    for index in 0..<samples {
+    // The gate needs at least 500 presented frames per case, so a single
+    // scheduler stall can land in max without moving p99. Idle presents once
+    // per event, mixed about nine times in ten, and saturated once per
+    // display-link tick, which is roughly one in ten of its events.
+    let events: Int
+    switch scenario {
+    case .idle:
+        events = 600
+    case .saturated:
+        events = 7_000
+    case .mixed:
+        events = 900
+    }
+    for index in 0..<events {
         let gap: Double
         switch scenario {
         case .idle:

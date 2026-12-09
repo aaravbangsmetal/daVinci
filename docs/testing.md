@@ -38,13 +38,17 @@ a harness yet is listed here and remains a release-checklist measurement.
 
 Also report energy impact, wakeups, physical footprint and process count. Set a footprint budget after a real ten-pane baseline. Do not weaken a target in the same PR that misses it.
 
-The CI profile keeps median frame work at the target and gives only the p99 a
+The CI profile gives the median frame work a 2× allowance and the p99 a
 6× allowance for scheduling spikes on a shared hosted runner; the release
-profile uses the target for both. The median frame work gets a 2× CI allowance
-because the hosted runners measured 12.2–13.5 ms against the 8 ms target on
-commits that passed on their pull requests (issue #354). The release profile
-is still strict. Idle pacing's immediate-present path and the
-sample counts are structural and are never scaled. The recorded ten-page
+profile uses the target for both. The wider median allowance follows issue
+#354: the same commit passed on its pull request and then measured 12.2–13.5 ms
+p50 and 40.6–41.6 ms p99 on the hosted runners. The release profile is still
+strict. Idle pacing's immediate-present path and the per-run sample counts are
+structural and are never scaled. Every pacing case must present at least 500
+frames, so the nearest-rank p99 is one of the six or seven worst frames and a
+single scheduler stall does not decide the gate. The gate also runs the
+harness three times and checks the median of each case's p99, so one loaded
+run cannot decide the result either (issue #390). The recorded ten-page
 memory budget is 640 MiB; energy, CPU and memory stay release-checklist runs
 because CI has no battery and no reproducible ten-pane session. The exact
 commands, report formats and baseline-change rules are in

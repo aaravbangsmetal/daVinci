@@ -2,13 +2,15 @@
 # P15.1 budget gate.
 #
 # With no report flags this runs the local harnesses and checks them against
-# `baselines.json` using the ci profile. Supply report flags to check reports
-# from another machine, for example the battery power and browser memory
-# measurements in the release checklist.
+# `baselines.json` using the ci profile. The pacing harness runs three times
+# and the gate uses the median of each case's p99, so one stalled run does not
+# decide the result. Supply report flags to check reports from another
+# machine, for example the battery power and browser memory measurements in
+# the release checklist.
 #
 # Usage:
 #   tests/budgets/run [--profile ci|release] [--self-test]
-#   tests/budgets/run [--profile PROFILE] [--pacing FILE] [--terminal FILE]
+#   tests/budgets/run [--profile PROFILE] [--pacing FILE]... [--terminal FILE]
 #                     [--power FILE] [--memory FILE]
 set -eu
 
@@ -17,13 +19,13 @@ root=$(cd "$here/../.." && pwd)
 
 profile=ci
 selftest=0
-pacing_path=
+pacing_paths=''
 terminal_path=
 power_path=
 memory_path=
 
 usage() {
-  sed -n '9,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '11,14p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -43,7 +45,8 @@ while [ "$#" -gt 0 ]; do
       ;;
     --pacing)
       [ "$#" -ge 2 ] || { echo "tests/budgets/run: --pacing needs a file" >&2; exit 2; }
-      pacing_path=$2
+      pacing_paths="$pacing_paths$2
+"
       shift 2
       ;;
     --terminal)
@@ -102,9 +105,17 @@ if [ "$selftest" = 1 ]; then
   exit 0
 fi
 
-if [ -n "$pacing_path" ] || [ -n "$terminal_path" ] || [ -n "$power_path" ] || [ -n "$memory_path" ]; then
+if [ -n "$pacing_paths" ] || [ -n "$terminal_path" ] || [ -n "$power_path" ] || [ -n "$memory_path" ]; then
   set --
-  [ -z "$pacing_path" ] || set -- "$@" --pacing "$pacing_path"
+  if [ -n "$pacing_paths" ]; then
+    saved_ifs=$IFS
+    IFS='
+'
+    for path in $pacing_paths; do
+      set -- "$@" --pacing "$path"
+    done
+    IFS=$saved_ifs
+  fi
   [ -z "$terminal_path" ] || set -- "$@" --terminal "$terminal_path"
   [ -z "$power_path" ] || set -- "$@" --power "$power_path"
   [ -z "$memory_path" ] || set -- "$@" --memory "$memory_path"
@@ -117,7 +128,16 @@ fi
 # a hosted runner. Battery power and browser memory stay in the release
 # checklist because CI cannot reproduce their hardware.
 run_check --self-test
-"$root/tests/pacing/run" >"$tmp/pacing.json"
+# Three independent runs; the checker gates the median of each case's p99.
+# Keep this in step with the note in baselines.json and docs/testing.md.
+set --
+run=1
+while [ "$run" -le 3 ]; do
+  report="$tmp/pacing-$run.json"
+  "$root/tests/pacing/run" >"$report"
+  set -- "$@" --pacing "$report"
+  run=$((run + 1))
+done
 "$root/tests/bench/run" >"$tmp/terminal.json"
 "$root/tests/power/run" --self-test >/dev/null
-run_check --pacing "$tmp/pacing.json" --terminal "$tmp/terminal.json"
+run_check "$@" --terminal "$tmp/terminal.json"
