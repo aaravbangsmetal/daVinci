@@ -1,4 +1,5 @@
 import Foundation
+import TerminalView
 
 /// Runs a settings save off the main actor. The file is small, but a slow or
 /// full disk must never stall a keystroke or a redraw.
@@ -28,6 +29,7 @@ public final class ConfigWriteService: @unchecked Sendable {
 public final class SettingsModel: ObservableObject {
     @Published public var fontFamily: String
     @Published public var fontSize: Double
+    @Published public var fontWeight: TerminalFontWeight
     @Published public var appearance: AppearanceMode
     @Published public var restoreWindowFrames: Bool
     @Published public var historySave: Bool
@@ -65,6 +67,7 @@ public final class SettingsModel: ObservableObject {
         self.service = service
         self.fontFamily = config.terminalFontFamily
         self.fontSize = config.terminalFontSize
+        self.fontWeight = config.terminalFontWeight
         self.appearance = config.appearance
         self.restoreWindowFrames = config.restoreWindowFrames
         self.historySave = config.historySave
@@ -87,6 +90,7 @@ public final class SettingsModel: ObservableObject {
         let previous = lastSaved
         if fontFamily == previous.terminalFontFamily { fontFamily = next.terminalFontFamily }
         if fontSize == previous.terminalFontSize { fontSize = next.terminalFontSize }
+        if fontWeight == previous.terminalFontWeight { fontWeight = next.terminalFontWeight }
         if appearance == previous.appearance { appearance = next.appearance }
         if restoreWindowFrames == previous.restoreWindowFrames {
             restoreWindowFrames = next.restoreWindowFrames
@@ -144,6 +148,14 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.terminalFontSize = size
         save([.number("terminal.font.size", size)], updated: updated)
+    }
+
+    public func commitFontWeight() {
+        let weight = fontWeight
+        guard weight != lastSaved.terminalFontWeight else { return }
+        var updated = lastSaved
+        updated.terminalFontWeight = weight
+        save([.string("terminal.font.weight", weight.rawValue)], updated: updated)
     }
 
     public func commitAppearance() {
@@ -293,6 +305,7 @@ public final class SettingsModel: ObservableObject {
                     self.lastSaved = previous
                     self.fontFamily = previous.terminalFontFamily
                     self.fontSize = previous.terminalFontSize
+                    self.fontWeight = previous.terminalFontWeight
                     self.appearance = previous.appearance
                     self.restoreWindowFrames = previous.restoreWindowFrames
                     self.historySave = previous.historySave
