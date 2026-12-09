@@ -36,6 +36,7 @@ pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
 
 pub const Method = enum {
     @"server.status",
+    @"theme.set",
     @"window.list",
     @"window.create",
     @"window.rename",
@@ -62,6 +63,7 @@ pub const Method = enum {
 pub fn validParams(method: Method, params: Object) bool {
     return switch (method) {
         .@"server.status" => true,
+        .@"theme.set" => validThemeParams(params),
         .@"window.list" => fields(params, &.{optional("offset", .uint32)}),
         .@"window.create" => fields(params, &.{ optional("title", .title), optional("tab_title", .title), new_pane }),
         .@"window.rename" => fields(params, &.{ window_id, required("title", .title) }),
@@ -90,6 +92,7 @@ pub fn validParams(method: Method, params: Object) bool {
 pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
     return switch (method) {
         .@"server.status" => fields(result, &.{ daemon_id, revision }),
+        .@"theme.set" => true,
         .@"window.list" => validWindowPage(result),
         .@"window.create" => fields(result, &.{ window_id, tab_id, pane_id, revision }),
         .@"window.rename", .@"window.close", .@"tab.close", .@"tab.move", .@"pane.close", .@"pane.focus", .@"browser.navigate" => fields(result, &.{revision}),
@@ -124,6 +127,16 @@ fn validWaitParams(params: Object) bool {
         return if (text) |value| value.string.len != 0 else false;
     }
     return text == null;
+}
+
+fn validThemeParams(params: Object) bool {
+    return fields(params, &.{
+        required("foreground", .rgb),
+        required("background", .rgb),
+        required("cursor", .rgb),
+        required("palette", .palette),
+        required("scheme", .color_scheme),
+    });
 }
 
 fn validWaitResult(result: Object, kind: WaitKind) bool {
@@ -217,6 +230,9 @@ const Kind = enum {
     subscription_options,
     key,
     exit_status,
+    rgb,
+    palette,
+    color_scheme,
 };
 
 const Field = struct {
@@ -281,6 +297,9 @@ fn matches(value: Value, kind: Kind) bool {
         .subscription_options => value == .object and readSubscriptionOptions(value.object) != null,
         .key => validKey(value),
         .exit_status => value == .object and fields(value.object, &.{ required("kind", .exit_kind), required("code", .int32) }),
+        .rgb => value == .string and validRgb(value.string),
+        .palette => value == .array and validPalette(value.array.items),
+        .color_scheme => oneOf(value, &.{ "light", "dark" }),
     };
 }
 
@@ -304,6 +323,22 @@ fn validId(text: []const u8) bool {
 
 fn validPathText(text: []const u8, max: usize) bool {
     return text.len <= max and std.mem.indexOfScalar(u8, text, 0) == null;
+}
+
+fn validRgb(text: []const u8) bool {
+    if (text.len != 7 or text[0] != '#') return false;
+    for (text[1..]) |byte| {
+        if (!std.ascii.isHex(byte)) return false;
+    }
+    return true;
+}
+
+fn validPalette(entries: []const Value) bool {
+    if (entries.len != 16) return false;
+    for (entries) |entry| {
+        if (entry != .string or !validRgb(entry.string)) return false;
+    }
+    return true;
 }
 
 fn oneOf(value: Value, choices: []const []const u8) bool {
