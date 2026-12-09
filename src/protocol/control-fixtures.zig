@@ -213,6 +213,22 @@ pub const methods = [_]Fixture{
         .code = .revision_conflict,
         .message = "The layout changed.",
     },
+    .{
+        .method = .@"theme.set",
+        .request_id = 32,
+        .request = "{\"request_id\":32,\"method\":\"theme.set\",\"params\":{\"foreground\":\"#e6e9ec\",\"background\":\"#12161b\",\"cursor\":\"#7fd1c1\",\"palette\":[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#a1a2a3\",\"#b1b2b3\",\"#c1c2c3\",\"#d1d2d3\",\"#e1e2e3\",\"#f1f2f3\"],\"scheme\":\"dark\"}}",
+        .success = "{\"request_id\":32,\"result\":{}}",
+        .failure = "{\"request_id\":32,\"error\":{\"code\":\"invalid_params\",\"message\":\"The theme is invalid.\"}}",
+        .code = .invalid_params,
+        .message = "The theme is invalid.",
+    },
+};
+
+/// Theme requests the schema must reject: a palette with five entries and a
+/// colour without six digits.
+pub const invalid_theme_params = [_][]const u8{
+    "{\"foreground\":\"#e6e9ec\",\"background\":\"#12161b\",\"cursor\":\"#7fd1c1\",\"palette\":[\"#000000\",\"#111111\",\"#222222\",\"#333333\",\"#444444\"],\"scheme\":\"dark\"}",
+    "{\"foreground\":\"#12345\",\"background\":\"#12161b\",\"cursor\":\"#7fd1c1\",\"palette\":[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#a1a2a3\",\"#b1b2b3\",\"#c1c2c3\",\"#d1d2d3\",\"#e1e2e3\",\"#f1f2f3\"],\"scheme\":\"dark\"}",
 };
 
 pub const waits = [_]struct {
