@@ -44,6 +44,10 @@ const Pane = struct {
     device: Pty,
     tag: Tag,
     child: ?ChildWatch = null,
+    /// Held from adoption until the child is reaped and its output drained.
+    /// Darwin flushes unread slave output when the last slave descriptor
+    /// closes, so the loop keeps this reference open across the exit.
+    slave: ?c.fd_t = null,
     read_enabled: bool = true,
     write_enabled: bool = false,
     write_closed: bool = false,
@@ -94,6 +98,7 @@ pub const EventLoop = struct {
         loop.queue.close();
         for (&loop.panes) |*slot| {
             if (slot.*) |*pane| {
+                releaseSlave(pane);
                 pane.device.close();
                 if (pane.child) |child| pty.abortChild(child.pid);
             }
@@ -104,11 +109,11 @@ pub const EventLoop = struct {
     /// Transfer ownership of a nonblocking PTY on success. On error the
     /// caller continues to own the descriptor and any existing input queue.
     pub fn addPane(loop: *EventLoop, device: Pty) !PaneHandle {
-        return loop.adoptPane(device, null);
+        return loop.adoptPane(device, null, null);
     }
 
-    /// On success the loop owns both the master and sole reaping of the
-    /// spawned direct child. On failure, the caller still owns both.
+    /// On success the loop owns the master, any held slave and sole reaping
+    /// of the spawned direct child. On failure, the caller still owns all.
     pub fn addChild(loop: *EventLoop, child: pty.Child) !PaneHandle {
         if (child.pid <= 0) return error.InvalidChild;
         for (loop.panes) |slot| {
@@ -116,7 +121,7 @@ pub const EventLoop = struct {
                 if (pane.child) |watch| if (watch.pid == child.pid) return error.DuplicateChild;
             }
         }
-        return loop.adoptPane(child.pty, .{ .pid = child.pid });
+        return loop.adoptPane(child.pty, .{ .pid = child.pid }, child.slave);
     }
 
     /// This PID is reserved only until the loop reaps it. Never cache it
@@ -133,7 +138,7 @@ pub const EventLoop = struct {
         return pty.ProcessFacts.read(&pane.device);
     }
 
-    fn adoptPane(loop: *EventLoop, device: Pty, child: ?ChildWatch) !PaneHandle {
+    fn adoptPane(loop: *EventLoop, device: Pty, child: ?ChildWatch, slave: ?c.fd_t) !PaneHandle {
         try loop.checkDescriptor(device.master);
         for (&loop.panes, 0..) |*slot, index| {
             if (slot.* != null) continue;
@@ -143,7 +148,7 @@ pub const EventLoop = struct {
                 .user = limits.pending_input_per_pane_max,
                 .reply = limits.pending_replies_per_pane_max,
             });
-            slot.* = .{ .device = owned, .tag = tag, .child = child };
+            slot.* = .{ .device = owned, .tag = tag, .child = child, .slave = slave };
             errdefer slot.* = null;
             try loop.change(device.master, c.EVFILT.READ, c.EV.ADD, tag);
             errdefer loop.change(device.master, c.EVFILT.READ, c.EV.DELETE, tag) catch {};
@@ -176,6 +181,7 @@ pub const EventLoop = struct {
         // close(2) also clears fd watches if the explicit delete fails.
         loop.change(fd, c.EVFILT.READ, c.EV.DELETE, tag) catch {};
         if (pane.write_enabled) loop.change(fd, c.EVFILT.WRITE, c.EV.DELETE, tag) catch {};
+        releaseSlave(pane);
         pane.device.close();
         loop.panes[tag.index] = null;
     }
@@ -276,7 +282,8 @@ pub const EventLoop = struct {
     /// optionally handler.onBeforeChildReap(loop, handle, pid). That hook runs
     /// once after the last drain and before waitpid, so the owner can move the
     /// pane to a closing state without inventing a termination path. It must
-    /// not remove the pane: the loop still owns the unreaped child.
+    /// not remove the pane: the loop still owns the unreaped child. A child
+    /// adopted with a held slave keeps it open until after the exit drain.
     /// Callbacks may change registrations. Output is borrowed for the call.
     pub fn runOnce(loop: *EventLoop, timeout: ?*const c.timespec, handler: anytype) !void {
         if (loop.in_turn) return error.ReentrantTurn;
@@ -430,10 +437,24 @@ pub const EventLoop = struct {
         const status = pty.reapChild(pid) catch |err| {
             // We must not signal or wait on this PID again after ECHILD.
             pane.child = null;
+            releaseSlave(pane);
             return err;
         } orelse return;
         pane.child = null;
+        // The exit is final only after the last drain. Releasing the held
+        // slave now lets a later read reach EOF; the kernel discards nothing
+        // because every queued byte was delivered above.
+        releaseSlave(pane);
         try handler.onChildExit(loop, handle, status);
+    }
+
+    /// Drop the slave reference kept for an exited child. After the final
+    /// drain it holds no unread output, so the last close is safe.
+    fn releaseSlave(pane: *Pane) void {
+        if (pane.slave) |slave| {
+            _ = c.close(slave);
+            pane.slave = null;
+        }
     }
 
     fn serviceWrite(loop: *EventLoop, tag: Tag, eof: bool, handler: anytype) !void {

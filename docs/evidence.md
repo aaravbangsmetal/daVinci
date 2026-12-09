@@ -13,6 +13,7 @@ Measured 1 Dec 2026 on an 8 GB Apple M2, macOS 26.5.1, battery power, using thro
 | PTY read size | 50 MB took 48,829 reads, max 1,024 bytes each; about 21 MB/s with that command | Coalesce reads; measure end to end |
 | PTY input capacity | 1,022 bytes before `EAGAIN` with a non-reading raw-mode child | Nonblocking write queue |
 | Exit without draining | Present at 400 ms; gone at 700 ms | Always drain promptly |
+| Immediate exit, 2026-12-09 | Throwaway C probe, 50 trials per case: a child exiting after 10 bytes took about 612 ms to reap when the parent held no slave, and 3.9 ms when it held one. Reading after the unheld exit recovered 0/20; with a held slave it recovered 20/20. | Hold a slave until the exit drain |
 | PTY + process events | `kqueue` reported both | Use `kqueue` |
 | `exec` handoff | One shell and PTY remained usable; parent could still reap it | Upgrade path is possible |
 | Toolchain, 2026-12-07 | macOS 27.2.1, Xcode 27.2, SDK 27.2. SwiftPM 6.4 wrote `sdk 14.0` into `LC_BUILD_VERSION`; `scripts/bundle` rewrote it to 27.2 with `vtool` before signing, and the app then used the current design (16 pt traffic lights, new settings search layout). The headers-only `CDavinci` target needed one empty translation unit under SwiftPM 6.4. | Verify the SDK field on the built bundle, not the compiler invocation |

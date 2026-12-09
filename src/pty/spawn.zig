@@ -28,6 +28,11 @@ pub const Options = struct {
     /// Working directory for the child. Null keeps the daemon's.
     cwd: ?[:0]const u8 = null,
     size: Size,
+    /// Keep a slave descriptor open in the returned child. Darwin flushes
+    /// unread slave output when the last slave descriptor closes, so a daemon
+    /// that must publish a child's final output holds a reference across the
+    /// exit and drains before closing it.
+    hold_slave: bool = false,
 };
 
 /// A running child and its controlling PTY.
@@ -37,9 +42,13 @@ pub const Options = struct {
 pub const Child = struct {
     pid: c.pid_t,
     pty: Pty,
+    /// Present when `Options.hold_slave` was requested. The adopter keeps it
+    /// open across the child's exit and closes it after the final drain.
+    slave: ?c.fd_t = null,
 
     /// Clean up a spawned child that could not be adopted.
     pub fn abort(self: *Child) void {
+        if (self.slave) |slave| _ = c.close(slave);
         self.pty.close();
         child_exit.abort(self.pid);
         self.* = undefined;
@@ -152,9 +161,18 @@ pub fn spawnWithLauncher(
     }
 
     // The launcher already owns the slave and is waiting for its environment.
-    // Close our copy before the target can write and exit. A concurrent tty
-    // revoke on macOS can make a late close wait for and flush unread output.
-    _ = c.close(opened.slave);
+    // A daemon that needs the child's final output asks to hold our copy:
+    // Darwin flushes unread slave output when the last slave descriptor
+    // closes, so the adopter drains before releasing it.
+    var held_slave: ?c.fd_t = null;
+    errdefer {
+        if (held_slave) |held| _ = c.close(held);
+    }
+    if (options.hold_slave) {
+        held_slave = opened.slave;
+    } else {
+        _ = c.close(opened.slave);
+    }
     setup_slave = null;
 
     _ = c.close(channel[1]);
@@ -170,7 +188,7 @@ pub fn spawnWithLauncher(
         };
     }
 
-    return .{ .pid = pid, .pty = pty };
+    return .{ .pid = pid, .pty = pty, .slave = held_slave };
 }
 
 fn openChannel(diag: ?*Diagnostic) error{LaunchChannel}![2]c.fd_t {
