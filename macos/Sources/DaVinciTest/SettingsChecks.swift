@@ -11,6 +11,7 @@ enum SettingsChecks {
         historyChecks(check)
         sidebarStatusChecks(check)
         searchFilterChecks(check)
+        sidebarNavigationChecks(check)
         selectionColorChecks(check)
         sourceChecks(check)
         terminalCatalogChecks(check)
@@ -140,6 +141,24 @@ enum SettingsChecks {
     /// Renders the sidebar offscreen with and without a selected row. Every
     /// pixel that changes belongs to the selection fill; the accent would give
     /// it a hue, so the saturation must stay near zero.
+    private static func sidebarNavigationChecks(_ check: (String, Bool) -> Void) {
+        let panes: [SettingsPane] = [.server, .general, .machines, .shortcuts]
+        check(
+            "settings sidebar: the arrow keys move through the visible rows",
+            SettingsSidebarNavigation.next(after: nil, in: panes, direction: .down) == .server
+                && SettingsSidebarNavigation.next(after: .server, in: panes, direction: .down) == .general
+                && SettingsSidebarNavigation.next(after: .general, in: panes, direction: .up) == .server
+                && SettingsSidebarNavigation.next(after: .shortcuts, in: panes, direction: .up) == .machines
+        )
+        check(
+            "settings sidebar: the arrow keys stop at both ends",
+            SettingsSidebarNavigation.next(after: .server, in: panes, direction: .up) == nil
+                && SettingsSidebarNavigation.next(after: .shortcuts, in: panes, direction: .down) == nil
+                && SettingsSidebarNavigation.next(after: .general, in: panes, direction: .left) == nil
+                && SettingsSidebarNavigation.next(after: .general, in: [], direction: .down) == nil
+        )
+    }
+
     private static func selectionColorChecks(_ check: (String, Bool) -> Void) {
         withTemporaryConfig { config in
             let daemon = DaemonStatusModel(
@@ -160,6 +179,8 @@ enum SettingsChecks {
             let lastColumn = selected.pixelsWide * 92 / 100
             var fillPixels = 0
             var maxSaturation: CGFloat = 0
+            var fillTop: Int?
+            var fillBottom: Int?
             for y in 0..<selected.pixelsHigh {
                 for x in firstColumn..<lastColumn {
                     guard let first = selected.colorAt(x: x, y: y)?
@@ -173,12 +194,20 @@ enum SettingsChecks {
                         || abs(first.blueComponent - second.blueComponent) > 0.02
                     guard changed else { continue }
                     fillPixels += 1
+                    fillTop = min(fillTop ?? y, y)
+                    fillBottom = max(fillBottom ?? y, y)
                     maxSaturation = max(maxSaturation, first.saturationComponent)
                 }
             }
             check(
                 "settings selection: the selected row draws one fill",
                 fillPixels > 1000
+            )
+            let scale = CGFloat(selected.pixelsWide) / DesignTokens.Size.settingsSidebar
+            let fillHeight = CGFloat((fillBottom ?? 0) - (fillTop ?? 0) + 1)
+            check(
+                "settings selection: the fill is one row tall",
+                abs(fillHeight - DesignTokens.Height.settingsRow * scale) <= 2 * scale
             )
             check(
                 "settings selection: the selected row has no accent hue",

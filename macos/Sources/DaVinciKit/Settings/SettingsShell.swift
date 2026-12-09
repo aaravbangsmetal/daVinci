@@ -96,13 +96,13 @@ struct SettingsSidebar: View {
     }
 
     private func moveSelection(_ direction: MoveCommandDirection) {
-        guard direction == .up || direction == .down else { return }
-        let panes = visiblePanes
-        guard !panes.isEmpty else { return }
-        let current = selection.flatMap { panes.firstIndex(of: $0) } ?? -1
-        let next = direction == .down ? current + 1 : current - 1
-        guard panes.indices.contains(next) else { return }
-        selection = panes[next]
+        if let next = SettingsSidebarNavigation.next(
+            after: selection,
+            in: visiblePanes,
+            direction: direction
+        ) {
+            selection = next
+        }
     }
 
     private var rowInsets: EdgeInsets {
@@ -223,5 +223,24 @@ struct SettingsSymbolTile: View {
                 .foregroundStyle(Color(nsColor: .alternateSelectedControlTextColor))
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The arrow-key order for the sidebar: the status row first, then every group
+/// in the order shown. Up at the first row and Down at the last keep the
+/// selection where it is; Left and Right are not navigation here.
+enum SettingsSidebarNavigation {
+    static func next(
+        after selection: SettingsPane?,
+        in panes: [SettingsPane],
+        direction: MoveCommandDirection
+    ) -> SettingsPane? {
+        guard direction == .up || direction == .down, !panes.isEmpty else {
+            return nil
+        }
+        let current = selection.flatMap { panes.firstIndex(of: $0) } ?? -1
+        let next = direction == .down ? current + 1 : current - 1
+        guard panes.indices.contains(next) else { return nil }
+        return panes[next]
     }
 }
