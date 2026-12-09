@@ -336,10 +336,13 @@ Increase Contrast uses the one separator hairline above, without an accent.
   thin standard title band above the panes with a uniform pane inset below it.
   Record the fallback in D37 and the PR. Never move a button.
 - Only top-row headers act as the title bar. Dragging their empty area moves
-  the window. Double-clicking it does what System Settings › Desktop & Dock ›
-  "Double-click a window's title bar to" says (`AppleActionOnDoubleClick`:
-  Maximize → zoom, Minimize → miniaturize, Do Nothing → nothing). Pane zoom
-  lives on the header's More menu and View › Zoom Pane.
+  the window. On macOS 27.2, where the system drag can end without beginning
+  for a custom title row, the header moves the window with the pointer, without
+  system snapping or Space switching; other releases use the system drag. Double-clicking it does what System Settings ›
+  Desktop & Dock › "Double-click a window's title bar to" says
+  (`AppleActionOnDoubleClick`: Maximize → zoom, Minimize → miniaturize, Do
+  Nothing → nothing). Pane zoom lives on the header's More menu and View ›
+  Zoom Pane.
 - Window base: an `NSVisualEffectView` with material `.windowBackground`,
   blending `.behindWindow` and state `.followsWindowActiveState` fills the
   content behind the split tree. The window has `isOpaque = false` and
@@ -618,10 +621,11 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - Panes, in order: Server/status, General, Remote Hosts, Interface, Themes,
   Terminal, Shortcuts, Notifications, Developer. Server leads because it
   describes the machine that runs every other section.
-  - General: app summary, the real update state and Check Now, Show window on
-    launch, and Restore window size and position.
+  - General: app summary, the real update state and Check Now, and Show window
+    on launch.
   - Interface: Dim inactive panes, Pane material (Glass/Paper; Reduce
-    Transparency forces Paper and disables the control with a footnote).
+    Transparency forces Paper and disables the control with a footnote),
+    Pane header controls, and Restore window size and position.
   - Themes: one Appearance control (System, Light, Dark) with a preview of the
     effective palette. Appearance is not duplicated in Interface, the View
     menu or anywhere else.
