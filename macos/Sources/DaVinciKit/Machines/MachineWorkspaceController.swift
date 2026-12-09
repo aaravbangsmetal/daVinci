@@ -204,8 +204,8 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
 
     private func openWindow(for machine: MachineID, host: MachineHost) -> NSWindow {
         let window = AppWindow.make(version: version)
-        let windowID = register(window, machine: machine, title: "Terminal")
-        window.title = workspace.title(tabTitle: "Terminal", for: windowID)
+        let windowID = register(window, machine: machine, title: "")
+        window.title = workspace.title(tabTitle: "", for: windowID)
 
         do {
             let session = try TerminalWindowSession(endpoint: .remote(host))
@@ -265,7 +265,10 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         workspace.setState(state, for: machine)
         for window in windows[machine] ?? [] {
             guard let binding = bindings[ObjectIdentifier(window)] else { continue }
-            window.title = workspace.title(tabTitle: binding.title, for: binding.window)
+            // The session owns the name once it has one; the machine title is
+            // only the fallback while a window is still empty.
+            let tabTitle = session(for: window)?.selectedSessionName ?? binding.title
+            window.title = workspace.title(tabTitle: tabTitle, for: binding.window)
         }
         notifyChanged()
     }

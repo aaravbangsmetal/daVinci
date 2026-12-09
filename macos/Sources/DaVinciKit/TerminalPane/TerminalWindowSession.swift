@@ -509,7 +509,7 @@ public final class TerminalWindowSession: NSObject {
     /// Window menu, Mission Control and VoiceOver read.
     private func updateWindowTitle() {
         guard let window else { return }
-        window.title = selectedSessionName ?? "daVinci"
+        window.title = selectedSessionName ?? ""
     }
 
     // MARK: - Applying daemon results
