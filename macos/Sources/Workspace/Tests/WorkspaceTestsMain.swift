@@ -1759,7 +1759,7 @@ struct WorkspaceTestsMain {
         )
         reporter.check(
             "focus: the veil is the window base tone",
-            sameColor(WorkspaceChrome.current.focusVeil, .underPageBackgroundColor)
+            sameColor(WorkspaceChrome.current.focusVeil, WorkspaceChrome.fallbackWindowTone)
         )
         reporter.check(
             "focus: the top inset matches the side inset",
