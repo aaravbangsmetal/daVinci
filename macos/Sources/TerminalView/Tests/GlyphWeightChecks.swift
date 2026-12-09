@@ -87,8 +87,20 @@ enum GlyphWeightChecks {
     // MARK: - Histogram
 
     private static func histogramChecks(_ check: (String, Bool, String) -> Void) {
+        for (name, palette) in [
+            ("dark", TerminalPalette.reference),
+            ("light", TerminalTheme.palette(for: .light)),
+        ] {
+            histogramCheck(name: name, palette: palette, check: check)
+        }
+    }
+
+    private static func histogramCheck(
+        name: String,
+        palette: TerminalPalette,
+        check: (String, Bool, String) -> Void
+    ) {
         let font = TerminalFont(weight: .regular)
-        let palette = TerminalPalette.reference
         let postScript = CTFontCopyPostScriptName(font.regular) as String
         let metrics = TerminalMetrics(font: font, displayScale: scale)
         let characters = Array(sample)
@@ -154,18 +166,22 @@ enum GlyphWeightChecks {
                 check("glyph weight: goldens directory exists", false, goldensDetail)
                 return
             }
-            let metalURL = directory.appendingPathComponent("glyph-weight-metal-2x.png")
-            let nativeURL = directory.appendingPathComponent("glyph-weight-native-2x.png")
+            let metalURL = directory.appendingPathComponent("glyph-weight-metal-\(name)-2x.png")
+            let nativeURL = directory.appendingPathComponent("glyph-weight-native-\(name)-2x.png")
             let wrote = writePNG(actual, to: metalURL)
                 && writePNG(expected, to: nativeURL)
-            check("glyph weight: goldens written", wrote, "\(metalURL.lastPathComponent)")
+            check("glyph weight: \(name) goldens written", wrote, "\(metalURL.lastPathComponent)")
         }
 
         if let directory = goldens {
-            let metalGolden = loadBitmap(directory.appendingPathComponent("glyph-weight-metal-2x.png"))
-            let nativeGolden = loadBitmap(directory.appendingPathComponent("glyph-weight-native-2x.png"))
+            let metalGolden = loadBitmap(
+                directory.appendingPathComponent("glyph-weight-metal-\(name)-2x.png")
+            )
+            let nativeGolden = loadBitmap(
+                directory.appendingPathComponent("glyph-weight-native-\(name)-2x.png")
+            )
             check(
-                "glyph weight: committed goldens decode",
+                "glyph weight: \(name) committed goldens decode",
                 metalGolden != nil && nativeGolden != nil,
                 "run the suite with UPDATE_GOLDENS=1"
             )
@@ -173,7 +189,7 @@ enum GlyphWeightChecks {
                 let metalStats = histogram(coverage(of: metalGolden, palette: palette))
                 let nativeStats = histogram(coverage(of: nativeGolden, palette: palette))
                 check(
-                    "glyph weight: the committed PNGs match the current renders",
+                    "glyph weight: \(name) committed PNGs match the current renders",
                     within(metalStats, actualStats) && within(nativeStats, expectedStats),
                     "metal \(metalStats) \(actualStats), native \(nativeStats) \(expectedStats)"
                 )
@@ -183,18 +199,18 @@ enum GlyphWeightChecks {
         let edgeDelta = relativeDelta(Double(actualStats.edge), Double(expectedStats.edge))
         let inkDelta = relativeDelta(actualStats.ink, expectedStats.ink)
         check(
-            "glyph weight: edge pixels are within 10% of native",
+            "glyph weight: \(name) edge pixels are within 10% of native",
             edgeDelta <= 0.10,
             String(format: "metal %d native %d delta %.3f", actualStats.edge, expectedStats.edge, edgeDelta)
         )
         check(
-            "glyph weight: total ink is within 5% of native",
+            "glyph weight: \(name) total ink is within 5% of native",
             inkDelta <= 0.05,
             String(format: "metal %.1f native %.1f delta %.3f", actualStats.ink, expectedStats.ink, inkDelta)
         )
         print(
             String(
-                format: "glyph weight: edges metal=%d native=%d (%.3f), ink metal=%.1f native=%.1f (%.3f)",
+                format: "glyph weight \(name): edges metal=%d native=%d (%.3f), ink metal=%.1f native=%.1f (%.3f)",
                 actualStats.edge,
                 expectedStats.edge,
                 edgeDelta,
@@ -225,8 +241,9 @@ enum GlyphWeightChecks {
         // monochrome text and the same background the native render fills.
         let background = Double(palette.background.green)
         let foreground = Double(palette.foreground.green)
-        let span = max(0.001, foreground - background)
+        let span = foreground - background
         var values = [Double](repeating: 0, count: bitmap.width * bitmap.height)
+        guard abs(span) > 0.001 else { return values }
         for pixel in values.indices {
             let green = Double(bitmap.pixels[pixel * 4 + 1]) / 255
             values[pixel] = min(1, max(0, (green - background) / span))
