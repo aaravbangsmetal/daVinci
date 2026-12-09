@@ -271,6 +271,10 @@ enum DesignRenderChecks {
                 "pane glass \(appearance.name) stays legible over black and white",
                 glass.problems
             )
+            if glass.shots.count == 2 {
+                save(glass.shots[0], "glass-black-\(appearance.name)", in: out)
+                save(glass.shots[1], "glass-white-\(appearance.name)", in: out)
+            }
             print(glass.summary)
 
             if let band = renderTerminalBand(appearance: appearance) {
@@ -937,9 +941,10 @@ enum DesignRenderChecks {
     /// between them and the default text must keep 7:1 over both.
     static func glassBackdropChecks(
         appearance: Appearance
-    ) -> (problems: [String], summary: String) {
+    ) -> (problems: [String], summary: String, shots: [Shot]) {
         let size = NSRect(x: 0, y: 0, width: 400, height: 300)
         var fills: [RGB] = []
+        var shots: [Shot] = []
         // WindowServer owns the system material, so an offscreen render sees
         // its paper tint only. Composite that tint over the two backdrops:
         // this is the brightest case for the white backdrop and the widest
@@ -970,8 +975,9 @@ enum DesignRenderChecks {
             card.layoutSubtreeIfNeeded()
             let shot = snapshot(container, appearance: appearance)
             fills.append(shot[Int(size.midX * scale), Int((size.height - 6) * scale)])
+            shots.append(shot)
         }
-        guard fills.count == 2 else { return (["the backdrop renders failed"], "") }
+        guard fills.count == 2 else { return (["the backdrop renders failed"], "", shots) }
         let palette = TerminalTheme.palette(for: appearance == .dark ? .dark : .light)
         func contrast(_ fill: RGB) -> Double {
             let under = RGBAColor(
@@ -1004,7 +1010,7 @@ enum DesignRenderChecks {
             format: "glass %@: fill %@ over black, %@ over white; text %.2f:1 and %.2f:1",
             appearance.name, black.hex, white.hex, blackRatio, whiteRatio
         )
-        return (problems, summary)
+        return (problems, summary, shots)
     }
 
     static func renderPalette(appearance: Appearance) -> Shot? {
