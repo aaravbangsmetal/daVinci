@@ -62,6 +62,9 @@ public enum DesignTokens {
     public enum Fill {
         public static var hover: NSColor { .quaternarySystemFill }
         public static var pressed: NSColor { .tertiarySystemFill }
+        /// The selected quick-connect row. Quiet grey in both appearances; the
+        /// accent fill is never used here.
+        public static var selected: NSColor { .tertiarySystemFill }
         /// The pane header capsule at rest. The capsule is a normal control
         /// surface, not glass.
         public static var headerControl: NSColor { .quaternarySystemFill }
@@ -210,8 +213,8 @@ public enum DesignTokens {
         /// A Settings row.
         public static let settingsRow: CGFloat = 38
         public static let paletteRow: CGFloat = 28
-        /// A quick-connect result row: title over a one-line destination.
-        public static let quickConnectRow: CGFloat = 44
+        /// A quick-connect result row: one line of title text.
+        public static let quickConnectRow: CGFloat = 28
         public static let toast: CGFloat = 32
         /// A pane's layout slot must keep this height: header, content gap,
         /// padding and about six terminal rows. The width minimum lives in
@@ -229,12 +232,8 @@ public enum DesignTokens {
         public static let settingsSidebar: CGFloat = 240
         /// A Settings sidebar row's colored symbol tile.
         public static let settingsTile: CGFloat = 28
-        /// The connection dot in a Remote Hosts row and the title bar's
-        /// device control.
+        /// The connection dot in a Remote Hosts row.
         public static let settingsStatusDot: CGFloat = 8
-        /// The device control's maximum width in the title bar. A longer host
-        /// name truncates at its tail instead of crowding the window buttons.
-        public static let deviceSwitcherMaxWidth: CGFloat = 200
         /// A pane's layout slot must keep this width: the four 26 pt header
         /// controls need 136 pt, and about 30 terminal columns stay readable.
         public static let paneMinimumWidth: CGFloat = 280
@@ -274,6 +273,8 @@ public enum DesignTokens {
         public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.
         public static let emptyState: CGFloat = 28
+        /// The warning or spinner at the leading edge of a connection toast.
+        public static let toast: CGFloat = 16
     }
 
     // MARK: Command palette
@@ -289,9 +290,17 @@ public enum DesignTokens {
 
     public enum QuickConnect {
         /// The panel's width. It fits a destination and one result row.
-        public static let width: CGFloat = 420
+        public static let width: CGFloat = 320
         /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
+    }
+
+    // MARK: Toast
+
+    public enum Toast {
+        /// The widest a connection toast may grow; its subtitle truncates at
+        /// its tail and keeps the full text in the tooltip.
+        public static let maxWidth: CGFloat = 480
     }
 
     // MARK: Motion

@@ -25,7 +25,8 @@ public enum GlassSurface {
         cornerRadius: CGFloat,
         style: Style = .regular,
         tint: NSColor? = nil,
-        interactive: Bool = false
+        interactive: Bool = false,
+        cornerCurve: CALayerCornerCurve = .continuous
     ) -> NSView {
         make(
             content: content,
@@ -33,7 +34,8 @@ public enum GlassSurface {
             style: style,
             tint: tint,
             interactive: interactive,
-            behindWindow: false
+            behindWindow: false,
+            cornerCurve: cornerCurve
         )
     }
 
@@ -44,7 +46,8 @@ public enum GlassSurface {
         cornerRadius: CGFloat,
         style: Style = .regular,
         tint: NSColor? = nil,
-        interactive: Bool = false
+        interactive: Bool = false,
+        cornerCurve: CALayerCornerCurve = .continuous
     ) -> NSView {
         make(
             content: content,
@@ -52,7 +55,8 @@ public enum GlassSurface {
             style: style,
             tint: tint,
             interactive: interactive,
-            behindWindow: true
+            behindWindow: true,
+            cornerCurve: cornerCurve
         )
     }
 
@@ -81,7 +85,8 @@ public enum GlassSurface {
         style: Style,
         tint: NSColor?,
         interactive: Bool,
-        behindWindow: Bool
+        behindWindow: Bool,
+        cornerCurve: CALayerCornerCurve
     ) -> NSView {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !forcesFallback {
@@ -107,7 +112,7 @@ public enum GlassSurface {
         fallback.state = .active
         fallback.wantsLayer = true
         fallback.layer?.cornerRadius = cornerRadius
-        fallback.layer?.cornerCurve = .continuous
+        fallback.layer?.cornerCurve = cornerCurve
         fallback.layer?.masksToBounds = cornerRadius > 0
         pin(content, to: fallback)
         fallback.setAccessibilityElement(false)

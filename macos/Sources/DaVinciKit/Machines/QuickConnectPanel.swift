@@ -15,30 +15,18 @@ public enum QuickConnectRow: Equatable, Sendable {
         }
     }
 
-    /// The row's leading symbol. A typed destination is one network hop; a
-    /// saved host is a machine the app already knows.
-    public var symbolName: String {
-        switch self {
-        case .connect: "network"
-        case .saved: "server.rack"
-        }
-    }
-
+    /// The typed row names the exact SSH destination. A saved row shows the
+    /// host's name; the view adds the quiet "saved" label beside it.
     public var title: String {
         switch self {
-        case let .connect(host): "Connect to \"\(host.rawValue)\""
-        case let .saved(machine): machine.host.rawValue
+        case let .connect(host): "SSH to \u{201C}\(host.rawValue)\u{201D}"
+        case let .saved(machine): machine.host.displayName
         }
     }
 
-    public var subtitle: String {
-        switch self {
-        case let .connect(host):
-            var text = host.sshDestination
-            if let port = host.port { text += ":\(port)" }
-            return text
-        case .saved: return "Saved host"
-        }
+    public var isSaved: Bool {
+        if case .saved = self { return true }
+        return false
     }
 }
 
@@ -49,27 +37,29 @@ public enum QuickConnectRow: Equatable, Sendable {
 /// clicking away dismiss, and the keyboard can reach every row.
 @MainActor
 public final class QuickConnectPanel: NSWindowController {
-    /// Six two-line rows is the most the panel shows without becoming a list.
-    private static let maximumRows = 6
+    /// One typed destination plus at most five saved matches keeps the panel a
+    /// menu rather than a list.
+    private static let maximumSavedRows = 5
+    private static let emptyHint = "Type an SSH destination, like user@host:22"
+    private static let invalidHint =
+        "Not an SSH destination. Use user@host or ssh://user@host:port"
     private static var active: QuickConnectPanel?
 
-    private let content = NSView()
+    private let stack = NSStackView()
     private let searchField = NSSearchField()
-    private let captionLabel = NSTextField(labelWithString: "")
+    private let hintLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
     private var listHeightConstraint: NSLayoutConstraint?
-    private var captionHeightConstraint: NSLayoutConstraint?
-    private var listBelowFieldConstraint: NSLayoutConstraint?
-    private var listBelowCaptionConstraint: NSLayoutConstraint?
     private var savedMachines: [SavedMachine]
     private var query = ""
+    private var highlightRadius: CGFloat = 0
 
     private var onConnect: ((SavedMachine) -> Void)?
 
     public private(set) var rows: [QuickConnectRow] = []
     public private(set) var selection = 0
-    public private(set) var caption: String?
+    public private(set) var hint: String?
 
     /// Shows the panel for the menu action or the command palette. Saved hosts
     /// are read off the main thread so the panel opens at once and fills in.
@@ -182,10 +172,38 @@ public final class QuickConnectPanel: NSWindowController {
 
     public var placeholder: String { searchField.placeholderString ?? "" }
 
+    /// The field's real fitting height. The panel's corner radius is derived
+    /// from it so the outer and inner shapes stay concentric.
+    public var fieldHeight: CGFloat { searchField.fittingSize.height }
+
+    /// The outer radius: the field's half-height plus the panel padding.
+    public var outerCornerRadius: CGFloat {
+        fieldHeight / 2 + DesignTokens.Space.m
+    }
+
+    public var fieldFocusRingType: NSFocusRingType { searchField.focusRingType }
+
+    public var fieldControlSize: NSControl.ControlSize { searchField.controlSize }
+
     public func moveSelection(by delta: Int) {
         guard !rows.isEmpty else { return }
         selection = min(max(0, selection + delta), rows.count - 1)
         syncSelection()
+    }
+
+    /// Pointer hover selects a row, as a macOS menu does.
+    public func hover(row index: Int) {
+        guard rows.indices.contains(index), selection != index else { return }
+        selection = index
+        syncSelection()
+    }
+
+    /// Exposed for tests: the live row view tracks the pointer.
+    public func rowHasTrackingArea(_ index: Int) -> Bool {
+        guard let view = tableView.view(atColumn: 0, row: index, makeIfNecessary: true) else {
+            return false
+        }
+        return !view.trackingAreas.isEmpty
     }
 
     /// Connect to the selected row. Returns the machine so tests can assert the
@@ -202,7 +220,7 @@ public final class QuickConnectPanel: NSWindowController {
 
     /// Exposed for tests and for the design render: the content the glass
     /// wraps. The panel is never shown by these callers.
-    public var contentView: NSView? { content }
+    public var contentView: NSView? { stack }
     public var contentSize: NSSize { window?.contentView?.fittingSize ?? .zero }
 
     private func setQuery(_ text: String) {
@@ -217,35 +235,34 @@ public final class QuickConnectPanel: NSWindowController {
 
     private func rebuild() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        let candidate = Self.machine(fromDestination: query)
         var newRows: [QuickConnectRow] = []
-        if let candidate { newRows.append(.connect(candidate.host)) }
-        newRows.append(contentsOf: savedMachines.map(QuickConnectRow.saved))
-        rows = Array(newRows.prefix(Self.maximumRows))
+        var newHint: String?
 
-        if let saved = matchingSavedHost(trimmed),
-           let index = rows.firstIndex(of: .saved(saved))
-        {
-            selection = index
+        if trimmed.isEmpty {
+            newHint = Self.emptyHint
+        } else if let candidate = Self.machine(fromDestination: query) {
+            newRows.append(.connect(candidate.host))
+            sameLineSavedMatches(trimmed)
+                .prefix(Self.maximumSavedRows)
+                .forEach { newRows.append(.saved($0)) }
+            newHint = nil
         } else {
-            selection = 0
+            newHint = Self.invalidHint
         }
 
-        if trimmed.isEmpty || candidate != nil {
-            caption = nil
-        } else {
-            caption = "Enter a host like user@host or ssh://user@host."
-        }
+        rows = newRows
+        hint = newHint
+        selection = 0
         refresh()
     }
 
-    private func matchingSavedHost(_ text: String) -> SavedMachine? {
-        guard !text.isEmpty else { return nil }
-        return savedMachines.first { machine in
-            let host = machine.host
-            return host.rawValue.caseInsensitiveCompare(text) == .orderedSame
-                || host.sshDestination.caseInsensitiveCompare(text) == .orderedSame
-                || host.displayName.caseInsensitiveCompare(text) == .orderedSame
+    /// Saved hosts whose name or SSH destination contains the typed text.
+    private func sameLineSavedMatches(_ text: String) -> [SavedMachine] {
+        savedMachines.filter { machine in
+            let name = machine.host.displayName
+            let destination = machine.host.sshDestination
+            return name.range(of: text, options: .caseInsensitive) != nil
+                || destination.range(of: text, options: .caseInsensitive) != nil
         }
     }
 
@@ -253,27 +270,20 @@ public final class QuickConnectPanel: NSWindowController {
 
     private func configureContent() {
         guard let panel = window else { return }
-        let surface = GlassSurface.makePanel(
-            content: content,
-            cornerRadius: DesignTokens.Radius.overlay
-        )
-        panel.contentView = surface
 
-        content.setAccessibilityIdentifier("quick-connect.panel")
-        content.widthAnchor.constraint(equalToConstant: DesignTokens.QuickConnect.width).isActive = true
-
-        searchField.placeholderString = "ssh://user@host, user@host, or a saved host"
+        searchField.controlSize = .large
+        searchField.focusRingType = .none
+        searchField.placeholderString = "user@host or a saved host"
         searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.setAccessibilityLabel("Quick connect destination")
         searchField.setAccessibilityIdentifier("quick-connect.field")
 
-        captionLabel.font = DesignTokens.Font.caption1
-        captionLabel.textColor = DesignTokens.Text.secondary
-        captionLabel.lineBreakMode = .byTruncatingTail
-        captionLabel.maximumNumberOfLines = 1
-        captionLabel.translatesAutoresizingMaskIntoConstraints = false
-        captionLabel.setAccessibilityIdentifier("quick-connect.caption")
+        hintLabel.font = DesignTokens.Font.callout
+        hintLabel.textColor = DesignTokens.Text.secondary
+        hintLabel.alignment = .center
+        hintLabel.lineBreakMode = .byTruncatingTail
+        hintLabel.maximumNumberOfLines = 1
+        hintLabel.setAccessibilityIdentifier("quick-connect.hint")
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("quick-connect"))
         column.resizingMask = .autoresizingMask
@@ -296,56 +306,50 @@ public final class QuickConnectPanel: NSWindowController {
         scrollView.hasVerticalScroller = false
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.setAccessibilityIdentifier("quick-connect.rows")
 
-        content.addSubview(searchField)
-        content.addSubview(captionLabel)
-        content.addSubview(scrollView)
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.distribution = .fill
+        stack.spacing = DesignTokens.Space.m
+        stack.edgeInsets = NSEdgeInsets(
+            top: DesignTokens.Space.m,
+            left: DesignTokens.Space.m,
+            bottom: DesignTokens.Space.m,
+            right: DesignTokens.Space.m
+        )
+        stack.setAccessibilityIdentifier("quick-connect.panel")
+        stack.addArrangedSubview(searchField)
+        stack.addArrangedSubview(hintLabel)
+        stack.addArrangedSubview(scrollView)
+        stack.widthAnchor.constraint(
+            equalToConstant: DesignTokens.QuickConnect.width
+        ).isActive = true
 
-        let space = DesignTokens.Space.self
         let listHeight = scrollView.heightAnchor.constraint(equalToConstant: 0)
-        let captionHeight = captionLabel.heightAnchor.constraint(equalToConstant: 0)
-        let listBelowField = scrollView.topAnchor.constraint(
-            equalTo: searchField.bottomAnchor,
-            constant: space.s
-        )
-        let listBelowCaption = scrollView.topAnchor.constraint(
-            equalTo: captionLabel.bottomAnchor,
-            constant: space.xs
-        )
-        self.listHeightConstraint = listHeight
-        self.captionHeightConstraint = captionHeight
-        self.listBelowFieldConstraint = listBelowField
-        self.listBelowCaptionConstraint = listBelowCaption
-        listBelowCaption.isActive = false
-        NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: content.topAnchor, constant: space.l),
-            searchField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: space.l),
-            searchField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -space.l),
+        listHeight.isActive = true
+        listHeightConstraint = listHeight
 
-            captionLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: space.xs),
-            captionLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: space.l),
-            captionLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -space.l),
-            captionHeight,
-
-            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -space.m),
-            listHeight,
-            listBelowField,
-        ])
+        highlightRadius = searchField.fittingSize.height / 2
+        let surface = GlassSurface.makePanel(
+            content: stack,
+            cornerRadius: outerCornerRadius,
+            cornerCurve: .continuous
+        )
+        panel.contentView = surface
     }
 
     /// Keep the panel's top edge fixed while typing grows or shrinks the list,
     /// so it never jumps away from the window it is anchored to.
     private func updatePanelSize() {
         guard let window else { return }
-        content.layoutSubtreeIfNeeded()
-        let fitting = content.fittingSize
+        stack.layoutSubtreeIfNeeded()
+        let fitting = stack.fittingSize
         guard fitting.height > 0 else { return }
         let oldTop = window.frame.maxY
-        window.setContentSize(NSSize(width: DesignTokens.QuickConnect.width, height: fitting.height))
+        window.setContentSize(
+            NSSize(width: DesignTokens.QuickConnect.width, height: fitting.height)
+        )
         guard window.isVisible else { return }
         var frame = window.frame
         frame.origin.y = oldTop - frame.height
@@ -353,16 +357,12 @@ public final class QuickConnectPanel: NSWindowController {
     }
 
     private func refresh() {
-        let listHeight = CGFloat(rows.count) * DesignTokens.Height.quickConnectRow
-        listHeightConstraint?.constant = listHeight
+        listHeightConstraint?.constant =
+            CGFloat(rows.count) * DesignTokens.Height.quickConnectRow
         scrollView.isHidden = rows.isEmpty
-        captionLabel.stringValue = caption ?? ""
-        let hasCaption = caption != nil
-        captionLabel.isHidden = !hasCaption
-        captionHeightConstraint?.constant = hasCaption ? captionLabel.intrinsicContentSize.height : 0
-        listBelowFieldConstraint?.isActive = !hasCaption
-        listBelowCaptionConstraint?.isActive = hasCaption
-        content.layoutSubtreeIfNeeded()
+        hintLabel.stringValue = hint ?? ""
+        hintLabel.isHidden = hint == nil
+        stack.layoutSubtreeIfNeeded()
         scrollView.tile()
         tableView.tile()
         tableView.reloadData()
@@ -440,7 +440,12 @@ extension QuickConnectPanel: NSTableViewDataSource, NSTableViewDelegate {
         let view = tableView.makeView(withIdentifier: identifier, owner: nil)
             as? QuickConnectRowView ?? QuickConnectRowView()
         view.identifier = identifier
-        view.configure(row: rows[row], isSelected: row == selection)
+        view.configure(
+            row: rows[row],
+            isSelected: row == selection,
+            highlightRadius: highlightRadius
+        )
+        view.onHover = { [weak self] in self?.hover(row: row) }
         return view
     }
 }
@@ -460,14 +465,15 @@ private final class QuickConnectWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// One two-line result: symbol, title, destination or "Saved host", and the
-/// Return affordance on the quiet selected row.
+/// One single-line result: the title, a quiet "saved" label for a saved host,
+/// and the Return affordance on the selected row.
 private final class QuickConnectRowView: NSTableCellView {
-    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
-    private let enterLabel = NSTextField(labelWithString: "\u{21A9}")
+    private let savedLabel = NSTextField(labelWithString: "saved")
+    private let returnView = NSImageView()
     private var isSelectedRow = false
+    private var highlightRadius: CGFloat = 0
+    var onHover: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -478,48 +484,64 @@ private final class QuickConnectRowView: NSTableCellView {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        subtitleLabel.font = DesignTokens.Font.caption1
-        subtitleLabel.textColor = DesignTokens.Text.secondary
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        savedLabel.font = DesignTokens.Font.body
+        savedLabel.textColor = DesignTokens.Text.secondary
+        savedLabel.maximumNumberOfLines = 1
+        savedLabel.setContentHuggingPriority(.required, for: .horizontal)
+        savedLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        iconView.contentTintColor = DesignTokens.Text.secondary
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.setAccessibilityHidden(true)
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-
-        enterLabel.font = DesignTokens.Font.mono
-        enterLabel.textColor = DesignTokens.Text.secondary
-        enterLabel.setContentHuggingPriority(.required, for: .horizontal)
-        enterLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        let text = NSStackView(views: [titleLabel, subtitleLabel])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = DesignTokens.Space.xxs
+        let text = NSStackView(views: [titleLabel, savedLabel])
+        text.orientation = .horizontal
+        text.alignment = .centerY
+        text.spacing = DesignTokens.Space.s
+        text.translatesAutoresizingMaskIntoConstraints = false
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(text)
 
-        let row = NSStackView(views: [iconView, text, enterLabel])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = DesignTokens.Space.m
-        row.distribution = .fill
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        let configuration = NSImage.SymbolConfiguration(
+            pointSize: DesignTokens.Font.body.pointSize,
+            weight: .regular
+        )
+        returnView.image = NSImage(
+            systemSymbolName: "return",
+            accessibilityDescription: nil
+        )?.withSymbolConfiguration(configuration)
+        returnView.contentTintColor = DesignTokens.Text.secondary
+        returnView.imageScaling = .scaleProportionallyDown
+        returnView.setAccessibilityHidden(true)
+        returnView.translatesAutoresizingMaskIntoConstraints = false
+        returnView.setContentHuggingPriority(.required, for: .horizontal)
+        returnView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(returnView)
 
-        let space = DesignTokens.Space.self
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: space.l),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -space.l),
-            row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: space.xs),
-            row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -space.xs),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: DesignTokens.Icon.sidebar),
-            iconView.heightAnchor.constraint(equalToConstant: DesignTokens.Icon.sidebar),
+            text.leadingAnchor.constraint(
+                equalTo: leadingAnchor,
+                constant: DesignTokens.Space.l
+            ),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            returnView.trailingAnchor.constraint(
+                equalTo: trailingAnchor,
+                constant: -DesignTokens.Space.l
+            ),
+            returnView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.trailingAnchor.constraint(
+                lessThanOrEqualTo: returnView.leadingAnchor,
+                constant: -DesignTokens.Space.s
+            ),
         ])
+
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+        )
         setAccessibilityElement(true)
     }
 
@@ -527,23 +549,23 @@ private final class QuickConnectRowView: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(row: QuickConnectRow, isSelected: Bool) {
+    override func mouseEntered(with event: NSEvent) {
+        onHover?()
+    }
+
+    func configure(row: QuickConnectRow, isSelected: Bool, highlightRadius: CGFloat) {
         titleLabel.stringValue = row.title
-        subtitleLabel.stringValue = row.subtitle
-        let config = NSImage.SymbolConfiguration(
-            pointSize: DesignTokens.Icon.sidebar,
-            weight: .regular
-        )
-        iconView.image = NSImage(systemSymbolName: row.symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
+        savedLabel.isHidden = !row.isSaved
+        self.highlightRadius = highlightRadius
         isSelectedRow = isSelected
-        enterLabel.isHidden = !isSelected
+        returnView.isHidden = !isSelected
         if case .connect = row {
             setAccessibilityIdentifier("quick-connect.row.connect")
         } else {
             setAccessibilityIdentifier("quick-connect.row.saved")
         }
-        setAccessibilityLabel("\(row.title), \(row.subtitle)")
+        setAccessibilityLabel(row.isSaved ? "\(row.title), saved" : row.title)
+        layer?.cornerRadius = highlightRadius
         applySelectionFill(isSelected)
     }
 
@@ -555,7 +577,7 @@ private final class QuickConnectRowView: NSTableCellView {
     private func applySelectionFill(_ isSelected: Bool) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = isSelected
-                ? DesignTokens.Color.settingsSelection.cgColor
+                ? DesignTokens.Fill.selected.cgColor
                 : NSColor.clear.cgColor
         }
     }

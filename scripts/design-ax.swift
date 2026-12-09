@@ -967,112 +967,91 @@ func checkSettingsRemoteHosts(
     report.pass("settings.remoteHosts")
 }
 
-// MARK: - Device switcher
+// MARK: - Sessions menu
 
-/// The title bar's device control must exist, name the current device, open a
-/// menu with the local session and Add Remote Host, and stay clear of the
-/// standard window buttons.
-func checkDeviceSwitcher(
+/// The File › Sessions menu replaces the old title-bar device control. It must
+/// open with This Mac, list the local session, offer Add Remote Host and never
+/// leave a device control in the title bar.
+func checkSessionsMenu(
     _ report: inout Report,
     application: AXUIElement,
     window: AXUIElement?
 ) {
-    guard let window else {
-        report.fail("device.switcher", "missing element window")
-        return
-    }
-    // The menu item opens a floating panel that hides when the app loses
-    // focus, so bring the app forward before pressing anything.
     _ = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     usleep(250_000)
-    guard let switcher = firstElement(withIdentifier: "device.switcher", in: window) else {
-        report.fail("device.switcher", "no element device.switcher in the title bar")
-        return
-    }
-    let label = stringAttribute(switcher, kAXDescriptionAttribute)
-        ?? stringAttribute(switcher, kAXTitleAttribute)
-        ?? ""
-    let value = stringAttribute(switcher, kAXValueAttribute) ?? ""
-    if !label.isEmpty && value.contains("This Mac") {
-        report.pass("device.switcher.label")
-    } else {
+    if let window, firstElement(withIdentifier: "device.switcher", in: window) != nil {
         report.fail(
-            "device.switcher.label",
-            "label \"\(label)\" and value \"\(value)\" do not name the device"
+            "sessions.noTitlebarControl",
+            "a device control is still in the title bar"
         )
-    }
-
-    let buttons = windowButtons(window)
-    if let switcherFrame = frame(switcher) {
-        let overlap = [buttons.close, buttons.minimize, buttons.fullScreen]
-            .compactMap { $0 }
-            .compactMap(frame)
-            .contains { !$0.intersection(switcherFrame).isNull }
-        if overlap {
-            report.fail("device.switcher.clear", "the control overlaps a window button")
-        } else {
-            report.pass("device.switcher.clear")
-        }
     } else {
-        report.fail("device.switcher.clear", "the control has no frame")
+        report.pass("sessions.noTitlebarControl")
     }
 
-    func openMenu(containing wanted: String, seconds: Double) -> AXUIElement? {
-        var found: AXUIElement?
-        _ = waitFor({
-            found = descendants(application).first { element in
-                role(element) == kAXMenuRole
-                    && children(element).contains { title($0) == wanted }
-            }
-            return found != nil
-        }, seconds: seconds)
-        return found
+    guard let file = menuItem(named: "File", in: application) else {
+        report.fail("sessions.menu", "missing element menu File")
+        return
     }
-
-    _ = AXUIElementPerformAction(switcher, kAXPressAction as CFString)
-    var menu = openMenu(containing: "Add Remote Host\u{2026}", seconds: 1)
-    if menu == nil, let target = frame(switcher) {
-        click(at: CGPoint(x: target.midX, y: target.midY))
-        menu = openMenu(containing: "Add Remote Host\u{2026}", seconds: 2)
-    }
-    guard let menu else {
-        report.fail("device.switcher.menu", "the menu did not open")
+    _ = AXUIElementPerformAction(file, kAXPressAction as CFString)
+    usleep(300_000)
+    guard let sessions = menuItems(of: file).first(where: { title($0) == "Sessions" }) else {
+        pressKey(53)
+        report.fail("sessions.menu", "missing Sessions in the File menu")
         return
     }
 
-    let titles = children(menu).map(title)
-    let sessionTitle = title(window)
-    let namesDevice = titles.contains("This Mac")
+    var submenu: AXUIElement?
+    _ = AXUIElementPerformAction(sessions, kAXPressAction as CFString)
+    _ = waitFor({
+        submenu = menu(of: sessions)
+        return submenu != nil
+    }, seconds: 1)
+    if submenu == nil, let target = frame(sessions) {
+        click(at: CGPoint(x: target.midX, y: target.midY))
+        _ = waitFor({
+            submenu = menu(of: sessions)
+            return submenu != nil
+        }, seconds: 2)
+    }
+    guard let submenu else {
+        pressKey(53)
+        report.fail("sessions.menu", "the Sessions menu did not open")
+        return
+    }
+
+    let titles = children(submenu).map(title)
+    let sessionTitle = window.map(title) ?? ""
+    let namesMachine = titles.contains("This Mac")
     let listsSession = sessionTitle.isEmpty || titles.contains(sessionTitle)
-    if namesDevice && listsSession {
-        report.pass("device.switcher.menu")
+    if namesMachine && listsSession {
+        report.pass("sessions.menu")
     } else {
         report.fail(
-            "device.switcher.menu",
+            "sessions.menu",
             "titles \(titles) do not name This Mac and the window session \"\(sessionTitle)\""
         )
     }
 
     if titles.contains("Saved Hosts") {
-        report.pass("device.switcher.savedHost")
+        report.pass("sessions.savedHost")
     } else {
-        report.skip("device.switcher.savedHost", "the isolated profile has no saved host")
+        report.skip("sessions.savedHost", "the isolated profile has no saved host")
     }
 
-    if let add = children(menu).first(where: { title($0) == "Add Remote Host\u{2026}" }) {
+    if let add = children(submenu).first(where: { title($0) == "Add Remote Host\u{2026}" }) {
         _ = AXUIElementPerformAction(add, kAXPressAction as CFString)
         let field = waitForElement("quick-connect.field", in: application, seconds: 3)
         if field != nil {
-            report.pass("device.switcher.addHost")
+            report.pass("sessions.addHost")
         } else {
-            report.fail("device.switcher.addHost", "the quick-connect field did not appear")
+            report.fail("sessions.addHost", "the quick-connect field did not appear")
         }
         pressKey(53)
         _ = waitFor({
             firstElement(withIdentifier: "quick-connect.field", in: application) == nil
         }, seconds: 2)
     } else {
-        report.fail("device.switcher.addHost", "the menu has no Add Remote Host… item")
+        report.fail("sessions.addHost", "the menu has no Add Remote Host… item")
     }
 }
 
@@ -1118,7 +1097,7 @@ func waitForElement(
 }
 
 /// File › Add Remote Host… must open the quick-connect panel with the field
-/// focused; typing a host must show the Connect row, and Escape must dismiss.
+/// focused; typing a host must show its SSH row, and Escape must dismiss.
 func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
     guard let file = menuItem(named: "File", in: application) else {
         report.fail("quick.connect.open", "missing element menu File")
@@ -1172,10 +1151,10 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
         guard role(element) == kAXStaticTextRole else { return nil }
         return stringAttribute(element, kAXValueAttribute)
     }
-    if label.contains("Connect") || text.contains(where: { $0.contains("Connect to") }) {
+    if label.hasPrefix("SSH to ") || text.contains(where: { $0.hasPrefix("SSH to ") }) {
         report.pass("quick.connect.row")
     } else {
-        report.fail("quick.connect.row", "the row does not read Connect to")
+        report.fail("quick.connect.row", "the row does not name the SSH destination")
     }
 
     pressKey(53)
@@ -1186,6 +1165,65 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
         report.pass("quick.connect.dismiss")
     } else {
         report.fail("quick.connect.dismiss", "the panel stayed open after Escape")
+    }
+}
+
+/// Slow, opt-in check: a connect to an unreachable SSH host must fail in the
+/// window it started from and open no window. Run with
+/// `--only live.connect`; the TEST-NET address cannot answer, so the SSH
+/// attempt takes its full timeout.
+func checkLiveConnect(_ report: inout Report, application: AXUIElement) {
+    let windowsBefore = (attribute(application, kAXWindowsAttribute) as? [AXUIElement])?.count ?? 0
+
+    guard let file = menuItem(named: "File", in: application) else {
+        report.fail("live.connect", "missing element menu File")
+        return
+    }
+    _ = AXUIElementPerformAction(file, kAXPressAction as CFString)
+    usleep(300_000)
+    guard let add = menuItems(of: file).first(where: {
+        title($0).hasPrefix("Add Remote Host")
+    }) else {
+        pressKey(53)
+        report.fail("live.connect", "missing Add Remote Host… in the File menu")
+        return
+    }
+    guard AXUIElementPerformAction(add, kAXPressAction as CFString) == .success else {
+        report.fail("live.connect", "pressing Add Remote Host failed")
+        return
+    }
+    guard let field = waitForElement("quick-connect.field", in: application, seconds: 5) else {
+        report.fail("live.connect", "no quick-connect field appeared")
+        return
+    }
+    _ = AXUIElementSetAttributeValue(
+        field,
+        kAXFocusedAttribute as CFString,
+        kCFBooleanTrue
+    )
+    typeUnicode("ssh://nobody@192.0.2.1")
+    pressKey(36)
+
+    func toastText() -> String {
+        descendants(application).map { element in
+            (stringAttribute(element, kAXValueAttribute) ?? "")
+                + " " + (stringAttribute(element, kAXTitleAttribute) ?? "")
+                + " " + (stringAttribute(element, kAXDescriptionAttribute) ?? "")
+        }.joined(separator: "\n")
+    }
+
+    _ = waitFor({ toastText().contains("Connecting to 192.0.2.1") }, seconds: 10)
+    let failed = waitFor({ toastText().contains("Can't reach 192.0.2.1") }, seconds: 150)
+    let windowsAfter = (attribute(application, kAXWindowsAttribute) as? [AXUIElement])?.count ?? 0
+    if failed && windowsAfter == windowsBefore {
+        report.pass("live.connect")
+    } else if !failed {
+        report.fail("live.connect", "the failure toast did not appear")
+    } else {
+        report.fail(
+            "live.connect",
+            "a window opened: \(windowsBefore) before, \(windowsAfter) after"
+        )
     }
 }
 
@@ -1560,8 +1598,8 @@ let allChecks: Set<String> = [
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
-    "device.switcher", "device.switcher.label", "device.switcher.clear",
-    "device.switcher.menu", "device.switcher.savedHost", "device.switcher.addHost",
+    "sessions.noTitlebarControl", "sessions.menu", "sessions.savedHost",
+    "sessions.addHost", "live.connect",
 ]
 if options.hasOnly {
     for name in options.only where !allChecks.contains(name) {
@@ -1669,11 +1707,13 @@ if wants("settings.window") || wants("settings.size") || wants("settings.search"
 if wants("settings.remoteHosts") {
     checkSettingsRemoteHosts(&report, application: application, allowClick: options.click)
 }
-if wants("device.switcher") || wants("device.switcher.label")
-    || wants("device.switcher.clear") || wants("device.switcher.menu")
-    || wants("device.switcher.savedHost") || wants("device.switcher.addHost")
+if wants("sessions.noTitlebarControl") || wants("sessions.menu")
+    || wants("sessions.savedHost") || wants("sessions.addHost")
 {
-    checkDeviceSwitcher(&report, application: application, window: window)
+    checkSessionsMenu(&report, application: application, window: window)
+}
+if options.hasOnly && options.only.contains("live.connect") {
+    checkLiveConnect(&report, application: application)
 }
 
 warpPointer(to: originalPointer)

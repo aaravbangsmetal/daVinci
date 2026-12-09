@@ -61,4 +61,39 @@ public enum TerminalFailure: Equatable, Sendable {
     public var accessibilityHelp: String {
         "\(actionTitle) connects this window to the daemon again."
     }
+
+    /// One plain sentence for a failed connection toast. The session reports
+    /// the SSH cause in `detail`; a recognised cause becomes one sentence and
+    /// unknown text is shown exactly as reported, never a generic phrase.
+    public func connectionReason(port: UInt16? = nil) -> String {
+        let text = detail
+        if Self.matches(text, [
+            "could not resolve", "nodename nor servname", "name or service not known",
+            "host not found", "unknown host",
+        ]) {
+            return "The host name could not be found."
+        }
+        if Self.matches(text, ["connection refused"]) {
+            guard let port else { return "The connection was refused." }
+            return "The connection was refused on port \(port)."
+        }
+        if Self.matches(text, ["operation timed out", "timed out", "timeout"]) {
+            return "The connection timed out."
+        }
+        if Self.matches(text, [
+            "host key", "identification has changed", "verification failed",
+        ]) {
+            return "The saved host key does not match this machine."
+        }
+        if Self.matches(text, [
+            "permission denied", "authentication failed", "too many authentication failures",
+        ]) {
+            return "The server rejected the login."
+        }
+        return text
+    }
+
+    private static func matches(_ text: String, _ phrases: [String]) -> Bool {
+        phrases.contains { text.range(of: $0, options: .caseInsensitive) != nil }
+    }
 }

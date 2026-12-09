@@ -132,6 +132,7 @@ matched the base.
 |---|---|---|
 | `Fill.hover` | `NSColor.quaternarySystemFill` | pointer hover on chrome |
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
+| `Fill.selected` | `NSColor.tertiarySystemFill` | the selected quick-connect row |
 | `Fill.headerControl` | `NSColor.quaternarySystemFill` | the pane header capsule at rest |
 | `Fill.headerControlHover` | `NSColor.tertiarySystemFill` | the pane header capsule on hover |
 | `Fill.headerControlPressed` | `NSColor.secondarySystemFill` | the pane header capsule while pressed |
@@ -243,9 +244,8 @@ band is the one that holds AppKit's standard window buttons.
 | `settingsWindow` | 900 × 620 | Settings window content size, and its minimum |
 | `settingsSidebar` | 240 | Settings sidebar width, fixed |
 | `settingsTile` | 28 | a Settings sidebar row's colored symbol tile |
-| `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row and the title bar's device control |
+| `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
 | `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
-| `deviceSwitcherMaxWidth` | 200 | the device control's maximum width; a longer host name truncates at its tail |
 
 ### Pane header
 
@@ -284,6 +284,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.paneControl` | 13 | pane header control symbol |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
+| `Icon.toast` | 16 | the warning or spinner at a connection toast's leading edge |
 
 ### Command palette
 
@@ -297,9 +298,15 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `QuickConnect.width` | 420 | panel width |
+| `QuickConnect.width` | 320 | panel width |
 | `QuickConnect.topOffset` | 60 | gap below the key window's titlebar |
-| `Height.quickConnectRow` | 44 | a two-line result row |
+| `Height.quickConnectRow` | 28 | a single-line result row |
+
+### Toast
+
+| Token | Value | Use |
+|---|---|---|
+| `Toast.maxWidth` | 480 | the widest a connection toast may grow; its subtitle truncates at its tail |
 
 ### Motion
 
@@ -357,9 +364,13 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - A session is one daemon tab: a split tree of panes with a stable,
   single-word name (`andromeda`, `orion`, `lyra`, …).
 - Sessions live in the File menu: New Session, New Window, Add Remote Host…,
-  Go to Directory…, Open Session ▸, Rename Session…, Close Session. Add Remote
+  Go to Directory…, Sessions ▸, Rename Session…, Close Session. Add Remote
   Host… opens the quick-connect panel in the Remote recipe.
-- The Open Session submenu is rebuilt in `menuNeedsUpdate`; no polling.
+- The Sessions submenu is rebuilt in `menuNeedsUpdate`; no polling. It has one
+  section per machine, the current machine first: each section lists that
+  machine's sessions with a checkmark on the current one, every remote section
+  carries its state row and Connect or Disconnect, then comes Saved Hosts and
+  Add Remote Host…. The first nine session rows keep the ⌘1–⌘9 number keys.
 - Names are lowercase letters only, one word, unique, and stored against the
   daemon tab id. Rename validates before it writes.
 - There is no tab strip, tab bar or tab menu item anywhere.
@@ -525,47 +536,40 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 ### Remote
 
-- File › Add Remote Host… opens a compact quick-connect popover anchored to
-  the key window or the focused pane's top. It is not a form sheet and not a
+- File › Add Remote Host… opens a compact quick-connect panel anchored to the
+  key window or the focused pane's top. It is not a form sheet and not a
   multi-step wizard.
-- One search field with a placeholder for `user@host`, `ssh://user@host` or a
-  saved host. It accepts `user@host`, `user@host:port`, `ssh://user@host`
-  (with an optional port) and a saved host name.
-- A `Connect to "…"` row appears for a valid destination. Return connects;
-  Escape dismisses; clicking away also dismisses. Saved hosts appear below the
-  field and are reachable with the keyboard and the mouse.
-- The panel uses `GlassSurface` (macOS 26 and later) or
-  `NSVisualEffectView(.popover)` below it, with `Radius.overlay`. It has one
-  quiet selected row filled with `Color.settingsSelection`, the system
-  selection colour, never the blue accent fill.
-- The field is the first responder and the only control; `NSSearchField` with
-  the placeholder `ssh://user@host, user@host, or a saved host`. Results are
-  two-line rows (`Height.quickConnectRow`): a leading `network` symbol for a
-  typed destination or `server.rack` for a saved host, the title, a subtitle
-  with the destination or "Saved host", and a Return glyph on the selected row.
-  The panel shows the field plus up to six rows and grows or shrinks with them,
-  keeping its top edge anchored. Invalid text shows one quiet `caption1`
-  caption under the field and no Connect row.
-- A saved host that matches the typed text is selected first; otherwise the
-  Connect row is. Up and Down move, Return connects and Escape or clicking
-  away dismisses. On connect the panel orders out, the host is saved in
-  `machines.toml` and a window opens over SSH.
-- A native device control in the title bar's trailing accessory shows the
-  current device and opens its sessions. It is a compact pull-down
-  `NSPopUpButton` inside a public `NSTitlebarAccessoryViewController`: the
-  button title is the window's machine display name ("This Mac" locally, the
-  host's display name remotely), preceded by a `Size.settingsStatusDot` status
-  dot in `Color.settingsStatusConnected`, `settingsStatusConnecting` or
-  `settingsStatusFailed`. The menu is rebuilt in `menuNeedsUpdate`; there is no
-  polling. It has one section per machine, with the current one first: a quiet
-  connection-state row when the machine is not connected, one item per session
-  or window, a checkmark on the current window's selected session, and
-  selecting an item brings that session forward. A Saved Hosts section offers
-  Connect for a saved host that is not open, the current remote machine offers
-  Disconnect (or Connect when it is closed), and Add Remote Host… opens the
-  quick-connect panel. The control is keyboard reachable and exposes the
-  current device as its accessibility value. It never moves, hides or
-  re-parents the standard window buttons or the title-bar container.
+- The panel is `QuickConnect.width` (320) wide with `Space.m` padding on every
+  side. Its outer corner radius is concentric with the field: the field's real
+  fitting height divided by two, plus the padding. It uses `GlassSurface` with
+  continuous corners, so it stays a squircle at every text size.
+- One native `NSSearchField`, `controlSize = .large` and
+  `focusRingType = .none`, with the placeholder `user@host or a saved host`.
+  It keeps the system bezel and the magnifier. It accepts `user@host`,
+  `user@host:port`, `ssh://user@host` (with an optional port) and a saved host
+  name. The field is the first responder and the only text control.
+- With nothing typed, one centred line in `Font.callout` and
+  `secondaryLabelColor` says `Type an SSH destination, like user@host:22`,
+  with `Space.m` above and below.
+- For a valid destination the first row is `SSH to “<destination>”`. Below it
+  come the saved hosts whose name or destination contains the typed text,
+  case-insensitively, at most five. A saved row shows its name and, in
+  secondary text on the same line, `saved`. When the text does not parse, one
+  quiet line replaces every row: `Not an SSH destination. Use user@host or
+  ssh://user@host:port`.
+- Rows are one line, `Height.quickConnectRow` (28), with `Space.l` text inset.
+  The highlight radius is concentric with the field: the field height divided
+  by two. The selected row shows the `return` symbol in `secondaryLabelColor`
+  at the row font's size. It fills with `Fill.selected`; the accent colour is
+  never used. Each row has a tracking area, and hovering moves the selection
+  under the pointer as a macOS menu does. Click activates; Up and Down move;
+  Return connects; Escape and clicking away dismiss.
+- The menu bar's File › Sessions submenu replaces the title-bar device control.
+  It lists every machine and its sessions, offers Connect or Disconnect, then
+  Saved Hosts and Add Remote Host…. The panel orders out on connect, the host
+  is saved in `machines.toml` and the window appears only once SSH connects.
+- A failed connection shows the Connection toast in the window it was started
+  from; no window opens. A changed host key or a rejected login stops there.
 - There is no listener, account, relay, pairing, Tailscale or web client.
 
 ### Overlays (find, failure, undo, status)
@@ -574,6 +578,38 @@ Increase Contrast uses the one separator hairline above, without an accent.
   `NSVisualEffectView(.popover)` below.
 - Radius `Radius.overlay`. No hand-made shadow, rim or border.
 - Toast: 32 pt tall, 13 pt message, 11 pt countdown.
+
+### Connection toast
+
+- A remote window stays off screen until its session reports connected. While
+  SSH opens, the window the action started from shows `Connecting to <host>…`
+  with a native small spinner. On success the toast closes and the remote
+  window comes forward. On failure the hidden window is released and the same
+  window shows the failure in place.
+- Composed from system views only: `GlassSurface` + `NSStackView` +
+  `NSImageView` + `NSTextField` + `NSButton`. No custom `NSView`.
+- Capsule shape: radius is half the fitting height. Padding is `Space.l` (12)
+  horizontally and `Space.m` (8) vertically. The width grows to
+  `Toast.maxWidth` (480); the subtitle truncates at its tail and keeps the
+  full text in its tooltip and accessibility value.
+- Leading to trailing: `exclamationmark.triangle.fill` in `secondaryLabelColor`
+  at `Icon.toast` (16); a vertical stack with `Can't reach <host>` in
+  `Font.headline` over the real reason in `Font.callout` and
+  `secondaryLabelColor`; a bordered `Retry` button (`bezelStyle = .push`,
+  `controlSize = .regular`, `borderShape = .capsule` on macOS 26 and later);
+  and a borderless circular close button with `xmark`, which fills with
+  `Fill.hover` under the pointer.
+- Known SSH causes become one plain sentence each; unknown text passes through.
+  A failure toast never dismisses itself.
+- Placement is the anchor window's content: trailing and bottom `Space.l`,
+  above the panes and below sheets. Up to three stack upward with `Space.m`
+  gaps, the oldest dismissed first; a newer toast for the same host replaces
+  the older one.
+- Retry reconnects in place and the warning glyph becomes a spinner. Close and
+  Escape dismiss the toast while focus is inside it. The toast is an
+  accessibility group labelled with the title, its buttons are labelled, and a
+  failure posts an announcement with the title and the reason.
+- It fades and slides in with `Motion.focus`; Reduce Motion fades only.
 
 ### Command palette
 
@@ -678,7 +714,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
     Notifications, Remote Hosts and Developer), then Services, Hide ⌘H,
     Hide Others ⌥⌘H, Show All and Quit ⌘Q.
   - File: New Session ⌘N, New Window ⇧⌘N, Add Remote Host…, Go to Directory…
-    ⇧⌘O, the Open Session list (Session 1–9 on ⌘1–⌘9), Next Session ⌃⇥,
+    ⇧⌘O, the Sessions list (Session 1–9 on ⌘1–⌘9), Next Session ⌃⇥,
     Previous Session ⌃⇧⇥, First Session, Last Session, Rename Session…,
     Close Session ⇧⌘W, Close Pane ⌥⌘W, Close Window ⌘W and Reopen Closed
     Pane ⇧⌘T.
@@ -783,7 +819,7 @@ Every UI change is checked in:
   bar and its File, Edit, View and Settings items, minimise and full screen,
   and with `--click` the split control, a header drag and the title-bar
   double-click preference. It also opens File › Add Remote Host…, confirms the
-  quick-connect field has focus, types a host, checks the Connect row appears
+  quick-connect field has focus, types a host, checks the SSH row appears
   and that Escape dismisses the panel. Offscreen renders cannot show glass,
   title bars or window buttons because WindowServer composites them, which is
   why this check exists. It needs Accessibility permission, so it is not part

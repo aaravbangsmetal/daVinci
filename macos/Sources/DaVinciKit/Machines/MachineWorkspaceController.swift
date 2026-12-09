@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// One selectable session in the title bar's device menu. A window with one
+/// One selectable session in the File menu's Sessions list. A window with one
 /// session has no tab index; a window showing several daemon tabs carries the
 /// index so the menu can select the exact one.
 public struct MachineSessionSummary: Equatable, Sendable {
@@ -33,7 +33,7 @@ public struct MachineSessionSummary: Equatable, Sendable {
 /// this controller for rows and hands the chosen action back to it.
 @MainActor
 public final class MachineWorkspaceController: NSObject, FinderSource {
-    /// Posted after any change the device switcher shows: a window bound or
+    /// Posted after any change the Sessions menu shows: a window bound or
     /// released, a machine state or a saved host. No view polls.
     public static let didChangeNotification = Notification.Name(
         "DaVinciMachineWorkspaceDidChange"
@@ -48,16 +48,34 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     /// One session per window. Keeping it here is what lets the terminal keep
     /// drawing after the local variable that opened the window goes away.
     private var sessions: [ObjectIdentifier: TerminalWindowSession] = [:]
-    private var switchers: [ObjectIdentifier: MachineSwitcher] = [:]
+    /// Windows that are opening a remote connection. They stay out of the
+    /// Window menu, the Sessions menu and the screen until SSH succeeds.
+    private var connecting: Set<ObjectIdentifier> = []
     /// The app shell owns the first local session and any extra local windows,
-    /// so it lends them to the device menu instead of duplicating the registry.
+    /// so it lends them to the Sessions menu instead of duplicating the
+    /// registry. It also provides a local window when a connection starts with
+    /// no window at all.
     public var windowSession: ((NSWindow) -> TerminalWindowSession?)?
+    public var makeLocalWindow: (() -> NSWindow?)?
+    /// The live shortcut registry, so a rebuilt Sessions menu shows the chords
+    /// a user recorded.
+    public var shortcuts: ShortcutRegistry = .defaults
 
     public init(version: String, windowMenu: WindowMenuController?) {
         self.version = version
         self.workspace = MachineWorkspace()
         self.windowMenu = windowMenu
         super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(workspaceChanged(_:)),
+            name: Self.didChangeNotification,
+            object: self
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     // MARK: - Remote hosts
@@ -68,14 +86,14 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         QuickConnectPanel.present(from: parent) { [weak self] machine in
             SavedMachineStore.save(machine)
             self?.notifyChanged()
-            self?.connect(to: machine.host)
+            self?.connect(to: machine.host, from: parent)
         }
     }
 
     public var localMachineID: MachineID { workspace.localMachineID }
 
     /// The session that owns a window. Remote sessions live here; the app
-    /// shell lends its local sessions so tab commands and the device menu act
+    /// shell lends its local sessions so tab commands and the Sessions menu act
     /// on the key window whichever machine it belongs to.
     public func session(for window: NSWindow) -> TerminalWindowSession? {
         sessions[ObjectIdentifier(window)] ?? windowSession?(window)
@@ -101,10 +119,12 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         bindings[ObjectIdentifier(window)]?.window
     }
 
-    /// Every session the device menu can show for a machine, in window order.
-    /// A window with several daemon tabs contributes one row per tab.
+    /// Every session the Sessions menu can show for a machine, in window
+    /// order. A window that is still connecting is not on screen yet, so it
+    /// contributes no row.
     public func sessions(for machine: MachineID) -> [MachineSessionSummary] {
         (windows[machine] ?? []).flatMap { window -> [MachineSessionSummary] in
+            guard !connecting.contains(ObjectIdentifier(window)) else { return [] }
             guard let windowID = bindings[ObjectIdentifier(window)]?.window else { return [] }
             if let session = session(for: window), !session.sessionNames.isEmpty {
                 let selected = session.selectedTabIndex
@@ -159,30 +179,54 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         window.title = workspace.title(tabTitle: window.title, for: windowID)
     }
 
-    /// Connect from ⌘K, or reuse the machine if this host is already known.
+    /// Connect from the quick-connect panel, the Finder or the Sessions menu,
+    /// or reuse the machine if this host is already known. The window is
+    /// created now but stays off screen until the session reports connected.
     @discardableResult
     public func connect(to host: MachineHost) -> NSWindow {
+        connect(to: host, from: nil)
+    }
+
+    /// The same connect with an explicit origin, used by the quick-connect
+    /// panel and the Sessions menu so the toast lands in the window the
+    /// action ran from.
+    @discardableResult
+    public func connect(to host: MachineHost, from origin: NSWindow?) -> NSWindow {
         let machineID = workspace.connect(to: host)
         if let existing = windows[machineID]?.first {
+            if connecting.contains(ObjectIdentifier(existing)) { return existing }
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return existing
         }
-        return openWindow(for: machineID, host: host)
+        let anchor = connectionAnchor(preferred: origin)
+        if let anchor {
+            ConnectionToast.showConnecting(host: host.displayName, in: anchor)
+        }
+        return openWindow(for: machineID, host: host, anchor: anchor)
     }
 
-    /// Reconnect a known remote machine from the device menu. Its daemon kept
-    /// the programs; this opens a fresh attachment window for the machine.
+    /// Reconnect a known remote machine from the Sessions menu. Its daemon
+    /// kept the programs; this opens a fresh attachment window for the
+    /// machine, again off screen until it connects.
     @discardableResult
-    public func connect(_ machine: MachineID) -> NSWindow? {
+    public func connect(
+        _ machine: MachineID,
+        from origin: NSWindow? = nil
+    ) -> NSWindow? {
         guard let host = workspace.machine(machine)?.host else { return nil }
         if let existing = windows[machine]?.first {
+            if connecting.contains(ObjectIdentifier(existing)) { return existing }
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return existing
         }
         setState(.connecting(attempt: 1), for: machine)
-        return openWindow(for: machine, host: host)
+        let anchor = connectionAnchor(preferred: origin)
+        if let anchor {
+            ConnectionToast.showConnecting(host: host.displayName, in: anchor)
+        }
+        return openWindow(for: machine, host: host, anchor: anchor)
     }
 
     /// Leave a remote machine without ending its programs. Its windows are
@@ -202,43 +246,114 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         notifyChanged()
     }
 
-    private func openWindow(for machine: MachineID, host: MachineHost) -> NSWindow {
+    private func openWindow(
+        for machine: MachineID,
+        host: MachineHost,
+        anchor: NSWindow?
+    ) -> NSWindow {
         let window = AppWindow.make(version: version)
-        let windowID = register(window, machine: machine, title: "")
+        let windowID = register(
+            window,
+            machine: machine,
+            title: "",
+            showsInWindowMenu: false
+        )
         window.title = workspace.title(tabTitle: "", for: windowID)
+        window.isExcludedFromWindowsMenu = true
+        let key = ObjectIdentifier(window)
+        connecting.insert(key)
 
         do {
             let session = try TerminalWindowSession(endpoint: .remote(host))
-            session.onConnectionStateChange = { [weak self] state in
-                self?.setState(state, for: machine)
+            session.onConnectionStateChange = { [weak self, weak window] state in
+                guard let self, let window else { return }
+                self.setState(state, for: machine)
+                if state == .connected {
+                    self.connected(window, host: host, anchor: anchor)
+                }
+            }
+            session.onStartFailure = { [weak self, weak window] failure in
+                guard let self, let window else { return }
+                self.failed(window, host: host, failure: failure, anchor: anchor)
             }
             session.attach(to: window)
-            sessions[ObjectIdentifier(window)] = session
+            sessions[key] = session
             session.start()
         } catch {
-            let overlay = TerminalStatusOverlay()
-            overlay.frame = window.contentLayoutRect
-            overlay.autoresizingMask = [.width, .height]
-            overlay.show(
-                title: "The remote terminal could not open",
-                detail: "The client library could not allocate a connection for this machine."
+            let failure = TerminalFailure.remoteUnreachable(
+                detail: "The client library could not allocate a connection for this host."
             )
-            let container = NSView(frame: window.contentLayoutRect)
-            overlay.frame = container.bounds
-            container.addSubview(overlay)
-            window.contentView = container
             setState(.disconnected(reason: .network), for: machine)
+            release(window)
+            removeWindow(window, machine: machine)
+            show(failure, host: host, anchor: anchor)
         }
 
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         notifyChanged()
         return window
     }
 
+    /// The first successful connection puts the remote window on screen and
+    /// into the Window menu. Until then it is not a window a user can reach.
+    private func connected(
+        _ window: NSWindow,
+        host: MachineHost,
+        anchor: NSWindow?
+    ) {
+        guard connecting.remove(ObjectIdentifier(window)) != nil else { return }
+        if let anchor {
+            ConnectionToast.dismiss(host: host.displayName, in: anchor)
+        }
+        window.isExcludedFromWindowsMenu = false
+        windowMenu?.register(window)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        notifyChanged()
+    }
+
+    /// A first connection that failed never becomes a window. The hidden
+    /// window is released and the anchor window shows the reason in place.
+    private func failed(
+        _ window: NSWindow,
+        host: MachineHost,
+        failure: TerminalFailure,
+        anchor: NSWindow?
+    ) {
+        guard connecting.remove(ObjectIdentifier(window)) != nil else { return }
+        let machine = bindings[ObjectIdentifier(window)]?.machine ?? workspace.localMachineID
+        release(window)
+        removeWindow(window, machine: machine)
+        setState(.disconnected(reason: .network), for: machine)
+        show(failure, host: host, anchor: anchor)
+        notifyChanged()
+    }
+
+    private func show(
+        _ failure: TerminalFailure,
+        host: MachineHost,
+        anchor: NSWindow?
+    ) {
+        let target = connectionAnchor(preferred: anchor)
+        guard let target else { return }
+        ConnectionToast.showFailure(
+            host: host.displayName,
+            reason: failure.connectionReason(port: host.port),
+            in: target
+        ) { [weak self] in
+            self?.connect(to: host, from: target)
+        }
+    }
+
+    private func removeWindow(_ window: NSWindow, machine: MachineID) {
+        windows[machine]?.removeAll { $0 === window }
+        if windows[machine]?.isEmpty == true {
+            windows.removeValue(forKey: machine)
+        }
+    }
+
     private func release(_ window: NSWindow) {
         let key = ObjectIdentifier(window)
-        switchers.removeValue(forKey: key)?.detach()
+        connecting.remove(key)
         window.delegate = nil
         window.orderOut(nil)
         window.contentView = nil
@@ -303,14 +418,16 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             let anchor = NSApp.mainWindow ?? NSApp.keyWindow
             QuickConnectPanel.present(from: anchor) { [weak self] machine in
                 SavedMachineStore.save(machine)
-                self?.connect(to: machine.host)
+                self?.connect(to: machine.host, from: anchor)
             }
             return true
         case let .connectMachine(host):
             _ = connect(to: host)
             return true
         case let .focusMachine(machine):
-            guard let window = windows[machine]?.first else { return false }
+            guard let window = (windows[machine] ?? []).first(where: {
+                !connecting.contains(ObjectIdentifier($0))
+            }) else { return false }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return true
@@ -329,7 +446,32 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
 
     // MARK: - Windows
 
-    private func register(_ window: NSWindow, machine: MachineID, title: String) -> WindowID {
+    /// The window a connection started from: the key window when the action
+    /// ran, or the main window. A panel is never an anchor.
+    public func anchorWindow() -> NSWindow? {
+        for candidate in [NSApp.keyWindow, NSApp.mainWindow] {
+            guard let candidate, !(candidate is NSPanel), candidate.isVisible else { continue }
+            return candidate
+        }
+        return nil
+    }
+
+    /// A connection with no window at all opens a local window first, as the
+    /// app does at launch, so its progress and result have somewhere to appear.
+    private func connectionAnchor(preferred: NSWindow? = nil) -> NSWindow? {
+        if let preferred, !(preferred is NSPanel) {
+            return preferred
+        }
+        if let anchor = anchorWindow() { return anchor }
+        return makeLocalWindow?()
+    }
+
+    private func register(
+        _ window: NSWindow,
+        machine: MachineID,
+        title: String,
+        showsInWindowMenu: Bool = true
+    ) -> WindowID {
         let key = ObjectIdentifier(window)
         let windowID = bindings[key]?.window ?? WindowID()
         try? workspace.bind(window: windowID, to: machine)
@@ -344,14 +486,117 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         }
         window.delegate = hide
         hideDelegates[key] = hide
-        windowMenu?.register(window)
-
-        if switchers[key] == nil {
-            let switcher = MachineSwitcher(window: window, controller: self)
-            window.addTitlebarAccessoryViewController(switcher.accessory)
-            switchers[key] = switcher
+        if showsInWindowMenu {
+            windowMenu?.register(window)
         }
         notifyChanged()
         return windowID
+    }
+
+    // MARK: - Sessions menu
+
+    /// Rebuild File › Sessions immediately before the menu opens. The rows come
+    /// from the same model the old title-bar control used, so the grouping,
+    /// checkmarks and connect commands stay testable without a window.
+    public func rebuildSessionsMenu(_ menu: NSMenu, currentWindow: NSWindow?) {
+        menu.removeAllItems()
+        let currentMachine = currentWindow.map { machine(for: $0).id }
+            ?? workspace.localMachineID
+        let currentWindowID = currentWindow.flatMap { windowID(for: $0) }
+        let devices = machinesInOrder.map { value in
+            MachineMenuDevice(
+                id: value.id,
+                displayName: value.displayName,
+                state: value.state,
+                isLocal: value.isLocal,
+                host: value.host,
+                sessions: sessions(for: value.id)
+            )
+        }
+        let sections = MachineMenuModel.sections(
+            currentMachine: currentMachine,
+            devices: devices,
+            savedHosts: savedRemoteHosts(),
+            currentWindow: currentWindowID
+        )
+
+        var sessionSlot = 0
+        for (index, section) in sections.enumerated() {
+            if !menu.items.isEmpty {
+                menu.addItem(.separator())
+            }
+            if let title = section.title {
+                menu.addItem(.sectionHeader(title: title))
+            }
+            for item in section.items {
+                let menuItem = menuItem(for: item)
+                if index == 0, case .selectSession = item.command, sessionSlot < 9 {
+                    let action = ShortcutAction.openSession(at: sessionSlot + 1)
+                    if let action {
+                        menuItem.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+                        MainMenuBuilder.fixKeyEquivalent(
+                            of: menuItem,
+                            binding: shortcuts.binding(for: action)
+                        )
+                    }
+                }
+                if case .selectSession = item.command {
+                    sessionSlot += 1
+                }
+                menu.addItem(menuItem)
+            }
+        }
+    }
+
+    private func menuItem(for item: MachineMenuItem) -> NSMenuItem {
+        let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+        if let command = item.command {
+            menuItem.action = #selector(performMachineMenuCommand(_:))
+            menuItem.target = self
+            menuItem.representedObject = CommandBox(command)
+            menuItem.isEnabled = item.isEnabled
+        } else {
+            menuItem.isEnabled = false
+        }
+        menuItem.state = item.isChecked ? .on : .off
+        return menuItem
+    }
+
+    @objc private func performMachineMenuCommand(_ sender: NSMenuItem) {
+        guard let box = sender.representedObject as? CommandBox else { return }
+        let anchor = anchorWindow()
+        switch box.command {
+        case let .selectSession(windowID, tabIndex):
+            selectSession(windowID: windowID, tabIndex: tabIndex)
+        case .addRemoteHost:
+            addRemoteHost(from: anchor)
+        case let .connect(machine):
+            connect(machine, from: anchor)
+        case let .disconnect(machine):
+            disconnect(machine)
+        case let .connectHost(host):
+            connect(to: host, from: anchor)
+        }
+        notifyChanged()
+    }
+
+    @objc private func workspaceChanged(_ notification: Notification) {
+        // An open menu must show a connection state that just changed. The
+        // rows are rebuilt when the menu opens too, so nothing polls.
+        sessionsMenu()?.update()
+    }
+
+    private func sessionsMenu() -> NSMenu? {
+        NSApp.mainMenu?.items.first { $0.submenu?.title == "Sessions" }?.submenu
+    }
+
+    /// Commands travel through the menu item's represented object; the enum
+    /// itself is not an `NSObject`.
+    private final class CommandBox: NSObject {
+        let command: MachineMenuCommand
+
+        init(_ command: MachineMenuCommand) {
+            self.command = command
+        }
     }
 }
