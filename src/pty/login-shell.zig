@@ -429,6 +429,9 @@ fn runSession(
         .size = test_options.size,
     }, null);
     defer child.pty.close();
+    defer if (child.slave) |slave| {
+        _ = c.close(slave);
+    };
 
     var input: [1024]u8 = undefined;
     const length = @min(commands.len, input.len - 1);
