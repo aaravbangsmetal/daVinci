@@ -186,7 +186,7 @@ enum ChromeChecks {
 
         check(
             "chrome: Actual Size is enabled only away from the default",
-            !MenuValidation.isEnabled(.resetFont, in: MenuContext(fontSize: 13))
+            !MenuValidation.isEnabled(.resetFont, in: MenuContext(fontSize: MenuValidation.defaultFontSize))
                 && MenuValidation.isEnabled(.resetFont, in: MenuContext(fontSize: 14))
                 && MenuValidation.adjustedFontSize(13, increasing: false) == 12
         )

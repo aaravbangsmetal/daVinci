@@ -128,7 +128,7 @@ public enum DesignTokens {
         public static var caption1: NSFont { NSFont.preferredFont(forTextStyle: .subheadline) }
         /// The terminal and key glyphs are the only fixed-size text. It
         /// matches the terminal's default face size.
-        public static let monoSize: CGFloat = 13
+        public static let monoSize: CGFloat = 12
         public static var mono: NSFont { NSFont.monospacedSystemFont(ofSize: monoSize, weight: .regular) }
 
         private static func weighted(_ font: NSFont, _ weight: NSFont.Weight) -> NSFont {

@@ -35,10 +35,9 @@ enum MetricsChecks {
                 }
                 let line = metrics.ascent + metrics.descent + metrics.leading
                 check(
-                    "metrics: \(label) row height covers the line at \(scale)x",
-                    metrics.cellHeight >= line
-                        && metrics.cellHeight * scale == (metrics.cellHeight * scale).rounded()
-                        && metrics.cellHeight - line < 1 / scale + 0.001,
+                    "metrics: \(label) row height rounds the line to \(scale)x pixels",
+                    metrics.cellHeight * scale == (metrics.cellHeight * scale).rounded()
+                        && abs(metrics.cellHeight - line) <= 0.5 / scale + 0.001,
                     "cell \(metrics.cellHeight) line \(line)"
                 )
             }
@@ -46,19 +45,35 @@ enum MetricsChecks {
 
         let system = TerminalFont()
         check(
-            "metrics: default face is the 13 pt system monospaced font",
-            CTFontGetSize(system.regular) == 13
+            "metrics: default face is the 12 pt system monospaced font",
+            CTFontGetSize(system.regular) == 12
                 && CTFontGetSymbolicTraits(system.regular).contains(.traitMonoSpace),
             "\(CTFontGetSize(system.regular))"
         )
-        // A whole-point ceiling made cells 9 pt wide, adding 12% tracking
-        // between glyphs; the advance is 8.04 pt at 13 pt.
+        // The native body size: a 7.42 pt advance rounds to 7 pt at 1x and
+        // 7.5 pt at 2x; the 14.13 pt line rounds to one 14 pt row at both.
+        let oneX = TerminalMetrics(font: system, displayScale: 1)
         let systemMetrics = TerminalMetrics(font: system, displayScale: 2)
         check(
-            "metrics: the 13 pt system face does not pad its advance to a point",
-            systemMetrics.cellWidth == 8,
-            "cell \(systemMetrics.cellWidth)"
+            "metrics: the 12 pt system face is a 7 x 14 pt cell at 1x",
+            oneX.cellWidth == 7 && oneX.cellHeight == 14,
+            "\(oneX.cellWidth) x \(oneX.cellHeight)"
         )
+        check(
+            "metrics: the 12 pt system face is a 7.5 x 14 pt cell at 2x",
+            systemMetrics.cellWidth == 7.5 && systemMetrics.cellHeight == 14,
+            "\(systemMetrics.cellWidth) x \(systemMetrics.cellHeight)"
+        )
+        for scale in [CGFloat(1), 2] {
+            let metrics = TerminalMetrics(font: system, displayScale: scale)
+            let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+            let baseline = metrics.baselineY(2, in: bounds)
+            check(
+                "metrics: the baseline snaps to \(scale)x device pixels",
+                baseline * scale == (baseline * scale).rounded(),
+                "baseline \(baseline)"
+            )
+        }
         let proportional = TerminalFont(family: "Helvetica", size: 13)
         check(
             "metrics: a proportional family falls back to the monospaced system face",

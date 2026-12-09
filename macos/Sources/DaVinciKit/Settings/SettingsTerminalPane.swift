@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 import TerminalView
 
-/// Terminal: the face, size and preview, the cursor, selection and history.
-/// Every row reads and writes a config key the terminal applies live. Weight
-/// and line height are absent because the renderer has no such settings.
+/// Terminal: the face, size, weight and preview, the cursor, selection and
+/// history. Every row reads and writes a config key the terminal applies live.
+/// Line height is absent because the renderer has no such setting.
 struct TerminalPane: View {
     @ObservedObject var model: SettingsModel
     var query = ""
@@ -46,10 +46,16 @@ struct TerminalPane: View {
                                     .labelsHidden()
                             }
                         }
+                        Picker("Weight", selection: weightBinding) {
+                            ForEach(TerminalFontWeight.allCases, id: \.self) { weight in
+                                Text(weight.title).tag(weight)
+                            }
+                        }
                     }
                     TerminalPreview(
                         family: model.fontFamily,
                         size: model.fontSize,
+                        weight: model.fontWeight,
                         cursorColor: model.cursorColor
                     )
                 } header: {
@@ -148,6 +154,10 @@ struct TerminalPane: View {
         Binding(get: { model.fontSize }, set: { model.fontSize = $0; model.commitFontSize() })
     }
 
+    private var weightBinding: Binding<TerminalFontWeight> {
+        Binding(get: { model.fontWeight }, set: { model.fontWeight = $0; model.commitFontWeight() })
+    }
+
     private var sizeText: String {
         model.fontSize.rounded() == model.fontSize
             ? "\(Int(model.fontSize)) pt"
@@ -197,9 +207,20 @@ public enum TerminalFontCatalog {
 
 /// The preview line uses the terminal palette for the effective appearance,
 /// the selected face and size, and a cursor cell in the configured colour.
+private extension TerminalFontWeight {
+    var swiftUIWeight: Font.Weight {
+        switch self {
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        }
+    }
+}
+
 private struct TerminalPreview: View {
     let family: String
     let size: Double
+    let weight: TerminalFontWeight
     let cursorColor: CursorColorMode
     @Environment(\.colorScheme) private var colorScheme
 
@@ -208,8 +229,10 @@ private struct TerminalPreview: View {
     }
 
     private var font: Font {
-        if family.isEmpty { return .system(size: size, design: .monospaced) }
-        return .custom(family, size: size)
+        let base: Font = family.isEmpty
+            ? .system(size: size, design: .monospaced)
+            : .custom(family, size: size)
+        return base.weight(weight.swiftUIWeight)
     }
 
     private var fill: Color {

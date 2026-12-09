@@ -904,7 +904,7 @@ enum SettingsChecks {
             model.commitFontSize()
             check(
                 "settings model: an out-of-range size is reverted",
-                model.saveError != nil && model.fontSize == 13
+                model.saveError != nil && model.fontSize == AppConfig.default.terminalFontSize
             )
 
             model.historySave = false

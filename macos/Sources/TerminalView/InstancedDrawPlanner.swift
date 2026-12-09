@@ -521,9 +521,13 @@ public final class InstancedDrawPlanner {
         guard let entry = atlas.entry(for: key) else { return nil }
         stats.glyphInstances += 1
 
-        let pixelX = (pen.x - bounds.minX) * pixelScale + CGFloat(entry.bearingX)
-        let pixelY = (bounds.maxY - pen.y) * pixelScale + CGFloat(entry.bearingY)
-        var flags = DrawInstance.textured
+        // Snapping the cell origin and baseline to the backing grid maps the
+        // quad 1:1 onto its atlas texels; a fractional origin made the GPU
+        // interpolate an already anti-aliased mask, which blurred and
+        // thickened every stem.
+        let pixelX = ((pen.x - bounds.minX) * pixelScale).rounded() + CGFloat(entry.bearingX)
+        let pixelY = ((bounds.maxY - pen.y) * pixelScale).rounded() + CGFloat(entry.bearingY)
+        var flags = DrawInstance.textured | DrawInstance.nearestTexel
         let isColor = entry.format == .bgra
         if isColor {
             flags |= DrawInstance.colorGlyph

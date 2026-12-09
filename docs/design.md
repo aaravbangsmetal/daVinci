@@ -186,7 +186,7 @@ the only exception.
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
-| `mono` | `monospacedSystemFont(13)` | terminal, key glyphs |
+| `mono` | `monospacedSystemFont(12)` | terminal, key glyphs |
 
 ### Spacing
 
@@ -495,13 +495,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 ### Terminal
 
-- SF Mono 13 (`NSFont.monospacedSystemFont`), stored as
+- SF Mono 12 (`NSFont.monospacedSystemFont`), stored as
   `terminal.font.family = ""` and listed as "SF Mono" at the top of the font
   picker, then installed fixed-pitch families, each drawn in its own face. A
-  family the user chose wins. Cell width is the `0` advance rounded to a whole
-  backing pixel, so glyphs keep the face's tracking.
-- Cell height is ascent + descent + leading rounded up to a backing pixel;
-  rows and columns share an edge with no gap or seam.
+  family the user chose wins. `terminal.font.weight` selects the regular
+  face's weight (Light, Regular or Medium); bold steps one heavier. Cell width
+  is the `0` advance rounded to a whole backing pixel, so glyphs keep the
+  face's tracking.
+- Cell height is ascent + descent + leading rounded to the nearest backing
+  pixel; rows and columns share an edge with no gap or seam. Baselines snap to
+  the backing grid, so a glyph is rasterized at phase 0 and sampled 1:1 from
+  the atlas.
 - 256-colour, truecolour, reverse-video and default-background cells paint the
   full cell box behind the text; an erase that carries a background colour
   keeps its fill, and a default-background cell leaves the paper. The text is
@@ -681,10 +685,10 @@ Increase Contrast uses the one separator hairline above, without an accent.
     effective palette. Appearance is not duplicated in Interface, the View
     menu or anywhere else.
   - Terminal: the font picker (SF Mono first, then installed fixed-pitch
-    families, each drawn in its own face), font size, cursor colour, Blink
-    cursor, Hide pointer while typing, Copy on selection, Save terminal
-    history. The preview uses the effective palette, face, size and cursor
-    colour.
+    families, each drawn in its own face), font size, font weight, cursor
+    colour, Blink cursor, Hide pointer while typing, Copy on selection, Save
+    terminal history. The preview uses the effective palette, face, size,
+    weight and cursor colour.
   - Shortcuts: a search field, grouped rows as
     `LabeledContent(action) { recorder }`, "None" in secondary text for an
     unbound action, click to record, Escape cancels, Delete clears, a

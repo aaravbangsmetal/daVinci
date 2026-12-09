@@ -62,3 +62,9 @@ The goldens under `Goldens/` are deterministic JSON at 1x and 2x. They cover
 CJK, emoji ZWJ, combining marks, Arabic-shaped runs, Nerd Font symbols and box
 art. Rewrite them only after reviewing the diff; they are the contract P8.2 and
 P8.3 compare against.
+
+`Goldens/glyph-weight-{metal,native}-{dark,light}-2x.png` are the evidence for
+the Metal glyph-weight check: the same 12 pt line rendered through the Metal
+path and through native CoreText on the dark and light paper. Regenerate them
+with `UPDATE_GOLDENS=1 macos/Sources/TerminalView/run-tests.sh`; the same run
+asserts the edge-pixel and ink histograms stay within 10% and 5% of native.

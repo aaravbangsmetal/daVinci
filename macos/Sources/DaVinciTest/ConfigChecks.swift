@@ -59,6 +59,11 @@ enum ConfigChecks {
     private static func parserChecks(_ check: (String, Bool) -> Void) {
         let empty = try? ConfigLoader.parse(Data())
         check("config: an empty file is the default", empty == AppConfig.default)
+        check(
+            "config: the default terminal weight is regular",
+            AppConfig.default.terminalFontWeight == .regular
+                && ConfigLoader.defaultFile.contains("terminal.font.size = 12")
+        )
 
         let comments = """
         # a commented file
@@ -115,6 +120,24 @@ enum ConfigChecks {
         check(
             "config: escaped quotes and backslashes parse",
             (try? ConfigLoader.parse(Data(escaped.utf8)))?.terminalFontFamily == "A\"B\\C"
+        )
+
+        let weight = "terminal.font.weight = \"medium\"\n"
+        check(
+            "config: terminal.font.weight accepts light, regular and medium",
+            (try? ConfigLoader.parse(Data(weight.utf8)))?.terminalFontWeight == .medium
+                && (try? ConfigLoader.parse(Data("terminal.font.weight = \"light\"\n".utf8)))?
+                    .terminalFontWeight == .light
+                && (try? ConfigLoader.parse(Data("terminal.font.weight = \"regular\"\n".utf8)))?
+                    .terminalFontWeight == .regular
+        )
+
+        let badWeight = "# line 1\nterminal.font.weight = \"heavy\"\n"
+        let badWeightError = parseError(badWeight)
+        check(
+            "config: an unknown terminal weight names its line",
+            badWeightError?.line == 2
+                && badWeightError?.description.contains("terminal.font.weight") == true
         )
 
         let unknown = "# line 1\nappearance = \"system\"\n\nnope = true\n"

@@ -188,8 +188,8 @@ enum DesignRenderChecks {
                     : ["gap \(DesignTokens.Space.paneGap), inset \(DesignTokens.Space.paneInset)"]
             )
             report(
-                "tokens: the terminal mono face is 13 pt",
-                DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
+                "tokens: the terminal mono face is 12 pt",
+                DesignTokens.Font.monoSize == 12 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
             )
             report(
                 "tone \(appearance.name) matches the contract",
@@ -1161,11 +1161,15 @@ enum DesignRenderChecks {
         if plan.backgrounds.count < 5 * columns {
             problems.append("the plan paints \(plan.backgrounds.count) fills, want \(5 * columns)")
         }
+        // A headless CI window can report a 1x backing scale, so the view
+        // re-measures after attach. Sample with the plan's actual metrics, not
+        // the ones the fixture size was computed from before the window.
+        let sampled = plan.metrics
         // The last two columns of every row are spaces, clear of the glyphs.
         let column = columns - 2
         for entry in expected {
-            let x = Int((CGFloat(column) * metrics.cellWidth + metrics.cellWidth / 2) * scale)
-            let y = Int((CGFloat(entry.row) * metrics.cellHeight + metrics.cellHeight / 2) * scale)
+            let x = Int((CGFloat(column) * sampled.cellWidth + sampled.cellWidth / 2) * scale)
+            let y = Int((CGFloat(entry.row) * sampled.cellHeight + sampled.cellHeight / 2) * scale)
             let actual = shot[x, y]
             if actual.distance(to: entry.color) > 2 {
                 problems.append("\(entry.name) row is \(actual.hex), want \(entry.color.hex)")

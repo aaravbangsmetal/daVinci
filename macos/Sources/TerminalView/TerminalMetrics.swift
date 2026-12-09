@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreText
 import Foundation
@@ -16,24 +17,32 @@ public struct TerminalFont: @unchecked Sendable {
     public let bold: CTFont
     public let italic: CTFont
     public let boldItalic: CTFont
+    public let weight: TerminalFontWeight
 
-    public init(family: String = "", size: CGFloat = TerminalFont.defaultSize) {
+    public init(
+        family: String = "",
+        size: CGFloat = TerminalFont.defaultSize,
+        weight: TerminalFontWeight = .regular
+    ) {
+        self.weight = weight
         // A missing or proportional family would spread glyphs across cells
         // sized for its widest letter, so anything else uses the system face.
-        let named = family.isEmpty || family == TerminalFont.systemFamilyName
+        let base = family.isEmpty || family == TerminalFont.systemFamilyName
             ? nil
             : TerminalFont.monospaced(family: family, size: size)
-        guard let regular = named else {
-            self.regular = TerminalFont.system(size: size, bold: false, italic: false)
-            self.bold = TerminalFont.system(size: size, bold: true, italic: false)
-            self.italic = TerminalFont.system(size: size, bold: false, italic: true)
-            self.boldItalic = TerminalFont.system(size: size, bold: true, italic: true)
+        guard let base else {
+            self.regular = TerminalFont.system(size: size, weight: weight, bold: false, italic: false)
+            self.bold = TerminalFont.system(size: size, weight: weight, bold: true, italic: false)
+            self.italic = TerminalFont.system(size: size, weight: weight, bold: false, italic: true)
+            self.boldItalic = TerminalFont.system(size: size, weight: weight, bold: true, italic: true)
             return
         }
+        let regular = TerminalFont.weightedFace(family: family, size: size, suffix: weight.faceSuffix) ?? base
         self.regular = regular
-        self.bold = TerminalFont.styled(regular, .traitBold) ?? regular
+        let boldFace = TerminalFont.weightedFace(family: family, size: size, suffix: "Bold")
+        self.bold = boldFace ?? TerminalFont.styled(regular, .traitBold) ?? regular
         self.italic = TerminalFont.styled(regular, .traitItalic) ?? regular
-        self.boldItalic = TerminalFont.styled(regular, [.traitBold, .traitItalic]) ?? self.bold
+        self.boldItalic = TerminalFont.styled(self.bold, .traitItalic) ?? self.bold
     }
 
     /// Resolves a family by name, then by PostScript name, and accepts it only
@@ -47,14 +56,25 @@ public struct TerminalFont: @unchecked Sendable {
             CTFontCreateWithName(family as CFString, size, nil),
             CTFontCreateWithName("\(family)-Regular" as CFString, size, nil),
         ]
-        return candidates.first { font in
-            let actualFamily = CTFontCopyFamilyName(font) as String
-            let actualName = CTFontCopyPostScriptName(font) as String
-            let named = actualFamily.caseInsensitiveCompare(family) == .orderedSame
-                || actualName.caseInsensitiveCompare(family) == .orderedSame
-                || actualName.caseInsensitiveCompare("\(family)-Regular") == .orderedSame
-            return named && CTFontGetSymbolicTraits(font).contains(.traitMonoSpace)
-        }
+        return candidates.first { isMonospaced($0, family: family) }
+    }
+
+    /// A named face of the same monospaced family, such as "Menlo-Bold" or
+    /// "Menlo-Light". Returns nil when the family has no such face.
+    static func weightedFace(family: String, size: CGFloat, suffix: String) -> CTFont? {
+        [
+            CTFontCreateWithName("\(family)-\(suffix)" as CFString, size, nil),
+            CTFontCreateWithName("\(family) \(suffix)" as CFString, size, nil),
+        ].first { isMonospaced($0, family: family) }
+    }
+
+    private static func isMonospaced(_ font: CTFont, family: String) -> Bool {
+        let actualFamily = CTFontCopyFamilyName(font) as String
+        let actualName = CTFontCopyPostScriptName(font) as String
+        let named = actualFamily.caseInsensitiveCompare(family) == .orderedSame
+            || actualName.caseInsensitiveCompare(family) == .orderedSame
+            || actualName.caseInsensitiveCompare("\(family)-Regular") == .orderedSame
+        return named && CTFontGetSymbolicTraits(font).contains(.traitMonoSpace)
     }
 
     private static func styled(_ font: CTFont, _ traits: CTFontSymbolicTraits) -> CTFont? {
@@ -88,10 +108,13 @@ public struct TerminalMetrics: Equatable, Sendable {
     public var ascent: CGFloat
     public var descent: CGFloat
     public var leading: CGFloat
+    /// Backing pixels per point. Baselines and cell edges snap to this grid.
+    public var scale: CGFloat
 
     public init(font: TerminalFont, displayScale: CGFloat = 2) {
         let face = font.regular
         let scale = max(1, displayScale)
+        self.scale = scale
         var glyphs = [CGGlyph](repeating: 0, count: 1)
         var characters = [UniChar](repeating: 0, count: 1)
         characters[0] = Array("0".utf16)[0]
@@ -106,11 +129,11 @@ public struct TerminalMetrics: Equatable, Sendable {
         self.ascent = CTFontGetAscent(face)
         self.descent = CTFontGetDescent(face)
         // A tall leading spreads rows apart; cap it so line spacing stays
-        // close to the face. The height rounds up to a device pixel so rows
-        // share an edge and a descender is never clipped.
+        // close to the face. The height rounds to the nearest device pixel, so
+        // 12 pt SF Mono is a 14 pt cell; the glyph line is centred inside it.
         self.leading = min(CTFontGetLeading(face), TerminalFont.maximumLeading)
         let line = ascent + descent + leading
-        self.cellHeight = max(1 / scale, (line * scale).rounded(.up) / scale)
+        self.cellHeight = max(1 / scale, (line * scale).rounded() / scale)
     }
 
     public func rowMinY(_ row: Int, in bounds: CGRect) -> CGFloat {
@@ -127,11 +150,14 @@ public struct TerminalMetrics: Equatable, Sendable {
     }
 
     /// CoreText draws from a baseline. Centre the face's ascent/descent inside
-    /// the measured cell so fixture geometry does not depend on leading.
+    /// the measured cell, then snap to the backing grid: a baseline between
+    /// device pixels makes CoreText rasterize every glyph at a fractional
+    /// offset, which blurs and fattens the stems.
     public func baselineY(_ row: Int, in bounds: CGRect) -> CGFloat {
         let top = rowMinY(row, in: bounds) + cellHeight
         let line = ascent + descent
         let gap = max(0, cellHeight - line) / 2
-        return top - gap - ascent
+        let baseline = top - gap - ascent
+        return (baseline * scale).rounded() / scale
     }
 }

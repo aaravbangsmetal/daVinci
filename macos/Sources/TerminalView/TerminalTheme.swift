@@ -4,17 +4,65 @@ import CoreText
 import Foundation
 
 extension TerminalFont {
-    /// The system monospaced face at 13 pt, the macOS default for terminals.
-    public static let defaultSize: CGFloat = 13
+    /// The system monospaced face at 12 pt, the native macOS body size with a
+    /// 7 pt advance and a 14 pt cell at 1x.
+    public static let defaultSize: CGFloat = 12
     /// The settings value that also selects the system face.
     public static let systemFamilyName = "SF Mono"
     static let maximumLeading: CGFloat = 1
 
-    static func system(size: CGFloat, bold: Bool, italic: Bool) -> CTFont {
-        let base = NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+    static func system(
+        size: CGFloat,
+        weight: TerminalFontWeight,
+        bold: Bool,
+        italic: Bool
+    ) -> CTFont {
+        let nsWeight = bold ? weight.boldWeight : weight.weight
+        let base = NSFont.monospacedSystemFont(ofSize: size, weight: nsWeight)
         guard italic else { return base as CTFont }
         let traits = CTFontSymbolicTraits.traitItalic
         return CTFontCreateCopyWithSymbolicTraits(base as CTFont, size, nil, traits, traits) ?? (base as CTFont)
+    }
+}
+
+/// The regular face's weight. The bold face steps one heavier; the default
+/// regular keeps AppKit's bold, as before.
+public enum TerminalFontWeight: String, CaseIterable, Codable, Sendable {
+    case light
+    case regular
+    case medium
+
+    public var title: String {
+        switch self {
+        case .light: "Light"
+        case .regular: "Regular"
+        case .medium: "Medium"
+        }
+    }
+
+    var weight: NSFont.Weight {
+        switch self {
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        }
+    }
+
+    var boldWeight: NSFont.Weight {
+        switch self {
+        case .light: .regular
+        case .regular: .bold
+        case .medium: .semibold
+        }
+    }
+
+    /// The family face that carries this weight, when a family names one.
+    var faceSuffix: String {
+        switch self {
+        case .light: "Light"
+        case .regular: "Regular"
+        case .medium: "Medium"
+        }
     }
 }
 

@@ -405,6 +405,7 @@ public final class TerminalWindowSession: NSObject {
             view.apply(
                 fontFamily: config.terminalFontFamily,
                 fontSize: config.terminalFontSize,
+                weight: config.terminalFontWeight,
                 theme: dark ? .dark : .light
             )
         } else {
