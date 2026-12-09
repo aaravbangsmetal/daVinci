@@ -4,7 +4,7 @@ The UI contract for the macOS app: surfaces, metrics, type, materials and
 motion. A UI change that does not follow it is not ready. The values live in
 [`DesignTokens.swift`](../macos/Sources/DaVinciKit/Design/DesignTokens.swift);
 [`scripts/design-lint`](../scripts/design-lint) enforces the banned patterns.
-The reasons are recorded in [decisions](decisions.md) D34–D37.
+The reasons are recorded in [decisions](decisions.md) D34–D38.
 
 ## 1. Rules
 
@@ -19,13 +19,14 @@ The reasons are recorded in [decisions](decisions.md) D34–D37.
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
-4. **Panes are paper over the window material.** The window base is a system
+4. **Panes are glass over the window material.** The window base is a system
    material behind the content, so it takes the wallpaper tint and goes quiet
-   when the window is inactive. The default pane material is **Glass**: the
-   terminal paper is drawn at `Surface.paneGlassAlpha` over a system material,
-   and text stays opaque. **Paper** is the opaque alternative. Reduce
-   Transparency falls back to paper. Hover and pressed states use the system
-   fills. Never hand-draw a glass gradient, rim, highlight or shadow.
+   when the window is inactive, and the gap around the cards matches it. The
+   default pane material is **Glass**: the header and body sit in the system
+   glass with the paper tint at `Surface.paneGlassTint`, and text stays opaque.
+   **Paper** is the opaque alternative. Reduce Transparency and Increase
+   Contrast fall back to paper. Never hand-draw a glass gradient, rim,
+   highlight or shadow.
 5. **Concentric corners.** On macOS 27 and later a pane card asks AppKit for a
    container-concentric radius with `Radius.pane` as the minimum. Earlier
    systems use `Radius.pane`.
@@ -39,9 +40,12 @@ The reasons are recorded in [decisions](decisions.md) D34–D37.
    `NSColor` outside `effectiveAppearance.performAsCurrentDrawingAppearance`.
 8. **Liquid Glass is the functional layer.** Floating controls and overlays use
    `NSGlassEffectView` with its `contentView` set, through `GlassSurface`.
-   Glass is never a sibling behind content and never sits under terminal text.
+   Glass is never a sibling behind content and never sits under terminal text,
+   with one exception: the pane cards are glass, because the owner asked for
+   that surface. Their paper tint keeps text at 7:1, measured in section 2.
    Below macOS 26 the same surfaces use `NSVisualEffectView` with a semantic
-   material. The pane header capsule is a normal control surface, not glass.
+   material. The pane header controls are plain buttons on the pane paper, not
+   glass and not a capsule.
 9. **No decorative colour.** Colour comes from the accent, the Settings
    category tiles, connection status dots, program icons and terminal content.
    Chrome is otherwise monochrome.
@@ -57,12 +61,16 @@ The reasons are recorded in [decisions](decisions.md) D34–D37.
 13. **AppKit owns its own views.** Customise AppKit parts through their public
     properties and layout guides, never their view hierarchy. Do not move,
     re-parent, hide or look up by class name the standard window buttons, the
-    title-bar container or toolbar internals. No private API.
-14. **Focus is always visible.** The focused pane has its own paper,
-    `Surface.paneFocused`. When two or more panes are visible, unfocused panes
-    dim by `Focus.inactiveDim` (setting "Dim inactive panes", on by default)
-    and their cursor is a hollow block. A single pane and the focused pane
-    never dim. When the window isn't key, every cursor is hollow.
+    title-bar container or toolbar internals. No private API. The standard
+    buttons stay where AppKit puts them; an empty unified toolbar places them
+    and the panes adapt to their measured frame.
+14. **Focus is always visible.** Both focus states use `Surface.pane`; the
+    focused pane is never lifted. When two or more panes are visible, unfocused
+    panes dim by `Focus.inactiveDim` (setting "Dim inactive panes", on by
+    default) with the window base tone, so they read slightly lighter and
+    greyer in dark and greyer in light while the focused pane reads slightly
+    darker and crisper. Their cursor is a hollow block. A single pane and the
+    focused pane never dim. When the window isn't key, every cursor is hollow.
 15. **Menus and the catalogue own commands.** Every real command has a menu
     item and a shortcut-catalogue entry. Defaults are unique. A recorded
     binding wins and the menu shows the live chord; an unbound action shows
@@ -81,25 +89,27 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | `NSColor.windowBackgroundColor`, `Tone.darkened` | window edge and the gap between panes |
-| `Surface.pane` | `NSColor.textBackgroundColor`, `Tone.darkened` | a pane card's paper when it is not focused, and the base of Paper |
-| `Surface.paneFocused` | dynamic: the toned `textBackgroundColor` blended with `labelColor` (6% dark, 4% light) | the focused pane's raised paper |
-| `Surface.paneGlassAlpha` | 0.82 | Glass paper alpha over the system material; glyphs stay opaque |
-| `Surface.translucentPaneAlpha` | alias of `Surface.paneGlassAlpha` | the pre-v2 name, same value |
+| `Surface.window` | `NSColor.underPageBackgroundColor` | the window base and the gap between panes; it is the tone AppKit's behind-window window material resolves to |
+| `Surface.pane` | `NSColor.textBackgroundColor`, `Tone.darkened` | a pane card's paper and the terminal paper |
+| `Surface.paneFocused` | alias of `Surface.pane` | the focused pane's paper; focus is the veil over the others |
+| `Surface.paneGlassTint` | 0.84 | Glass paper alpha inside the system material; glyphs stay opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
-In Glass, each card sits on a system material and its paper is drawn at
-`Surface.paneGlassAlpha`. In Paper, the paper is opaque. Reduce Transparency
-uses Paper. The terminal's own palette still supplies cell colours, but the
-paper follows the focus rules in the Panes recipe; the card sets it through
-`TerminalView.surfaceColor`.
+In Glass, the card's header and body are the `contentView` of a system glass
+surface and the paper tint is applied once at `Surface.paneGlassTint`. In
+Paper, the paper is opaque. Reduce Transparency and Increase Contrast use
+Paper. 0.84 is measured: the default text keeps 7:1 over the darkest and the
+brightest test backdrop (section 7). The terminal's own palette still supplies
+cell colours, but the paper follows the focus rules in the Panes recipe; the
+card sets it through `TerminalView.surfaceColor`.
 
 ### Tone
 
 The dark appearance is one measured step deeper than AppKit's system surfaces.
-One scale drives the window and pane paper, the terminal paper, its selection
-and its ANSI palette, so the depth is a token rather than scattered values.
-Light, the accent and the system label colours do not move.
+One scale drives the pane paper, the terminal paper, its selection and its ANSI
+palette, so the depth is a token rather than scattered values. Light, the
+window base, the accent and the system label colours do not move. The window
+base stays untone so the gap reads as its own, lighter surface in dark.
 
 | Token | Value | Use |
 |---|---|---|
@@ -108,10 +118,10 @@ Light, the accent and the system label colours do not move.
 | `Tone.minimumTextContrast` | 4.5 | the AA floor the dark ANSI palette keeps against the deeper paper |
 
 `Tone` lives in `TerminalTheme.swift` because `TerminalView` cannot see the
-chrome tokens and both sides use the same value. `DesignTokens.Surface` calls
-`Tone.darkened`; `TerminalTheme.palette(for: .dark)` calls `Tone.scaled` and
-lifts only the entries that would fall under `minimumTextContrast`. Never paint
-a black veil over text to deepen it; the paper itself is the tone.
+chrome tokens and both sides use the same value. `DesignTokens.Surface.pane`
+calls `Tone.darkened`; `TerminalTheme.palette(for: .dark)` calls `Tone.scaled`
+and lifts only the entries that would fall under `minimumTextContrast`. Never
+paint a black veil over text to deepen it; the paper itself is the tone.
 
 ### Glass
 
@@ -120,7 +130,16 @@ tokens rather than a colour of its own.
 
 | Token | Value | Use |
 |---|---|---|
-| `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind the same content |
+| `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind floating overlays |
+| `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pre-26 pane material; it samples behind the window like the window base |
+
+Measured in the offscreen render (`davinci-app-test --design`): the gap is 12
+levels lighter than the pane in dark (`#282828` against `#1C1C1C`) and 7
+levels darker in light (`#F6F6F6` against `#FDFDFD`). The paper tint over a
+black and a white test backdrop is `#161616` and `#3F3F3F` in dark, with the
+default text at 13.1:1 and 8.1:1; in light it is `#D6D6D6` and `#FFFFFF`, at
+11.1:1 and 14.9:1. Dark focus: the fill is 28 focused against 30 unfocused,
+and the title ink 250 against 175.
 
 ### Fills
 
@@ -133,9 +152,8 @@ matched the base.
 | `Fill.hover` | `NSColor.quaternarySystemFill` | pointer hover on chrome |
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
 | `Fill.selected` | `NSColor.tertiarySystemFill` | the selected quick-connect row |
-| `Fill.headerControl` | `NSColor.quaternarySystemFill` | the pane header capsule at rest |
-| `Fill.headerControlHover` | `NSColor.tertiarySystemFill` | the pane header capsule on hover |
-| `Fill.headerControlPressed` | `NSColor.secondarySystemFill` | the pane header capsule while pressed |
+| `Fill.headerControlHover` | the pane paper blended 10% toward `labelColor` | the rounded hover fill under one pane header control |
+| `Fill.headerControlPressed` | the pane paper blended 16% toward `labelColor` | the same fill while pressed |
 
 ### Settings colours
 
@@ -191,21 +209,22 @@ the only exception.
 ### Spacing
 
 `2, 4, 6, 8, 12, 16, 20, 24, 32`. Standard gap is **8**.
-Pane inset from the window: **8** on the top, sides and bottom. Gap between
-panes: **8**, the same as the inset and the split divider.
-Pane inner padding: **10** at the sides and bottom; **6** below the header.
-Full screen drops the pane inset to **0**.
+Pane inset from the window: **6** on the sides and bottom. The top inset is
+derived from the standard window buttons' measured frame, which currently
+resolves to **6**. The gap between panes is **6**, the same as the inset and
+the split divider. Pane inner padding is **12** at the sides and bottom and
+**2** below the header. Full screen keeps the same inset; only the
+window-button logic switches off.
 
 | Token | Value | Use |
 |---|---|---|
-| `Space.paneInset` | 8 | side and bottom inset from the window edge |
-| `Space.windowTopInset` | 8, equal to `paneInset` | top inset from the window edge |
+| `Space.paneInset` | 6 | side and bottom inset from the window edge |
 | `Space.paneGap` | `paneInset` | gap between cards and the split divider |
-| `Space.panePadding` | 10 | header and grid padding at the sides and bottom |
-| `Space.paneContentGap` | 6 | header to terminal grid |
-| `Space.windowButtonClearance` | 10 | minimum gap from the standard window buttons to the top-row headers' content; the v2 name for `Space.afterWindowButtons` |
-| `Space.afterWindowButtons` | 10, alias of `windowButtonClearance` | the pre-v2 name |
-| `Space.headerControls` | 4 | between two pane header controls |
+| `Space.panePadding` | 12 | header and grid padding at the sides and bottom; the header mark aligns with column 0 |
+| `Space.paneContentGap` | 2 | header to terminal grid |
+| `Space.windowButtonClearance` | 12 | minimum gap from the standard window buttons to the first header's content |
+| `Space.paneTitleMark` | 6 | between the header's kind mark and the title |
+| `Space.headerControls` | 2 | between two pane header controls; the pitch is 24 |
 | `Space.titleToPath` | 6 | pane title to path |
 | `Space.settingsCard` | 16 | a Settings card's inner padding |
 
@@ -224,17 +243,17 @@ Full screen drops the pane inset to **0**.
 
 | Token | Value |
 |---|---|
-| `titlebarBand` | 28 |
-| `paneHeader` | 35 |
-| `paneControl` | 26 |
+| `paneHeader` | 40 |
+| `paneControl` | 22 |
 | `row` | 28 |
 | `settingsRow` | 32 |
 | `paletteRow` | 28 |
 | `toast` | 32 |
 | `paneMinimumHeight` | 160 |
 
-`titlebarBand` is the band at the top of each top-row header. The first card's
-band is the one that holds AppKit's standard window buttons.
+`paneHeader` is the shared centre of AppKit's standard window buttons doubled.
+The token is the value before a measurement; the measured frame replaces it.
+Every header in every row uses the same height.
 
 ### Sizes
 
@@ -252,14 +271,15 @@ band is the one that holds AppKit's standard window buttons.
 
 | Token | Value | Use |
 |---|---|---|
-| `Space.panePadding` | 10 | leading and trailing inset |
+| `Space.panePadding` | 12 | leading and trailing inset, and the mark's grid alignment |
+| `Space.paneTitleMark` | 6 | kind mark to title |
 | `Space.titleToPath` | 6 | title to path |
 | `Space.s` | 6 | text to the control cluster |
-| `Space.headerControls` | 4 | between the header controls |
-| `Space.windowButtonClearance` | 10 | standard buttons to the top-row headers' content |
-| `Height.paneControl` | 26 | the square control box and the capsule height |
-| `Height.paneHeader` | 35 | header row |
-| `Icon.paneControl` | 13 | a header control's symbol |
+| `Space.headerControls` | 2 | between the header controls; pitch 24 |
+| `Space.windowButtonClearance` | 12 | standard buttons to the first header's content |
+| `Height.paneControl` | 22 | the square control box |
+| `Height.paneHeader` | 40 | the one header row, before a measurement |
+| `Icon.paneControl` | 11 | a header control's symbol |
 
 ### Lines and alpha
 
@@ -275,7 +295,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | Token | Value | Use |
 |---|---|---|
 | `Focus.inactiveDim` | 0.2 | veil alpha over an unfocused pane |
-| `Focus.veil` | dynamic `NSColor(name:)`: `.black` in dark, `.white` in light | dimming layer over unfocused content and header |
+| `Focus.veil` | `Surface.window` | the dimming layer over unfocused content and header; the window base tone, matching the gap |
 
 ### Icons
 
@@ -283,7 +303,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
 |---|---|---|
 | `Icon.sidebar` | 16 | sidebar symbol, including the Server status tile |
 | `Icon.settingsTile` | 11 | a Settings sidebar row's symbol inside its 20 pt tile |
-| `Icon.paneControl` | 13 | pane header control symbol |
+| `Icon.paneControl` | 11 | pane header control symbol |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 | `Icon.toast` | 16 | the warning or spinner at a connection toast's leading edge |
@@ -330,34 +350,41 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - The standard window buttons stay in AppKit's title bar, where AppKit lays
   them out, tracks hover and reveals them in full screen. Nothing moves,
   hides, re-parents or frame-nudges them.
-- There is no toolbar. The top row of panes is inset `Space.windowTopInset`
-  (8), equal to the side and bottom `Space.paneInset`, so the window frame is
-  even on every edge. Top-row headers carry a `Height.titlebarBand` (28) band
-  at their top, so their title rows align. AppKit's buttons float over the
-  first card's band inside the pane's paper, and the title and controls sit on
-  the row below it, clear of the buttons by at least
-  `Space.windowButtonClearance` (10). Measure with
-  `WindowChrome.buttonsFrame(in:)`; the band grows when the measured buttons
-  need more room. Recompute on resize, full screen, screen and backing changes,
-  and button frame changes, as recorded in D36.
-- The method must use public API only. If no public method can put the buttons
-  inside the first pane's paper while keeping them clickable, the fallback is a
-  thin standard title band above the panes with a uniform pane inset below it.
-  Record the fallback in D37 and the PR. Never move a button.
+- An empty `NSToolbar` with `toolbarStyle = .unified` gives AppKit a toolbar
+  row in the title bar. It carries no items and draws no toolbar content, so
+  the buttons sit inside the first pane's paper. Measured in the isolated app,
+  `.unified` places the close button 13 pt inside the pane's leading edge;
+  `.unifiedCompact` places it 6 pt, so `.unified` is the style.
+- The cards derive their geometry from
+  `WindowChrome.buttonsFrame(in:)` (`B`), never from constants:
+  - `k = B.minX − Space.paneInset`;
+  - the top-row card top is `max(0, B.minY − k)`, applied to every top-row
+    card;
+  - the header centre is `c = B.midY − top`, applied to every pane in every
+    row; the header height is `2 × c`;
+  - the first card's title starts at `B.maxX − card.minX +
+    Space.windowButtonClearance`; every other title starts at
+    `Space.panePadding`.
+  With no buttons (full screen or before the first measurement), the last
+  measured `c` stays and the top inset returns to `Space.paneInset`. Recompute
+  on resize, full screen, screen and backing changes, and button frame changes,
+  as recorded in D36 and D38.
 - Only top-row headers act as the title bar. Dragging their empty area moves
   the window. On macOS 27.2, where the system drag can end without beginning
   for a custom title row, the header moves the window with the pointer, without
   system snapping or Space switching; other releases use the system drag. Double-clicking it does what System Settings ›
   Desktop & Dock › "Double-click a window's title bar to" says
   (`AppleActionOnDoubleClick`: Maximize → zoom, Minimize → miniaturize, Do
-  Nothing → nothing). Pane zoom lives on the header's More menu and View ›
-  Zoom Pane.
+  Nothing → nothing). Pane zoom lives on the header's Zoom control, its
+  context menu and View › Zoom Pane.
 - Window base: an `NSVisualEffectView` with material `.windowBackground`,
   blending `.behindWindow` and state `.followsWindowActiveState` fills the
-  content behind the split tree. The window has `isOpaque = false` and
-  `backgroundColor = .clear`. Reduce Transparency is handled by the system.
-- Full screen is the system full screen. The cards drop their outer inset,
-  and the system reveals the buttons with the menu bar.
+  content behind the split tree. Its measured tone is `Surface.window`. The
+  window has `isOpaque = false` and `backgroundColor = .clear`. Reduce
+  Transparency is handled by the system.
+- Full screen is the system full screen. The cards keep the pane inset, so the
+  gap remains part of the look; only the window-button logic switches off and
+  the system reveals the buttons with the menu bar.
 - Default 1440 × 860, minimum 640 × 420. One window shows one session. The
   title is hidden but set to the session name, never the app name or version.
 
@@ -379,41 +406,52 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 ### Panes
 
-- Cards are paper over the window material. The default material is Glass:
-  the terminal paper is drawn at `Surface.paneGlassAlpha` over a system
-  material and glyphs stay opaque. Paper is the opaque alternative. Reduce
-  Transparency uses Paper. Never hand-draw a gradient, rim, highlight or
-  shadow. In Glass the card places the semantic system material behind the
-  whole card, and the header and the grid share the same paper and alpha.
-- The focused card draws `Surface.paneFocused`; every other card draws
-  `Surface.pane`. The focused pane's terminal background is visibly its paper,
-  not the same flat fill as its neighbours. In Glass, both are drawn at
-  `Surface.paneGlassAlpha` over the material.
-- Unfocused panes carry a `Focus.veil` at `Focus.inactiveDim` when two or more
-  panes are visible and Dim inactive panes is on. A single pane and the focused
-  pane never dim. Focus stays visible in light, dark and Increase Contrast even
-  when Dim inactive panes is off, because the focused paper differs.
-- Outer inset `Space.paneInset` on the sides and bottom, `Space.windowTopInset`
-  on top, both 8; gaps `Space.paneGap`, equal to the inset; full screen 0.
-  A top-row header adds the `Height.titlebarBand` band above its title row so
-  the row clears the standard window buttons.
-- No hairline at rest. With Increase Contrast, one `separatorColor` edge of
-  `Line.paneEdge`. There is no accent focus edge.
+- Every card is a glass surface. On macOS 26 and later the header and body are
+  the `contentView` of an `NSGlassEffectView` with `Radius.pane`, and its
+  `tintColor` is `Surface.pane` at `Surface.paneGlassTint`. Below macOS 26 an
+  `NSVisualEffectView` with `Glass.paneFallbackMaterial`
+  (`.underWindowBackground`), blending `.behindWindow` and the same tint
+  stands in. The system material supplies the rim and the backdrop shift;
+  never hand-draw a gradient, rim, highlight or shadow. No second paper layer
+  is painted in Glass. In Paper the card paints `Surface.pane` opaque.
+- Both focus states use `Surface.pane`. Unfocused panes carry a `Focus.veil`
+  (the window base tone) at `Focus.inactiveDim` when two or more panes are
+  visible and Dim inactive panes is on. The veil makes them slightly lighter
+  and greyer in dark and greyer in light; the focused pane reads as the
+  slightly darker, crisper one, and its text a little brighter. A single pane
+  and the focused pane never dim.
+- Outer inset `Space.paneInset` (6) on the sides and bottom; the top row uses
+  the value derived from AppKit's window buttons, currently 6. Gaps are
+  `Space.paneGap`, equal to the inset. Full screen keeps the same gap.
+- No hairline at rest. With Increase Contrast, the material falls back to
+  opaque Paper and draws one `separatorColor` edge of `Line.paneEdge`. There
+  is no accent focus edge.
 - Corners follow rule 5, with continuous curve.
-- Header `Height.paneHeader`, the same paper as the pane, no separator, **no
-  program icon**.
-  - The title is the program name in the body text style, medium weight,
-    `labelColor`, truncated at its tail.
+- Header `Height.paneHeader` (40) in every pane in every row, the same paper
+  as the pane, no separator.
+  - Leading, in this order: a kind mark, `Space.paneTitleMark`, the program
+    name, then the folder in `secondaryLabelColor`. Nothing else.
+  - The kind mark is `>_` in the title face's monospaced design for a terminal
+    and `globe` for a browser, `secondaryLabelColor` and hidden from
+    VoiceOver. It shares one leading slot with the activity spinner: while
+    the program is busy, the spinner replaces the mark, so the title never
+    shifts.
+  - In every card except the top-left one the mark's leading edge is
+    `Space.panePadding` (12), the same as the terminal grid's leading edge, so
+    it sits above column 0 of the text. In the top-left card it starts after
+    the standard window buttons by `Space.windowButtonClearance` (12).
+  - The title is the program name in the body text style, medium weight. It
+    is `labelColor` when the pane is focused and `secondaryLabelColor` when it
+    is not, truncated at its tail.
   - The path follows `Space.titleToPath` later, in the body style and
     `secondaryLabelColor`, truncated in the middle. Its tooltip shows the
     full path.
   - While a foreground program is actively producing output, a small native
     activity spinner (`NSProgressIndicator`, `.spinning`, `.small`,
-    `isDisplayedWhenStopped = false`) sits before the title,
-    `Space.headerControls / 4` from it. The title line reserves the spinner's
-    intrinsic width, so starting or stopping work never moves the title. A
-    single output frame, such as one shell prompt, never starts it: the
-    spinner appears only after about 250 ms of continuing frames and stops
+    `isDisplayedWhenStopped = false`) replaces the kind mark. The mark slot
+    reserves the spinner's width, so starting or stopping work never moves the
+    title. A single output frame, such as one shell prompt, never starts it:
+    the spinner appears only after about 250 ms of continuing frames and stops
     after about 400 ms with no output. Selection, find, scroll, resize and
     font changes are not program activity. The spinner's accessibility label
     is "Program running"; it leaves the VoiceOver tree while stopped, and the
@@ -421,32 +459,34 @@ Increase Contrast uses the one separator hairline above, without an accent.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.
-- Controls, leading to trailing: Split Right, Split Down, Close, More
-  (`ellipsis`). The More menu holds Zoom Pane (checked when zoomed) and New
-  Window. The cluster is one rounded capsule of `Height.paneControl` (26) with
-  `Radius.capsule(height:)`:
-  - `Fill.headerControl` at rest, `Fill.headerControlHover` on hover and
-    `Fill.headerControlPressed` while pressed. The capsule is a normal control
-    surface, never glass; no gradient, rim or shadow. Compose it from a
-    container with a rounded layer fill around an `NSStackView`; a new
-    `NSView` subclass is not required.
-  - Symbols use `Icon.paneControl` (13), `textSecondary` at rest and
-    `textPrimary` on hover. Spacing is `Space.headerControls`.
+- Controls, leading to trailing: Split Right (`rectangle.split.2x1`), Split
+  Down (`rectangle.split.1x2`), Zoom and Close (`xmark`). There is no capsule
+  and no More button. Each is a plain `NSButton` of `Height.paneControl` (22),
+  `Icon.paneControl` (11) and `Space.headerControls` (2) apart:
+  - At rest the glyph is `tertiaryLabelColor`. On hover or press it is
+    `labelColor`, over a rounded fill of `Radius.control`:
+    `Fill.headerControlHover` (paper blended 10% toward the label) or
+    `Fill.headerControlPressed` (16%). No literal colours.
+  - Zoom uses `arrow.up.left.and.arrow.down.right`; while the pane is zoomed
+    it uses `arrow.down.right.and.arrow.up.left` and its tooltip and
+    accessibility label become "Restore Pane".
+  - Right-clicking the header opens the pointer menu with Zoom Pane (checked
+    when zoomed) and New Window, the same two commands the View and File menus
+    carry.
   - Each control carries an accessibility label and a tooltip with its
     bound shortcut from the shortcut registry.
-  - Visible on the focused pane and on hover; fades with `Motion.focus`,
-    instantly with Reduce Motion.
+  - Visible on the focused pane and on hover.
 - "Pane material" (Glass by default, Paper the alternative) is one real
-  setting. Reduce Transparency forces Paper. The old `pane.translucent`
-  boolean is read as Glass while existing files migrate.
+  setting. Reduce Transparency and Increase Contrast force Paper. The old
+  `pane.translucent` boolean is read as Glass while existing files migrate.
 - A pane's layout slot keeps `Size.paneMinimumWidth` (280) and
   `Height.paneMinimumHeight` (160). The two axes are separate: a left/right
-  split clamps width and a stacked split clamps height. The width fits
-  the four 26 pt controls (136 with padding) and about 30 terminal columns;
-  the height fits the header, the content gap, padding and about six rows.
-  When a split is too small for two minimums, the divider keeps the model's
-  0.05–0.95 range so it still moves. The clamped placements are the sizes the
-  daemon receives; no pane is committed below the minimum.
+  split clamps width and a stacked split clamps height. The width fits the
+  four 22 pt controls (94 with spacing and padding) and about 30 terminal
+  columns; the height fits the header, the content gap, padding and about six
+  rows. When a split is too small for two minimums, the divider keeps the
+  model's 0.05–0.95 range so it still moves. The clamped placements are the
+  sizes the daemon receives; no pane is committed below the minimum.
 - The pane token metrics live in `DesignTokens.Space`, `Radius.pane`,
   `Height.paneHeader` and `Size.paneMinimumWidth`; the app installs them into
   the workspace at launch.
@@ -510,17 +550,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
   full cell box behind the text; an erase that carries a background colour
   keeps its fill, and a default-background cell leaves the paper. The text is
   never dimmed by the paper.
-- The terminal paper follows the pane focus rules: `Surface.paneFocused` when
-  the pane is focused, `Surface.pane` when it is not, drawn at
-  `Surface.paneGlassAlpha` over the system material in Glass and opaque in
-  Paper. The header and the grid read as one surface. A card sets the paper
-  through `TerminalView.surfaceColor`: nil keeps the theme, the colour's alpha
-  lets the material show, and text, ANSI, cursor and selection colours never
+- The terminal paper is `Surface.pane` in both focus states, drawn at
+  `Surface.paneGlassTint` over the system material in Glass and opaque in
+  Paper. Focus changes the veil above it, never the paper. The header and the
+  grid read as one surface. A card sets the paper through
+  `TerminalView.surfaceColor`: nil keeps the theme, the colour's alpha lets
+  the material show, and text, ANSI, cursor and selection colours never
   change.
 - Text `labelColor`; each cell colour resolves for the current appearance.
   The dark paper, selection and ANSI palette take the one `Tone` step and keep
   `Tone.minimumTextContrast`; the light palette is unchanged.
-- 10 pt horizontal padding, 6 pt below the header, no card inset.
+- 12 pt horizontal padding, 2 pt below the header, no card inset.
 - Selection is drawn **behind** the glyphs, with
   `selectedTextBackgroundColor` when the window is key and
   `unemphasizedSelectedTextBackgroundColor` when it isn't. Find highlight =
@@ -789,8 +829,9 @@ without review. When the baseline is empty, delete it.
   (standard window buttons, title-bar container, toolbar internals).
 - Looking up a view by class name (`className`, `NSStringFromClass`) or
   reading private keys (`value(forKey: "_…")`).
-- Hand-drawn glass, gradients, rims, highlights or shadows on a pane, card or
-  header capsule; Liquid Glass on the header capsule or behind terminal text.
+- Hand-drawn glass, gradients, rims, highlights or shadows on a pane or card;
+  Liquid Glass on the header controls or behind terminal text without the
+  measured 7:1 paper tint. Pane cards are the only content-layer glass.
 - A Settings selected row in the accent blue; fixed or gradient sidebar tiles;
   a settings control that does not read and write a real config key.
 - A command without a handler, or a command missing from the shortcut
@@ -821,28 +862,35 @@ Every UI change is checked in:
 - `davinci-app-test --design` — renders the window, the focused and unfocused
   pane card (with its header), the palette and the Settings shell offscreen at
   2× and asserts:
-  - the focused paper differs from the unfocused paper, and the focused pane's
-    terminal background is not the same flat fill;
+  - the gap and the pane differ by at least 6 luminance levels in light and
+    dark, with the gap lighter in dark and darker in light;
+  - both focus states draw one paper, the unfocused fill is 2–8 levels lighter
+    in dark and its title ink at least 10 levels dimmer, and the light title has
+    less contrast;
   - the pane edge is one uniform separator hairline with Increase Contrast and
     absent at rest;
-  - the header is 35 pt with a 13 pt medium title and a 13 pt regular path;
-  - the header's native activity spinner shows while the program is busy,
-    hides when idle and never moves the title;
-  - the header capsule is 26 pt with 13 pt symbols, visible on the focused
-    pane and on hover, and filled with the header-control tokens;
+  - every header is 40 pt with a 13 pt medium title, a 13 pt regular path, the
+    `>_` mark above column 0 and no capsule;
+  - the four controls are 22 pt with 11 pt symbols, visible on the focused pane
+    and on hover, and filled only on hover or press;
+  - the header's native activity spinner replaces the mark while the program
+    is busy and never moves the title;
+  - the window buttons sit inside the first pane with equal leading and top
+    insets, their row centre matches every header, and the first title starts
+    after them;
   - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
     toolbar's Back/Forward group, the live Server status row, and the grey
     `Color.settingsSelection` with no accent hue.
 - `scripts/design-ax` — launches the dev bundle and checks the live window
   through the Accessibility tree: the standard window and its buttons, their
-  owner and hit areas, the first pane's titlebar band and clearance, the menu
-  bar and its File, Edit, View and Settings items, minimise and full screen,
-  and with `--click` the split control, a header drag and the title-bar
-  double-click preference. It also opens File › Add Remote Host…, confirms the
-  quick-connect field has focus, types a host, checks the SSH row appears
-  and that Escape dismisses the panel. Offscreen renders cannot show glass,
-  title bars or window buttons because WindowServer composites them, which is
-  why this check exists. It needs Accessibility permission, so it is not part
-  of `scripts/check`.
+  owner and hit areas, the first pane's equal button insets and the header row
+  centre, the menu bar and its File, Edit, View and Settings items, minimise
+  and full screen, and with `--click` the split control, a header drag and the
+  title-bar double-click preference. It also opens File › Add Remote Host…,
+  confirms the quick-connect field has focus, types a host, checks the SSH row
+  appears and that Escape dismisses the panel. Offscreen renders cannot show
+  glass, title bars or window buttons because WindowServer composites them,
+  which is why this check exists. It needs Accessibility permission, so it is
+  not part of `scripts/check`.
 
 A PR that changes chrome without these artefacts is not ready.

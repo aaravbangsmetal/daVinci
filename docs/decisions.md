@@ -316,6 +316,48 @@ lands some tokens before their implementing tasks. Revisit if Glass panes hurt
 legibility, if the Settings shell cannot be built from system views, or if
 AppKit adds public window-button placement.
 
+## D38 — Inset glass panes with the window buttons in the first pane
+
+**Accepted.** The owner asked for the five-pane window to read as inset glass
+cards, with AppKit's standard window buttons inside the first card rather than
+above it. Apple HIG reasons: Liquid Glass is the platform's functional-surface
+material, concentric shapes make the inset cards sit inside the window, and a
+unified toolbar is where macOS places window controls.
+
+- **Frame.** One gap token, `Space.paneInset` (6), on the sides and bottom, and
+  `Space.paneGap` equal to it between cards and at dividers. The top inset is
+  derived from the measured window buttons instead of a second constant. Full
+  screen keeps the gap; only the button logic switches off.
+- **Glass.** A pane card is `NSGlassEffectView` on macOS 26 and later, with its
+  header and body as the `contentView` and the pane paper as
+  `tintColor` at `Surface.paneGlassTint` (0.84). Below macOS 26 it is an
+  `NSVisualEffectView` with `.underWindowBackground`, blending
+  `.behindWindow`, and the same tint. The tint is measured: the default text
+  stays at 7:1 over the darkest and brightest test backdrops. Reduce
+  Transparency and Increase Contrast use opaque Paper. Glass panes are the one
+  content-layer exception; floating chrome still follows D37.
+- **Window buttons.** An empty `NSToolbar` with `toolbarStyle = .unified` lets
+  AppKit place its standard buttons inside the first pane. The measured
+  `.unified` frame gives a 13 pt inset in the current 6 pt pane; `.unifiedCompact`
+  gives 6 pt, so `.unified` is used. The top-row top, every header centre and
+  the first title offset are derived from `WindowChrome.buttonsFrame(in:)`;
+  no button is moved, hidden or re-parented.
+- **One header row.** Every pane header has the same height: the kind mark
+  (`>_` for a terminal, `globe` for a browser), the title, the folder, then
+  Split Right, Split Down, Zoom and Close. There is no capsule and no More
+  button; Zoom and New Window live in the View and File menus and the header's
+  context menu.
+- **Focus.** Both focus states draw `Surface.pane`. Unfocused panes carry the
+  window base tone at `Focus.inactiveDim` (0.2), so they read slightly lighter
+  and greyer in dark and greyer in light, and the focused pane is the subtly
+  darker, crisper one. Never black.
+
+This gives up the raised focused paper and the header capsule from D37. It
+costs one extra system material per pane and a toolbar row in the title bar.
+Revisit if glass panes hurt legibility, if an OS release stops placing the
+buttons this way while keeping them clickable, or if AppKit adds a public
+window-button layout guide.
+
 ## D39 — No custom app icon
 
 **Accepted.** The app ships the system's generic application icon. The owner
@@ -326,3 +368,4 @@ generic icon. This supersedes the icon part of D34 and the icon statements in
 D30 and [brand](brand.md). A release that needs a store icon makes a new
 decision. Revisit only if the system's generic icon is not acceptable for a
 signed distribution.
+)
