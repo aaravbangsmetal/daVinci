@@ -20,6 +20,9 @@ pub const Options = struct {
     /// Executable to run. Defaults to `argv[0]`. Relative paths resolve
     /// against the child's working directory without a PATH search.
     path: ?[:0]const u8 = null,
+    /// Run another private mode of the launcher image in this session and
+    /// terminal instead of `path`. `argv[0]` names the new image.
+    rerun_launcher: bool = false,
     /// Must not be empty. `argv[0]` may differ from `path`, as for a login
     /// shell started as `-zsh`.
     argv: []const [:0]const u8,
@@ -92,7 +95,6 @@ pub fn spawnWithLauncher(
     diag: ?*Diagnostic,
 ) Error!Child {
     if (options.argv.len == 0) return error.InvalidArgument;
-    const path = options.path orelse options.argv[0];
 
     // A relative launcher path must be resolved before the child changes cwd.
     var absolute_path: [c.PATH_MAX]u8 = undefined;
@@ -103,12 +105,15 @@ pub fn spawnWithLauncher(
             record(diag, .launcher_path, lastErrno());
             return error.LauncherPath;
         };
+    const path: [*:0]const u8 = if (options.rerun_launcher)
+        image
+    else if (options.path) |wanted| wanted.ptr else options.argv[0].ptr;
 
     const argv = try gpa.allocSentinel(?[*:0]const u8, options.argv.len + 3, null);
     defer gpa.free(argv);
     argv[0] = "davincid";
     argv[1] = launcher.argument;
-    argv[2] = path.ptr;
+    argv[2] = path;
     for (options.argv, argv[3..]) |item, *slot| slot.* = item.ptr;
     const environment = try launcher.encodeEnvironment(gpa, options.env);
     defer gpa.free(environment);

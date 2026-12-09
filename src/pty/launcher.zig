@@ -5,6 +5,7 @@ const std = @import("std");
 const c = std.c;
 const sys = @import("sys.zig");
 const pty = @import("pty.zig");
+const login_session = @import("login-session.zig");
 
 pub const argument = "--pty-launch";
 pub const fd: c.fd_t = 3;
@@ -47,6 +48,16 @@ pub fn encodeEnvironment(
 /// Called only in the fresh image after posix_spawn has created a session and
 /// installed the PTY on fd 0–2. No shell runs between us and the target.
 pub fn run(args: []const [*:0]const u8) noreturn {
+    // A second launcher exec runs another private mode in the same terminal
+    // and session. It never reads the launch channel, which was close-on-exec.
+    if (args.len >= 3) {
+        const mode = std.mem.span(args[2]);
+        if (std.mem.eql(u8, mode, login_session.supervisor_marker))
+            login_session.runSupervisor(args[3..]);
+        if (std.mem.eql(u8, mode, login_session.wrapper_marker))
+            login_session.runWrapper(args[3..]);
+    }
+
     if (c.fcntl(fd, c.F.SETFD, @as(c_int, c.FD_CLOEXEC)) == -1)
         fail(.channel, pty.lastErrno());
     if (args.len < 4) fail(.channel, .INVAL);

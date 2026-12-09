@@ -811,3 +811,13 @@ labels and values were checked through the Accessibility tree and the app
 tests); system-wide Reduce Motion, Increase Contrast and Reduce Transparency
 (the same paths were exercised through code-level overrides in the design
 renders).
+
+## Login session (batch14 E02), 9 Dec 2026
+
+Measured on macOS 27.2: `login -flp -l <user> <program>` prints
+`Last login: <date> on ttysNNN`, writes utmpx, keeps the pane's environment
+with `-p` and the working directory with `-l`, and the shell reads a login
+argv[0]. `login(1)` forks the program and always exits 0 after it, so the
+daemon runs a supervisor that starts `login` plus a wrapper that waits for the
+shell; `exit 7` reaches the pane as 7. `.hushlogin` is read from the passwd
+home, not `$HOME`, and suppresses the record when it exists.

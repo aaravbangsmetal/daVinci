@@ -56,7 +56,7 @@ fn killAndReap(pid: c.pid_t) void {
 
 /// Waits up to `max_wait_ms` for `pid` to exit. On timeout, kills and reaps
 /// it so a failing test still leaves no zombie, then returns null.
-fn reapWithin(pid: c.pid_t) ?u32 {
+pub fn reapWithin(pid: c.pid_t) ?u32 {
     var waited: c_int = 0;
     while (waited < max_wait_ms) : (waited += 10) {
         var status: c_int = 0;
@@ -72,7 +72,7 @@ fn reapWithin(pid: c.pid_t) ?u32 {
 
 /// Reads the master until the child side closes (EOF or EIO), keeping `\r`
 /// out so expectations read like the program's own output.
-fn readAll(master: c.fd_t, buf: []u8) ![]u8 {
+pub fn readAll(master: c.fd_t, buf: []u8) ![]u8 {
     var len: usize = 0;
     var waited: c_int = 0;
     while (waited < max_wait_ms) {

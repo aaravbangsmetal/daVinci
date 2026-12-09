@@ -4,6 +4,8 @@ const std = @import("std");
 const c = std.c;
 const spawn_mod = @import("spawn.zig");
 const pty = @import("pty.zig");
+const launcher = @import("launcher.zig");
+const login_session = @import("login-session.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Options = struct {
@@ -30,14 +32,36 @@ pub fn spawn(
     options: Options,
     diag: ?*pty.Diagnostic,
 ) (spawn_mod.Error || error{ AccountLookup, AccountNotFound })!spawn_mod.Child {
+    return spawnWithLauncher(gpa, null, options, diag);
+}
+
+/// Same as `spawn` with an explicit launcher image. Tests use the built
+/// davincid binary; production resolves its own image.
+pub fn spawnWithLauncher(
+    gpa: Allocator,
+    launcher_path: ?[*:0]const u8,
+    options: Options,
+    diag: ?*pty.Diagnostic,
+) (spawn_mod.Error || error{ AccountLookup, AccountNotFound })!spawn_mod.Child {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const allocator = arena.allocator();
     const account = try lookupAccount(allocator, c.getuid());
-    var prepared = try prepare(allocator, account, options);
+    var prepared = if (loginAvailable())
+        try prepare(allocator, account, options)
+    else blk: {
+        // No login record is possible, but a pane must still open.
+        std.log.warn("pty: /usr/bin/login is unavailable; starting the shell directly", .{});
+        break :blk try prepareDirect(allocator, account, options);
+    };
     // The daemon publishes the shell's last output before it reports exit.
     prepared.hold_slave = true;
+    if (launcher_path) |path| return spawn_mod.spawnWithLauncher(gpa, path, prepared, diag);
     return spawn_mod.spawn(gpa, prepared, diag);
+}
+
+fn loginAvailable() bool {
+    return c.access(login_session.login_path, c.X_OK) == 0;
 }
 
 fn lookupAccount(
@@ -69,12 +93,43 @@ fn lookupAccount(
     };
 }
 
-/// All generated strings and vectors live in the caller's arena. Inherited
-/// entries are borrowed until the existing launcher encodes the environment.
+/// Start the account shell through `login(1)` so macOS prints its login
+/// record, keeps utmpx and reads `.hushlogin`. The launcher runs a supervisor
+/// that starts `login` and reports the shell's status, because `login` always
+/// exits zero.
+///
+/// `-l` keeps the requested working directory: `login` would otherwise chdir
+/// to the account home. It also leaves argv[0] without a leading hyphen, so
+/// the wrapper adds that itself when it starts the shell.
 fn prepare(
     allocator: Allocator,
     account: Account,
     options: Options,
+) (Allocator.Error || error{InvalidArgument})!spawn_mod.Options {
+    var base = try prepareBase(allocator, account, options, .login);
+    base.path = null;
+    base.rerun_launcher = true;
+    return base;
+}
+
+/// Start the account shell directly, as before, when `login` is missing.
+fn prepareDirect(
+    allocator: Allocator,
+    account: Account,
+    options: Options,
+) (Allocator.Error || error{InvalidArgument})!spawn_mod.Options {
+    return prepareBase(allocator, account, options, .direct);
+}
+
+const Mode = enum { login, direct };
+
+/// All generated strings and vectors live in the caller's arena. Inherited
+/// entries are borrowed until the existing launcher encodes the environment.
+fn prepareBase(
+    allocator: Allocator,
+    account: Account,
+    options: Options,
+    mode: Mode,
 ) (Allocator.Error || error{InvalidArgument})!spawn_mod.Options {
     const shell_name = std.fs.path.basename(account.shell);
     if (account.shell.len == 0 or account.shell[0] != '/' or shell_name.len == 0 or
@@ -83,8 +138,20 @@ fn prepare(
         std.mem.indexOfScalar(u8, options.socket, 0) != null)
         return error.InvalidArgument;
 
-    const argv = try allocator.alloc([:0]const u8, 1);
-    argv[0] = try allocator.printSentinel("-{s}", .{shell_name}, 0);
+    const argv = try allocator.alloc([:0]const u8, switch (mode) {
+        .direct => 1,
+        .login => 5,
+    });
+    switch (mode) {
+        .direct => argv[0] = try allocator.printSentinel("-{s}", .{shell_name}, 0),
+        .login => {
+            argv[0] = "davincid";
+            argv[1] = launcher.argument;
+            argv[2] = login_session.supervisor_marker;
+            argv[3] = account.name;
+            argv[4] = account.shell;
+        },
+    }
 
     var env: std.ArrayList([:0]const u8) = .empty;
     try env.appendSlice(allocator, &.{
@@ -157,7 +224,7 @@ const test_account: Account = .{
     .shell = "/bin/zsh",
 };
 
-test "login shell: respect inherited locale and PATH, replace shell and pane metadata" {
+test "login shell: start through login with the account and the requested cwd" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var options = test_options;
@@ -182,10 +249,15 @@ test "login shell: respect inherited locale and PATH, replace shell and pane met
         "SECURITYSESSIONID=internal",
     };
     const launch = try prepare(arena.allocator(), test_account, options);
-    try testing.expectEqualStrings("/bin/zsh", launch.path.?);
+    try testing.expect(launch.path == null);
+    try testing.expect(launch.rerun_launcher);
     try testing.expectEqualStrings("/tmp", launch.cwd.?);
-    try testing.expectEqual(@as(usize, 1), launch.argv.len);
-    try testing.expectEqualStrings("-zsh", launch.argv[0]);
+    try testing.expectEqual(@as(usize, 5), launch.argv.len);
+    try testing.expectEqualStrings("davincid", launch.argv[0]);
+    try testing.expectEqualStrings(launcher.argument, launch.argv[1]);
+    try testing.expectEqualStrings(login_session.supervisor_marker, launch.argv[2]);
+    try testing.expectEqualStrings("davinci-test", launch.argv[3]);
+    try testing.expectEqualStrings("/bin/zsh", launch.argv[4]);
 
     const expected = [_][]const u8{
         "TERM=xterm-256color",
@@ -204,6 +276,30 @@ test "login shell: respect inherited locale and PATH, replace shell and pane met
     };
     try testing.expectEqual(expected.len, launch.env.len);
     for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+
+    // A default home keeps the account's directory instead of the process's.
+    var no_cwd = test_options;
+    no_cwd.cwd = null;
+    const home_launch = try prepare(arena.allocator(), test_account, no_cwd);
+    try testing.expectEqualStrings("/tmp/davinci-test", home_launch.cwd.?);
+}
+
+test "login shell: the fallback starts the shell directly" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const launch = try prepareDirect(arena.allocator(), test_account, test_options);
+    try testing.expectEqualStrings("/bin/zsh", launch.path.?);
+    try testing.expect(!launch.rerun_launcher);
+    try testing.expectEqual(@as(usize, 1), launch.argv.len);
+    try testing.expectEqualStrings("-zsh", launch.argv[0]);
+    try testing.expectEqualStrings("/tmp/davinci-test", launch.cwd.?);
+}
+
+test "login shell: no quiet flag is ever passed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const launch = try prepare(arena.allocator(), test_account, test_options);
+    for (launch.argv) |argument| try testing.expectEqual(std.mem.indexOf(u8, argument, "-q"), null);
 }
 
 test "login shell: reject invalid account paths and embedded terminators" {
@@ -213,6 +309,7 @@ test "login shell: reject invalid account paths and embedded terminators" {
     var account = test_account;
     account.shell = "zsh";
     try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), account, test_options));
+    try testing.expectError(error.InvalidArgument, prepareDirect(arena.allocator(), account, test_options));
 
     var options = test_options;
     options.socket = "/tmp/socket\x00suffix";
@@ -225,6 +322,14 @@ test "login shell: preparation frees allocations on failure" {
             var arena = std.heap.ArenaAllocator.init(gpa);
             defer arena.deinit();
             _ = try prepare(arena.allocator(), test_account, test_options);
+        }
+    }.run, .{});
+
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(gpa: Allocator) !void {
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            _ = try prepareDirect(arena.allocator(), test_account, test_options);
         }
     }.run, .{});
 }
@@ -280,7 +385,7 @@ fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8, co
     var path_buffer: [c.PATH_MAX]u8 = undefined;
     const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
     const home = try allocator.dupeSentinel(u8, path_buffer[0..path_len], 0);
-    var options = try prepare(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
+    var options = try prepareDirect(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
     var argv: [4][:0]const u8 = undefined;
     if (command) |script| {
         argv = .{ options.argv[0], "-i", "-c", script };
@@ -289,4 +394,178 @@ fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8, co
     var output: [4096]u8 = undefined;
     const run = try harness.runToExit(options, &output);
     try harness.expectExitedZero(run.status);
+}
+
+// ------------------------------------------------------------ login session
+
+const LastLog = extern struct {
+    tv: c.timeval,
+    line: [32]u8,
+    host: [256]u8,
+};
+
+extern "c" fn getlastlogxbyname(name: [*:0]const u8, entry: *LastLog) ?*LastLog;
+
+const Session = struct {
+    status: u32,
+    output: []u8,
+};
+
+/// Starts a real login session for the account and drives it with `commands`.
+fn runSession(
+    allocator: Allocator,
+    cwd: ?[:0]const u8,
+    env: []const [:0]const u8,
+    commands: []const u8,
+    buffer: []u8,
+) !Session {
+    const harness = @import("spawn-test.zig");
+    const test_launcher: [:0]const u8 = @import("pty_test_options").launcher_path ++ "";
+    var child = try spawnWithLauncher(allocator, test_launcher.ptr, .{
+        .inherited_env = env,
+        .pane = "login-test-pane",
+        .socket = "/tmp/davinci-login-test.sock",
+        .cwd = cwd,
+        .size = test_options.size,
+    }, null);
+    defer child.pty.close();
+
+    var input: [1024]u8 = undefined;
+    const length = @min(commands.len, input.len - 1);
+    @memcpy(input[0..length], commands[0..length]);
+    // A multiline Zig literal has no newline after its last line.
+    input[length] = '\n';
+    var written: usize = 0;
+    while (written < length + 1) {
+        const n = c.write(child.pty.master, input[written..].ptr, length + 1 - written);
+        if (n < 0) {
+            if (c.errno(n) == .INTR) continue;
+            return error.Write;
+        }
+        if (n == 0) return error.Write;
+        written += @intCast(n);
+    }
+
+    const output = harness.readAll(child.pty.master, buffer) catch |err| {
+        _ = c.kill(child.pid, .KILL);
+        _ = harness.reapWithin(child.pid);
+        return err;
+    };
+    const status = harness.reapWithin(child.pid) orelse return error.Timeout;
+    return .{ .status = status, .output = output };
+}
+
+fn loginShellIntegration(comptime commands: []const u8, expect_status: u8) !void {
+    if (!loginAvailable()) {
+        std.debug.print("login shell: /usr/bin/login is unavailable\n", .{});
+        return error.SkipZigTest;
+    }
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const account = try lookupAccount(allocator, c.getuid());
+    const name = std.fs.path.basename(account.shell);
+    if (!std.mem.eql(u8, name, "zsh")) {
+        std.debug.print("login shell: the account shell is not zsh; the integration test needs a quiet shell\n", .{});
+        return error.SkipZigTest;
+    }
+
+    var home_buffer: [c.PATH_MAX:0]u8 = undefined;
+    const hush = std.fmt.bufPrintSentinel(home_buffer[0..home_buffer.len], "{s}/.hushlogin", .{account.home}, 0) catch
+        return error.PathTooLong;
+    if (c.access(hush.ptr, c.F_OK) == 0) {
+        std.debug.print("login shell: the account home has .hushlogin\n", .{});
+        return error.SkipZigTest;
+    }
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".zshrc", .data = "" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".zprofile", .data = "" });
+    var zdot_buffer: [c.PATH_MAX]u8 = undefined;
+    const zdot_len = try tmp.dir.realPath(testing.io, &zdot_buffer);
+    const zdot = try allocator.dupeSentinel(u8, zdot_buffer[0..zdot_len], 0);
+
+    var cwd_tmp = testing.tmpDir(.{});
+    defer cwd_tmp.cleanup();
+    var cwd_buffer: [c.PATH_MAX]u8 = undefined;
+    const cwd_len = try cwd_tmp.dir.realPath(testing.io, &cwd_buffer);
+    const cwd = try allocator.dupeSentinel(u8, cwd_buffer[0..cwd_len], 0);
+
+    const env = [_][:0]const u8{
+        "LANG=en_US.UTF-8",
+        "LOGIN_TEST_VALUE=custom-value",
+        try allocator.printSentinel("ZDOTDIR={s}", .{zdot}, 0),
+    };
+
+    // A fresh account has no last-login entry and a refused login never
+    // writes one. Warm up once, then require the record before asserting the
+    // banner. This never turns a refusal into a pass.
+    var buffer: [16 * 1024]u8 = undefined;
+    const warm = try runSession(allocator, cwd, &env, "exit 0\n", &buffer);
+    if (!c.W.IFEXITED(warm.status) or c.W.EXITSTATUS(warm.status) != 0) {
+        std.debug.print("login shell: login(1) refused the session; skipping\n", .{});
+        return error.SkipZigTest;
+    }
+    var lastlog: LastLog = undefined;
+    if (getlastlogxbyname(account.name.ptr, &lastlog) == null or lastlog.line[0] == 0) {
+        std.debug.print("login shell: login(1) wrote no last-login record; skipping\n", .{});
+        return error.SkipZigTest;
+    }
+
+    const session = try runSession(allocator, cwd, &env, commands, &buffer);
+    try testing.expect(c.W.IFEXITED(session.status));
+    try testing.expectEqual(expect_status, c.W.EXITSTATUS(session.status));
+    try testing.expect(std.mem.indexOf(u8, session.output, "Last login:") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "PANE=login-test-pane") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "SOCKET=/tmp/davinci-login-test.sock") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "VALUE=custom-value") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "TERM=xterm-256color") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "COLORTERM=truecolor") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "TERM_PROGRAM=daVinci") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "LOGIN=yes") != null);
+    // The shell echoes the typed command first, which also contains "PWD=".
+    const pwd_marker = "\nPWD=";
+    if (std.mem.indexOf(u8, session.output, pwd_marker)) |start| {
+        const actual = std.mem.sliceTo(session.output[start + pwd_marker.len ..], '\n');
+        try testing.expectEqualStrings(cwd, actual);
+    } else return error.MissingCwd;
+}
+
+test "login shell: a default pane prints the login record, keeps the cwd and exits with the shell status" {
+    try loginShellIntegration(
+        \\echo PANE=$DAVINCI_PANE
+        \\echo SOCKET=$DAVINCI_SOCKET
+        \\echo VALUE=$LOGIN_TEST_VALUE
+        \\echo TERM=$TERM
+        \\echo COLORTERM=$COLORTERM
+        \\echo TERM_PROGRAM=$TERM_PROGRAM
+        \\[[ -o login ]] && echo LOGIN=yes || echo LOGIN=no
+        \\echo PWD=$(pwd -P)
+        \\exit 7
+    , 7);
+}
+
+test "login shell: .hushlogin suppresses the login record" {
+    if (!loginAvailable()) {
+        std.debug.print("login shell: /usr/bin/login is unavailable\n", .{});
+        return error.SkipZigTest;
+    }
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const account = try lookupAccount(allocator, c.getuid());
+    var hush_buffer: [c.PATH_MAX:0]u8 = undefined;
+    const hush = std.fmt.bufPrintSentinel(hush_buffer[0..hush_buffer.len], "{s}/.hushlogin", .{account.home}, 0) catch
+        return error.PathTooLong;
+    if (c.access(hush.ptr, c.F_OK) != 0) {
+        // login(1) reads .hushlogin from the passwd home, not $HOME. Writing
+        // the owner's home from a test would change their machine, so this
+        // case only runs where the account already has the file.
+        std.debug.print("login shell: the account home has no .hushlogin; not creating one\n", .{});
+        return error.SkipZigTest;
+    }
+    var buffer: [8 * 1024]u8 = undefined;
+    const session = try runSession(allocator, null, &.{}, "exit 0\n", &buffer);
+    try testing.expect(std.mem.indexOf(u8, session.output, "Last login:") == null);
 }
