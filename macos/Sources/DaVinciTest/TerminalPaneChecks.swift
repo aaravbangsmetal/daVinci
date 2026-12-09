@@ -171,11 +171,11 @@ enum TerminalPaneChecks {
             view.renderer.palette.foreground == palette.foreground
                 && view.renderer.palette.background == palette.background
         )
-        view.backgroundAlpha = DesignTokens.Surface.paneGlassAlpha
+        view.backgroundAlpha = DesignTokens.Surface.paneGlassTint
         check(
             "pane: the glass alpha paints the surface paper",
             abs((view.layer?.backgroundColor?.alpha ?? 0)
-                - DesignTokens.Surface.paneGlassAlpha) < 0.01
+                - DesignTokens.Surface.paneGlassTint) < 0.01
         )
         view.reduceTransparencyOverride = true
         check(

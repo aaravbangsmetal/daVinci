@@ -1222,7 +1222,7 @@ enum InteractionChecks {
     }
 
     /// Every header control reaches the same command path as the menus. The
-    /// More menu is the only home for Zoom Pane and New Window.
+    /// header's context menu is the pointer home for Zoom Pane and New Window.
     private static func paneHeaderChecks(_ check: (String, Bool) -> Void) {
         let card = WorkspacePaneCardView(
             pane: WorkspaceID(high: 0, low: 1),
@@ -1235,22 +1235,22 @@ enum InteractionChecks {
         card.layoutSubtreeIfNeeded()
 
         let buttons = card.headerControlButtons
-        for button in buttons.prefix(3) {
+        for button in buttons {
             button.performClick(nil)
         }
         check(
-            "interaction: header split and close buttons send their commands",
-            commands == [.splitRight, .splitDown, .close]
+            "interaction: header split, zoom and close buttons send their commands",
+            commands == [.splitRight, .splitDown, .toggleZoom, .close]
         )
 
-        let menu = card.headerMoreMenu
+        let menu = card.headerContextMenu
         for item in menu.items {
             guard let action = item.action else { continue }
             NSApp.sendAction(action, to: item.target, from: item)
         }
         check(
-            "interaction: the header More menu sends zoom and new window",
-            commands == [.splitRight, .splitDown, .close, .toggleZoom, .newWindow]
+            "interaction: the header context menu sends zoom and new window",
+            commands == [.splitRight, .splitDown, .toggleZoom, .close, .toggleZoom, .newWindow]
         )
     }
 
