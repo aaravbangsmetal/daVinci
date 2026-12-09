@@ -218,6 +218,25 @@ enum DesignRenderChecks {
                     accentProblems(shot, allowed: nil)
                 )
             }
+            if let shot = renderQuickConnect(appearance: appearance, state: .hover) {
+                save(shot, "quick-connect-hover-\(appearance.name)", in: out)
+                report(
+                    "quick connect hover \(appearance.name) has no accent chrome",
+                    accentProblems(shot, allowed: nil)
+                )
+            }
+            if let shot = renderQuickConnect(appearance: appearance, state: .invalid) {
+                save(shot, "quick-connect-invalid-\(appearance.name)", in: out)
+                report(
+                    "quick connect invalid \(appearance.name) has no accent chrome",
+                    accentProblems(shot, allowed: nil)
+                )
+            }
+            save(
+                renderConnectionToast(appearance: appearance),
+                "connection-toast-\(appearance.name)",
+                in: out
+            )
 
             if let shot = renderPalette(appearance: appearance) {
                 save(shot, "palette-\(appearance.name)", in: out)
@@ -341,6 +360,8 @@ enum DesignRenderChecks {
     enum QuickConnectState {
         case open
         case result
+        case hover
+        case invalid
     }
 
     static func renderQuickConnect(appearance: Appearance, state: QuickConnectState) -> Shot? {
@@ -348,8 +369,16 @@ enum DesignRenderChecks {
         let panel = QuickConnectPanel(
             savedMachines: host.map { [SavedMachine(host: $0, identityFile: nil)] } ?? []
         )
-        if state == .result {
+        switch state {
+        case .result:
             panel.enter("ci@build.example")
+        case .hover:
+            panel.enter("build")
+            panel.hover(row: 1)
+        case .invalid:
+            panel.enter("bad host")
+        case .open:
+            break
         }
         guard let content = panel.contentView else { return nil }
         let size = content.fittingSize
@@ -783,6 +812,56 @@ enum DesignRenderChecks {
         overlay.frame = overlay.frameForSuperview(bounds: container.bounds)
         overlay.layoutSubtreeIfNeeded()
         return snapshot(container, appearance: appearance)
+    }
+
+    /// A failed connection toast over a pane, as the window composes it. The
+    /// glass material belongs to WindowServer, so this render proves the
+    /// content, capsule geometry and placement, not the measured blur.
+    static func renderConnectionToast(appearance: Appearance) -> Shot {
+        // The offscreen window has no backdrop for NSGlassEffectView, so the
+        // evidence uses the semantic fallback material with the same content.
+        GlassSurface.forcesFallback = true
+        defer { GlassSurface.forcesFallback = false }
+        let size = NSSize(width: 720, height: 420)
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.appearance = appearance.appearance
+        container.wantsLayer = true
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            container.layer?.backgroundColor = DesignTokens.Surface.window.cgColor
+        }
+        let card = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 9),
+            style: WorkspacePaneCardStyle.standard
+        )
+        card.frame = container.bounds.insetBy(
+            dx: DesignTokens.Space.paneInset,
+            dy: DesignTokens.Space.paneInset
+        )
+        card.autoresizingMask = [.width, .height]
+        container.addSubview(card)
+
+        let window = NSWindow(
+            contentRect: container.bounds,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance.appearance
+        window.contentView = container
+        let toast = ConnectionToast.showFailure(
+            host: "build.example",
+            reason: "The connection was refused on port 22.",
+            in: window,
+            retry: {}
+        )
+        _ = toast
+        container.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+        let shot = snapshot(container, appearance: appearance)
+        ConnectionToast.dismiss(host: "build.example", in: window)
+        return shot
     }
 
     static func renderUndoToast(appearance: Appearance) -> Shot {
