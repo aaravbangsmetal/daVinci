@@ -1368,9 +1368,13 @@ private final class WorkspacePaneHeaderView: NSView {
     private func updateControlAnchors(force: Bool = false) {
         let fits = bounds.width >= padding * 2 + clusterWidth
         let markWidthValue = markSlotWidth
+        // Keep a readable title slot beside the cluster; below that, drop the
+        // kind mark so the title can use the leading padding.
+        let titleMinimum = WorkspaceChrome.current.controlSize
         let reserves = fits
             && bounds.width >= titleLeading + markWidthValue
                 + WorkspaceChrome.current.titleMark + clusterWidth
+                + WorkspaceChrome.current.textGap + titleMinimum
         guard force || fits != usesTrailingAnchor || reserves != reservesMark else { return }
         usesTrailingAnchor = fits
         reservesMark = reserves

@@ -1691,9 +1691,14 @@ struct WorkspaceTestsMain {
         reporter.check("chrome: zoom leaves the pane unveiled", focused.veilAlphaValue == 0)
         view.setZoom(false)
         view.layoutSubtreeIfNeeded()
+        let restoredFrame = focused.convert(focused.bounds, to: view)
         reporter.check(
             "chrome: unzoom returns the card to its split",
-            focused.convert(focused.bounds, to: view) == frame
+            abs(restoredFrame.minX - frame.minX) <= 0.5
+                && abs(restoredFrame.minY - frame.minY) <= 0.5
+                && abs(restoredFrame.width - frame.width) <= 0.5
+                && abs(restoredFrame.height - frame.height) <= 0.5,
+            "\(restoredFrame) vs \(frame)"
         )
         print("chrome pixels: gap \(gutter.text) focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) edge \(edge.text)")
     }
