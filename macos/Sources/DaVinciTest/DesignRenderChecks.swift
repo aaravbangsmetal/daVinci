@@ -188,8 +188,8 @@ enum DesignRenderChecks {
                     : ["gap \(DesignTokens.Space.paneGap), inset \(DesignTokens.Space.paneInset)"]
             )
             report(
-                "tokens: the terminal mono face is 13 pt",
-                DesignTokens.Font.monoSize == 13 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
+                "tokens: the terminal mono face is 12 pt",
+                DesignTokens.Font.monoSize == 12 ? [] : ["mono \(DesignTokens.Font.monoSize)"]
             )
             report(
                 "tone \(appearance.name) matches the contract",
