@@ -104,7 +104,7 @@ public struct MachineWorkspace: Equatable, Sendable {
 
     public func title(tabTitle: String, machine: Machine) -> String {
         guard !machine.isLocal else { return tabTitle }
-        var parts = [tabTitle, machine.displayName]
+        var parts = [tabTitle, machine.displayName].filter { !$0.isEmpty }
         if machine.state != .connected {
             parts.append(machine.state.label)
         }

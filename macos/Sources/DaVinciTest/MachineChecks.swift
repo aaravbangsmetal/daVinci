@@ -516,6 +516,10 @@ enum MachineChecks {
             "machines: a local window title stays unchanged",
             workspace.title(tabTitle: "Terminal", for: local) == "Terminal"
         )
+        check(
+            "machines: an unnamed remote window names its machine, never Terminal",
+            workspace.title(tabTitle: "", for: buildWindow) == "build-mac.local"
+        )
 
         workspace.setState(.reconnecting(attempt: 2, delayMilliseconds: 500), for: build)
         check(

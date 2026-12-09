@@ -43,7 +43,7 @@ enum DesignRenderChecks {
         report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
 
         for appearance in Appearance.allCases {
-            for panes in 1...3 {
+            for panes in 1...4 {
                 guard let rep = renderWindow(appearance: appearance, panes: panes) else {
                     print("skip: window \(panes) pane \(appearance.name) could not be rendered")
                     continue
@@ -204,9 +204,19 @@ enum DesignRenderChecks {
                 )
             }
 
-            if let shot = renderAddHost(appearance: appearance) {
-                save(shot, "add-host-\(appearance.name)", in: out)
-                report("add host \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
+            if let shot = renderQuickConnect(appearance: appearance, state: .open) {
+                save(shot, "quick-connect-open-\(appearance.name)", in: out)
+                report(
+                    "quick connect open \(appearance.name) has no accent chrome",
+                    accentProblems(shot, allowed: nil)
+                )
+            }
+            if let shot = renderQuickConnect(appearance: appearance, state: .result) {
+                save(shot, "quick-connect-result-\(appearance.name)", in: out)
+                report(
+                    "quick connect result \(appearance.name) has no accent chrome",
+                    accentProblems(shot, allowed: nil)
+                )
             }
 
             if let shot = renderPalette(appearance: appearance) {
@@ -326,11 +336,22 @@ enum DesignRenderChecks {
         let card: WorkspacePaneCardView
     }
 
-    /// The palette's content view, taken from a panel that is never shown.
-    static func renderAddHost(appearance: Appearance) -> Shot? {
-        let sheet = AddSSHHostSheet()
-        sheet.enter("deploy@build.example")
-        guard let content = sheet.contentView else { return nil }
+    /// The quick-connect content in its two evidence states: opened with a
+    /// saved host, and typed to a valid destination with its Connect row.
+    enum QuickConnectState {
+        case open
+        case result
+    }
+
+    static func renderQuickConnect(appearance: Appearance, state: QuickConnectState) -> Shot? {
+        let host = MachineHost(rawValue: "deploy@build.example")
+        let panel = QuickConnectPanel(
+            savedMachines: host.map { [SavedMachine(host: $0, identityFile: nil)] } ?? []
+        )
+        if state == .result {
+            panel.enter("ci@build.example")
+        }
+        guard let content = panel.contentView else { return nil }
         let size = content.fittingSize
         content.removeFromSuperview()
         let container = NSView(frame: NSRect(origin: .zero, size: size))
@@ -395,13 +416,14 @@ enum DesignRenderChecks {
     }
 
     /// A whole window: AppKit's standard window buttons in their title bar,
-    /// three pane cards and the system surfaces around them. `cacheDisplay`
+    /// one to four pane cards and the system surfaces around them. `cacheDisplay`
     /// draws the titlebar hierarchy, which `layer.render` cannot, so the
     /// buttons appear as AppKit draws them.
     static func renderWindow(appearance: Appearance, panes: Int = 3) -> NSBitmapImageRep? {
         let first = WorkspaceID(high: 0, low: 1)
         let right = WorkspaceID(high: 0, low: 2)
         let lower = WorkspaceID(high: 0, low: 3)
+        let leftLower = WorkspaceID(high: 0, low: 4)
         var layout = SplitLayout(pane: first)
         if panes >= 2 {
             guard let rightSplit = try? layout.split(
@@ -421,6 +443,15 @@ enum DesignRenderChecks {
                 try? layout.setRatio(WorkspaceID(high: 0, low: 101), ratio: 0.56)
                 try? layout.setRatio(WorkspaceID(high: 0, low: 102), ratio: 0.5)
             }
+            if panes >= 4 {
+                guard (try? layout.split(
+                    first,
+                    direction: .down,
+                    newPane: leftLower,
+                    splitID: WorkspaceID(high: 0, low: 103)
+                )) != nil else { return nil }
+                try? layout.setRatio(WorkspaceID(high: 0, low: 103), ratio: 0.5)
+            }
         }
         try? layout.focus(first)
 
@@ -438,11 +469,14 @@ enum DesignRenderChecks {
         workspace.cardStyle = .standard
         workspace.titlebarBand = DesignTokens.Height.titlebarBand
         workspace.paneBackgroundColor = DesignTokens.Surface.pane
-        let headers: [WorkspaceID: WorkspacePaneHeader] = [
+        var headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
             right: WorkspacePaneHeader(title: "make", subtitle: "~/src", isBusy: true),
             lower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
         ]
+        if panes >= 4 {
+            headers[leftLower] = WorkspacePaneHeader(title: "npm", subtitle: "~/src/app")
+        }
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
             // The real grid leaves the paper to the card, so the fixture body
@@ -538,11 +572,10 @@ enum DesignRenderChecks {
         ]
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
+            // The card draws the paper; the grid only shows it.
             let body = NSView()
             body.wantsLayer = true
-            appearance.appearance.performAsCurrentDrawingAppearance {
-                body.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            }
+            body.layer?.backgroundColor = NSColor.clear.cgColor
             workspace.setContentView(body, for: pane)
         }
         window.contentView = workspace
@@ -592,6 +625,7 @@ enum DesignRenderChecks {
         let first = WorkspaceID(high: 0, low: 1)
         let right = WorkspaceID(high: 0, low: 2)
         let lower = WorkspaceID(high: 0, low: 3)
+        let leftLower = WorkspaceID(high: 0, low: 4)
         var layout = SplitLayout(pane: first)
         guard let rightSplit = try? layout.split(
             first,
@@ -623,11 +657,11 @@ enum DesignRenderChecks {
         ]
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
+            // The real grid leaves the paper to the card, so the fixture body
+            // does too; a second fill would hide the focused paper.
             let body = NSView()
             body.wantsLayer = true
-            appearance.appearance.performAsCurrentDrawingAppearance {
-                body.layer?.backgroundColor = DesignTokens.Surface.pane.cgColor
-            }
+            body.layer?.backgroundColor = NSColor.clear.cgColor
             workspace.setContentView(body, for: pane)
         }
         let container = backdrop(size, appearance: appearance)

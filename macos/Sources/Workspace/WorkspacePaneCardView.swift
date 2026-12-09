@@ -1326,16 +1326,53 @@ private final class WorkspacePaneHeaderView: NSView {
         needsLayout = true
     }
 
+    /// The pointer's place when a fallback window drag began. macOS 27.2's
+    /// server-side drag can end without beginning for a custom title row, so
+    /// the header moves the frame itself on that release.
+    private var manualDragOrigin: NSPoint?
+    private var manualDragPointer: NSPoint?
+
+    /// The server drag ends without beginning on macOS 27.2. Later systems get
+    /// the system drag back; earlier ones never had the regression.
+    private static var movesWithPointer: Bool {
+        if #available(macOS 28.0, *) { return false }
+        if #available(macOS 27.2, *) { return true }
+        return false
+    }
+
     override func mouseDown(with event: NSEvent) {
         onActivate?()
         guard isTitleBarRow else { return }
         if event.clickCount == 2 {
             doubleClickAction.perform(on: window)
+            return
+        }
+        if Self.movesWithPointer {
+            manualDragOrigin = window?.frame.origin
+            manualDragPointer = NSEvent.mouseLocation
         } else {
             // The top row stands in for the title bar: dragging its empty area
             // moves the window, exactly as the system title bar would.
             window?.performDrag(with: event)
         }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let origin = manualDragOrigin, let start = manualDragPointer else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let now = NSEvent.mouseLocation
+        window.setFrameOrigin(NSPoint(
+            x: origin.x + now.x - start.x,
+            y: origin.y + now.y - start.y
+        ))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        manualDragOrigin = nil
+        manualDragPointer = nil
+        super.mouseUp(with: event)
     }
 
     /// The group covers its controls, so the default hit test would answer

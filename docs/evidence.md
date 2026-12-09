@@ -769,3 +769,44 @@ real keyboard or mouse events, no app renderer and no pane resize. One arm64
 host was measured; Intel hardware and macOS 14–16 were not. No published
 conformance suite (vttest, esctest or similar) was installed or run. The
 [compatibility matrix](compatibility.md) marks each of these as a gap.
+
+## UI verification (batch13 B11), 9 Dec 2026
+
+Measured on the same Mac14,2 (Apple M2, 8 GiB), macOS 27.2, Xcode 27.2 and SDK
+27.2. Screen Recording is not granted to the batch, so the window evidence is
+the offscreen 2× renders plus the live Accessibility checks; no screen capture
+is claimed.
+
+| Check | Result |
+|---|---|
+| `davinci-app-test` | `all app-shell tests passed`; one WebKit isolation navigation check flaked on an intermediate run and passed on rerun |
+| `davinci-app-test --design` | 93 checks passed; 56 PNGs in light and dark at 2× |
+| `davinci-app-test --settings-shots` | 36 images: nine panes in light, dark and high-contrast dark, plus the Remote Hosts populated and Server running states |
+| `sh macos/Sources/Workspace/run-tests.sh` | all 194 checks passed |
+| `sh macos/Sources/TerminalView/run-tests.sh` | all 723 checks passed |
+| `scripts/design-lint` | passed, 16 baseline lines unchanged |
+| `scripts/design-ax --appearance dark --click` | 31 passed, 0 failed, 1 skipped (saved-host row: the isolated profile has none) |
+| `scripts/design-ax --appearance light --click` | 31 passed, 0 failed, 1 skipped |
+| `scripts/check` | `check: all passed` |
+| bundle | app `minos 14.0`, `sdk 27.2`; daemon `minos 14.0`, `sdk 27.0` |
+
+The live check found one defect. On macOS 27.2 the window server's
+`performWindowDragWithEvent:` can end without beginning for a custom title row,
+so dragging the first pane's empty header did not move the window. The header
+now moves the frame from the pointer on 27.2 only and keeps the system drag on
+earlier and later releases. Re-run: `PASS window.drag` in both appearances.
+
+Two smaller corrections came from reading the captures against the contract.
+A remote window titled itself with the hardcoded word `Terminal` before the
+session name arrived; it now uses the machine or session name, and a local
+window with no session keeps an empty title rather than the app name. The
+full-screen and split-limit evidence fixtures painted a second, unfocused paper
+inside the card, so their PNGs showed an inset rectangle that the app does not
+draw; the fixtures now leave the paper to the card.
+
+Not run: a live 1× window and split screen (one 2× display, no second display);
+a real screen capture (Screen Recording not granted); VoiceOver speech (roles,
+labels and values were checked through the Accessibility tree and the app
+tests); system-wide Reduce Motion, Increase Contrast and Reduce Transparency
+(the same paths were exercised through code-level overrides in the design
+renders).
