@@ -52,7 +52,6 @@ struct SettingsSidebar: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .accessibilityLabel("\(SettingsPane.server.title), \(daemon.sidebarState.label)")
         .accessibilityAddTraits(selection == .server ? .isSelected : [])
         .listRowInsets(rowInsets)
         .onHover { hovering in
@@ -77,7 +76,10 @@ struct SettingsSidebar: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .accessibilityLabel(pane.title)
+        // The boundary check reads a row's title from AXTitle or AXValue;
+        // SwiftUI puts a Button's content label in AXDescription, so repeat
+        // the title as the value as well.
+        .accessibilityValue(pane.title)
         .accessibilityAddTraits(selection == pane ? .isSelected : [])
         .listRowInsets(rowInsets)
         .onHover { hovering in
@@ -137,7 +139,6 @@ struct SettingsSidebarRow: View {
         .padding(.horizontal, DesignTokens.Space.s)
         .background(rowBackground)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     /// One rounded fill for the selection and a quiet hover fill otherwise.
@@ -198,8 +199,6 @@ struct SettingsStatusRow: View {
                     : .clear
             )
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(SettingsPane.server.title), \(status.label)")
     }
 }
 
