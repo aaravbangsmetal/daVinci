@@ -122,9 +122,10 @@ public final class SplitWorkspaceView: NSView {
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
-    /// A plain token fill behind the material for offscreen renders, where
-    /// WindowServer cannot draw a material.
-    private let windowBaseForCheck = NSView()
+    /// A token fill behind the material for offscreen renders, where
+    /// WindowServer cannot draw a material. `NSBox` draws it through the
+    /// normal view tree, so `cacheDisplay` includes it too.
+    private let windowBaseForCheck = NSBox()
     private var contentViews: [WorkspaceID: NSView] = [:]
     private var placeholders: [WorkspaceID: WorkspacePanePlaceholderView] = [:]
     private var pendingRatios: [WorkspaceID: Double] = [:]
@@ -637,13 +638,16 @@ public final class SplitWorkspaceView: NSView {
         }
         windowBaseForCheck.frame = bounds
         windowBaseForCheck.autoresizingMask = [.width, .height]
-        windowBaseForCheck.wantsLayer = true
+        windowBaseForCheck.boxType = .custom
+        windowBaseForCheck.titlePosition = .noTitle
+        windowBaseForCheck.borderWidth = 0
+        windowBaseForCheck.contentViewMargins = .zero
+        windowBaseForCheck.isTransparent = false
         if windowBaseForCheck.superview == nil {
             addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
         }
         appearance.performAsCurrentDrawingAppearance {
-            let resolved = color.usingColorSpace(.sRGB) ?? color
-            windowBaseForCheck.layer?.backgroundColor = resolved.cgColor
+            windowBaseForCheck.fillColor = color.usingColorSpace(.sRGB) ?? color
         }
     }
 
