@@ -501,10 +501,24 @@ func headerBandProblem(_ window: AXUIElement) -> String? {
             )
         }
     }
-    if titleFrame.minY < greenFrame.maxY + 4 {
-        details.append(
-            "title minY \(number(titleFrame.minY)) does not clear the buttons maxY \(number(greenFrame.maxY))"
-        )
+    if let close = buttons.close, let closeFrame = frame(close) {
+        let leftInset = closeFrame.minX - cardFrame.minX
+        let topInset = closeFrame.minY - cardFrame.minY
+        if abs(leftInset - topInset) > 1.5 {
+            details.append(
+                "button left inset \(number(leftInset)) differs from the top inset \(number(topInset))"
+            )
+        }
+        if abs(titleFrame.midY - closeFrame.midY) > 1.5 {
+            details.append(
+                "title centre \(number(titleFrame.midY)) is not the buttons' \(number(closeFrame.midY))"
+            )
+        }
+        if titleFrame.minX < greenFrame.maxX + 2 {
+            details.append(
+                "title minX \(number(titleFrame.minX)) does not start after the buttons maxX \(number(greenFrame.maxX))"
+            )
+        }
     }
     for element in descendants(window) {
         guard let name = identifier(element), name.hasPrefix("pane.header"),
