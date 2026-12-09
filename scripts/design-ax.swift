@@ -509,6 +509,11 @@ func headerBandProblem(_ window: AXUIElement) -> String? {
                 "button left inset \(number(leftInset)) differs from the top inset \(number(topInset))"
             )
         }
+        print(
+            "header.band: card \(frameText(cardFrame)) buttons \(frameText(closeFrame)) "
+                + "left \(number(leftInset)) top \(number(topInset)) "
+                + "centre delta \(number(titleFrame.midY - closeFrame.midY))"
+        )
         if abs(titleFrame.midY - closeFrame.midY) > 1.5 {
             details.append(
                 "title centre \(number(titleFrame.midY)) is not the buttons' \(number(closeFrame.midY))"
@@ -1354,10 +1359,21 @@ func checkHeaderSplit(
         return
     }
     let cards = { elements(withIdentifier: "pane.card", in: window) }
-    guard let card = topRightmost(cards()) else {
+    // A single pane puts its controls at the window's trailing edge, under the
+    // title bar accessory, so make a second pane first. Then split the left
+    // top-row pane, whose controls sit clear of the accessory.
+    if cards().count < 2,
+       let view = menuItem(named: "View", in: application),
+       let splitRight = menuItems(of: view).first(where: { title($0) == "Split Right" })
+    {
+        _ = AXUIElementPerformAction(splitRight, kAXPressAction as CFString)
+        _ = waitFor({ cards().count >= 2 }, seconds: 5)
+    }
+    guard let card = topLeftmost(cards()) else {
         report.fail("header.split", "missing element pane.card")
         return
     }
+    let originalFrame = frame(card)
     guard let split = firstElement(withIdentifier: "pane.header.splitRight", in: card) else {
         report.fail("header.split", "missing element pane.header.splitRight")
         return
@@ -1372,7 +1388,7 @@ func checkHeaderSplit(
         return
     }
 
-    guard let newCard = topRightmost(cards()),
+    guard let newCard = topLeftmost(cards().filter { frame($0) != originalFrame }),
           let close = firstElement(withIdentifier: "pane.header.close", in: newCard)
     else {
         report.fail("header.split", "missing element pane.header.close in the new pane")
@@ -1403,9 +1419,14 @@ func emptyHeaderPoint(_ window: AXUIElement) -> (point: CGPoint, header: AXUIEle
           let path = topLeftmost(elements(withIdentifier: "pane.header.path", in: window)),
           let pathFrame = frame(path)
     else { return nil }
+    // The kind mark, its image and the activity spinner sit before the title,
+    // not between the path and the trailing controls.
     let controls = descendants(header).filter {
-        identifier($0)?.hasPrefix("pane.header.") == true && identifier($0) != "pane.header.title"
-            && identifier($0) != "pane.header.path"
+        guard let name = identifier($0), name.hasPrefix("pane.header.") else { return false }
+        return name != "pane.header.title"
+            && name != "pane.header.path"
+            && name != "pane.header.activity"
+            && !name.hasPrefix("pane.header.mark")
     }
     let frames = controls.compactMap(frame)
     guard let controlMinX = frames.map(\.minX).min() else { return nil }

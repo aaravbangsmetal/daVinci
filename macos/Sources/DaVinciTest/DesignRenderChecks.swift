@@ -50,7 +50,7 @@ enum DesignRenderChecks {
         report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
 
         for appearance in Appearance.allCases {
-            for panes in 1...4 {
+            for panes in 1...5 {
                 guard let render = renderWindow(appearance: appearance, panes: panes) else {
                     print("skip: window \(panes) pane \(appearance.name) could not be rendered")
                     continue
@@ -483,6 +483,7 @@ enum DesignRenderChecks {
         let right = WorkspaceID(high: 0, low: 2)
         let lower = WorkspaceID(high: 0, low: 3)
         let leftLower = WorkspaceID(high: 0, low: 4)
+        let rightTop = WorkspaceID(high: 0, low: 5)
         var layout = SplitLayout(pane: first)
         if panes >= 2 {
             guard let rightSplit = try? layout.split(
@@ -511,6 +512,15 @@ enum DesignRenderChecks {
                 )) != nil else { return nil }
                 try? layout.setRatio(WorkspaceID(high: 0, low: 103), ratio: 0.5)
             }
+            if panes >= 5 {
+                guard (try? layout.split(
+                    right,
+                    direction: .right,
+                    newPane: rightTop,
+                    splitID: WorkspaceID(high: 0, low: 104)
+                )) != nil else { return nil }
+                try? layout.setRatio(WorkspaceID(high: 0, low: 104), ratio: 0.5)
+            }
         }
         try? layout.focus(first)
 
@@ -534,6 +544,9 @@ enum DesignRenderChecks {
         ]
         if panes >= 4 {
             headers[leftLower] = WorkspacePaneHeader(title: "npm", subtitle: "~/src/app")
+        }
+        if panes >= 5 {
+            headers[rightTop] = WorkspacePaneHeader(title: "top", subtitle: "~")
         }
         workspace.headerProvider = { headers[$0] ?? WorkspacePaneHeader(title: "zsh") }
         for pane in layout.paneIDs {
@@ -1382,6 +1395,16 @@ enum DesignRenderChecks {
         ]
 
         var problems: [String] = []
+        // The first glyph's top inside the cell, for the header-to-text
+        // measurement in the PR.
+        let background = expected[0].color
+        var glyphRow = 0
+        while glyphRow < Int(metrics.cellHeight * scale) {
+            let row = (0..<shot.width).map { shot[$0, glyphRow] }
+            if row.contains(where: { $0.distance(to: background) > 8 }) { break }
+            glyphRow += 1
+        }
+        print(String(format: "terminal band: first glyph top %.1f pt into the cell", Double(glyphRow) / Double(scale)))
         if plan.backgrounds.count < 5 * columns {
             problems.append("the plan paints \(plan.backgrounds.count) fills, want \(5 * columns)")
         }

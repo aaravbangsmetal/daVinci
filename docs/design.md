@@ -139,7 +139,9 @@ levels darker in light (`#F6F6F6` against `#FDFDFD`). The paper tint over a
 black and a white test backdrop is `#161616` and `#3F3F3F` in dark, with the
 default text at 13.1:1 and 8.1:1; in light it is `#D6D6D6` and `#FFFFFF`, at
 11.1:1 and 14.9:1. Dark focus: the fill is 28 focused against 30 unfocused,
-and the title ink 250 against 175.
+and the title ink 250 against 175. The first text line's glyph top is 3 pt into
+its cell, so it sits about 45 pt below the pane top with the 40 pt offscreen
+header and about 47 pt with the live measured 42 pt header.
 
 ### Fills
 
