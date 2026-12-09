@@ -140,7 +140,7 @@ public struct MenuContext: Equatable, Sendable {
 public enum MenuValidation {
     public static let minimumFontSize: Double = 8
     public static let maximumFontSize: Double = 72
-    public static let defaultFontSize: Double = 13
+    public static let defaultFontSize: Double = 12
 
     public static func isEnabled(_ command: MenuCommand, in context: MenuContext) -> Bool {
         switch command {

@@ -104,7 +104,10 @@ public final class CoreTextGlyphRasterizer: GlyphRasterizing {
         context.setFillColor(gray: 1, alpha: 1)
         context.setShouldAntialias(true)
         context.setShouldSmoothFonts(false)
-        context.setAllowsFontSubpixelPositioning(true)
+        // One phase-0 image per glyph: the draw path snaps its quads to whole
+        // device pixels and samples the atlas 1:1, so a second subpixel phase
+        // would only blur the same glyph.
+        context.setAllowsFontSubpixelPositioning(false)
         context.setAllowsFontSubpixelQuantization(false)
 
         var mutableGlyph = glyph
@@ -137,7 +140,10 @@ public final class CoreTextGlyphRasterizer: GlyphRasterizing {
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.setShouldAntialias(true)
         context.setShouldSmoothFonts(false)
-        context.setAllowsFontSubpixelPositioning(true)
+        // One phase-0 image per glyph: the draw path snaps its quads to whole
+        // device pixels and samples the atlas 1:1, so a second subpixel phase
+        // would only blur the same glyph.
+        context.setAllowsFontSubpixelPositioning(false)
         context.setAllowsFontSubpixelQuantization(false)
 
         var mutableGlyph = glyph

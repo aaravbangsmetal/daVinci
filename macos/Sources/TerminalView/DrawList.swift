@@ -27,6 +27,9 @@ public struct DrawInstance: Equatable, Sendable {
 
     public static let textured: UInt32 = 1 << 0
     public static let colorGlyph: UInt32 = 1 << 1
+    /// The quad is 1:1 with atlas texels at whole device pixels, so the
+    /// fragment shader samples it with nearest filtering.
+    public static let nearestTexel: UInt32 = 1 << 2
 
     public init(
         kind: DrawKind,

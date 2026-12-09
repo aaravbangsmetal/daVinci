@@ -1,4 +1,5 @@
 import Foundation
+import TerminalView
 
 /// Parses the flat TOML subset that make up `config.toml`: `key = value`
 /// lines, `#` comments, quoted strings, booleans and finite numbers. Anything
@@ -37,9 +38,13 @@ public enum ConfigLoader {
     # a clean install.
     terminal.font.family = ""
 
-    # Terminal font size in points, from 8 through 72 (default 13). The bound
+    # Terminal font size in points, from 8 through 72 (default 12). The bound
     # keeps text readable and keeps metrics inside the renderer's budgets.
-    terminal.font.size = 13
+    terminal.font.size = 12
+
+    # Terminal font weight: "light", "regular" (default) or "medium". Bold
+    # text uses the next heavier face.
+    # terminal.font.weight = "regular"
 
     # Save terminal text between runs so a pane can restore its screen and
     # scrollback (default true). Saved history can contain secrets that were
@@ -260,6 +265,16 @@ public enum ConfigLoader {
                     )
                 }
                 config.terminalFontSize = size
+
+            case "terminal.font.weight":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let weight = TerminalFontWeight(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.weight must be \"light\", \"regular\" or \"medium\""
+                    )
+                }
+                config.terminalFontWeight = weight
 
             case "history.save":
                 config.historySave = try boolean(value, key: key, line: lineNumber)

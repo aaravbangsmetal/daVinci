@@ -106,13 +106,19 @@ public enum MetalTerminalShader {
         if ((in.flags & 1u) == 0u) {
             return in.color;
         }
-        constexpr sampler atlasSampler(filter::linear, address::clamp_to_edge);
+        constexpr sampler nearestSampler(filter::nearest, address::clamp_to_edge);
+        constexpr sampler linearSampler(filter::linear, address::clamp_to_edge);
+        bool nearest = (in.flags & 4u) != 0u;
         if ((in.flags & 2u) != 0u) {
-            float4 sample = colorPage.sample(atlasSampler, in.uv);
+            float4 sample = nearest
+                ? colorPage.sample(nearestSampler, in.uv)
+                : colorPage.sample(linearSampler, in.uv);
             float3 rgb = sample.a > 0.0 ? sample.rgb / sample.a : float3(0.0);
             return float4(rgb, sample.a);
         }
-        float alpha = grayscale.sample(atlasSampler, in.uv).r;
+        float alpha = nearest
+            ? grayscale.sample(nearestSampler, in.uv).r
+            : grayscale.sample(linearSampler, in.uv).r;
         return float4(in.color.rgb, in.color.a * alpha);
     }
     """

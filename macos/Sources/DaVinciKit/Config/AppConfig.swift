@@ -1,4 +1,5 @@
 import AppKit
+import TerminalView
 
 /// How daVinci's own windows and menus follow the system appearance. Terminal
 /// palettes and color-scheme reporting are a separate theme concern (P13.2).
@@ -47,6 +48,7 @@ public struct AppConfig: Equatable, Sendable {
     public var restoreWindowFrames: Bool
     public var terminalFontFamily: String
     public var terminalFontSize: Double
+    public var terminalFontWeight: TerminalFontWeight
     public var historySave: Bool
     public var showWindowOnLaunch: Bool
     public var copyOnSelect: Bool
@@ -68,7 +70,8 @@ public struct AppConfig: Equatable, Sendable {
         appearance: .system,
         restoreWindowFrames: true,
         terminalFontFamily: "",
-        terminalFontSize: 13,
+        terminalFontSize: 12,
+        terminalFontWeight: .regular,
         historySave: true,
         showWindowOnLaunch: true,
         copyOnSelect: false,
@@ -86,7 +89,8 @@ public struct AppConfig: Equatable, Sendable {
         appearance: AppearanceMode = .system,
         restoreWindowFrames: Bool = true,
         terminalFontFamily: String = "",
-        terminalFontSize: Double = 13,
+        terminalFontSize: Double = 12,
+        terminalFontWeight: TerminalFontWeight = .regular,
         historySave: Bool = true,
         showWindowOnLaunch: Bool = true,
         copyOnSelect: Bool = false,
@@ -103,6 +107,7 @@ public struct AppConfig: Equatable, Sendable {
         self.restoreWindowFrames = restoreWindowFrames
         self.terminalFontFamily = terminalFontFamily
         self.terminalFontSize = terminalFontSize
+        self.terminalFontWeight = terminalFontWeight
         self.historySave = historySave
         self.showWindowOnLaunch = showWindowOnLaunch
         self.copyOnSelect = copyOnSelect
