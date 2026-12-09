@@ -537,6 +537,24 @@ test "attach echoes a valid window and omits it for legacy replies" {
     try expectResult(.@"pane.attach", "{\"stream_id\":1,\"epoch\":0,\"output_window_bytes\":null}", false);
 }
 
+test "theme.set requires four colours, a 16-entry palette and a scheme" {
+    const palette = "[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#a1a2a3\",\"#b1b2b3\",\"#c1c2c3\",\"#d1d2d3\",\"#e1e2e3\",\"#f1f2f3\"]";
+    const prefix = "{\"foreground\":\"#e6e9ec\",\"background\":\"#12161b\",\"cursor\":\"#7fd1c1\",\"palette\":";
+    try expectRequest("theme.set", prefix ++ palette ++ ",\"scheme\":\"dark\"}", true);
+    try expectRequest("theme.set", prefix ++ palette ++ ",\"scheme\":\"light\"}", true);
+    try expectRequest("theme.set", prefix ++ palette ++ ",\"scheme\":\"system\"}", false);
+    try expectRequest("theme.set", prefix ++ palette ++ "}", false);
+    try expectRequest("theme.set", "{\"background\":\"#12161b\",\"cursor\":\"#7fd1c1\",\"palette\":" ++ palette ++ ",\"scheme\":\"dark\"}", false);
+    for (fixtures.invalid_theme_params) |params| try expectRequest("theme.set", params, false);
+    try expectResult(.@"theme.set", "{}", true);
+    try expectResult(.@"theme.set", "{\"accepted\":true}", true);
+}
+
+test "theme.set values stay distinct when the palette has uppercase digits" {
+    const palette = "[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#A1A2A3\",\"#B1B2B3\",\"#C1C2C3\",\"#D1D2D3\",\"#E1E2E3\",\"#F1F2F3\"]";
+    try expectRequest("theme.set", "{\"foreground\":\"#E6E9EC\",\"background\":\"#12161B\",\"cursor\":\"#7FD1C1\",\"palette\":" ++ palette ++ ",\"scheme\":\"dark\"}", true);
+}
+
 test "subscription option helper supplies the contract default" {
     const empty = try control.parseObject(gpa, "{}");
     defer empty.deinit();
