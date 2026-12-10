@@ -221,7 +221,7 @@ extension FinderItem {
             kind: .machine,
             title: machine.displayName,
             detail: machine.isLocal
-                ? "This Mac"
+                ? Machine.localDisplayName
                 : "\(machine.state.label)\(hiddenWindows > 0 ? " · \(hiddenWindows) hidden" : "")",
             keywords: ["ssh", "remote", "host", "machine"],
             action: .focusMachine(machine.id)

@@ -989,8 +989,8 @@ func checkSettingsRemoteHosts(
 // MARK: - Sessions menu
 
 /// The File › Sessions menu replaces the old title-bar device control. It must
-/// open with This Mac, list the local session, offer Add Remote Host and never
-/// leave a device control in the title bar.
+/// open with the computer's name, list the local session, offer Add Remote Host
+/// and never leave a device control in the title bar.
 func checkSessionsMenu(
     _ report: inout Report,
     application: AXUIElement,
@@ -1040,14 +1040,15 @@ func checkSessionsMenu(
 
     let titles = children(submenu).map(title)
     let sessionTitle = window.map(title) ?? ""
-    let namesMachine = titles.contains("This Mac")
+    let machineName = Host.current().localizedName ?? "This Mac"
+    let namesMachine = titles.contains(machineName)
     let listsSession = sessionTitle.isEmpty || titles.contains(sessionTitle)
     if namesMachine && listsSession {
         report.pass("sessions.menu")
     } else {
         report.fail(
             "sessions.menu",
-            "titles \(titles) do not name This Mac and the window session \"\(sessionTitle)\""
+            "titles \(titles) do not name \(machineName) and the window session \"\(sessionTitle)\""
         )
     }
 

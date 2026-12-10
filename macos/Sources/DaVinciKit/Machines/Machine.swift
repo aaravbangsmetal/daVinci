@@ -140,5 +140,16 @@ public struct Machine: Equatable, Sendable {
 
     public var isLocal: Bool { host == nil }
 
-    public var displayName: String { host?.displayName ?? "This Mac" }
+    /// The local machine's user-visible name. macOS reports the computer name
+    /// through `Host`; "This Mac" is only the fallback when the system gives
+    /// no name at all.
+    public static var localDisplayName: String {
+        if let name = Host.current().localizedName,
+           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return name
+        }
+        return "This Mac"
+    }
+
+    public var displayName: String { host?.displayName ?? Machine.localDisplayName }
 }

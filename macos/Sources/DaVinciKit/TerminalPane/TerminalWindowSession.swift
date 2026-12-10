@@ -1851,10 +1851,9 @@ public final class TerminalWindowSession: NSObject {
 
         let created: [String: Any]
         do {
-            created = try client.request(
-                method: "window.create",
-                params: ["title": "daVinci", "tab_title": "Terminal"]
-            )
+            // Titles are optional in the protocol. A new tab has no fixed
+            // name; its label comes from the pane's live program or cwd.
+            created = try client.request(method: "window.create", params: [:])
         } catch let error as DavinciClientError {
             if isRemote { return .failure(.unreachable(describeRemote(error))) }
             if case let .daemon(code, _) = error, code == "unsupported" {
@@ -1959,7 +1958,6 @@ public final class TerminalWindowSession: NSObject {
             var params: [String: Any] = [
                 "window_id": windowID,
                 "index": index,
-                "title": "Terminal",
             ]
             if let directory {
                 params["new_pane"] = ["cwd": directory]
@@ -1987,7 +1985,7 @@ public final class TerminalWindowSession: NSObject {
         directory: String?
     ) -> LayoutOutcome {
         do {
-            var params: [String: Any] = ["title": "daVinci", "tab_title": "Terminal"]
+            var params: [String: Any] = [:]
             if let directory {
                 params["new_pane"] = ["cwd": directory]
             }

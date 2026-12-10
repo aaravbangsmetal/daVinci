@@ -436,7 +436,7 @@ public struct WindowScene: Equatable, Sendable {
         } else if let first = state.tabIDs.first {
             destination = first
         } else {
-            destination = try createTab(in: window, title: "Terminal")
+            destination = try createTab(in: window, title: "")
         }
         return try movePane(pane, toTab: destination)
     }

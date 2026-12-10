@@ -86,7 +86,7 @@ public final class WindowMenuController: NSObject, NSMenuDelegate {
             var order: [String] = []
             var groups: [String: [NSWindow]] = [:]
             for window in hidden {
-                let label = machineName(window) ?? "This Mac"
+                let label = machineName(window) ?? Machine.localDisplayName
                 if groups[label] == nil { order.append(label) }
                 groups[label, default: []].append(window)
             }
