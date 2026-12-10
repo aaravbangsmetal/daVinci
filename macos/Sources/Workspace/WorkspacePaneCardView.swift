@@ -259,13 +259,12 @@ public enum PaneMaterial: Equatable, Sendable {
 /// tiles its content edge to edge, which is what the geometry tests expect.
 public struct WorkspacePaneCardStyle: Equatable, Sendable {
     /// Inset from the window edge to the first pane card on the sides and
-    /// bottom.
+    /// bottom. It is the same value as `gap`.
     public var outerInset: CGFloat
-    /// Top inset from the window edge. It is derived from AppKit's standard
-    /// window buttons so the button row sits inside the first card with equal
-    /// insets; `outerInset` is the value before a measurement exists.
+    /// Top inset from the window edge. It is the same value as `gap`, so the
+    /// buttons AppKit places only shape the header row inside the card.
     public var topInset: CGFloat
-    /// Space between two pane cards.
+    /// Space between two pane cards and from the window edge to a card.
     public var gap: CGFloat
     public var cornerRadius: CGFloat
     public var headerHeight: CGFloat
@@ -310,8 +309,8 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
     @MainActor public static var standard: WorkspacePaneCardStyle {
         let chrome = WorkspaceChrome.current
         return WorkspacePaneCardStyle(
-            outerInset: chrome.paneInset,
-            topInset: chrome.paneInset,
+            outerInset: chrome.paneGap,
+            topInset: chrome.paneGap,
             gap: chrome.paneGap,
             cornerRadius: chrome.paneRadius,
             headerHeight: chrome.paneHeaderHeight,

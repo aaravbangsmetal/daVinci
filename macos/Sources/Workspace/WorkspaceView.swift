@@ -171,8 +171,6 @@ public final class SplitWorkspaceView: NSView {
     /// window buttons. It is kept through full screen and before a first
     /// measurement the token height supplies it.
     private var measuredHeaderCentre: CGFloat?
-    /// The top inset AppKit's buttons imply for the top-row cards.
-    private var measuredTopInset: CGFloat?
 
     public init(
         frame: NSRect = .zero,
@@ -632,25 +630,18 @@ public final class SplitWorkspaceView: NSView {
         if let centre = measuredHeaderCentre {
             style.headerHeight = centre * 2
         }
-        if let top = measuredTopInset, !isFullScreen, windowButtonsFrame != nil {
-            style.topInset = top
-        }
         return style
     }
 
-    /// Read the buttons AppKit owns and derive the first card's top inset, the
-    /// shared header centre and the title offset from them. Nothing is moved;
-    /// the cards adapt. With no buttons, the last measurement stays or the
-    /// token header height supplies the centre until one exists.
+    /// Read the buttons AppKit owns and derive the shared header centre from
+    /// them. The card keeps the one window gap on every side, so the buttons
+    /// only shape the header row, never the outer inset. Nothing is moved.
     private func refreshHeaderMetrics() {
         guard !isFullScreen,
               let buttons = windowButtonsFrame,
               let style = cardStyle
         else { return }
-        let buttonInset = buttons.minX - style.outerInset
-        let top = max(0, buttons.minY - buttonInset)
-        measuredTopInset = top
-        measuredHeaderCentre = buttons.midY - top
+        measuredHeaderCentre = buttons.midY - style.topInset
     }
 
     /// The card for a pane, for offscreen chrome checks.
@@ -1349,8 +1340,9 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
-        // The split views already take the gap out of a slot on internal
-        // edges; only the window edge gets the outer inset.
+        // The split view's divider thickness is the only internal gap: AppKit
+        // gives each slot half of it on the shared edge, and the card fills
+        // the slot. Only a window edge takes the outer inset.
         let half = style.gap / 2
         let left = rect.x <= 0 ? style.outerInset : half
         let top = rect.y <= 0 ? style.topInset : half
@@ -1467,6 +1459,19 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     /// The gap is the divider; no line is drawn in either state.
     override func drawDivider(in rect: NSRect) {}
 
+    /// Snap a divider coordinate to the device-pixel grid, so the gap between
+    /// the two cards renders as the same whole number of pixels at 1× and 2×
+    /// even when a drag lands on a fractional point.
+    private func alignedPosition(_ position: CGFloat) -> CGFloat {
+        let scale = window?.backingScaleFactor ?? 1
+        guard scale > 0 else { return position }
+        return (position * scale).rounded() / scale
+    }
+
+    override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
+        super.setPosition(alignedPosition(position), ofDividerAt: dividerIndex)
+    }
+
     var position: CGFloat {
         guard let first = subviews.first else { return 0 }
         return isVertical ? first.frame.maxX : first.frame.maxY
@@ -1483,9 +1488,10 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
             isApplyingPosition = false
             hasAdjusted = true
         }
-        guard abs(clamped - self.position) > 0.5 else { return }
+        let aligned = alignedPosition(clamped)
+        guard abs(aligned - self.position) > 0.001 else { return }
         isApplyingPosition = true
-        setPosition(clamped, ofDividerAt: 0)
+        setPosition(aligned, ofDividerAt: 0)
         isApplyingPosition = false
     }
 
@@ -1533,6 +1539,18 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
             return min(proposedMaximumPosition, max(0, extent - gap))
         }
         return min(proposedMaximumPosition, limits.upperBound)
+    }
+
+    /// A pointer drag asks for a fractional point. Snap the answer to the
+    /// backing pixel so the divider thickness, which is the whole gap, is
+    /// always drawn as a whole number of device pixels.
+    func splitView(
+        _ splitView: NSSplitView,
+        constrainSplitPosition proposedPosition: CGFloat,
+        ofSubviewAt dividerIndex: Int
+    ) -> CGFloat {
+        let extent = isVertical ? bounds.width : bounds.height
+        return alignedPosition(min(max(proposedPosition, 0), max(0, extent - gap)))
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
