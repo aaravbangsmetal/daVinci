@@ -157,7 +157,7 @@ enum StreamStallChecks {
             for paneID in stressPanes {
                 guard let view = session.paneView(forPaneID: paneID) else { continue }
                 draws[paneID, default: 0] = view.surface.renderer.planBuilds
-                let drawn = stamp(in: view.surface.lastPlan?.textRows.joined(separator: "\n") ?? "")
+                let drawn = stamp(in: mirrorText(view))
                 guard let daemon = liveStamp(session: session, paneID: paneID) else { continue }
                 samples += 1
                 if let drawn, drawn >= daemon - 1 { continue }
@@ -171,7 +171,7 @@ enum StreamStallChecks {
                 + "\(plans) render plans, \(sizeChanges) size changes, "
                 + "\(pasteBytes) pasted bytes, \(disconnects) disconnects"
         )
-        check("stream: live stress keeps every sampled pane current", samples > 0 && staleSamples == 0)
+        check("stream: live stress keeps every sampled mirror current", samples > 0 && staleSamples == 0)
         check("stream: live stress never loses a connection", disconnects == 0)
         check("stream: live stress keeps drawing", plans > 0)
 
@@ -181,6 +181,15 @@ enum StreamStallChecks {
             }
         }
         window.orderOut(nil as Any?)
+    }
+
+    /// The client mirror the view draws from, without the window's occlusion
+    /// gate: this is where a lost acknowledgement freezes the pane.
+    private static func mirrorText(_ view: TerminalPaneView) -> String {
+        guard view.streamID != 0,
+              let frame = view.client.acquireTerminalFrame(streamID: view.streamID)?.0
+        else { return "" }
+        return frame.screenRows.map { $0.cells.map(\.text).joined() }.joined(separator: "\n")
     }
 
     private static func liveStamp(session: TerminalWindowSession, paneID: String) -> Int? {
