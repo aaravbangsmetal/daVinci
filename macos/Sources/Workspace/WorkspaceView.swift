@@ -1,5 +1,13 @@
 import AppKit
 
+/// One card's structural motion, recorded for the workspace checks.
+struct WorkspaceCardMotion: Equatable, Sendable {
+    let pane: WorkspaceID
+    let from: CGRect
+    let to: CGRect
+    let fadesIn: Bool
+}
+
 /// Draws the split tree, hosts one content view per pane, and turns divider
 /// drags into throttled ratio and size updates. The daemon still owns the
 /// tree, so `onAction` reports intent and the host replaces `splitLayout` from the
@@ -134,6 +142,15 @@ public final class SplitWorkspaceView: NSView {
     private var dragEndTimer: Timer?
     private var cards: [WorkspaceID: WorkspacePaneCardView] = [:]
     private var slots: [WorkspaceID: WorkspacePaneSlotView] = [:]
+    /// The card state before a structural change, kept so the cards can move
+    /// from where they were drawn, including an interrupted animation.
+    private struct StructuralStart {
+        var frames: [WorkspaceID: NSRect]
+        var cards: [WorkspaceID: WorkspacePaneCardView]
+        var closing: Set<WorkspaceID>
+    }
+    private(set) var lastStructuralMotions: [WorkspaceID: WorkspaceCardMotion] = [:]
+    private var structuralClosingCards: [WorkspaceID: WorkspacePaneCardView] = [:]
     private var splitViews: [WorkspaceID: WorkspaceSplitView] = [:]
     private var rootSplitView: WorkspaceSplitView?
     private var treeSignature: [WorkspaceID] = []
@@ -277,9 +294,10 @@ public final class SplitWorkspaceView: NSView {
     public func setLayout(_ newLayout: SplitLayout) {
         let previous = splitLayout
         splitLayout = newLayout
+        let start = makeStructuralStart(previous: previous)
         discardRemovedPanes(previous: previous)
         prunePendingRatios()
-        updateFrames(animated: isStructuralChange(from: previous))
+        updateFrames(animated: start != nil, start: start)
         onLayoutChanged?(splitLayout)
     }
 
@@ -466,9 +484,10 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func changed(from previous: SplitLayout, action: WorkspaceAction) {
+        let start = makeStructuralStart(previous: previous)
         discardRemovedPanes(previous: previous)
         prunePendingRatios()
-        updateFrames(animated: isStructuralChange(from: previous))
+        updateFrames(animated: start != nil, start: start)
         onLayoutChanged?(splitLayout)
         onAction?(action)
     }
@@ -518,7 +537,7 @@ public final class SplitWorkspaceView: NSView {
         return placeholder
     }
 
-    private func updateFrames(animated: Bool = false) {
+    private func updateFrames(animated: Bool = false, start: StructuralStart? = nil) {
         refreshHeaderMetrics()
         let size = viewport
         let placements = WorkspaceGeometry.panes(of: splitLayout, in: size, minimum: paneMinimum)
@@ -528,6 +547,12 @@ public final class SplitWorkspaceView: NSView {
             updateSplitTree(style: style)
             updateCards(placements, style: style, animated: animated)
             layoutSplitTree(placements, style: style)
+            for slot in slots.values {
+                slot.layoutSubtreeIfNeeded()
+            }
+            if let start {
+                animateStructuralChange(start)
+            }
             finishUpdate(placements, size: size, sizeRect: { [self] placement in
                 cardBodyRect(placement, style: style)
             })
@@ -928,8 +953,6 @@ public final class SplitWorkspaceView: NSView {
     ) {
         let animated = requested && canAnimate
         let visible = Set(placements.map(\.pane))
-        let showsFocus = placements.count > 1
-        var appearing: [WorkspacePaneCardView] = []
 
         for placement in placements {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
@@ -946,22 +969,15 @@ public final class SplitWorkspaceView: NSView {
             )
             slot.needsLayout = true
             _ = contentView(for: pane)
-            if card.isHidden {
-                card.isHidden = false
-                if animated {
-                    card.alphaValue = 0
-                    appearing.append(card)
-                } else {
-                    card.alphaValue = 1
-                }
-            } else {
-                card.alphaValue = 1
-            }
+            // Appearing cards are shown by the structural animation; a zoom
+            // that hides a card still fades it out here.
+            card.isHidden = false
+            card.alphaValue = 1
             card.dimsInactivePanes = dimsInactivePanes
             card.paneMaterial = paneMaterial
             card.setFocus(
                 placement.pane == splitLayout.focus,
-                showsFocus: showsFocus,
+                showsFocus: placements.count > 1,
                 animated: hasLaidOutCards && window != nil
             )
         }
@@ -975,11 +991,8 @@ public final class SplitWorkspaceView: NSView {
             }
         }
 
-        if animated, !(appearing.isEmpty && hiding.isEmpty) {
+        if animated, !hiding.isEmpty {
             WorkspaceMotion.animate(WorkspaceMotion.duration, {
-                for card in appearing {
-                    card.animator().alphaValue = 1
-                }
                 for card in hiding {
                     card.animator().alphaValue = 0
                 }
@@ -991,13 +1004,323 @@ public final class SplitWorkspaceView: NSView {
                     card.alphaValue = 1
                 }
             })
-        } else {
-            for card in appearing { card.alphaValue = 1 }
         }
         if window != nil && !placements.isEmpty {
             hasLaidOutCards = true
         }
         updateWindowButtonInsets(placements, style: style)
+    }
+
+
+    // MARK: - Structural motion
+
+    /// Captures where each visible card is drawn right now, including an
+    /// in-flight animation, and the cards that the new layout closes. The
+    /// caller takes this before `discardRemovedPanes`.
+    private func makeStructuralStart(previous: SplitLayout) -> StructuralStart? {
+        guard canAnimate, isStructuralChange(from: previous) else { return nil }
+        var frames: [WorkspaceID: NSRect] = [:]
+        var captured: [WorkspaceID: WorkspacePaneCardView] = [:]
+        for (pane, card) in cards where !card.isHidden {
+            frames[pane] = presentedFrame(of: card)
+            captured[pane] = card
+        }
+        let closing = Set(previous.paneIDs).subtracting(Set(splitLayout.paneIDs))
+        return StructuralStart(frames: frames, cards: captured, closing: closing)
+    }
+
+    /// The frame the card's layer is presenting, in the workspace's
+    /// coordinates. Reading the presentation layer lets an interrupted
+    /// animation retarget from where it is drawn, not from its model frame.
+    private func presentedFrame(of card: NSView) -> NSRect {
+        guard let superview = card.superview else {
+            return card.convert(card.bounds, to: self)
+        }
+        guard let layer = card.layer, let presentation = layer.presentation() else {
+            return card.convert(card.bounds, to: self)
+        }
+        return superview.convert(presentation.frame, to: self)
+    }
+
+    /// The first frame of a card that grows out of a split edge: a zero-width
+    /// or zero-height rect on the edge shared with its sibling. The card's
+    /// content is already at its final size and is revealed by the card's
+    /// clipping, so no glyph ever reflows.
+    private func appearingStartRect(for pane: WorkspaceID, final: NSRect) -> NSRect {
+        guard let split = splitLayout.parentSplit(of: pane) else {
+            return NSRect(x: final.minX, y: final.minY, width: 0, height: final.height)
+        }
+        let isFirst = split.first.id == pane
+        switch split.axis {
+        case .horizontal:
+            return NSRect(
+                x: isFirst ? final.maxX : final.minX,
+                y: final.minY,
+                width: 0,
+                height: final.height
+            )
+        case .vertical:
+            return NSRect(
+                x: final.minX,
+                y: isFirst ? final.maxY : final.minY,
+                width: final.width,
+                height: 0
+            )
+        }
+    }
+
+    /// Runs one structural change. Existing cards spring from their presented
+    /// frame to the new one, a new card grows out of the split edge and fades
+    /// in, and a closing card contracts a little while its siblings expand.
+    private func animateStructuralChange(_ start: StructuralStart) {
+        lastStructuralMotions.removeAll(keepingCapacity: true)
+        structuralClosingCards.removeAll(keepingCapacity: true)
+        let reduce = WorkspaceMotion.reduceMotion
+        let visible = Set(panePlacements().map(\.pane))
+        for (pane, card) in cards where visible.contains(pane) && !card.isHidden {
+            guard let superview = card.superview else { continue }
+            let finalFrame = card.convert(card.bounds, to: self)
+            if let old = start.frames[pane] {
+                let oldInSuper = superview.convert(old, from: self)
+                guard !Self.rectsMatch(oldInSuper, card.frame) else { continue }
+                if reduce {
+                    removeStructuralAnimations(card)
+                } else {
+                    animate(card, from: oldInSuper, to: card.frame, fadeFrom: nil)
+                }
+                lastStructuralMotions[pane] = WorkspaceCardMotion(
+                    pane: pane,
+                    from: old,
+                    to: finalFrame,
+                    fadesIn: false
+                )
+            } else {
+                let startRect = appearingStartRect(for: pane, final: finalFrame)
+                let startInSuper = superview.convert(startRect, from: self)
+                if reduce {
+                    removeStructuralAnimations(card)
+                    fade(card, to: 1, from: 0)
+                } else {
+                    animate(card, from: startInSuper, to: card.frame, fadeFrom: 0)
+                }
+                lastStructuralMotions[pane] = WorkspaceCardMotion(
+                    pane: pane,
+                    from: startRect,
+                    to: finalFrame,
+                    fadesIn: true
+                )
+            }
+        }
+
+        let closeScale = WorkspaceChrome.current.cardCloseScale
+        for pane in start.closing {
+            guard let card = start.cards[pane], let old = start.frames[pane] else { continue }
+            card.ignoresHitTesting = true
+            card.isHidden = false
+            card.alphaValue = 1
+            addSubview(card, positioned: .above, relativeTo: zoomHost)
+            card.frame = old
+            let inset = NSSize(
+                width: old.width * (1 - closeScale) / 2,
+                height: old.height * (1 - closeScale) / 2
+            )
+            let target = old.insetBy(dx: inset.width, dy: inset.height)
+            if reduce {
+                removeStructuralAnimations(card)
+                fade(card, to: 0) { [weak card] in
+                    card?.removeFromSuperview()
+                }
+            } else {
+                animate(card, from: old, to: target, fadeTo: 0) { [weak card] in
+                    card?.removeFromSuperview()
+                }
+            }
+            lastStructuralMotions[pane] = WorkspaceCardMotion(
+                pane: pane,
+                from: old,
+                to: target,
+                fadesIn: false
+            )
+            structuralClosingCards[pane] = card
+        }
+    }
+
+    /// A zero-bounce system spring for a card's bounds and position. The model
+    /// frame already has the final value; only the presentation moves, so the
+    /// terminal never lays out per animation frame.
+    private func animate(
+        _ card: NSView,
+        from start: NSRect,
+        to end: NSRect,
+        fadeFrom: CGFloat? = nil,
+        fadeTo: CGFloat? = nil,
+        completion: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        guard let layer = card.layer else {
+            completion?()
+            return
+        }
+        removeStructuralAnimations(card)
+        // The content is laid out at its final size and pinned top-left. A
+        // fill layer covers the union of the two frames, behind the content,
+        // so the part revealed or not yet clipped away is the card's own
+        // surface, never the gap. The card layer's mask does the clipping.
+        let fill = CALayer()
+        if let paneCard = card as? WorkspacePaneCardView {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fill.frame = CGRect(
+                origin: .zero,
+                size: CGSize(
+                    width: max(start.width, end.width),
+                    height: max(start.height, end.height)
+                )
+            )
+            var fillColor = paneCard.paperColor
+            if !paneCard.isPaneActiveForChecks {
+                fillColor = fillColor.blended(
+                    withFraction: WorkspaceChrome.current.focusDim,
+                    of: WorkspaceChrome.current.focusVeil
+                ) ?? fillColor
+            }
+            card.effectiveAppearance.performAsCurrentDrawingAppearance {
+                fill.backgroundColor = fillColor
+                    .withAlphaComponent(paneCard.paperAlpha)
+                    .cgColor
+            }
+            layer.insertSublayer(fill, at: 0)
+            CATransaction.commit()
+        }
+        let anchor = layer.anchorPoint
+        let boundsOrigin = layer.bounds.origin
+        let spring = WorkspaceMotion.springAnimation()
+        let bounds = spring.copy() as? CASpringAnimation
+        bounds?.keyPath = "bounds"
+        bounds?.fromValue = NSValue(rect: CGRect(origin: boundsOrigin, size: start.size))
+        bounds?.toValue = NSValue(rect: CGRect(origin: boundsOrigin, size: end.size))
+        let position = spring.copy() as? CASpringAnimation
+        position?.keyPath = "position"
+        position?.fromValue = NSValue(point: CGPoint(
+            x: start.minX + start.width * anchor.x,
+            y: start.minY + start.height * anchor.y
+        ))
+        position?.toValue = NSValue(point: CGPoint(
+            x: end.minX + end.width * anchor.x,
+            y: end.minY + end.height * anchor.y
+        ))
+        let fade = fadeFrom ?? fadeTo
+        let opacity: CABasicAnimation? = fade.map { _ in
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = fadeFrom ?? 1
+            animation.toValue = fadeTo ?? 1
+            animation.duration = spring.duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            return animation
+        }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
+            MainActor.assumeIsolated {
+                fill.removeFromSuperlayer()
+                completion?()
+            }
+        }
+        if let bounds { layer.add(bounds, forKey: "pane.structural.bounds") }
+        if let position { layer.add(position, forKey: "pane.structural.position") }
+        if let opacity { layer.add(opacity, forKey: "pane.structural.opacity") }
+        CATransaction.commit()
+    }
+
+    private func removeStructuralAnimations(_ card: NSView) {
+        card.layer?.removeAnimation(forKey: "pane.structural.bounds")
+        card.layer?.removeAnimation(forKey: "pane.structural.position")
+        card.layer?.removeAnimation(forKey: "pane.structural.opacity")
+    }
+
+    /// The Reduce Motion path: a plain cross-fade with no frame motion.
+    private func fade(
+        _ card: NSView,
+        to alpha: CGFloat,
+        from: CGFloat? = nil,
+        completion: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        if let from {
+            card.alphaValue = from
+        }
+        let handler: (@Sendable () -> Void)?
+        if let completion {
+            handler = { @Sendable in
+                MainActor.assumeIsolated { completion() }
+            }
+        } else {
+            handler = nil
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = WorkspaceMotion.duration
+            context.timingFunction = WorkspaceMotion.timingFunction
+            card.animator().alphaValue = alpha
+        }, completionHandler: handler)
+    }
+
+    private static func rectsMatch(_ first: NSRect, _ second: NSRect) -> Bool {
+        abs(first.minX - second.minX) < 0.5
+            && abs(first.minY - second.minY) < 0.5
+            && abs(first.width - second.width) < 0.5
+            && abs(first.height - second.height) < 0.5
+    }
+
+
+    /// Test access: draw the last structural motion at a fixed progress
+    /// without waiting for the display link. The card layers get the
+    /// interpolated presentation frame; the views, and so the terminal
+    /// content, keep their final layout. Used for the offscreen frame
+    /// sequence, never in the app.
+    @discardableResult
+    func setStructuralMotionProgressForCheck(_ progress: CGFloat) -> Bool {
+        let t = 1 - pow(1 - min(max(progress, 0), 1), 3)
+        var applied = false
+        for (pane, motion) in lastStructuralMotions {
+            guard let card = cards[pane] ?? structuralClosingCards[pane],
+                  let layer = card.layer,
+                  let superview = card.superview else { continue }
+            let from = superview.convert(motion.from, from: self)
+            let to = superview.convert(motion.to, from: self)
+            let rect = NSRect(
+                x: from.minX + (to.minX - from.minX) * t,
+                y: from.minY + (to.minY - from.minY) * t,
+                width: from.width + (to.width - from.width) * t,
+                height: from.height + (to.height - from.height) * t
+            )
+            let anchor = layer.anchorPoint
+            layer.bounds = CGRect(origin: layer.bounds.origin, size: rect.size)
+            layer.position = CGPoint(
+                x: rect.minX + rect.width * anchor.x,
+                y: rect.minY + rect.height * anchor.y
+            )
+            let alpha = motion.fadesIn ? CGFloat(t) : (1 - CGFloat(t))
+            if structuralClosingCards[pane] != nil {
+                layer.opacity = Float(alpha)
+            } else if motion.fadesIn {
+                layer.opacity = Float(alpha)
+            }
+            applied = true
+        }
+        return applied
+    }
+
+    /// Test access: the card for a pane, including a closing card that has
+    /// left the live tree.
+    func structuralCardForCheck(_ pane: WorkspaceID) -> WorkspacePaneCardView? {
+        cards[pane] ?? structuralClosingCards[pane]
+    }
+
+    /// Test access: the last structural motion recorded for a pane.
+    func structuralMotionForCheck(_ pane: WorkspaceID) -> WorkspaceCardMotion? {
+        lastStructuralMotions[pane]
+    }
+
+    /// Test access: the card currently playing a structural animation.
+    func structuralAnimationKeysForCheck(_ pane: WorkspaceID) -> [String] {
+        cards[pane]?.layer?.animationKeys()?.sorted() ?? []
     }
 
     /// The top row stands in for the title bar. The standard window buttons
