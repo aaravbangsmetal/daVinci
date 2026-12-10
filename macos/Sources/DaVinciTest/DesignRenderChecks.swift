@@ -1296,6 +1296,20 @@ enum DesignRenderChecks {
         if body.distance(to: ground) <= 2 {
             problems.append("the installed pane surface paints no tone of its own over the test ground")
         }
+        // The rendered surface must belong to the appearance: the card is
+        // darker than the window base in dark and lighter in light, the same
+        // relation the tokens and the live material keep. An uncontrolled
+        // system glass renders one near-white tone in both and fails here.
+        let windowTone = appearance.resolve(DesignTokens.Surface.window)
+        if appearance == .dark, body.luminance >= windowTone.luminance {
+            problems.append(
+                "the installed pane body \(body.hex) is not darker than the window base \(windowTone.hex)"
+            )
+        } else if appearance == .light, body.luminance <= windowTone.luminance {
+            problems.append(
+                "the installed pane body \(body.hex) is not lighter than the window base \(windowTone.hex)"
+            )
+        }
         if card.paneSurfaceViewForChecks == nil {
             problems.append("the card installs no pane surface")
         }
