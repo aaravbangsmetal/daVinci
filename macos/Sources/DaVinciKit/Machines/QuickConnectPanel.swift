@@ -278,14 +278,6 @@ public final class QuickConnectPanel: NSWindowController {
 
         searchField.controlSize = .large
         searchField.focusRingType = .none
-        searchField.isBordered = false
-        searchField.drawsBackground = false
-        searchField.wantsLayer = true
-        searchField.layer?.cornerCurve = .continuous
-        searchField.layer?.cornerRadius = DesignTokens.Height.quickConnectRow / 2
-        window?.effectiveAppearance.performAsCurrentDrawingAppearance {
-            searchField.layer?.backgroundColor = DesignTokens.Fill.field.cgColor
-        }
         searchField.placeholderString = "user@host or a saved host"
         searchField.delegate = self
         searchField.setAccessibilityLabel("Quick connect destination")

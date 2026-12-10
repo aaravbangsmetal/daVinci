@@ -171,8 +171,6 @@ public final class SplitWorkspaceView: NSView {
     /// window buttons. It is kept through full screen and before a first
     /// measurement the token height supplies it.
     private var measuredHeaderCentre: CGFloat?
-    /// The top inset AppKit's buttons imply for the top-row cards.
-    private var measuredTopInset: CGFloat?
 
     public init(
         frame: NSRect = .zero,
@@ -545,10 +543,7 @@ public final class SplitWorkspaceView: NSView {
 
         if let style = effectiveCardStyle {
             updateSplitTree(style: style)
-            let appearing = start.map { st in
-                Set(placements.map(\.pane)).subtracting(Set(st.frames.keys))
-            } ?? []
-            updateCards(placements, style: style, animated: animated, appearing: appearing)
+            updateCards(placements, style: style, animated: animated)
             layoutSplitTree(placements, style: style)
             for slot in slots.values {
                 slot.layoutSubtreeIfNeeded()
@@ -635,25 +630,18 @@ public final class SplitWorkspaceView: NSView {
         if let centre = measuredHeaderCentre {
             style.headerHeight = centre * 2
         }
-        if let top = measuredTopInset, !isFullScreen, windowButtonsFrame != nil {
-            style.topInset = top
-        }
         return style
     }
 
-    /// Read the buttons AppKit owns and derive the first card's top inset, the
-    /// shared header centre and the title offset from them. Nothing is moved;
-    /// the cards adapt. With no buttons, the last measurement stays or the
-    /// token header height supplies the centre until one exists.
+    /// Read the buttons AppKit owns and derive the shared header centre from
+    /// them. The card keeps the one window gap on every side, so the buttons
+    /// only shape the header row, never the outer inset. Nothing is moved.
     private func refreshHeaderMetrics() {
         guard !isFullScreen,
               let buttons = windowButtonsFrame,
               let style = cardStyle
         else { return }
-        let buttonInset = buttons.minX - style.outerInset
-        let top = max(0, buttons.minY - buttonInset)
-        measuredTopInset = top
-        measuredHeaderCentre = buttons.midY - top
+        measuredHeaderCentre = buttons.midY - style.topInset
     }
 
     /// The card for a pane, for offscreen chrome checks.
@@ -952,17 +940,13 @@ public final class SplitWorkspaceView: NSView {
     private func updateCards(
         _ placements: [WorkspacePanePlacement],
         style: WorkspacePaneCardStyle,
-        animated requested: Bool,
-        appearing: Set<WorkspaceID> = []
+        animated requested: Bool
     ) {
         let animated = requested && canAnimate
         let visible = Set(placements.map(\.pane))
 
         for placement in placements {
             guard let pane = splitLayout.pane(placement.pane) else { continue }
-            // A card that is playing its close animation is no longer in the
-            // model; never re-show it from a layout pass.
-            if structuralClosingCards[placement.pane] != nil { continue }
             let card = card(for: pane)
             if card.style != style {
                 card.style = style
@@ -979,9 +963,7 @@ public final class SplitWorkspaceView: NSView {
             // Appearing cards are shown by the structural animation; a zoom
             // that hides a card still fades it out here.
             card.isHidden = false
-            // An appearing card is faded in by the structural animation; it
-            // must not be painted once at full opacity before that starts.
-            card.alphaValue = appearing.contains(placement.pane) ? 0 : 1
+            card.alphaValue = 1
             card.dimsInactivePanes = dimsInactivePanes
             card.paneMaterial = paneMaterial
             card.setFocus(
@@ -1104,13 +1086,7 @@ public final class SplitWorkspaceView: NSView {
                     fadesIn: false
                 )
             } else {
-                // Start from the card's own final rect, a hair smaller. The
-                // old zero-width slot start made a new pane span the gap for
-                // one frame and then snap inward.
-                let startRect = finalFrame.insetBy(
-                    dx: finalFrame.width * 0.01,
-                    dy: finalFrame.height * 0.01
-                )
+                let startRect = appearingStartRect(for: pane, final: finalFrame)
                 let startInSuper = superview.convert(startRect, from: self)
                 if reduce {
                     removeStructuralAnimations(card)
@@ -1127,13 +1103,36 @@ public final class SplitWorkspaceView: NSView {
             }
         }
 
-        // A closed pane is gone in the same layout pass. Re-adding its old
-        // card to animate it out painted the pane and its header controls for
-        // a frame or two before the fade, which read as a flicker.
+        let closeScale = WorkspaceChrome.current.cardCloseScale
         for pane in start.closing {
-            guard let card = start.cards[pane] else { continue }
+            guard let card = start.cards[pane], let old = start.frames[pane] else { continue }
             card.ignoresHitTesting = true
-            card.removeFromSuperview()
+            card.isHidden = false
+            card.alphaValue = 1
+            addSubview(card, positioned: .above, relativeTo: zoomHost)
+            card.frame = old
+            let inset = NSSize(
+                width: old.width * (1 - closeScale) / 2,
+                height: old.height * (1 - closeScale) / 2
+            )
+            let target = old.insetBy(dx: inset.width, dy: inset.height)
+            if reduce {
+                removeStructuralAnimations(card)
+                fade(card, to: 0) { [weak card] in
+                    card?.removeFromSuperview()
+                }
+            } else {
+                animate(card, from: old, to: target, fadeTo: 0) { [weak card] in
+                    card?.removeFromSuperview()
+                }
+            }
+            lastStructuralMotions[pane] = WorkspaceCardMotion(
+                pane: pane,
+                from: old,
+                to: target,
+                fadesIn: false
+            )
+            structuralClosingCards[pane] = card
         }
     }
 
@@ -1341,8 +1340,9 @@ public final class SplitWorkspaceView: NSView {
     }
 
     private func cardFrame(_ rect: WorkspaceRect, style: WorkspacePaneCardStyle) -> NSRect {
-        // The split views already take the gap out of a slot on internal
-        // edges; only the window edge gets the outer inset.
+        // The split view's divider thickness is the only internal gap: AppKit
+        // gives each slot half of it on the shared edge, and the card fills
+        // the slot. Only a window edge takes the outer inset.
         let half = style.gap / 2
         let left = rect.x <= 0 ? style.outerInset : half
         let top = rect.y <= 0 ? style.topInset : half
@@ -1459,6 +1459,19 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     /// The gap is the divider; no line is drawn in either state.
     override func drawDivider(in rect: NSRect) {}
 
+    /// Snap a divider coordinate to the device-pixel grid, so the gap between
+    /// the two cards renders as the same whole number of pixels at 1× and 2×
+    /// even when a drag lands on a fractional point.
+    private func alignedPosition(_ position: CGFloat) -> CGFloat {
+        let scale = window?.backingScaleFactor ?? 1
+        guard scale > 0 else { return position }
+        return (position * scale).rounded() / scale
+    }
+
+    override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
+        super.setPosition(alignedPosition(position), ofDividerAt: dividerIndex)
+    }
+
     var position: CGFloat {
         guard let first = subviews.first else { return 0 }
         return isVertical ? first.frame.maxX : first.frame.maxY
@@ -1475,9 +1488,10 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
             isApplyingPosition = false
             hasAdjusted = true
         }
-        guard abs(clamped - self.position) > 0.5 else { return }
+        let aligned = alignedPosition(clamped)
+        guard abs(aligned - self.position) > 0.001 else { return }
         isApplyingPosition = true
-        setPosition(clamped, ofDividerAt: 0)
+        setPosition(aligned, ofDividerAt: 0)
         isApplyingPosition = false
     }
 
@@ -1525,6 +1539,18 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
             return min(proposedMaximumPosition, max(0, extent - gap))
         }
         return min(proposedMaximumPosition, limits.upperBound)
+    }
+
+    /// A pointer drag asks for a fractional point. Snap the answer to the
+    /// backing pixel so the divider thickness, which is the whole gap, is
+    /// always drawn as a whole number of device pixels.
+    func splitView(
+        _ splitView: NSSplitView,
+        constrainSplitPosition proposedPosition: CGFloat,
+        ofSubviewAt dividerIndex: Int
+    ) -> CGFloat {
+        let extent = isVertical ? bounds.width : bounds.height
+        return alignedPosition(min(max(proposedPosition, 0), max(0, extent - gap)))
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
