@@ -16,6 +16,7 @@ pub fn install(terminal: c.GhosttyTerminal, queue: *Queue) c.GhosttyResult {
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_PWD_CHANGED), .value = @ptrCast(&onCwd) },
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION), .value = @ptrCast(&onNotification) },
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT), .value = @ptrCast(&onProgress) },
+        .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_RESET), .value = @ptrCast(&onReset) },
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT), .value = @ptrCast(&onSemanticPrompt) },
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_RENDER_HOLD), .value = @ptrCast(&onRenderHold) },
         .{ .option = @intCast(c.GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES), .value = @ptrCast(&clipboard_max_bytes) },
@@ -90,11 +91,15 @@ fn onProgress(_: c.GhosttyTerminal, ctx: ?*anyopaque, report: [*c]const c.Ghostt
         c.GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE => .paused,
         else => return,
     };
-    const percent = report.*.progress;
     queue.append(.{ .progress = .{
         .state = state,
-        .percent = if (percent >= 0 and percent <= 100) @intCast(percent) else null,
+        .percent = effects.Progress.percentFromReport(report.*.progress),
     } });
+}
+
+fn onReset(_: c.GhosttyTerminal, ctx: ?*anyopaque) callconv(.c) void {
+    const queue = fromContext(ctx) orelse return;
+    queue.reset_pending = true;
 }
 
 fn onSemanticPrompt(_: c.GhosttyTerminal, ctx: ?*anyopaque, event: [*c]const c.GhosttyTerminalSemanticPrompt) callconv(.c) void {
