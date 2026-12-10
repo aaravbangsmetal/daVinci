@@ -88,6 +88,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let container = NSView(frame: window.contentLayoutRect)
         if let session = try? TerminalWindowSession() {
             session.attach(to: window)
+            session.onWindowEmpty = { [weak self, weak window] in
+                guard let self, let window else { return }
+                DispatchQueue.main.async { self.forgetClosedWindow(window) }
+            }
             terminalSession = session
             if !quitsAfterLaunch {
                 if firstRunGate.isFirstRun {
@@ -154,10 +158,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// Clicking the Dock icon brings back the main window when none is
     /// showing, including after a launch with `window.showOnLaunch = false`.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows, let window {
+        guard !hasVisibleWindows else { return true }
+        if let window {
             window.makeKeyAndOrderFront(nil)
+        } else if let hidden = extraWindows.last {
+            hidden.makeKeyAndOrderFront(nil)
+        } else if configStore != nil {
+            // The last session closed its window. A Dock click opens a fresh
+            // one; the app itself keeps running with no window.
+            openWindow()
         }
         return true
+    }
+
+    /// A window whose last session ended is closed and forgotten, so nothing
+    /// can bring back a stale empty window from the Window menu or a Dock
+    /// click.
+    private func forgetClosedWindow(_ closed: NSWindow) {
+        let key = ObjectIdentifier(closed)
+        if window === closed {
+            window = nil
+            terminalSession = nil
+            hideDelegate = nil
+        }
+        extraWindows.removeAll { $0 === closed }
+        extraSessions.removeValue(forKey: key)
+        extraHideDelegates.removeValue(forKey: key)
+        windowMenuController?.refresh()
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -273,7 +300,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .checkForUpdates:
             UpdateMenuController.shared.checkForUpdates(nil)
         case .showMainWindow:
-            window?.makeKeyAndOrderFront(nil)
+            if let window {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow()
+            }
             NSApp.activate()
         case .hide:
             NSApp.hide(nil)
@@ -587,6 +618,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         do {
             let session = try TerminalWindowSession(forceNewWindow: true)
             session.attach(to: newWindow)
+            session.onWindowEmpty = { [weak self, weak newWindow] in
+                guard let self, let newWindow else { return }
+                DispatchQueue.main.async { self.forgetClosedWindow(newWindow) }
+            }
             extraSessions[ObjectIdentifier(newWindow)] = session
             session.start()
             applyChromeConfig(configStore?.config ?? .default)
