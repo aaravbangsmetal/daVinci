@@ -190,13 +190,13 @@ public enum DesignTokens {
         public static let huge: CGFloat = 32
 
         public static let gap: CGFloat = m
-        /// Inset from the window edge to the first pane card on every side.
-        /// The top edge is derived from AppKit's window-button frame; this is
-        /// the value that frame currently resolves to.
-        public static let paneInset: CGFloat = s
-        /// Space between two pane cards. It equals the inset and the split
-        /// divider, so the window's rhythm is one value.
-        public static let paneGap: CGFloat = paneInset
+        /// The one gap between a pane card and the window edge, and between
+        /// two cards. Every side of every card and the split divider use it.
+        public static let paneGap: CGFloat = s
+        /// Inset from the window edge to the first pane card. It is the same
+        /// token as `paneGap`, so the four window edges and the dividers keep
+        /// one rhythm.
+        public static let paneInset: CGFloat = paneGap
         /// Header leading, trailing and bottom inset. It also aligns the
         /// header mark above column 0 of the terminal text.
         public static let panePadding: CGFloat = l

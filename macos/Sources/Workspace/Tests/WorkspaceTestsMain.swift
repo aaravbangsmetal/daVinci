@@ -972,7 +972,7 @@ struct WorkspaceTestsMain {
         }
         let style = WorkspacePaneCardStyle.standard
         let clearance = WorkspaceChrome.current.windowButtonGap
-        let expectedHeader = (buttons.midY - max(0, buttons.minY - (buttons.minX - style.outerInset))) * 2
+        let expectedHeader = (buttons.midY - style.topInset) * 2
         let leftFrame = left.convert(left.bounds, to: view)
         let rightFrame = right.convert(right.bounds, to: view)
         let leftTitle = left.convert(left.headerTitleFrame, to: view)
@@ -983,19 +983,14 @@ struct WorkspaceTestsMain {
         let lowerMark = lower.convert(lower.headerMarkFrame, to: view)
 
         reporter.check(
-            "the top row has the same inset as the sides",
-            approx(Double(leftFrame.minY), Double(style.outerInset), 0.01)
-                && approx(Double(rightFrame.minY), Double(style.outerInset), 0.01)
+            "the top row keeps the window gap",
+            approx(Double(leftFrame.minY), Double(style.topInset), 0.01)
+                && approx(Double(rightFrame.minY), Double(style.topInset), 0.01)
                 && approx(Double(leftFrame.minX), Double(style.outerInset), 0.01)
         )
         reporter.check(
             "the first card's band contains the window buttons",
             leftFrame.contains(buttons)
-        )
-        reporter.check(
-            "the window buttons sit in the first pane with equal insets",
-            approx(Double(buttons.minX - leftFrame.minX), Double(buttons.minY - leftFrame.minY), 0.5),
-            "left \(buttons.minX - leftFrame.minX) top \(buttons.minY - leftFrame.minY)"
         )
         reporter.check(
             "every card shares one header height",
@@ -1034,27 +1029,28 @@ struct WorkspaceTestsMain {
             left.isTitleBarRow && right.isTitleBarRow && !lower.isTitleBarRow
         )
 
-        // A frame lower in the title bar moves every top-row card top by the
-        // same amount, and the side inset does not change.
+        // A frame lower in the title bar moves the measured header centre but
+        // never the window gap around the cards.
         let lowerButtons = NSRect(x: 19, y: 25, width: 60, height: 14)
         view.windowButtonsFrame = lowerButtons
         view.layoutSubtreeIfNeeded()
         let lowerTopLeft = left.convert(left.bounds, to: view)
         let lowerTopRight = right.convert(right.bounds, to: view)
+        let loweredHeader = (lowerButtons.midY - style.topInset) * 2
         reporter.check(
-            "a lower button frame moves every top-row card top",
-            approx(Double(lowerTopLeft.minY), Double(lowerButtons.minY - 13), 0.5)
-                && approx(Double(lowerTopRight.minY), Double(lowerButtons.minY - 13), 0.5)
+            "a lower button frame keeps the gap and moves the header row",
+            approx(Double(lowerTopLeft.minY), Double(style.topInset), 0.5)
+                && approx(Double(lowerTopRight.minY), Double(style.topInset), 0.5)
                 && approx(Double(lowerTopLeft.minX), Double(style.outerInset), 0.5)
-                && left.headerFrame.height == expectedHeader
+                && approx(Double(left.headerFrame.height), Double(loweredHeader), 0.5)
         )
 
         view.windowButtonsFrame = nil
         view.layoutSubtreeIfNeeded()
         reporter.check(
-            "without a measurement the side inset returns and the last centre stays",
-            approx(Double(left.convert(left.bounds, to: view).minY), Double(style.outerInset), 0.5)
-                && left.headerFrame.height == expectedHeader
+            "without a measurement the gap stays and the last centre stays",
+            approx(Double(left.convert(left.bounds, to: view).minY), Double(style.topInset), 0.5)
+                && approx(Double(left.headerFrame.height), Double(loweredHeader), 0.5)
         )
     }
 
@@ -1976,6 +1972,12 @@ struct WorkspaceTestsMain {
         }
         let style = WorkspacePaneCardStyle.standard
         let tolerance = 0.5
+        let backingScale = window.backingScaleFactor > 0 ? window.backingScaleFactor : 1
+
+        func snapsToBackingPixel(_ value: CGFloat) -> Bool {
+            let pixels = value * backingScale
+            return abs(pixels - pixels.rounded()) < 0.01
+        }
 
         func checkGaps(_ label: String, _ frames: [WorkspaceID: NSRect]) {
             let outerLeft = frames[a]!.minX
@@ -1995,11 +1997,17 @@ struct WorkspaceTestsMain {
                 gaps.allSatisfy { abs($0 - style.gap) <= tolerance },
                 gaps.map { String(format: "%.2f", $0) }.joined(separator: ", ")
             )
+            let edges = frames.values.flatMap { [$0.minX, $0.maxX, $0.minY, $0.maxY] }
+            reporter.check(
+                "gaps \(label): card edges land on the backing pixel",
+                edges.allSatisfy(snapsToBackingPixel),
+                edges.map { String(format: "%.2f", Double($0)) }.joined(separator: ", ")
+            )
         }
 
         checkGaps("at rest", rest)
         let rootExtent = view.splitExtentForCheck(id(101)) ?? size.width
-        for ratio in [0.3, 0.5, 0.7] {
+        for ratio in [0.3, 0.301, 0.497, 0.5, 0.7, 0.703] {
             view.simulateDividerDragForCheck(id(101), to: rootExtent * CGFloat(ratio))
             view.layoutSubtreeIfNeeded()
             guard let frames = cardFrames(view) else {
@@ -2010,7 +2018,7 @@ struct WorkspaceTestsMain {
             view.endDividerDrag()
         }
         let rowExtent = view.splitExtentForCheck(id(102)) ?? size.height
-        for ratio in [0.3, 0.5, 0.7] {
+        for ratio in [0.3, 0.301, 0.497, 0.5, 0.7, 0.703] {
             view.simulateDividerDragForCheck(id(102), to: rowExtent * CGFloat(ratio))
             view.layoutSubtreeIfNeeded()
             guard let frames = cardFrames(view) else {
@@ -2019,6 +2027,16 @@ struct WorkspaceTestsMain {
             }
             checkGaps("stacked drag \(ratio)", frames)
             view.endDividerDrag()
+        }
+
+        // A shape that does not divide evenly, at a point size that is not a
+        // multiple of the grid, must still keep one gap on every edge.
+        view.frame = NSRect(x: 0, y: 0, width: 1_201, height: 799)
+        view.layoutSubtreeIfNeeded()
+        if let frames = cardFrames(view) {
+            checkGaps("odd window size", frames)
+        } else {
+            reporter.check("gaps odd window size: cards exist", false)
         }
     }
 
