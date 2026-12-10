@@ -369,3 +369,33 @@ D30 and [brand](brand.md). A release that needs a store icon makes a new
 decision. Revisit only if the system's generic icon is not acceptable for a
 signed distribution.
 )
+
+## D40 — Panes start from an allowlisted environment
+
+**Accepted.** A pane's environment is built from an allowlist, not copied from
+the daemon and filtered. The daemon may be started from a terminal, an agent's
+shell or the app, and its environment can hold another tool's configuration
+JSON, session ids, provider keys, a stale `PATH`, `NODE_OPTIONS`, `DYLD_*` or
+nested-terminal markers (`TMUX`, `INSIDE_EMACS`, `VSCODE_*`). Copying that into
+every pane made a coding-agent CLI reject its own configuration and gave every
+program secrets it never asked for (AGENTS.md rules 8–9).
+
+- daVinci sets `TERM`, `COLORTERM`, `TERM_PROGRAM`, `DAVINCI_PANE` and
+  `DAVINCI_SOCKET`.
+- `HOME`, `USER`, `LOGNAME` and `SHELL` come from the account record, never
+  from the environment.
+- `PATH` is launchd's default user path. `/etc/zprofile` and the user's rc
+  files build the rest, as in any login shell.
+- `LANG`, `LC_ALL`, every `LC_*`, `TZ`, and absolute `TMPDIR` and
+  `SSH_AUTH_SOCK` pass through when present and well-formed.
+- `LANG=en_US.UTF-8` is the fallback when none of `LANG`, `LC_ALL` or
+  `LC_CTYPE` arrived, because a UTF-8 locale keeps character width and input
+  correct.
+
+The CLI auto-start and the app start the daemon with the same allowlist plus
+`DAVINCI_SOCKET`, so the daemon's own environment is clean before panes copy
+from it. A user who needs a variable sets it in their shell rc files: every
+pane runs the login shell, so the variable arrives the same way it would in
+Terminal. A configurable `terminal.environment` table is a separate change: it
+needs a protocol change to carry the table to the daemon, so it is not part of
+this decision.
