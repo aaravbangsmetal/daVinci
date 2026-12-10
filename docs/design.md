@@ -4,7 +4,7 @@ The UI contract for the macOS app: surfaces, metrics, type, materials and
 motion. A UI change that does not follow it is not ready. The values live in
 [`DesignTokens.swift`](../macos/Sources/DaVinciKit/Design/DesignTokens.swift);
 [`scripts/design-lint`](../scripts/design-lint) enforces the banned patterns.
-The reasons are recorded in [decisions](decisions.md) D34–D38.
+The reasons are recorded in [decisions](decisions.md) D34–D38 and D45.
 
 ## 1. Rules
 
@@ -153,8 +153,7 @@ The paper tint over a black and a white test backdrop is `#151515` and
 0.80 tint. Dark focus: the rendered fill is 29 focused against 34 unfocused,
 a 5-level step, and the title ink 250 against 175. The first text line's glyph
 top is 3 pt into its cell, so it sits about 45 pt below the pane top with the
-live measured 40 pt header (and about 47 pt in the offscreen non-key fixture,
-whose buttons measure 2 pt lower and make a 42 pt header).
+40 pt header in the live window and the offscreen fixture.
 
 ### Fills
 
@@ -230,19 +229,19 @@ the only exception.
 ### Spacing
 
 `2, 4, 6, 8, 12, 16, 20, 24, 32`. Standard gap is **8**.
-Pane inset from the window: **6** on the sides and bottom. The top inset is
-derived from the standard window buttons' measured frame, which currently
-resolves to **6**. The gap between panes is **6**, the same as the inset, the
-split divider and the outer edges. Every edge of every card is measured within
-one device pixel of the token at rest and at each step of a divider drag, at 1×
-and 2×. Pane inner padding is **12** at the sides and bottom and **2** below
-the header. Full screen keeps the same inset; only the window-button logic
-switches off.
+The gap from the window edge to a pane card is **6** on all four sides, and
+the gap between panes is the same **6**; the split divider uses that one value.
+Every edge of every card is measured within one device pixel of the token at
+rest, after a window resize and at each step of a divider drag, at 1× and 2×.
+The divider position snaps to the backing pixel, so the gap is a whole number
+of device pixels. Pane inner padding is **12** at the sides and bottom and
+**2** below the header. Full screen keeps the same gap; only the window-button
+logic switches off.
 
 | Token | Value | Use |
 |---|---|---|
-| `Space.paneInset` | 6 | side and bottom inset from the window edge |
-| `Space.paneGap` | `paneInset` | gap between cards and the split divider |
+| `Space.paneGap` | 6 | the one gap from a window edge to a card and between two cards |
+| `Space.paneInset` | `paneGap` | the same value, for callers that name the window edge |
 | `Space.panePadding` | 12 | header and grid padding at the sides and bottom; the header mark aligns with column 0 |
 | `Space.paneContentGap` | 2 | header to terminal grid |
 | `Space.windowButtonClearance` | 12 | minimum gap from the standard window buttons to the first header's content |
@@ -432,20 +431,19 @@ settles in about 0.4 s; the token is the pace people perceive.
   the buttons sit inside the first pane's paper. Measured in the isolated app,
   `.unified` places the close button 13 pt inside the pane's leading edge;
   `.unifiedCompact` places it 6 pt, so `.unified` is the style.
-- The cards derive their geometry from
-  `WindowChrome.buttonsFrame(in:)` (`B`), never from constants:
-  - `k = B.minX − Space.paneInset`;
-  - the top-row card top is `max(0, B.minY − k)`, applied to every top-row
-    card;
-  - the header centre is `c = B.midY − top`, applied to every pane in every
-    row; the header height is `2 × c`;
+- The top row of every card keeps `Space.paneGap` from the window edge. The
+  cards also derive their header row from `WindowChrome.buttonsFrame(in:)`
+  (`B`), never from constants:
+  - the top-row card top is `Space.paneGap`, applied to every top-row card;
+  - the header centre is `c = B.midY − Space.paneGap`, applied to every pane
+    in every row; the header height is `2 × c`;
   - the first card's title starts at `B.maxX − card.minX +
     Space.windowButtonClearance`; every other title starts at
     `Space.panePadding`.
   With no buttons (full screen or before the first measurement), the last
-  measured `c` stays and the top inset returns to `Space.paneInset`. Recompute
-  on resize, full screen, screen and backing changes, and button frame changes,
-  as recorded in D36 and D38.
+  measured `c` stays; the top gap is always `Space.paneGap`. Recompute on
+  resize, full screen, screen and backing changes, and button frame changes,
+  as recorded in D36, D38 and D45.
 - Only top-row headers act as the title bar. Dragging their empty area moves
   the window. On macOS 27.2, where the system drag can end without beginning
   for a custom title row, the header moves the window with the pointer, without
@@ -507,9 +505,8 @@ settles in about 0.4 s; the token is the pace people perceive.
   slightly lighter in dark and greyer in light; the focused pane reads as the
   slightly darker, crisper one, and its text a little brighter. A single pane
   and the focused pane never dim.
-- Outer inset `Space.paneInset` (6) on the sides and bottom; the top row uses
-  the value derived from AppKit's window buttons, currently 6. Gaps are
-  `Space.paneGap`, equal to the inset. Full screen keeps the same gap.
+- Outer gap `Space.paneGap` (6) on all four sides; the gap between cards is
+  the same value. Full screen keeps the same gap.
 - No hairline at rest. With Increase Contrast, the material falls back to
   opaque Paper and draws one `separatorColor` edge of `Line.paneEdge`. There
   is no accent focus edge.
@@ -633,8 +630,11 @@ settles in about 0.4 s; the token is the pace people perceive.
 
 - One `NSSplitView` per split in the daemon's tree; its divider is the
   `Space.paneGap` between cards. Nothing is drawn in it, at rest or on hover.
-  The divider is the only gap on an internal edge, so the card edges stay one
-  gap apart at every divider position.
+  Its thickness is the only source of an internal gap; the card fills its
+  slot, so the card edges stay one gap apart at every divider position.
+  The divider position snaps to the backing pixel, so the gap renders as a
+  whole number of device pixels at 1× and 2×, including after a drag or a
+  window resize.
 - AppKit owns the drag frames. The dragged split is not repositioned from the
   model inside the split view's resize callback; the model follows the pointer.
   Cards follow every frame, the gap stays equal, and the PTY sizes still go
@@ -1037,8 +1037,6 @@ Every UI change is checked in:
     `Surface.pane`; the rendered focused fill is 4–6 levels darker in dark and
     8–13 in light, its dark title ink at least 10 levels brighter, and the
     light title has less contrast;
-  - every card edge keeps one gap at rest and at three divider positions on
-    each axis;
   - the pane edge is one uniform separator hairline with Increase Contrast and
     absent at rest;
   - every header is 40 pt with a 13 pt medium title and a 13 pt regular path;
@@ -1048,16 +1046,20 @@ Every UI change is checked in:
     disabled and faded on a single pane;
   - a program's reported progress draws the native spinner or the circular
     determinate indicator in the leading slot, and output alone draws nothing;
-  - the window buttons sit inside the first pane with equal leading and top
-    insets, their row centre matches every header, and the first title starts
-    after them;
+  - the window buttons sit inside the first pane, their row centre matches
+    every header, and the first title starts after them;
+  - every card edge keeps one gap at rest and at each tested divider position
+    on each axis, and the bitmap measures every window edge and both divider
+    directions at rest for the 1-, 2- and 4-pane windows in light and dark at
+    1× and 2×, failing an edge that differs from `Space.paneGap` by more than
+    0.5 pt;
   - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
     toolbar's Back/Forward group, the live Server status row, and the grey
     `Color.settingsSelection` with no accent hue.
 - `scripts/design-ax` — launches the dev bundle and checks the live window
   through the Accessibility tree: the standard window and its buttons, their
-  owner and hit areas, the first pane's equal button insets and the header row
-  centre, the menu bar and its File, Edit, View and Settings items, minimise
+  owner and hit areas, the first pane's button band and the header row centre,
+  the menu bar and its File, Edit, View and Settings items, minimise
   and full screen, and with `--click` the split control, a header drag and the
   title-bar double-click preference. It also opens File › Add Remote Host…,
   confirms the quick-connect field has focus, types a host, checks the SSH row

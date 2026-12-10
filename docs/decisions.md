@@ -549,3 +549,14 @@ catalogue. The quick-connect panel keeps the system overlay material and a
 native search field, with one reserved row for the hint so its height cannot
 change on the first keystroke. Starring needs a signed-in GitHub session, so
 the button opens the repository page rather than claiming a one-click star.
+
+## D45 — One pane gap on every edge and between panes
+
+**Accepted.** The owner asked for the gap between stacked panes to match the gap between side-by-side panes, and for both to match the gap between a pane and the window border.
+
+- **One value.** `Space.paneGap` (6) is the gap from the window edge to a pane card on all four sides and the gap between two cards. `Space.paneInset` aliases it. The split view's `dividerThickness` is the only source of an internal gap; the card fills its slot on internal edges, so no second inset is reserved there.
+- **Top edge.** The top-row card top is the token, not a value derived from AppKit's window buttons. The header row is still measured from the buttons: its centre is `B.midY − Space.paneGap` and its height follows. The buttons keep their AppKit placement and stay inside the first card; the header grows or shrinks around their measured centre instead of moving the outer gap. The offscreen non-key fixture that used to make a 42 pt header now resolves to the token's 40 pt, while the live window keeps its 40 pt header.
+- **Fractional drags.** A divider position snaps to the backing pixel, so a pointer drag or a window resize in view points renders the 6 pt gap as 6 device pixels at 1× and 12 at 2×. The model ratio follows the snapped divider.
+- **Evidence.** A design render check measures the four window edges and both divider directions from the bitmap for the 1-, 2- and 4-pane windows in light and dark at 1× and 2×, and fails an edge that differs from `Space.paneGap` by more than 0.5 pt.
+
+This gives up the old equal button inset inside the first card when AppKit's frame resolves one point above the token; the window edge is the standard, and the buttons remain fully inside the header row. Revisit if AppKit exposes a public window-button layout guide that can keep both the gap and equal inner insets.
