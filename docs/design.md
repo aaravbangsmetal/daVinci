@@ -4,7 +4,7 @@ The UI contract for the macOS app: surfaces, metrics, type, materials and
 motion. A UI change that does not follow it is not ready. The values live in
 [`DesignTokens.swift`](../macos/Sources/DaVinciKit/Design/DesignTokens.swift);
 [`scripts/design-lint`](../scripts/design-lint) enforces the banned patterns.
-The reasons are recorded in [decisions](decisions.md) D34–D38 and D45.
+The reasons are recorded in [decisions](decisions.md) D34–D38, D45 and D47.
 
 ## 1. Rules
 
@@ -19,14 +19,18 @@ The reasons are recorded in [decisions](decisions.md) D34–D38 and D45.
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
-4. **Panes are glass over the window material.** The window base is a system
-   material behind the content, so it takes the wallpaper tint and goes quiet
-   when the window is inactive, and the gap around the cards matches it. The
-   default pane material is **Glass**: the header and body sit in the system
-   glass with the paper tint at `Surface.paneGlassTint`, and text stays opaque.
-   **Paper** is the opaque alternative. Reduce Transparency and Increase
-   Contrast fall back to paper. Never hand-draw a glass gradient, rim,
-   highlight or shadow.
+4. **Panes are tinted glass over a behind-window material.** The window base
+   is a system material behind the content, so it takes the wallpaper tint and
+   keeps one tone when the window is inactive, and the gap around the cards
+   matches it. The default pane material is **Glass**: the card is an
+   `NSVisualEffectView` with `Glass.paneFallbackMaterial`, blending
+   `.behindWindow`, pinned `.active`, and the paper tint at
+   `Surface.paneGlassTint`, so the header and body show the backdrop through
+   one tint and text stays opaque. The system `NSGlassEffectView` is not used
+   for panes: its specular light appears on the horizontal edges only and it
+   dims the paper for a non-key window. **Paper** is the opaque alternative.
+   Reduce Transparency and Increase Contrast fall back to paper. Never
+   hand-draw a glass gradient, rim, highlight or shadow.
 5. **Concentric corners.** On macOS 27 and later a pane card asks AppKit for a
    container-concentric radius with `Radius.pane` as the minimum. Earlier
    systems use `Radius.pane`.
@@ -41,11 +45,12 @@ The reasons are recorded in [decisions](decisions.md) D34–D38 and D45.
 8. **Liquid Glass is the functional layer.** Floating controls and overlays use
    `NSGlassEffectView` with its `contentView` set, through `GlassSurface`.
    Glass is never a sibling behind content and never sits under terminal text,
-   with one exception: the pane cards are glass, because the owner asked for
-   that surface. Their paper tint keeps text at 7:1, measured in section 2.
-   Below macOS 26 the same surfaces use `NSVisualEffectView` with a semantic
-   material. The pane header controls are plain buttons on the pane paper, not
-   glass and not a capsule.
+   with one exception: the pane cards use a behind-window material with their
+   tint, not `NSGlassEffectView` (rule 4), because the system glass's specular
+   edge and inactive tone break the one-edge and steady-tone rules. Their paper
+   tint keeps text at 7:1, measured in section 2. Floating overlays below
+   macOS 26 use `NSVisualEffectView` with a semantic material. The pane header
+   controls are plain buttons on the pane paper, not glass and not a capsule.
 9. **No decorative colour.** Colour comes from the accent, the Settings
    category tiles, connection status dots, program icons and terminal content.
    Chrome is otherwise monochrome.
@@ -94,17 +99,17 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.window` | dark: `NSColor.underPageBackgroundColor`; light: the selected-content grey lifted 22% toward the system paper | the window base and the gap between panes; it is the tone the behind-window material resolves to |
 | `Surface.pane` | `NSColor.textBackgroundColor` | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | `Surface.pane` shaded toward black by `Focus.shade` | the focused pane's paper; the other panes keep the plain paper |
-| `Surface.paneGlassTint` | 0.80 | Glass paper alpha inside the system material; glyphs stay opaque |
+| `Surface.paneGlassTint` | 0.80 | Glass paper alpha inside the behind-window pane material; glyphs stay opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
-In Glass, the card's header and body are the `contentView` of a system glass
-surface and the paper tint is applied once at `Surface.paneGlassTint`. In
-Paper, the paper is opaque. Reduce Transparency and Increase Contrast use
+In Glass, the card's header and body sit above one paper layer at
+`Surface.paneGlassTint`, and the layer above it is the behind-window material.
+In Paper, the paper is opaque. Reduce Transparency and Increase Contrast use
 Paper. 0.80 is measured: the default text keeps 7:1 over the darkest and the
-brightest test backdrop (section 7), and the system glass rim, edge light and
-backdrop shift stay visible. The terminal's own palette still supplies cell
-colours, but the paper follows the focus rules in the Panes recipe; the card
-sets it through `TerminalView.surfaceColor`.
+brightest test backdrop (section 7), and the material's backdrop shift stays
+visible without a system rim or edge light. The terminal's own palette still
+supplies cell colours, but the paper follows the focus rules in the Panes
+recipe; the card sets it through `TerminalView.surfaceColor`.
 
 ### Tone
 
@@ -138,7 +143,7 @@ tokens rather than a colour of its own.
 | Token | Value | Use |
 |---|---|---|
 | `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind floating overlays |
-| `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pre-26 pane material; it samples behind the window like the window base |
+| `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pane material on every release; it samples behind the window like the window base |
 
 Measured in the offscreen render (`davinci-app-test --design`): the window-base
 fill is 10 levels lighter than the focused card in dark (`#282828` against
@@ -457,9 +462,9 @@ settles in about 0.4 s; the token is the pace people perceive.
   split tree. Its measured tone is `Surface.window`. The window has
   `isOpaque = false` and `backgroundColor = .clear`. Reduce Transparency is
   handled by the system.
-- Pane surfaces and the window base are pinned `.active`, so terminal content
+- Pane materials and the window base are pinned `.active`, so terminal content
   keeps the same tone when the window resigns key. Only AppKit's own window
-  buttons and title treatment dim. Card body tone stays within 3 levels active
+  buttons and title treatment dim. Card body tone stays within 2 levels active
   or inactive, dark and light; the gap stays within 8.
 - Full screen is the system full screen. The cards keep the pane inset, so the
   gap remains part of the look; only the window-button logic switches off and
@@ -488,15 +493,16 @@ settles in about 0.4 s; the token is the pace people perceive.
 
 ### Panes
 
-- Every card is a glass surface. On macOS 26 and later the header and body are
-  the `contentView` of an `NSGlassEffectView` with `Radius.pane`, and its
-  `tintColor` is `Surface.pane` at `Surface.paneGlassTint`. Below macOS 26 an
-  `NSVisualEffectView` with `Glass.paneFallbackMaterial`
-  (`.underWindowBackground`), blending `.behindWindow`, state `.active`, and
-  the same tint stands in. The system material supplies the rim and the
-  backdrop shift; never hand-draw a gradient, rim, highlight or shadow. No
-  second paper layer is painted in Glass. In Paper the card paints
-  `Surface.pane` opaque.
+- Every card is a tinted behind-window surface. The header and body sit above
+  one paper layer at `Surface.pane` × `Surface.paneGlassTint`, and below it is
+  an `NSVisualEffectView` with `Glass.paneFallbackMaterial`
+  (`.underWindowBackground`), blending `.behindWindow` and state `.active`.
+  The material samples the desktop behind the window and supplies the backdrop
+  shift without a rim; never hand-draw a gradient, rim, highlight or shadow.
+  `NSGlassEffectView` is not used for panes because its edge light appears on
+  the horizontal sides only and its paper dims for a non-key window. No second
+  paper layer is painted in Glass. In Paper the card paints `Surface.pane`
+  opaque.
 - The focused card paints `Surface.paneFocused`, the pane paper shaded toward
   black by `Focus.shade`; the unfocused cards paint `Surface.pane` and carry
   `Focus.veil` (the window base tone) at `Focus.inactiveDim` when two or more
@@ -680,9 +686,9 @@ settles in about 0.4 s; the token is the pace people perceive.
   keeps its fill, and a default-background cell leaves the paper. The text is
   never dimmed by the paper.
 - The terminal paper is `Surface.pane` in both focus states, drawn at
-  `Surface.paneGlassTint` over the system material in Glass and opaque in
-  Paper. Focus changes the veil above it, never the paper. The header and the
-  grid read as one surface. A card sets the paper through
+  `Surface.paneGlassTint` over the behind-window pane material in Glass and
+  opaque in Paper. Focus changes the veil above it, never the paper. The
+  header and the grid read as one surface. A card sets the paper through
   `TerminalView.surfaceColor`: nil keeps the theme, the colour's alpha lets
   the material show, and text, ANSI, cursor and selection colours never
   change.
@@ -1053,6 +1059,16 @@ Every UI change is checked in:
     directions at rest for the 1-, 2- and 4-pane windows in light and dark at
     1× and 2×, failing an edge that differs from `Space.paneGap` by more than
     0.5 pt;
+  - the first device pixel inside each side of an installed pane card is the
+    same tone on all four sides, within 2 levels, in light and dark; the same
+    fixture must paint a body tone over a plain ground, so a surface that a
+    WindowServer edge or an inactive wash replaces is caught;
+  - over a black and a white test backdrop the rendered Glass body shifts by
+    at least 12 luminance levels while the default text stays at or above 7:1
+    on both;
+  - the installed pane material is the behind-window material in the `.active`
+    state, its tone differs from the follows-window tone, and two non-key
+    renders of the card keep one tone within 2 levels;
   - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
     toolbar's Back/Forward group, the live Server status row, and the grey
     `Color.settingsSelection` with no accent hue.
