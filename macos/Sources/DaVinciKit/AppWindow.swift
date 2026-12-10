@@ -14,7 +14,7 @@ import AppKit
 public enum AppWindow {
     public static func make(version: String, title: String? = nil) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 860),
+            contentRect: NSRect(origin: .zero, size: DesignTokens.Size.windowDefault),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -41,7 +41,7 @@ public enum AppWindow {
         window.backgroundColor = .clear
         // The content view is full-size, so its minimum is the window minimum;
         // AppKit would otherwise add the toolbar height to a frame minimum.
-        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.contentMinSize = DesignTokens.Size.windowMinimum
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.tabbingMode = .disallowed

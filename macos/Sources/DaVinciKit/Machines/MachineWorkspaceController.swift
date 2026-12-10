@@ -99,12 +99,12 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
         sessions[ObjectIdentifier(window)] ?? windowSession?(window)
     }
 
-    /// Read-only machines in workspace order, with This Mac first.
+    /// Read-only machines in workspace order, with the local Mac first.
     public var machinesInOrder: [Machine] {
         workspace.order.compactMap { workspace.machine($0) }
     }
 
-    /// The machine a window belongs to, or This Mac before the first bind.
+    /// The machine a window belongs to, or the local Mac before the first bind.
     public func machine(for window: NSWindow) -> Machine {
         guard let binding = bindings[ObjectIdentifier(window)],
               let machine = workspace.machine(binding.machine)

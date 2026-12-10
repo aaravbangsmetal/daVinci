@@ -56,8 +56,8 @@ public final class FirstRunView: NSView {
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.setAccessibilityElement(false)
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 72),
-            iconView.heightAnchor.constraint(equalToConstant: 72),
+            iconView.widthAnchor.constraint(equalToConstant: DesignTokens.FirstRun.icon),
+            iconView.heightAnchor.constraint(equalToConstant: DesignTokens.FirstRun.icon),
         ])
 
         titleLabel.font = NSFont.preferredFont(forTextStyle: .title1)
@@ -69,7 +69,7 @@ public final class FirstRunView: NSView {
         detailLabel.font = NSFont.preferredFont(forTextStyle: .body)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
-        detailLabel.preferredMaxLayoutWidth = 340
+        detailLabel.preferredMaxLayoutWidth = DesignTokens.FirstRun.textWidth
         detailLabel.isSelectable = false
 
         actionButton.bezelStyle = .push
@@ -89,21 +89,29 @@ public final class FirstRunView: NSView {
 
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 6
+        stack.spacing = DesignTokens.Space.s
         for view in [iconView, titleLabel, detailLabel, actionButton, hintLabel] as [NSView] {
             stack.addArrangedSubview(view)
         }
-        stack.setCustomSpacing(14, after: iconView)
-        stack.setCustomSpacing(20, after: detailLabel)
-        stack.setCustomSpacing(10, after: actionButton)
+        stack.setCustomSpacing(DesignTokens.FirstRun.iconToTitle, after: iconView)
+        stack.setCustomSpacing(DesignTokens.FirstRun.detailToButton, after: detailLabel)
+        stack.setCustomSpacing(DesignTokens.FirstRun.buttonToHint, after: actionButton)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             // Optically centred: a little above the true middle.
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -16),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
-            detailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+            stack.centerYAnchor.constraint(
+                equalTo: centerYAnchor,
+                constant: -DesignTokens.FirstRun.centerOffset
+            ),
+            stack.widthAnchor.constraint(
+                lessThanOrEqualTo: widthAnchor,
+                constant: -DesignTokens.FirstRun.horizontalMargin
+            ),
+            detailLabel.widthAnchor.constraint(
+                lessThanOrEqualToConstant: DesignTokens.FirstRun.textWidth
+            ),
         ])
 
         setAccessibilityElement(true)
@@ -151,8 +159,8 @@ public final class FirstRunView: NSView {
         if wasHidden, animates {
             alphaValue = 0
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.25
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                context.duration = DesignTokens.Motion.overlay.duration
+                context.timingFunction = DesignTokens.Motion.overlay.timingFunction
                 animator().alphaValue = 1
             }
         } else {
@@ -172,8 +180,8 @@ public final class FirstRunView: NSView {
             return
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            context.duration = DesignTokens.Motion.overlay.duration
+            context.timingFunction = DesignTokens.Motion.overlay.timingFunction
             animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {

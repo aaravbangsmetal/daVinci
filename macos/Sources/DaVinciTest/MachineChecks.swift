@@ -207,8 +207,8 @@ enum MachineChecks {
             .filter { $0.isSeparatorItem == false && $0.action == nil && $0.isEnabled }
             .map(\.title)
         check(
-            "sessions menu: this Mac leads the live menu",
-            headers.first == "This Mac"
+            "sessions menu: the local machine leads the live menu",
+            headers.first == Machine.localDisplayName
         )
         check(
             "sessions menu: the live menu keeps Add Remote Host last",
@@ -622,8 +622,15 @@ enum MachineChecks {
         let groups = workspace.hiddenGroups(from: entries)
         check("machines: hidden windows form one group per machine", groups.count == 3)
         check("machines: this Mac is the first group", groups.first?.isLocal == true)
-        check("machines: each group carries its machine name", groups.map(\.displayName) == ["This Mac", "build-mac.local", "web-mac.local"])
+        check(
+            "machines: each group carries its machine name",
+            groups.map(\.displayName) == [Machine.localDisplayName, "build-mac.local", "web-mac.local"]
+        )
         check("machines: each group keeps its windows", groups.map { $0.windows.map(\.title) } == [["Local"], ["Build"], ["Web"]])
+        check(
+            "machines: the local name is the computer's name",
+            Machine.localDisplayName == (Host.current().localizedName ?? "This Mac")
+        )
 
         check("machines: finder rows list every machine", workspace.finderItems().count == 3)
         check(

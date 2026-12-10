@@ -198,6 +198,15 @@ enum WindowsChecks {
                         to: fixture.scene.window(emptyWindow)!.tabIDs[0]
                     ))
             )
+            if let tabID = fixture.scene.window(emptyWindow)?.tabIDs.first,
+               let tab = fixture.scene.tab(tabID) {
+                check(
+                    "windows: a created tab has no fixed title",
+                    tab.title.isEmpty
+                )
+            } else {
+                check("windows: a created tab has no fixed title", false)
+            }
             check(
                 "windows: moving into an empty window stays sound",
                 fixture.scene.invariantViolations().isEmpty

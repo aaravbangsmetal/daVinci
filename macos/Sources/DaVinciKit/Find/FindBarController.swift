@@ -190,10 +190,7 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         }
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = .monospacedDigitSystemFont(
-            ofSize: DesignTokens.Font.caption1.pointSize,
-            weight: .regular
-        )
+        countLabel.font = DesignTokens.Font.findCount
         countLabel.textColor = DesignTokens.Text.secondary
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setAccessibilityLabel("Find result count")
@@ -211,9 +208,9 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         ])
         stack.orientation = .horizontal
         stack.alignment = .centerY
-        stack.spacing = 4
-        stack.setCustomSpacing(8, after: searchField)
-        stack.setCustomSpacing(6, after: countLabel)
+        stack.spacing = DesignTokens.Space.xs
+        stack.setCustomSpacing(DesignTokens.Space.m, after: searchField)
+        stack.setCustomSpacing(DesignTokens.Space.s, after: countLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let inset = DesignTokens.Space.panePadding
         let vertical = DesignTokens.Space.xs
@@ -223,7 +220,9 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: barContent.trailingAnchor, constant: -inset),
             stack.topAnchor.constraint(equalTo: barContent.topAnchor, constant: vertical),
             stack.bottomAnchor.constraint(equalTo: barContent.bottomAnchor, constant: -vertical),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            searchField.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: DesignTokens.Find.fieldMinWidth
+            ),
         ])
     }
 
@@ -232,7 +231,10 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         let button = NSButton(image: image, target: nil, action: nil)
         button.isBordered = false
         button.bezelStyle = .accessoryBarAction
-        button.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        button.symbolConfiguration = .init(
+            pointSize: DesignTokens.Icon.findBarControl,
+            weight: .semibold
+        )
         button.contentTintColor = DesignTokens.Text.secondary
         button.toolTip = label
         button.setAccessibilityLabel(label)
@@ -249,10 +251,16 @@ public final class FindBarController: NSObject, NSSearchFieldDelegate {
         NSLayoutConstraint.activate([
             // A compact floating bar in the top trailing corner keeps the
             // first rows of output readable.
-            bar.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 10),
-            bar.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
-            bar.topAnchor.constraint(equalTo: host.topAnchor, constant: 10),
-            bar.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            bar.leadingAnchor.constraint(
+                greaterThanOrEqualTo: host.leadingAnchor,
+                constant: DesignTokens.Space.m
+            ),
+            bar.trailingAnchor.constraint(
+                equalTo: host.trailingAnchor,
+                constant: -DesignTokens.Space.m
+            ),
+            bar.topAnchor.constraint(equalTo: host.topAnchor, constant: DesignTokens.Space.m),
+            bar.widthAnchor.constraint(lessThanOrEqualToConstant: DesignTokens.Find.barWidth),
         ])
     }
 
