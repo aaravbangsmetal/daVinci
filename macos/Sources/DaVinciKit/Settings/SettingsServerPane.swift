@@ -14,6 +14,9 @@ public struct DaemonStatusFile: Equatable, Sendable {
     public let clients: Int
     public let panes: Int
     public let crashRecovered: Bool
+    /// The daemon's release version, when it writes one. Current daemons may
+    /// omit it; the About window then leaves the line out.
+    public let version: String?
 
     public static func parse(_ data: Data) -> DaemonStatusFile? {
         guard let value = try? JSONSerialization.jsonObject(with: data),
@@ -30,7 +33,8 @@ public struct DaemonStatusFile: Equatable, Sendable {
             phase: phase,
             clients: (object["clients"] as? NSNumber)?.intValue ?? 0,
             panes: (object["panes"] as? NSNumber)?.intValue ?? 0,
-            crashRecovered: object["crash_recovered"] as? Bool ?? false
+            crashRecovered: object["crash_recovered"] as? Bool ?? false,
+            version: (object["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 

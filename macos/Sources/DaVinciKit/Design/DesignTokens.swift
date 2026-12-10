@@ -308,10 +308,13 @@ public enum DesignTokens {
 
     // MARK: About
 
-    /// The About window's fixed metrics. Its width follows its content.
+    /// The About window's fixed metrics. Its height follows its content.
     public enum About {
         /// The app icon above the name. The generic icon stays at this size.
         public static let icon: CGFloat = 64
+        /// The window's content width. It fits the name, version and one
+        /// action in a small macOS About window.
+        public static let width: CGFloat = 300
     }
 
     // MARK: Command palette

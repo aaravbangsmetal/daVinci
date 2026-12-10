@@ -8,6 +8,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 {
     private var window: NSWindow?
     private var settingsWindowController: SettingsWindowController?
+    private var aboutWindowController: AboutWindowController?
     private var configStore: ConfigStore?
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
@@ -645,10 +646,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func showAbout() {
-        NSApp.orderFrontStandardAboutPanel(
-            options: AboutPanel.options(clientVersion: version)
-        )
-        NSApp.activate()
+        if aboutWindowController == nil {
+            aboutWindowController = AboutWindowController(clientVersion: version)
+        }
+        aboutWindowController?.show()
+        aboutWindowController?.loadDaemonVersion()
     }
 
     private func showHelp() {

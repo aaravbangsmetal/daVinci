@@ -1,8 +1,9 @@
 import AppKit
+import Foundation
 
-/// The About panel's content. Values come from the bundle when the app runs
+/// The About window's values. They come from the bundle when the app runs
 /// from a built bundle and fall back to the client version during `swift run`,
-/// so the panel is never blank or wrong about which build is open.
+/// so the window is never blank or wrong about which build is open.
 @MainActor
 public enum AboutPanel {
     public static let applicationName = "daVinci"
@@ -24,36 +25,35 @@ public enum AboutPanel {
         return clientVersion
     }
 
-    public static func credits() -> NSAttributedString {
-        let text = """
-        A macOS terminal multiplexer. Sessions live in a small background \
-        daemon, so they keep running while a window is hidden or the app is busy.
-
-        Original interface and palette. MIT licensed.
-        """
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineSpacing = DesignTokens.Space.xxs
-        return NSAttributedString(
-            string: text,
-            attributes: [
-                .font: DesignTokens.Font.caption1,
-                .foregroundColor: DesignTokens.Text.secondary,
-                .paragraphStyle: paragraph,
-            ]
-        )
+    /// `Version <short version> (<build>)`, from the bundle.
+    public static func versionText(clientVersion: String, bundle: Bundle = .main) -> String {
+        "Version \(version(clientVersion: clientVersion, bundle: bundle)) (\(buildNumber(bundle: bundle)))"
     }
 
-    public static func options(
-        clientVersion: String,
-        bundle: Bundle = .main
-    ) -> [NSApplication.AboutPanelOptionKey: Any] {
-        var options: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: applicationName,
-            .applicationVersion: version(clientVersion: clientVersion, bundle: bundle),
-            .version: "Build \(buildNumber(bundle: bundle))",
-            .credits: credits(),
-        ]
-        return options
+    /// The running local daemon's release version, when its status file
+    /// reports one. The daemon protocol does not carry a release version, so
+    /// the line stays absent for a daemon that does not write it. Reading the
+    /// tiny status file runs off the main thread from the About window.
+    public nonisolated static func localDaemonVersion(
+        socketPath: String = TerminalDaemonLocator.selectedSocketPath()
+    ) -> String? {
+        guard FileManager.default.fileExists(atPath: socketPath) else { return nil }
+        let status = URL(fileURLWithPath: socketPath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("davincid.status.json")
+        guard let data = try? Data(contentsOf: status),
+              let file = DaemonStatusFile.parse(data),
+              let version = file.version,
+              !version.isEmpty
+        else { return nil }
+        return version
     }
+}
+
+/// Links the app opens outside itself. The repository lives here once, so the
+/// About window and any future Help action cannot disagree.
+public enum AppLinks {
+    public static let repository = URL(
+        string: "https://github.com/aaravbangsmetal/daVinci"
+    )
 }
