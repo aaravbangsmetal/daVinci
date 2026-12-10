@@ -1,8 +1,19 @@
 import AppKit
 
-/// A compact result for a remote connection, shown inside the window the user
-/// started from. While the connection opens it carries a spinner; when SSH
-/// fails it names the host and the reason and offers Retry.
+/// What a toast reports. A window never shows two toasts for one cause: a
+/// repeat updates the toast that is already there.
+public enum ConnectionToastCause: Hashable, Sendable {
+    /// A remote machine the user tried to open from this window.
+    case remoteHost(String)
+    /// This window's own connection to its daemon.
+    case session
+    /// A pane control that failed.
+    case control
+}
+
+/// A compact status result shown in the window the user started from. While a
+/// connection opens it carries a spinner; a failure names the cause and offers
+/// the one action that can retry it.
 ///
 /// The toast is composed from system views only: `GlassSurface`, `NSStackView`,
 /// `NSImageView`, `NSTextField` and `NSButton`. Its capsule radius follows its
@@ -20,7 +31,13 @@ public final class ConnectionToast: NSObject {
     private static var stacks: [ObjectIdentifier: HostStack] = [:]
     private static var escapeMonitor: Any?
 
-    public let host: String
+    public let cause: ConnectionToastCause
+    /// The remote host this toast is about, or an empty string for a local
+    /// connection or a control failure.
+    public var host: String {
+        if case let .remoteHost(host) = cause { return host }
+        return ""
+    }
     private weak var window: NSWindow?
     private let glass: NSView
     private let stack: NSStackView
@@ -35,16 +52,18 @@ public final class ConnectionToast: NSObject {
     private var retry: (() -> Void)?
     public private(set) var isConnecting = true
 
-    private init(host: String, window: NSWindow) {
-        self.host = host
+    private init(cause: ConnectionToastCause, window: NSWindow) {
+        self.cause = cause
         self.window = window
 
-        titleLabel.stringValue = "Connecting to \(host)\u{2026}"
+        titleLabel.stringValue = "Connecting\u{2026}"
         titleLabel.font = DesignTokens.Font.headline
         titleLabel.textColor = DesignTokens.Text.primary
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.preferredMaxLayoutWidth =
+            DesignTokens.Toast.maxWidth - DesignTokens.Space.l * 2
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         // A space reserves the second line, so the capsule keeps one height
@@ -54,14 +73,16 @@ public final class ConnectionToast: NSObject {
         reasonLabel.textColor = DesignTokens.Text.secondary
         reasonLabel.lineBreakMode = .byTruncatingTail
         reasonLabel.maximumNumberOfLines = 1
-        reasonLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        reasonLabel.preferredMaxLayoutWidth =
+            DesignTokens.Toast.maxWidth - DesignTokens.Space.l * 2
+        reasonLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         reasonLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let text = NSStackView(views: [titleLabel, reasonLabel])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = DesignTokens.Space.xxs
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        text.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let configuration = NSImage.SymbolConfiguration(
@@ -98,7 +119,7 @@ public final class ConnectionToast: NSObject {
             spinner.centerYAnchor.constraint(equalTo: iconSlot.centerYAnchor),
         ])
 
-        retryButton = NSButton(title: "Retry", target: nil, action: nil)
+        retryButton = NSButton(title: "", target: nil, action: nil)
         retryButton.bezelStyle = .push
         retryButton.controlSize = .regular
         #if compiler(>=6.2)
@@ -106,7 +127,7 @@ public final class ConnectionToast: NSObject {
             retryButton.borderShape = .capsule
         }
         #endif
-        retryButton.setAccessibilityLabel("Retry")
+        retryButton.isHidden = true
         retryButton.setContentHuggingPriority(.required, for: .horizontal)
         retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -115,6 +136,7 @@ public final class ConnectionToast: NSObject {
         closeButton.bezelStyle = .inline
         closeButton.imagePosition = .imageOnly
         closeButton.contentTintColor = DesignTokens.Text.secondary
+        closeButton.isHidden = true
         closeButton.wantsLayer = true
         closeButton.layer?.cornerRadius = DesignTokens.Radius.capsule(
             height: DesignTokens.Height.paneControl
@@ -174,24 +196,39 @@ public final class ConnectionToast: NSObject {
 
     // MARK: - Presentation
 
-    /// Show progress in `window`, replacing a toast for the same host if one is
-    /// already there. The spinner replaces the warning glyph in place.
+    /// Show progress in `window`, replacing a toast for the same cause if one
+    /// is already there. The spinner replaces the warning glyph in place.
     @discardableResult
     public static func showConnecting(
         host: String,
         in window: NSWindow
     ) -> ConnectionToast {
+        showConnecting(
+            title: "Connecting to \(host)\u{2026}",
+            in: window,
+            cause: .remoteHost(host)
+        )
+    }
+
+    /// Show progress for this window's own connection.
+    @discardableResult
+    public static func showConnecting(
+        title: String,
+        in window: NSWindow,
+        cause: ConnectionToastCause = .session
+    ) -> ConnectionToast {
         pruneClosedWindows()
-        let toast = existing(host: host, in: window)
-            ?? ConnectionToast(host: host, window: window)
-        toast.updateConnecting()
+        let toast = existing(cause: cause, in: window)
+            ?? ConnectionToast(cause: cause, window: window)
+        toast.updateConnecting(title: title)
         if toast.window != nil, toast.glass.superview == nil {
             toast.install(in: window)
         }
         return toast
     }
 
-    /// Show a failure in `window`. Failure toasts never dismiss themselves.
+    /// Show a failure in `window`. A remote failure toast never dismisses
+    /// itself; the caller closes it or the next success replaces it.
     @discardableResult
     public static func showFailure(
         host: String,
@@ -199,10 +236,31 @@ public final class ConnectionToast: NSObject {
         in window: NSWindow,
         retry: @escaping @MainActor () -> Void
     ) -> ConnectionToast {
+        showFailure(
+            title: "Can't reach \(host)",
+            reason: reason,
+            actionTitle: "Retry",
+            in: window,
+            cause: .remoteHost(host),
+            retry: retry
+        )
+    }
+
+    /// Show a failure with its own title and action. A nil action leaves only
+    /// the close button, for a control failure that has no retry path.
+    @discardableResult
+    public static func showFailure(
+        title: String,
+        reason: String,
+        actionTitle: String?,
+        in window: NSWindow,
+        cause: ConnectionToastCause,
+        retry: (@MainActor () -> Void)? = nil
+    ) -> ConnectionToast {
         pruneClosedWindows()
-        let toast = existing(host: host, in: window)
-            ?? ConnectionToast(host: host, window: window)
-        toast.updateFailure(reason: reason, retry: retry)
+        let toast = existing(cause: cause, in: window)
+            ?? ConnectionToast(cause: cause, window: window)
+        toast.updateFailure(title: title, reason: reason, actionTitle: actionTitle, retry: retry)
         if toast.window != nil, toast.glass.superview == nil {
             toast.install(in: window)
         }
@@ -211,7 +269,19 @@ public final class ConnectionToast: NSObject {
 
     /// Close the toast for `host`, if there is one.
     public static func dismiss(host: String, in window: NSWindow) {
-        existing(host: host, in: window)?.dismiss()
+        dismiss(cause: .remoteHost(host), in: window)
+    }
+
+    /// Close the toast for one cause, if there is one.
+    public static func dismiss(cause: ConnectionToastCause, in window: NSWindow) {
+        existing(cause: cause, in: window)?.dismiss()
+    }
+
+    /// Close a connecting toast only. A failure toast that the user has not
+    /// answered stays on screen.
+    public static func dismissConnecting(cause: ConnectionToastCause, in window: NSWindow) {
+        guard let toast = existing(cause: cause, in: window), toast.isConnecting else { return }
+        toast.dismiss()
     }
 
     /// The toasts in `window`, oldest first.
@@ -261,10 +331,14 @@ public final class ConnectionToast: NSObject {
     public var groupAccessibilityLabel: String? { stack.accessibilityLabel() }
     public var retryAccessibilityLabel: String? { retryButton.accessibilityLabel() }
     public var closeAccessibilityLabel: String? { closeButton.accessibilityLabel() }
+    /// The title's natural width and its laid-out width, for the checks that
+    /// prove a normal host name is never truncated.
+    public var titleNaturalWidth: CGFloat { titleLabel.intrinsicContentSize.width }
+    public var titleFrameWidth: CGFloat { titleLabel.frame.width }
 
     // MARK: - State
 
-    private func updateConnecting() {
+    private func updateConnecting(title: String) {
         isConnecting = true
         spinner.isHidden = false
         iconView.isHidden = true
@@ -272,38 +346,53 @@ public final class ConnectionToast: NSObject {
         retryButton.isHidden = true
         closeButton.isHidden = true
         retry = nil
-        titleLabel.stringValue = "Connecting to \(host)\u{2026}"
-        titleLabel.toolTip = titleLabel.stringValue
+        titleLabel.stringValue = title
+        titleLabel.toolTip = title
         reasonLabel.stringValue = " "
         reasonLabel.toolTip = nil
         reasonLabel.setAccessibilityValue("")
-        stack.setAccessibilityLabel(titleLabel.stringValue)
+        stack.setAccessibilityLabel(title)
         stack.setAccessibilityValue("")
     }
 
-    private func updateFailure(reason: String, retry: @escaping @MainActor () -> Void) {
+    private func updateFailure(
+        title: String,
+        reason: String,
+        actionTitle: String?,
+        retry: (@MainActor () -> Void)?
+    ) {
+        let changed = isConnecting
+            || titleLabel.stringValue != title
+            || reasonLabel.stringValue != reason
         isConnecting = false
         spinner.stopAnimation(nil)
         spinner.isHidden = true
         iconView.isHidden = false
-        retryButton.isHidden = false
+        retryButton.isHidden = actionTitle == nil || retry == nil
+        retryButton.title = actionTitle ?? ""
         closeButton.isHidden = false
         self.retry = retry
-        titleLabel.stringValue = "Can't reach \(host)"
-        titleLabel.toolTip = titleLabel.stringValue
+        titleLabel.stringValue = title
+        titleLabel.toolTip = title
         reasonLabel.stringValue = reason
         reasonLabel.toolTip = reason
         reasonLabel.setAccessibilityValue(reason)
-        stack.setAccessibilityLabel(titleLabel.stringValue)
+        stack.setAccessibilityLabel(title)
         stack.setAccessibilityValue(reason)
-        announce()
+        if let actionTitle {
+            retryButton.setAccessibilityLabel(actionTitle)
+            retryButton.setAccessibilityHelp(actionTitle)
+        }
+        if changed {
+            announce()
+        }
     }
 
     private func announce() {
         guard let window else { return }
-        let text = reason.isEmpty
+        let text = reasonLabel.stringValue.isEmpty
             ? titleLabel.stringValue
-            : "\(titleLabel.stringValue). \(reason)"
+            : "\(titleLabel.stringValue). \(reasonLabel.stringValue)"
         NSAccessibility.post(
             element: window,
             notification: .announcementRequested,
@@ -330,7 +419,7 @@ public final class ConnectionToast: NSObject {
         content.addSubview(glass)
         let final = -DesignTokens.Space.l
         let bottom = glass.bottomAnchor.constraint(
-            equalTo: content.bottomAnchor,
+            equalTo: content.safeAreaLayoutGuide.bottomAnchor,
             constant: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 ? final
                 : final + DesignTokens.Space.m
@@ -339,14 +428,15 @@ public final class ConnectionToast: NSObject {
         bottomConstraint = bottom
         NSLayoutConstraint.activate([
             glass.trailingAnchor.constraint(
-                equalTo: content.trailingAnchor,
+                equalTo: content.safeAreaLayoutGuide.trailingAnchor,
                 constant: -DesignTokens.Space.l
             ),
             glass.leadingAnchor.constraint(
-                greaterThanOrEqualTo: content.leadingAnchor,
+                greaterThanOrEqualTo: content.safeAreaLayoutGuide.leadingAnchor,
                 constant: DesignTokens.Space.l
             ),
             glass.widthAnchor.constraint(lessThanOrEqualToConstant: DesignTokens.Toast.maxWidth),
+            glass.widthAnchor.constraint(greaterThanOrEqualToConstant: DesignTokens.Toast.minWidth),
         ])
         Self.relayout(in: window, avoiding: self)
         Self.ensureEscapeMonitor()
@@ -390,7 +480,7 @@ public final class ConnectionToast: NSObject {
                 )
             } else {
                 bottom = toast.glass.bottomAnchor.constraint(
-                    equalTo: content.bottomAnchor,
+                    equalTo: content.safeAreaLayoutGuide.bottomAnchor,
                     constant: -DesignTokens.Space.l
                 )
             }
@@ -415,8 +505,8 @@ public final class ConnectionToast: NSObject {
         }
     }
 
-    private static func existing(host: String, in window: NSWindow) -> ConnectionToast? {
-        stacks[ObjectIdentifier(window)]?.toasts.first { $0.host == host }
+    private static func existing(cause: ConnectionToastCause, in window: NSWindow) -> ConnectionToast? {
+        stacks[ObjectIdentifier(window)]?.toasts.first { $0.cause == cause }
     }
 
     // MARK: - Buttons

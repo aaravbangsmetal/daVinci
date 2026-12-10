@@ -146,6 +146,11 @@ public enum DesignTokens {
         public static var settingsTitle: NSFont {
             weighted(NSFont.preferredFont(forTextStyle: .title2), .semibold)
         }
+        /// The About window's app name: 17 pt bold, from the system `title2`
+        /// style.
+        public static var aboutTitle: NSFont {
+            weighted(NSFont.preferredFont(forTextStyle: .title2), .bold)
+        }
         /// A pane header's program name: body size, medium weight.
         public static var paneTitle: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .medium) }
         public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
@@ -301,6 +306,14 @@ public enum DesignTokens {
         public static let toast: CGFloat = 16
     }
 
+    // MARK: About
+
+    /// The About window's fixed metrics. Its width follows its content.
+    public enum About {
+        /// The app icon above the name. The generic icon stays at this size.
+        public static let icon: CGFloat = 64
+    }
+
     // MARK: Command palette
 
     public enum Palette {
@@ -322,9 +335,15 @@ public enum DesignTokens {
     // MARK: Toast
 
     public enum Toast {
-        /// The widest a connection toast may grow; its subtitle truncates at
-        /// its tail and keeps the full text in the tooltip.
+        /// The narrowest a toast may be, so a short message still reads as one
+        /// system surface.
+        public static let minWidth: CGFloat = 320
+        /// The widest a toast may grow; its title and subtitle truncate at
+        /// their tails and keep the full text in the tooltip.
         public static let maxWidth: CGFloat = 480
+        /// How long an ordinary connection may take before its progress toast
+        /// appears. A fast start shows nothing.
+        public static let connectingDelay: TimeInterval = 1
     }
 
     // MARK: Motion
