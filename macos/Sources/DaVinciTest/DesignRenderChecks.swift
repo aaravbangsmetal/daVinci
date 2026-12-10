@@ -12,7 +12,7 @@ import TerminalView
 /// tree into an sRGB bitmap, so the pixels are the token values themselves.
 @MainActor
 enum DesignRenderChecks {
-    static let scale: CGFloat = 2
+    static var scale: CGFloat = 2
 
     /// Runs the checks and returns the number of failures.
     static func run(arguments: [String]) -> Int {
@@ -69,6 +69,22 @@ enum DesignRenderChecks {
                 }
                 report("window \(panes) \(plural) \(appearance.name) header geometry", render.problems)
                 print("ok: window \(panes) \(plural) \(appearance.name) rendered")
+            }
+            // The same pixel gaps at 1×: a divider snapped only for Retina
+            // would pass 2× and still show an uneven point at 1×.
+            for panes in [1, 2, 4] {
+                scale = 1
+                let atOne = renderWindow(appearance: appearance, panes: panes)
+                scale = 2
+                guard let atOne else {
+                    print("skip: window \(panes) pane \(appearance.name) at 1x could not be rendered")
+                    continue
+                }
+                let plural = panes == 1 ? "pane" : "panes"
+                report(
+                    "window \(panes) \(plural) \(appearance.name) 1x gaps match paneGap",
+                    atOne.gapProblems
+                )
             }
             for clamped in [false, true] {
                 guard let render = renderSplitLimits(appearance: appearance, clamped: clamped) else {
@@ -503,6 +519,7 @@ enum DesignRenderChecks {
     struct WindowRender {
         let shot: NSBitmapImageRep
         let problems: [String]
+        let gapProblems: [String]
     }
 
     static func renderWindow(appearance: Appearance, panes: Int = 3) -> WindowRender? {
@@ -611,9 +628,15 @@ enum DesignRenderChecks {
         // runner.
         let gapShot = snapshot(workspace, appearance: appearance)
         problems += gapProblems(appearance: appearance, workspace: workspace, shot: gapShot)
+        let renderedGaps = renderedGapProblems(
+            appearance: appearance,
+            workspace: workspace,
+            shot: gapShot
+        )
+        problems += renderedGaps
         window.contentView = nil
         window.close()
-        return WindowRender(shot: rep, problems: problems)
+        return WindowRender(shot: rep, problems: problems, gapProblems: renderedGaps)
     }
 
     /// The standard buttons stay AppKit's own views, sit inside the first card
@@ -654,15 +677,17 @@ enum DesignRenderChecks {
         guard let buttons = chrome.buttonsFrame(in: workspace),
               let card = workspace.paneCard(workspace.focusedPaneID)
         else { return ["the offscreen window has no button frames"] }
+        let style = WorkspacePaneCardStyle.standard
         let cardFrame = card.convert(card.bounds, to: workspace)
         var cardProblems: [String] = []
         if !cardFrame.contains(buttons) {
             cardProblems.append("the first card does not hold the buttons")
         }
-        let left = buttons.minX - cardFrame.minX
-        let top = buttons.minY - cardFrame.minY
-        if abs(left - top) > 0.5 {
-            cardProblems.append("left inset \(left) differs from top \(top)")
+        if abs(cardFrame.minX - style.outerInset) > 0.5 {
+            cardProblems.append("the first card starts at \(cardFrame.minX), want \(style.outerInset)")
+        }
+        if abs(cardFrame.minY - style.topInset) > 0.5 {
+            cardProblems.append("the top row starts at \(cardFrame.minY), want \(style.topInset)")
         }
         let titleFrame = card.convert(card.headerTitleFrame, to: workspace)
         let markFrame = card.convert(card.headerMarkFrame, to: workspace)
@@ -690,7 +715,6 @@ enum DesignRenderChecks {
             problems += cardProblems
         }
         // Every top-row card shares one top, and every card one header height.
-        let style = WorkspacePaneCardStyle.standard
         let topRow = workspace.panePlacements().filter { $0.rect.y <= 0 }
         let tops = topRow.compactMap { placement in
             workspace.paneCard(placement.pane).map {
@@ -700,9 +724,8 @@ enum DesignRenderChecks {
         if let firstTop = tops.first, tops.contains(where: { abs($0 - firstTop) > 0.5 }) {
             problems.append("top-row cards do not share a top")
         }
-        if let firstTop = tops.first,
-           abs(firstTop - (buttons.minY - (buttons.minX - style.outerInset))) > 0.5 {
-            problems.append("the top row does not follow the buttons")
+        if let firstTop = tops.first, abs(firstTop - style.topInset) > 0.5 {
+            problems.append("the top row starts at \(firstTop), want \(style.topInset)")
         }
         let heights = workspace.panePlacements().compactMap {
             workspace.paneCard($0.pane)?.headerFrame.height
@@ -751,6 +774,161 @@ enum DesignRenderChecks {
             appearance.name, gap.hex, gap.luminance, pane.hex, pane.luminance, delta
         ))
         return problems
+    }
+
+    /// Measure every window gap from the rendered pixels. The token is the
+    /// expectation only; the pixels decide. A wrong edge is named so a failure
+    /// points at the source, and the same check runs at 2× and 1×.
+    private static func renderedGapProblems(
+        appearance: Appearance,
+        workspace: SplitWorkspaceView,
+        shot: Shot
+    ) -> [String] {
+        let placements = workspace.panePlacements()
+        guard !placements.isEmpty else { return ["no panes to measure"] }
+        let want = DesignTokens.Space.paneGap
+        let tolerance: CGFloat = 0.5
+        let windowBase = shot[1, 1]
+        var frames: [WorkspaceID: NSRect] = [:]
+        for placement in placements {
+            guard let card = workspace.paneCard(placement.pane) else {
+                return ["missing card for \(placement.pane.shortPrefix)"]
+            }
+            frames[placement.pane] = card.convert(card.bounds, to: workspace)
+        }
+
+        func pixelX(_ value: CGFloat) -> Int {
+            min(max(Int((value * scale).rounded()), 0), shot.width - 1)
+        }
+        func pixelY(_ value: CGFloat) -> Int {
+            min(max(Int((value * scale).rounded()), 0), shot.height - 1)
+        }
+        func isPaper(_ color: RGB, _ paper: RGB) -> Bool {
+            color.distance(to: paper) <= 2
+        }
+        func edgeGap(_ frame: NSRect, _ edge: GapEdge) -> CGFloat {
+            switch edge {
+            case .left:
+                let y = pixelY(frame.midY)
+                let paper = shot[min(pixelX(frame.minX) + 1, shot.width - 1), y]
+                var x = 0
+                while x < shot.width, !isPaper(shot[x, y], paper) { x += 1 }
+                return CGFloat(x) / scale
+            case .right:
+                let y = pixelY(frame.midY)
+                let paper = shot[max(pixelX(frame.maxX) - 1, 0), y]
+                var x = shot.width - 1
+                while x >= 0, !isPaper(shot[x, y], paper) { x -= 1 }
+                return CGFloat(shot.width - 1 - x) / scale
+            case .top:
+                let x = pixelX(frame.midX)
+                let paper = shot[x, min(pixelY(frame.minY) + 1, shot.height - 1)]
+                var y = 0
+                while y < shot.height, !isPaper(shot[x, y], paper) { y += 1 }
+                return CGFloat(y) / scale
+            case .bottom:
+                let x = pixelX(frame.midX)
+                let paper = shot[x, max(pixelY(frame.maxY) - 1, 0)]
+                var y = shot.height - 1
+                while y >= 0, !isPaper(shot[x, y], paper) { y -= 1 }
+                return CGFloat(shot.height - 1 - y) / scale
+            }
+        }
+        func internalGap(_ first: NSRect, _ second: NSRect, sideBySide: Bool) -> CGFloat? {
+            if sideBySide {
+                let top = max(first.minY, second.minY)
+                let bottom = min(first.maxY, second.maxY)
+                guard bottom - top > 8 else { return nil }
+                let y = pixelY((top + bottom) / 2)
+                // Sample just inside each card's shared edge, so header text
+                // in the middle of a card can never be mistaken for the gap.
+                let firstStart = max(pixelX(first.maxX) - 1, 0)
+                let secondStart = min(pixelX(second.minX) + 1, shot.width - 1)
+                let firstPaper = shot[firstStart, y]
+                let secondPaper = shot[secondStart, y]
+                guard firstPaper.distance(to: windowBase) > 2,
+                      secondPaper.distance(to: windowBase) > 2 else {
+                    return nil
+                }
+                var firstEdge = firstStart
+                while firstEdge + 1 < shot.width, isPaper(shot[firstEdge + 1, y], firstPaper) {
+                    firstEdge += 1
+                }
+                var secondEdge = secondStart
+                while secondEdge - 1 >= 0, isPaper(shot[secondEdge - 1, y], secondPaper) {
+                    secondEdge -= 1
+                }
+                let pixels = secondEdge - firstEdge - 1
+                return pixels > 0 ? CGFloat(pixels) / scale : nil
+            }
+            let left = max(first.minX, second.minX)
+            let right = min(first.maxX, second.maxX)
+            guard right - left > 8 else { return nil }
+            let x = pixelX((left + right) / 2)
+            let firstStart = max(pixelY(first.maxY) - 1, 0)
+            let secondStart = min(pixelY(second.minY) + 1, shot.height - 1)
+            let firstPaper = shot[x, firstStart]
+            let secondPaper = shot[x, secondStart]
+            guard firstPaper.distance(to: windowBase) > 2,
+                  secondPaper.distance(to: windowBase) > 2 else {
+                return nil
+            }
+            var firstEdge = firstStart
+            while firstEdge + 1 < shot.height, isPaper(shot[x, firstEdge + 1], firstPaper) {
+                firstEdge += 1
+            }
+            var secondEdge = secondStart
+            while secondEdge - 1 >= 0, isPaper(shot[x, secondEdge - 1], secondPaper) {
+                secondEdge -= 1
+            }
+            let pixels = secondEdge - firstEdge - 1
+            return pixels > 0 ? CGFloat(pixels) / scale : nil
+        }
+
+        var problems: [String] = []
+        let ordered = placements.compactMap { frames[$0.pane] }
+        func check(_ name: String, _ measured: CGFloat) {
+            guard abs(measured - want) > tolerance else { return }
+            problems.append(
+                String(format: "%@ is %.2f pt, want %.2f pt", name, measured, want)
+            )
+        }
+        if let left = ordered.min(by: { $0.minX < $1.minX }) {
+            check("left edge", edgeGap(left, .left))
+        }
+        if let right = ordered.max(by: { $0.maxX < $1.maxX }) {
+            check("right edge", edgeGap(right, .right))
+        }
+        if let top = ordered.min(by: { $0.minY < $1.minY }) {
+            check("top edge", edgeGap(top, .top))
+        }
+        if let bottom = ordered.max(by: { $0.maxY < $1.maxY }) {
+            check("bottom edge", edgeGap(bottom, .bottom))
+        }
+        for first in ordered {
+            for second in ordered where second != first {
+                if second.minX > first.maxX, second.minX - first.maxX < 20,
+                   min(first.maxY, second.maxY) - max(first.minY, second.minY) > 4 {
+                    if let gap = internalGap(first, second, sideBySide: true) {
+                        check("side-by-side gap", gap)
+                    }
+                }
+                if second.minY > first.maxY, second.minY - first.maxY < 20,
+                   min(first.maxX, second.maxX) - max(first.minX, second.minX) > 4 {
+                    if let gap = internalGap(first, second, sideBySide: false) {
+                        check("stacked gap", gap)
+                    }
+                }
+            }
+        }
+        if !problems.isEmpty {
+            problems.insert("window \(placements.count) panes \(appearance.name):", at: 0)
+        }
+        return problems
+    }
+
+    private enum GapEdge {
+        case left, right, top, bottom
     }
 
     struct SplitLimitsRender {

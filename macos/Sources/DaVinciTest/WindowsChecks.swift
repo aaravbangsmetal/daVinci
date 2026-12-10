@@ -526,24 +526,22 @@ enum WindowsChecks {
             card.headerControlFrames.map { card.convert($0, to: workspace) }
         }
         if let leftFrame {
-            let top = max(0, (buttonsFrame?.minY ?? 0) - ((buttonsFrame?.minX ?? 0) - style.outerInset))
             check(
-                "windows: the first card follows the window buttons",
+                "windows: the first card keeps the one window gap",
                 abs(leftFrame.minX - style.outerInset) <= 0.5
-                    && abs(leftFrame.minY - top) <= 0.5
+                    && abs(leftFrame.minY - style.topInset) <= 0.5
             )
         } else {
-            check("windows: the first card follows the window buttons", false)
+            check("windows: the first card keeps the one window gap", false)
         }
         if let buttonsFrame, let leftFrame, let titleFrame, let markFrame, let controlFrames,
            let topCard {
             check(
-                "windows: the window buttons sit in the first pane with equal insets",
-                buttonsFrame.minX - leftFrame.minX >= 0
-                    && abs(
-                        (buttonsFrame.minX - leftFrame.minX)
-                            - (buttonsFrame.minY - leftFrame.minY)
-                    ) <= 0.5
+                "windows: the window buttons sit inside the first pane",
+                buttonsFrame.minX >= leftFrame.minX
+                    && buttonsFrame.minY >= leftFrame.minY
+                    && buttonsFrame.maxX <= leftFrame.maxX
+                    && buttonsFrame.maxY <= leftFrame.maxY
             )
             let headerHeight = (buttonsFrame.midY - leftFrame.minY) * 2
             check(
@@ -566,7 +564,7 @@ enum WindowsChecks {
                 }
             )
         } else {
-            check("windows: the window buttons sit in the first pane with equal insets", false)
+            check("windows: the window buttons sit inside the first pane", false)
             check("windows: the header row shares the window buttons' centre", false)
             check("windows: the first title starts after the window buttons", false)
             check("windows: no header content sits under a window button", false)
