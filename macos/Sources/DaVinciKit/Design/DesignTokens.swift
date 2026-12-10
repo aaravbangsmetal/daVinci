@@ -158,6 +158,11 @@ public enum DesignTokens {
         public static var body: NSFont { NSFont.preferredFont(forTextStyle: .body) }
         public static var callout: NSFont { NSFont.preferredFont(forTextStyle: .callout) }
         public static var caption1: NSFont { NSFont.preferredFont(forTextStyle: .subheadline) }
+        /// The find bar's match count: caption size with tabular digits so the
+        /// label does not shift as the number changes.
+        public static var findCount: NSFont {
+            NSFont.monospacedDigitSystemFont(ofSize: caption1.pointSize, weight: .regular)
+        }
         /// The terminal and key glyphs are the only fixed-size text. It
         /// matches the terminal's default face size.
         public static let monoSize: CGFloat = 12
@@ -270,6 +275,23 @@ public enum DesignTokens {
         /// A pane's layout slot must keep this width: the four 26 pt header
         /// controls need 136 pt, and about 30 terminal columns stay readable.
         public static let paneMinimumWidth: CGFloat = 280
+        /// The default window content size and the smallest it can be dragged.
+        public static let windowDefault = NSSize(width: 1440, height: 860)
+        public static let windowMinimum = NSSize(width: 640, height: 420)
+        /// A one-line text field in a rename sheet.
+        public static let dialogFieldWidth: CGFloat = 240
+    }
+
+    /// The first-run empty state. Its empty-state recipe is larger than the
+    /// generic one because it carries the app icon and one explanation.
+    public enum FirstRun {
+        public static let icon: CGFloat = 72
+        public static let textWidth: CGFloat = 340
+        public static let iconToTitle: CGFloat = 14
+        public static let detailToButton: CGFloat = 20
+        public static let buttonToHint: CGFloat = 10
+        public static let centerOffset: CGFloat = 16
+        public static let horizontalMargin: CGFloat = 48
     }
 
     /// Text bounds that are part of the contract rather than a protocol
@@ -351,6 +373,8 @@ public enum DesignTokens {
         public static let emptyState: CGFloat = 28
         /// The warning or spinner at the leading edge of a connection toast.
         public static let toast: CGFloat = 16
+        /// A symbol button in the find bar.
+        public static let findBarControl: CGFloat = 11
     }
 
     // MARK: About
@@ -380,6 +404,15 @@ public enum DesignTokens {
         public static let width: CGFloat = 320
         /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
+    }
+
+    // MARK: Find
+
+    public enum Find {
+        /// The find bar's widest allowed width.
+        public static let barWidth: CGFloat = 380
+        /// The search field's minimum width before the bar grows.
+        public static let fieldMinWidth: CGFloat = 180
     }
 
     // MARK: Toast

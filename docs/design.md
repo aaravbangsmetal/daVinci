@@ -224,6 +224,7 @@ the only exception.
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
+| `findCount` | 11 regular, tabular digits | the find bar's match count |
 | `mono` | `monospacedSystemFont(12)` | terminal, key glyphs |
 
 ### Spacing
@@ -288,6 +289,9 @@ Every header in every row uses the same height.
 | `settingsStatusTile` | 28 | the Server status row's colored symbol tile |
 | `settingsStatusDot` | 8 | the connection dot in a Remote Hosts row |
 | `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
+| `windowDefault` | 1440 × 860 | the window's default content size |
+| `windowMinimum` | 640 × 420 | the smallest a window may be dragged |
+| `dialogFieldWidth` | 240 | a one-line field in a rename sheet |
 
 ### Pane header
 
@@ -365,6 +369,25 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `QuickConnect.width` | 320 | panel width |
 | `QuickConnect.topOffset` | 60 | gap below the key window's titlebar |
 | `Height.quickConnectRow` | 28 | a single-line result row |
+
+### Find
+
+| Token | Value | Use |
+|---|---|---|
+| `Find.barWidth` | 380 | the find bar's widest allowed width |
+| `Find.fieldMinWidth` | 180 | the search field's minimum width before the bar grows |
+
+### First run
+
+| Token | Value | Use |
+|---|---|---|
+| `FirstRun.icon` | 72 | the app icon above the welcome title |
+| `FirstRun.textWidth` | 340 | the explanation's preferred width |
+| `FirstRun.iconToTitle` | 14 | icon to title |
+| `FirstRun.detailToButton` | 20 | explanation to the button |
+| `FirstRun.buttonToHint` | 10 | button to the key hint |
+| `FirstRun.centerOffset` | 16 | the stack's optical centre above the middle |
+| `FirstRun.horizontalMargin` | 48 | minimum side margin in a narrow window |
 
 ### Toast
 

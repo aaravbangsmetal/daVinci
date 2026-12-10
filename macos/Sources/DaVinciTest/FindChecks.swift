@@ -167,6 +167,12 @@ enum FindChecks {
             "find: show installs the bar",
             controller.isVisible && controller.barView.superview === host
         )
+        host.layoutSubtreeIfNeeded()
+        check(
+            "find: the bar keeps its token width",
+            controller.barView.frame.width > 0
+                && controller.barView.frame.width <= DesignTokens.Find.barWidth + 0.5
+        )
         check(
             "find: the bar uses the system glass",
             DesignRenderChecks.glassProblems(

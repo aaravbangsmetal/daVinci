@@ -568,8 +568,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         alert.informativeText = "Use one lowercase word with letters only."
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        let field = NSTextField(frame: .zero)
         field.stringValue = current
+        field.sizeToFit()
+        field.frame.size.width = DesignTokens.Size.dialogFieldWidth
         field.setAccessibilityLabel("Session name")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
@@ -613,7 +615,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         extraHideDelegates[ObjectIdentifier(newWindow)] = hide
         extraWindows.append(newWindow)
         windowMenuController?.register(newWindow)
-        // This Mac's extra windows are sessions the device menu can list.
+        // The local Mac's extra windows are sessions the device menu can list.
         machines?.adopt(newWindow)
 
         do {
