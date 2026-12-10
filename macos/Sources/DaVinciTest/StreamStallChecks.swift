@@ -52,7 +52,7 @@ enum StreamStallChecks {
     private static func liveStress(_ check: (String, Bool) -> Void) {
         let duration = Double(ProcessInfo.processInfo.environment["DAVINCI_STRESS_SECONDS"] ?? "")
             .map { max(10, $0) } ?? 600
-        guard let session = try? TerminalWindowSession() else {
+        guard let session = try? TerminalWindowSession(forceNewWindow: true) else {
             check("stream: live stress allocates a session", false)
             return
         }
