@@ -54,10 +54,6 @@ enum DesignRenderChecks {
         }
 
         report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
-        report(
-            "pane progress: an unchanged value never repaints the indicator",
-            progressPollProblems()
-        )
 
         for appearance in Appearance.allCases {
             for panes in 1...5 {
@@ -168,21 +164,6 @@ enum DesignRenderChecks {
                 progressProblems(
                     determinate.card,
                     progress: .init(state: .normal, percent: 40)
-                )
-            )
-            // The same ring at a second reported percent, so the evidence
-            // shows the indicator following the program's value.
-            let advanced = renderPane(
-                focused: true,
-                appearance: appearance,
-                progress: WorkspacePaneProgress(state: .normal, percent: 70)
-            )
-            save(advanced.shot, "pane-determinate-70-\(appearance.name)", in: out)
-            report(
-                "pane determinate 70 \(appearance.name) shows the advanced value",
-                progressProblems(
-                    advanced.card,
-                    progress: .init(state: .normal, percent: 70)
                 )
             )
             let progressReduced = renderPane(
@@ -1977,112 +1958,6 @@ enum DesignRenderChecks {
             if !spinner.isAccessibilityElement() {
                 problems.append("the running spinner is not an accessibility element")
             }
-        }
-        return problems
-    }
-
-    /// A program reports progress through `pane.info`. An answer that carries
-    /// the same state and percent must not replace the SwiftUI ring's host,
-    /// and a program whose title animates must not stop its spinner. The
-    /// answers below are `pane.info` result dictionaries, so the check drives
-    /// the same values the poll applies.
-    static func progressPollProblems() -> [String] {
-        var problems: [String] = []
-        let size = NSRect(x: 0, y: 0, width: 600, height: 400)
-
-        let ringCard = WorkspacePaneCardView(
-            pane: WorkspaceID(high: 0, low: 12),
-            style: WorkspacePaneCardStyle.standard
-        )
-        ringCard.frame = size
-        let firstAnswer = PaneProgramInfo(result: [
-            "name": "codex",
-            "executable": "/usr/local/bin/codex",
-            "cwd": "/Users/example/src",
-            "title": "codex",
-            "progress": ["state": "normal", "percent": 40],
-        ])
-        var header = WorkspacePaneHeader(
-            title: "codex",
-            subtitle: "~/src",
-            progress: firstAnswer.progress
-        )
-        ringCard.apply(header: header, zoomed: false)
-        ringCard.layoutSubtreeIfNeeded()
-        let firstAssignments = ringCard.progressRootViewAssignmentsForChecks
-        if firstAssignments != 1 {
-            problems.append("the first value drew \(firstAssignments) rings, want 1")
-        }
-        // Consecutive answers that keep the percent; only the program's title
-        // moves, as a program that animates its title does.
-        for tick in 0..<8 {
-            header.title = "codex \(tick)"
-            ringCard.apply(header: header, zoomed: false)
-            ringCard.layoutSubtreeIfNeeded()
-        }
-        let steadyAssignments = ringCard.progressRootViewAssignmentsForChecks
-        if steadyAssignments != firstAssignments {
-            problems.append(
-                "\(steadyAssignments - firstAssignments) repaints for a value that did not change"
-            )
-        }
-        let ringLabel = progressIndicator(in: ringCard)?.accessibilityLabel() ?? "nil"
-        if !ringLabel.contains("codex 7") {
-            problems.append("the ring's spoken name did not follow the title: \(ringLabel)")
-        }
-        let nextAnswer = PaneProgramInfo(result: [
-            "name": "codex",
-            "executable": "/usr/local/bin/codex",
-            "cwd": "/Users/example/src",
-            "title": "codex 7",
-            "progress": ["state": "normal", "percent": 55],
-        ])
-        header.progress = nextAnswer.progress
-        ringCard.apply(header: header, zoomed: false)
-        ringCard.layoutSubtreeIfNeeded()
-        let changedAssignments = ringCard.progressRootViewAssignmentsForChecks
-        if changedAssignments != firstAssignments + 1 {
-            problems.append(
-                "a new value repainted \(changedAssignments - firstAssignments) times, want 1"
-            )
-        }
-
-        let spinnerCard = WorkspacePaneCardView(
-            pane: WorkspaceID(high: 0, low: 13),
-            style: WorkspacePaneCardStyle.standard
-        )
-        spinnerCard.frame = size
-        var spinnerHeader = WorkspacePaneHeader(
-            title: "codex",
-            subtitle: "~/src",
-            progress: WorkspacePaneProgress(state: .indeterminate)
-        )
-        spinnerCard.apply(header: spinnerHeader, zoomed: false)
-        spinnerCard.layoutSubtreeIfNeeded()
-        let firstStarts = spinnerCard.progressSpinnerStartsForChecks
-        let firstStops = spinnerCard.progressSpinnerStopsForChecks
-        if firstStarts != 1 || !spinnerCard.progressSpinnerIsRunningForChecks {
-            problems.append("the indeterminate spinner did not start")
-        }
-        for tick in 0..<8 {
-            spinnerHeader.title = "codex spinner \(tick)"
-            spinnerCard.apply(header: spinnerHeader, zoomed: false)
-            spinnerCard.layoutSubtreeIfNeeded()
-        }
-        let steadyStops = spinnerCard.progressSpinnerStopsForChecks
-        if steadyStops != firstStops {
-            problems.append(
-                "\(steadyStops - firstStops) stops while the value was unchanged"
-            )
-        }
-        if spinnerCard.progressSpinnerStartsForChecks != firstStarts
-            || !spinnerCard.progressSpinnerIsRunningForChecks
-        {
-            problems.append("the indeterminate spinner restarted")
-        }
-        let spinnerLabel = activityIndicator(in: spinnerCard)?.accessibilityLabel() ?? "nil"
-        if !spinnerLabel.contains("codex spinner 7") {
-            problems.append("the spinner's spoken name did not follow the title: \(spinnerLabel)")
         }
         return problems
     }

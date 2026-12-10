@@ -914,21 +914,6 @@ final class WorkspacePaneCardView: NSView {
     }
     /// The controls' configured symbol sizes, for checks.
     var headerControlSymbolSizes: [CGFloat] { header.controlSymbolPointSizes }
-    /// How many times a poll has replaced the determinate ring, for checks.
-    var progressRootViewAssignmentsForChecks: Int {
-        header.progressRootViewAssignmentsForChecks
-    }
-    /// The indeterminate spinner's start and stop counts, for checks.
-    var progressSpinnerStartsForChecks: Int {
-        header.progressSpinnerStartsForChecks
-    }
-    var progressSpinnerStopsForChecks: Int {
-        header.progressSpinnerStopsForChecks
-    }
-    /// True while the program's indeterminate spinner runs, for checks.
-    var progressSpinnerIsRunningForChecks: Bool {
-        header.activityRunningForChecks
-    }
     /// The header's right-click menu, for checks.
     var headerContextMenu: NSMenu { header.contextMenuForTesting }
     /// The path label's tooltip, for checks.
@@ -1345,7 +1330,7 @@ enum ProgramIconCache {
 
 /// What a program's progress report becomes in the header. A percent turns
 /// into the small circular indicator; without one, the native spinner runs.
-private struct ProgressPresentation: Equatable {
+private struct ProgressPresentation {
     var indeterminate = false
     var percent: Int?
     var paused = false
@@ -1424,17 +1409,6 @@ private final class WorkspacePaneHeaderView: NSView {
     private var progress: WorkspacePaneProgress?
     private var progressIsIndeterminate = false
     private var activityRunning = false
-    /// The value the determinate ring's SwiftUI host currently shows. An
-    /// unchanged value must not replace the host and restart its animation.
-    private var ringPresentation: ProgressPresentation?
-    /// How often a poll replaced the determinate ring's SwiftUI host, for the
-    /// progress checks. An unchanged value must never raise it.
-    private(set) var progressRootViewAssignmentsForChecks = 0
-    /// The indeterminate spinner's start and stop counts, for checks.
-    private(set) var progressSpinnerStartsForChecks = 0
-    private(set) var progressSpinnerStopsForChecks = 0
-    /// The spinner's real animation state, for checks.
-    var activityRunningForChecks: Bool { activityRunning }
     /// The card's live paper, so a control's fill follows a tone change.
     var paperColor: NSColor = .textBackgroundColor {
         didSet {
@@ -1746,36 +1720,27 @@ private final class WorkspacePaneHeaderView: NSView {
     /// own bundle icon, a browser's globe, or nothing.
     private func updateMark() {
         let chrome = WorkspaceChrome.current
+        activity.stopAnimation(nil)
+        activity.isHidden = true
+        activity.setAccessibilityElement(false)
+        progressHost.isHidden = true
+        progressHost.setAccessibilityElement(false)
         programIcon.isHidden = true
         programIcon.image = nil
         browserMarkImage.isHidden = true
+        progressIsIndeterminate = false
 
         if let progress {
             let presentation = ProgressPresentation(progress)
             let label = progressAccessibilityLabel(presentation)
             if let percent = presentation.percent, !presentation.indeterminate {
-                activity.isHidden = true
-                activity.setAccessibilityElement(false)
-                progressIsIndeterminate = false
-                // Replacing the host destroys the SwiftUI ring and restarts
-                // its animation, so it happens once per new value, never for
-                // a poll that carries the value already shown.
-                if ringPresentation != presentation {
-                    progressHost.rootView = AnyView(
-                        progressView(percent: percent, paused: presentation.paused)
-                    )
-                    ringPresentation = presentation
-                    progressRootViewAssignmentsForChecks += 1
-                }
+                progressHost.rootView = AnyView(progressView(percent: percent, paused: presentation.paused))
                 progressHost.isHidden = false
                 progressHost.setAccessibilityElement(true)
                 progressHost.setAccessibilityRole(.progressIndicator)
                 progressHost.setAccessibilityLabel(label)
                 progressHost.setAccessibilityValue("\(percent) percent")
             } else {
-                progressHost.isHidden = true
-                progressHost.setAccessibilityElement(false)
-                ringPresentation = nil
                 progressIsIndeterminate = true
                 activity.isHidden = false
                 activity.setAccessibilityElement(true)
@@ -1785,13 +1750,6 @@ private final class WorkspacePaneHeaderView: NSView {
             syncActivityAnimation()
             return
         }
-
-        activity.isHidden = true
-        activity.setAccessibilityElement(false)
-        progressHost.isHidden = true
-        progressHost.setAccessibilityElement(false)
-        progressIsIndeterminate = false
-        ringPresentation = nil
 
         if kind == .browser {
             browserMarkImage.image = NSImage(
@@ -1838,20 +1796,6 @@ private final class WorkspacePaneHeaderView: NSView {
         return AnyView(view)
     }
 
-    /// A program can animate its title. The title is live state, so the
-    /// spoken name follows it, but the progress host and the spinner stay
-    /// untouched.
-    private func updateProgressAccessibilityLabel() {
-        guard let progress else { return }
-        let presentation = ProgressPresentation(progress)
-        let label = progressAccessibilityLabel(presentation)
-        if presentation.indeterminate || presentation.percent == nil {
-            activity.setAccessibilityLabel(label)
-        } else {
-            progressHost.setAccessibilityLabel(label)
-        }
-    }
-
     private func progressAccessibilityLabel(_ presentation: ProgressPresentation) -> String {
         let program = titleLabel.stringValue
         var parts: [String] = []
@@ -1878,15 +1822,9 @@ private final class WorkspacePaneHeaderView: NSView {
         activityRunning = running
         if running {
             activity.startAnimation(nil)
-            progressSpinnerStartsForChecks += 1
         } else {
-            stopActivityAnimation()
+            activity.stopAnimation(nil)
         }
-    }
-
-    private func stopActivityAnimation() {
-        activity.stopAnimation(nil)
-        progressSpinnerStopsForChecks += 1
     }
 
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
@@ -1895,12 +1833,12 @@ private final class WorkspacePaneHeaderView: NSView {
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         subtitleLabel.toolTip = model.fullPath ?? model.subtitle
-        if executablePath != model.executable || progress != model.progress {
+        if executablePath != model.executable || progress != model.progress
+            || (previousTitle != model.title && progress != nil)
+        {
             executablePath = model.executable
             progress = model.progress
             updateMark()
-        } else if previousTitle != model.title, progress != nil {
-            updateProgressAccessibilityLabel()
         }
         (closeButton as? HeaderButton)?.setHeaderEnabled(model.closeEnabled)
         self.zoomed = zoomed
