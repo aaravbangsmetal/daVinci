@@ -162,6 +162,12 @@ enum StreamStallChecks {
                 samples += 1
                 if let drawn, drawn >= daemon - 1 { continue }
                 staleSamples += 1
+                if staleSamples <= 5 {
+                    print(
+                        "stale: pane=\(paneID.suffix(4)) mirror=\(drawn.map(String.init) ?? "none") "
+                            + "daemon=\(daemon)"
+                    )
+                }
             }
         }
 
@@ -206,8 +212,10 @@ enum StreamStallChecks {
     }
 
     private static func stamp(in text: String) -> Int? {
+        // A wrapped line splits the stamp across rows and pads the tail with
+        // spaces. Remove the whitespace first so the digits join again.
         var best: Int?
-        var rest = text[...]
+        var rest = text.filter { !$0.isWhitespace }[...]
         while let range = rest.range(of: "STAMP") {
             let digits = rest[range.upperBound...].prefix { $0.isNumber }
             if let value = Int(digits) {
