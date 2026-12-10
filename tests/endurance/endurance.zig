@@ -368,7 +368,7 @@ fn spawnPane(loop: *EventLoop, index: usize, flood: bool) !Slot {
     errdefer if (!handed_off) owned.abort();
     const handle = try loop.addChild(owned);
     handed_off = true;
-    const pane = try Pane.init(allocator, loop, handle, daemon.model.Id.fromInt(@intCast(index + 1)), initial_size);
+    const pane = try Pane.init(allocator, loop, handle, daemon.model.Id.fromInt(@intCast(index + 1)), initial_size, null);
     return .{ .handle = handle, .pane = pane, .flood = flood };
 }
 
