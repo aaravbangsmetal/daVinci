@@ -145,13 +145,15 @@ public struct WorkspaceChrome: @unchecked Sendable {
         structuralDuration: 0.2,
         focusVeil: fallbackWindowTone,
         panePaper: fallbackPanePaper,
-        focusedPaper: fallbackPanePaper,
-        paneTintAlpha: 0.84,
+        focusedPaper: fallbackFocusedPaper,
+        paneTintAlpha: 0.80,
         makePaneSurface: { _, radius, _ in
             let fallback = NSVisualEffectView()
             fallback.material = .underWindowBackground
             fallback.blendingMode = .behindWindow
-            fallback.state = .followsWindowActiveState
+            // The pane content keeps its tone when the window resigns key;
+            // only AppKit's own window chrome dims.
+            fallback.state = .active
             fallback.wantsLayer = true
             fallback.layer?.cornerRadius = radius
             fallback.layer?.cornerCurve = .continuous
@@ -176,33 +178,40 @@ public struct WorkspaceChrome: @unchecked Sendable {
         }
     )
 
-    /// The window base tone with the behind-window material's measured step,
-    /// without importing the token module into the standalone Workspace build.
+    /// The window base tone, without importing the token module into the
+    /// standalone Workspace build: the system's behind-window tone in dark and
+    /// the darker window background in light.
     static var fallbackWindowTone: NSColor {
         NSColor(name: nil) { appearance in
             var result = NSColor.windowBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                result = NSColor.windowBackgroundColor.blended(
-                    withFraction: 0.05,
-                    of: dark ? .white : .black
-                ) ?? result
+                if dark {
+                    result = .underPageBackgroundColor
+                } else if let base = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                    .usingColorSpace(.sRGB) {
+                    result = base.blended(withFraction: 0.02, of: .black) ?? base
+                }
             }
             return result
         }
     }
 
-    /// The pane paper with the one dark-appearance tone step, without
-    /// importing the token module into the standalone Workspace build.
+    /// The pane paper is the system text background. The pane no longer takes
+    /// an extra dark step.
     static var fallbackPanePaper: NSColor {
+        .textBackgroundColor
+    }
+
+    /// The focused paper is the pane paper shaded toward black by the token
+    /// values. The standalone tests see the same step the app installs.
+    static var fallbackFocusedPaper: NSColor {
         NSColor(name: nil) { appearance in
             var paper = NSColor.textBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
-                guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
-                    return
-                }
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 paper = NSColor.textBackgroundColor.blended(
-                    withFraction: 0.1,
+                    withFraction: dark ? 0.12 : 0.075,
                     of: .black
                 ) ?? paper
             }

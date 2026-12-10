@@ -90,17 +90,23 @@ public enum TerminalColorScheme: UInt8, Sendable {
 }
 
 /// The one tone scale shared by the chrome and the terminal. The dark
-/// appearance sits one step deeper: surface colours and the ANSI palette are
-/// multiplied toward black in sRGB, while the system label colours, the accent
-/// and the light appearance stay as they are. The scale lives here because the
-/// terminal module cannot see the chrome tokens; `DesignTokens.Surface` uses
-/// the same value through `darkened`.
+/// appearance keeps a deeper selection and ANSI palette, while the pane paper
+/// and the terminal paper are the system paper itself. The scale lives here
+/// because the terminal module cannot see the chrome tokens;
+/// `DesignTokens.Surface` uses the same paper through `panePaper`.
 public enum Tone {
-    /// The dark appearance's depth: a ten percent step toward black.
+    /// The dark appearance's depth for the terminal's selection and ANSI
+    /// palette: a ten percent step toward black. The pane paper no longer
+    /// takes this step; it is the system paper in both appearances.
     public static let darkModeScale: CGFloat = 0.9
 
     /// The WCAG AA floor for body text on the terminal paper.
     public static let minimumTextContrast: Double = 4.5
+
+    /// The pane paper both the chrome and the terminal use. It is the system
+    /// text background, so light, dark and Increase Contrast agree and a
+    /// program's colour queries report the paper the viewer sees.
+    public static var panePaper: NSColor { .textBackgroundColor }
 
     /// A semantic colour, one scale deeper in the dark appearance only. The
     /// result stays dynamic; resolve it inside
@@ -169,8 +175,9 @@ public enum Tone {
 /// system colours so the grid blends with the pane material and follows the
 /// accent colour and Increase Contrast. ANSI entries have no system equivalent
 /// that stays readable on both surfaces, so they are original values checked
-/// for contrast by the theme tests. The dark palette takes the one `Tone` step;
-/// the light palette does not move.
+/// for contrast by the theme tests. The dark palette takes the one `Tone` step
+/// on its selection and ANSI entries; the background is the system pane paper
+/// and the light palette does not move.
 public enum TerminalTheme {
     public static var daylight: TerminalPalette { palette(for: .light) }
     public static var midnight: TerminalPalette { palette(for: .dark) }
@@ -192,7 +199,7 @@ public enum TerminalTheme {
             return resolved
         }
         let dark = variant == .dark
-        let background = dark ? Tone.scaled(resolve(.textBackgroundColor)) : resolve(.textBackgroundColor)
+        let background = resolve(Tone.panePaper)
         let cursor = resolve(.controlAccentColor)
         // Whichever system text colour reads best on the accent block.
         let inks = [resolve(.textColor), resolve(.textBackgroundColor)]
