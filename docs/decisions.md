@@ -417,9 +417,11 @@ darker, and one even gap at every edge and during divider drags.
   unchanged; only the paper moves. `Tone.panePaper` is the one source the
   chrome, the terminal and the `theme.set` reply read.
 - **Window base.** The gap is the system's behind-window tone: the under-page
-  background in dark (`#282828`, lum 40) and the window background 2% deeper
-  in light (`#E8E8E8`, lum 232). Cards measure within 1 level of the contract
-  and at least 6 levels from the gap in both appearances.
+  background in dark (`#282828`, lum 40), and in light the average of the
+  selected-content grey and the window background (`#E4E4E4`, lum 228). The
+  raw window background is 251 on macOS 26 and 236 on 27; the average keeps
+  the gap in the measured 228–236 band on both. Cards measure within 1 level
+  of the contract and at least 6 levels from the gap in both appearances.
 - **Glass.** The pane tint drops from 0.84 to 0.80. Measured over a black and
   a white backdrop, the default text keeps 13.2:1 and 7.1:1 in dark and 9.2:1
   and 13.8:1 in light, so the system rim and backdrop shift stay visible

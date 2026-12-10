@@ -188,9 +188,11 @@ public struct WorkspaceChrome: @unchecked Sendable {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 if dark {
                     result = .underPageBackgroundColor
-                } else if let base = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
-                    .usingColorSpace(.sRGB) {
-                    result = base.blended(withFraction: 0.02, of: .black) ?? base
+                } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
+                    .usingColorSpace(.sRGB),
+                    let window = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                        .usingColorSpace(.sRGB) {
+                    result = selected.blended(withFraction: 0.5, of: window) ?? selected
                 }
             }
             return result
