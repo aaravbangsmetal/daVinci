@@ -848,6 +848,8 @@ final class WorkspacePaneCardView: NSView {
                 : paperHost.frame == bounds
         }
     }
+    /// The surface the card installed for Glass, for the tone checks.
+    var paneSurfaceViewForChecks: NSView? { surfaceHost }
     /// The veil's own hit test, for checks that the mouse passes through.
     func veilHitTest(_ point: NSPoint) -> NSView? { veil.hitTest(point) }
     /// True for the focused pane and a lone pane, for checks.
