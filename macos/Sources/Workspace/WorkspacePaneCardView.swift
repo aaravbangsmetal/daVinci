@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Colours and control metrics for pane chrome. The app installs the
 /// values from its design tokens at launch; Workspace cannot import them
@@ -18,8 +19,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var controlSize: CGFloat
     /// A header control's symbol size inside the control box.
     public var symbolPointSize: CGFloat
-    /// The rounded hover and pressed fill under one control.
-    public var headerControlRadius: CGFloat
+    /// The foreground program's icon size in the header's leading slot.
+    public var programIconSize: CGFloat
     /// Gap between the standard window buttons and the first header's content.
     public var windowButtonGap: CGFloat
     public var paneInset: CGFloat
@@ -47,9 +48,14 @@ public struct WorkspaceChrome: @unchecked Sendable {
     /// The system pane surface. The app installs `GlassSurface.makePane`; the
     /// fallback keeps the standalone tests on the semantic material.
     public var makePaneSurface: @MainActor (NSView, CGFloat, NSColor) -> WorkspacePaneSurface
-    /// The rounded hover and pressed fills under one control.
-    public var headerControlHover: NSColor
-    public var headerControlPressed: NSColor
+    /// How far the pane paper moves toward the label colour under one control
+    /// while the pointer is over it, and while it is pressed. Fractions let
+    /// the card blend its own live paper instead of a fixed token colour.
+    public var headerControlHover: CGFloat
+    public var headerControlPressed: CGFloat
+    /// The stronger steps Increase Contrast asks for.
+    public var headerControlHoverIncreaseContrast: CGFloat
+    public var headerControlPressedIncreaseContrast: CGFloat
     /// Applies the token pane edge, or removes it, in the current appearance.
     public var applyEdge: @MainActor (NSView, Bool) -> Void
 
@@ -62,7 +68,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerControls: CGFloat,
         controlSize: CGFloat,
         symbolPointSize: CGFloat,
-        headerControlRadius: CGFloat,
+        programIconSize: CGFloat,
         windowButtonGap: CGFloat,
         paneInset: CGFloat,
         paneGap: CGFloat,
@@ -78,8 +84,10 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusedPaper: NSColor,
         paneTintAlpha: CGFloat,
         makePaneSurface: @escaping @MainActor (NSView, CGFloat, NSColor) -> WorkspacePaneSurface,
-        headerControlHover: NSColor,
-        headerControlPressed: NSColor,
+        headerControlHover: CGFloat,
+        headerControlPressed: CGFloat,
+        headerControlHoverIncreaseContrast: CGFloat,
+        headerControlPressedIncreaseContrast: CGFloat,
         applyEdge: @escaping @MainActor (NSView, Bool) -> Void
     ) {
         self.headerFont = headerFont
@@ -90,7 +98,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.headerControls = headerControls
         self.controlSize = controlSize
         self.symbolPointSize = symbolPointSize
-        self.headerControlRadius = headerControlRadius
+        self.programIconSize = programIconSize
         self.windowButtonGap = windowButtonGap
         self.paneInset = paneInset
         self.paneGap = paneGap
@@ -108,6 +116,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.makePaneSurface = makePaneSurface
         self.headerControlHover = headerControlHover
         self.headerControlPressed = headerControlPressed
+        self.headerControlHoverIncreaseContrast = headerControlHoverIncreaseContrast
+        self.headerControlPressedIncreaseContrast = headerControlPressedIncreaseContrast
         self.applyEdge = applyEdge
     }
 
@@ -122,7 +132,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerControls: 2,
         controlSize: 22,
         symbolPointSize: 11,
-        headerControlRadius: 6,
+        programIconSize: 16,
         windowButtonGap: 12,
         paneInset: 6,
         paneGap: 6,
@@ -148,8 +158,10 @@ public struct WorkspaceChrome: @unchecked Sendable {
             fallback.layer?.masksToBounds = true
             return WorkspacePaneSurface(view: fallback, appliesTint: false, installsContent: false)
         },
-        headerControlHover: .tertiarySystemFill,
-        headerControlPressed: .secondarySystemFill,
+        headerControlHover: 0.06,
+        headerControlPressed: 0.10,
+        headerControlHoverIncreaseContrast: 0.12,
+        headerControlPressedIncreaseContrast: 0.18,
         applyEdge: { view, shows in
             view.wantsLayer = true
             guard let layer = view.layer else { return }
@@ -293,16 +305,43 @@ public struct WorkspacePaneCardStyle: Equatable, Sendable {
     }
 }
 
+/// A program's progress report, from the pane's foreground program.
+///
+/// Only the program can say it is working: the header draws progress for these
+/// values and never guesses from output.
+public struct WorkspacePaneProgress: Equatable, Sendable {
+    public enum State: String, Equatable, Sendable {
+        case normal
+        case error
+        case indeterminate
+        case paused
+    }
+
+    public var state: State
+    /// The completed share, 0–100, when the program supplied one.
+    public var percent: Int?
+
+    public init(state: State, percent: Int? = nil) {
+        self.state = state
+        self.percent = percent.map { min(100, max(0, $0)) }
+    }
+}
+
 /// What a pane header shows. The host owns the facts; the card only draws them.
 public struct WorkspacePaneHeader: Equatable, Sendable {
+    /// The program's title or display name. Empty until the pane answers.
     public var title: String
     /// The path as shown beside the title, with the home directory shortened.
     public var subtitle: String?
     /// The untruncated path for the path label's tooltip.
     public var fullPath: String?
-    /// True while the foreground program is actively producing output. The
-    /// header shows a small native spinner before the title.
-    public var isBusy: Bool
+    /// The foreground program's executable, when the daemon reports one. Only
+    /// a program bundled as an app has an icon to show.
+    public var executable: String?
+    /// The program's own progress report, when it made one.
+    public var progress: WorkspacePaneProgress?
+    /// Close is unavailable on the only pane of a window.
+    public var closeEnabled: Bool
     /// The display form of a bound shortcut, per command. A command without
     /// an entry shows no chord.
     public var shortcuts: [WorkspacePaneHeaderCommand: String]
@@ -311,14 +350,18 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         title: String,
         subtitle: String? = nil,
         fullPath: String? = nil,
-        shortcuts: [WorkspacePaneHeaderCommand: String] = [:],
-        isBusy: Bool = false
+        executable: String? = nil,
+        progress: WorkspacePaneProgress? = nil,
+        closeEnabled: Bool = true,
+        shortcuts: [WorkspacePaneHeaderCommand: String] = [:]
     ) {
         self.title = title
         self.subtitle = subtitle
         self.fullPath = fullPath
+        self.executable = executable
+        self.progress = progress
+        self.closeEnabled = closeEnabled
         self.shortcuts = shortcuts
-        self.isBusy = isBusy
     }
 }
 
@@ -533,6 +576,7 @@ final class WorkspacePaneCardView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("pane.card")
         header.padding = style.padding
+        header.paperColor = paperColor
         configureSurface(force: true)
         applyStyle()
     }
@@ -616,6 +660,11 @@ final class WorkspacePaneCardView: NSView {
     /// clear. The terminal stays transparent in Glass so nothing is painted
     /// twice.
     private func updatePaperLayer() {
+        // The controls blend their fill from the card's live paper, so a tone
+        // or focus change reaches them without a second colour source.
+        if header.paperColor != paperColor {
+            header.paperColor = paperColor
+        }
         let material = effectivePaneMaterial
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.clear.cgColor
@@ -982,14 +1031,20 @@ final class PaneFocusVeil: NSView {
 
 
 /// A pane header control acts on the first click in an inactive window, as a
-/// title-bar control does, instead of only activating the window. Its rounded
+/// title-bar control does, instead of only activating the window. Its circular
 /// layer fill and glyph step up from the quiet rest state while the pointer is
-/// inside, and step further while it is pressed.
+/// inside, and step further while it is pressed. The pointer is re-read after
+/// layout and actions, because AppKit can move or unhide the button without a
+/// matching `mouseExited`.
 @MainActor
 private final class HeaderButton: NSButton {
     private var hoverTracking: NSTrackingArea?
+    private var windowObservers: [NSObjectProtocol] = []
+    private var hoverPreview: Bool?
     private var isHovering = false
     private var isPressed = false
+    /// The paper behind the control, updated by the card at draw time.
+    var paperColor: NSColor = .textBackgroundColor
     /// The configured symbol size, for the header checks.
     var symbolPointSize: CGFloat = 0
 
@@ -1009,15 +1064,86 @@ private final class HeaderButton: NSButton {
         )
         addTrackingArea(area)
         hoverTracking = area
+        refreshHoverFromPointer()
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovering(true) }
-    override func mouseExited(with event: NSEvent) { setHovering(false) }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll(keepingCapacity: true)
+        guard let window else {
+            refreshHoverFromPointer()
+            return
+        }
+        let center = NotificationCenter.default
+        windowObservers.append(center.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.hoverPreview = nil
+                self?.setHovering(false)
+                self?.setPressed(false)
+            }
+        })
+        windowObservers.append(center.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshHoverFromPointer() }
+        })
+        refreshHoverFromPointer()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        hoverPreview = nil
+        setHovering(false)
+        setPressed(false)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshHoverFromPointer()
+    }
+
+    override func layout() {
+        super.layout()
+        refreshHoverFromPointer()
+        updateFill()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        refreshHoverFromPointer()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        setHovering(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovering(false)
+    }
 
     override func mouseDown(with event: NSEvent) {
         setPressed(true)
         super.mouseDown(with: event)
         setPressed(false)
+        refreshHoverFromPointer()
+    }
+
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        hoverPreview = nil
+        let handled = super.sendAction(action, to: target)
+        // A click can split the pane and move this button; the pointer's real
+        // place decides the fill, not the stale tracking state.
+        refreshHoverFromPointer()
+        return handled
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1025,45 +1151,182 @@ private final class HeaderButton: NSButton {
         updateFill()
     }
 
+    /// Re-read the pointer from the window, not from enter/exit events. A
+    /// relayout, a key-window change or a split can otherwise leave a hover
+    /// fill on with the pointer somewhere else.
+    func refreshHoverFromPointer() {
+        if let hoverPreview {
+            setHovering(hoverPreview)
+            return
+        }
+        guard isEnabled, let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
+            setHovering(false)
+            return
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHovering(bounds.contains(point))
+    }
+
+    /// A code-level pointer state for the offscreen evidence renders. It wins
+    /// over the real pointer until the render clears it.
+    func setHoverPreview(_ hovered: Bool) {
+        hoverPreview = hovered
+        setHovering(hovered)
+    }
+
+    /// The only path that changes a header control's availability, so the
+    /// fill and the pointer state always match `isEnabled`.
+    func setHeaderEnabled(_ enabled: Bool) {
+        guard isEnabled != enabled else { return }
+        isEnabled = enabled
+        if !enabled {
+            isPressed = false
+            isHovering = false
+        }
+        updateFill()
+        refreshHoverFromPointer()
+    }
+
     func setHovering(_ hovering: Bool) {
+        guard isEnabled else {
+            if isHovering {
+                isHovering = false
+                updateFill()
+            }
+            return
+        }
         guard isHovering != hovering else { return }
         isHovering = hovering
         updateFill()
     }
 
     func setPressed(_ pressed: Bool) {
+        let pressed = pressed && isEnabled
         guard isPressed != pressed else { return }
         isPressed = pressed
         updateFill()
     }
 
     /// At rest the control is a dim glyph with no fill. Hover and press lift
-    /// the glyph and add the rounded paper blend underneath.
+    /// the glyph and add a circular blend of the card's own paper toward the
+    /// label, so light goes slightly darker and dark slightly lighter.
     func updateFill() {
         let chrome = WorkspaceChrome.current
-        contentTintColor = isHovering || isPressed ? .labelColor : .tertiaryLabelColor
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.cornerRadius = chrome.headerControlRadius
-        let fill: NSColor
-        if isPressed {
-            fill = chrome.headerControlPressed
-        } else if isHovering {
-            fill = chrome.headerControlHover
-        } else {
-            fill = .clear
+        layer?.cornerRadius = (bounds.height > 0 ? bounds.height : chrome.controlSize) / 2
+        guard isEnabled else {
+            contentTintColor = .quaternaryLabelColor
+            applyFill(.clear)
+            return
         }
+        contentTintColor = isHovering || isPressed ? .labelColor : .tertiaryLabelColor
+        let fraction: CGFloat
+        if isPressed {
+            fraction = WorkspaceMotion.increaseContrast
+                ? chrome.headerControlPressedIncreaseContrast
+                : chrome.headerControlPressed
+        } else if isHovering {
+            fraction = WorkspaceMotion.increaseContrast
+                ? chrome.headerControlHoverIncreaseContrast
+                : chrome.headerControlHover
+        } else {
+            applyFill(.clear)
+            return
+        }
+        var fill = paperColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let paper = paperColor.usingColorSpace(.sRGB) ?? paperColor
+            let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .labelColor
+            fill = paper.blended(withFraction: fraction, of: label) ?? paper
+        }
+        applyFill(fill)
+    }
+
+    private func applyFill(_ fill: NSColor) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = fill.cgColor
         }
     }
 }
 
-/// The title line: a kind mark, the program name, the folder, then the
-/// control cluster. The mark and the title share a horizontal stack; the
-/// cluster sits at the trailing edge. Auto Layout decides how much text fits,
-/// so the controls never overlap it, and the header view itself stays
-/// frame-placed by the card.
+/// Resolves and caches a foreground program's bundle icon. The lookup runs
+/// off the main thread once per bundle; the header redraws when it lands.
+@MainActor
+enum ProgramIconCache {
+    static let limit = 32
+    private struct Box: @unchecked Sendable {
+        let image: NSImage?
+    }
+    private static var cache: [String: Box] = [:]
+    private static var loading: Set<String> = []
+
+    /// The bundle path for an executable inside an application bundle, or nil
+    /// for every other program. Only an app's own icon is shown; a bare
+    /// executable gets no invented glyph.
+    static func bundlePath(forExecutable path: String?) -> String? {
+        guard let path, path.hasPrefix("/"),
+              let marker = path.range(of: ".app/Contents/")
+        else { return nil }
+        return String(path[..<marker.lowerBound]) + ".app"
+    }
+
+    static func icon(
+        forExecutable path: String?,
+        loaded: @escaping @MainActor () -> Void
+    ) -> NSImage? {
+        guard let bundlePath = bundlePath(forExecutable: path) else { return nil }
+        if let cached = cache[bundlePath] {
+            return cached.image
+        }
+        guard loading.insert(bundlePath).inserted else { return nil }
+        Task.detached(priority: .utility) {
+            let box = Box(image: NSWorkspace.shared.icon(forFile: bundlePath))
+            await MainActor.run {
+                if cache.count >= limit { cache.removeAll(keepingCapacity: true) }
+                cache[bundlePath] = box
+                loading.remove(bundlePath)
+                loaded()
+            }
+        }
+        return nil
+    }
+
+    static func iconIfCached(forExecutable path: String?) -> NSImage? {
+        guard let bundlePath = bundlePath(forExecutable: path) else { return nil }
+        return cache[bundlePath]?.image
+    }
+}
+
+/// What a program's progress report becomes in the header. A percent turns
+/// into the small circular indicator; without one, the native spinner runs.
+private struct ProgressPresentation {
+    var indeterminate = false
+    var percent: Int?
+    var paused = false
+    var error = false
+
+    init(_ progress: WorkspacePaneProgress) {
+        error = progress.state == .error
+        paused = progress.state == .paused
+        switch progress.state {
+        case .indeterminate:
+            indeterminate = true
+        case .normal, .error, .paused:
+            if let value = progress.percent {
+                percent = value
+            } else {
+                indeterminate = true
+            }
+        }
+    }
+}
+
+/// The title line: the program's progress or icon, its title, the folder,
+/// then the control cluster. The leading slot and the title share a horizontal
+/// stack; the cluster sits at the trailing edge. Auto Layout decides how much
+/// text fits, so the controls never overlap it, and the header view itself
+/// stays frame-placed by the card.
 ///
 /// Controls show on the active pane and while the pointer is over the pane.
 @MainActor
@@ -1101,16 +1364,31 @@ private final class WorkspacePaneHeaderView: NSView {
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
     private let markHost = NSView()
-    private let markLabel = NSTextField(labelWithString: ">_")
-    private let markImage = NSImageView()
+    private let browserMarkImage = NSImageView()
+    private let programIcon = NSImageView()
     private let activity = NSProgressIndicator()
+    private let progressHost = NSHostingView(rootView: AnyView(EmptyView()))
     private let controlStack: NSStackView
     private let buttons: [NSButton]
     private var zoomButton: NSButton { buttons[2] }
+    private var closeButton: NSButton { buttons[3] }
     private var isHovering = false
     private var isActive = true
-    private var showsActivity = false
     private var zoomed = false
+    private var executablePath: String?
+    private var progress: WorkspacePaneProgress?
+    private var progressIsIndeterminate = false
+    private var activityRunning = false
+    /// The card's live paper, so a control's fill follows a tone change.
+    var paperColor: NSColor = .textBackgroundColor {
+        didSet {
+            for button in buttons {
+                guard let button = button as? HeaderButton else { continue }
+                button.paperColor = paperColor
+                button.updateFill()
+            }
+        }
+    }
     private let clusterWidth: CGFloat
     private var markSlotWidth: CGFloat = 0
     private var usesTrailingAnchor = true
@@ -1198,44 +1476,54 @@ private final class WorkspacePaneHeaderView: NSView {
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(subtitleLabel)
 
-        // The kind mark and the activity spinner share one leading slot, so
-        // starting work replaces the mark without moving the title.
-        markLabel.font = Self.markFont(from: chrome.headerFont)
-        markLabel.textColor = .secondaryLabelColor
-        markLabel.maximumNumberOfLines = 1
-        markLabel.setAccessibilityElement(false)
-        markLabel.setAccessibilityIdentifier("pane.header.mark")
-        markImage.contentTintColor = .secondaryLabelColor
-        markImage.imageScaling = .scaleProportionallyDown
-        markImage.setAccessibilityElement(false)
-        markImage.setAccessibilityIdentifier("pane.header.markImage")
+        // One leading slot: the program's progress, then its bundle icon,
+        // then the browser's globe, otherwise nothing. The title starts at
+        // the slot when it exists and at the padding when it does not.
+        browserMarkImage.contentTintColor = .secondaryLabelColor
+        browserMarkImage.imageScaling = .scaleProportionallyDown
+        browserMarkImage.setAccessibilityElement(false)
+        browserMarkImage.setAccessibilityIdentifier("pane.header.markImage")
+        programIcon.imageScaling = .scaleProportionallyUpOrDown
+        programIcon.setAccessibilityElement(false)
+        programIcon.setAccessibilityIdentifier("pane.header.programIcon")
 
         markHost.translatesAutoresizingMaskIntoConstraints = false
         markHost.setAccessibilityElement(false)
-        markHost.addSubview(markLabel)
-        markHost.addSubview(markImage)
-        markLabel.translatesAutoresizingMaskIntoConstraints = false
-        markImage.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            markLabel.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
-            markLabel.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
-            markImage.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
-            markImage.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
-        ])
+        markHost.addSubview(browserMarkImage)
+        markHost.addSubview(programIcon)
+        for icon in [browserMarkImage, programIcon] {
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
+                icon.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: chrome.programIconSize),
+                icon.heightAnchor.constraint(equalToConstant: chrome.programIconSize),
+            ])
+        }
 
-        // A native spinner for a busy program. It keeps its intrinsic width
-        // while stopped and sits in the mark's slot, so the title never shifts.
+        // A native spinner for program-reported indeterminate progress.
         activity.style = .spinning
         activity.controlSize = .small
         activity.isDisplayedWhenStopped = false
         activity.translatesAutoresizingMaskIntoConstraints = false
-        activity.setAccessibilityLabel("Program running")
         activity.setAccessibilityIdentifier("pane.header.activity")
         activity.setAccessibilityElement(false)
         markHost.addSubview(activity)
         NSLayoutConstraint.activate([
             activity.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
             activity.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+        ])
+
+        // A small circular determinate indicator, from the system control.
+        progressHost.translatesAutoresizingMaskIntoConstraints = false
+        progressHost.setAccessibilityElement(false)
+        progressHost.setAccessibilityIdentifier("pane.header.progress")
+        markHost.addSubview(progressHost)
+        NSLayoutConstraint.activate([
+            progressHost.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
+            progressHost.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+            progressHost.widthAnchor.constraint(equalToConstant: chrome.programIconSize),
+            progressHost.heightAnchor.constraint(equalToConstant: chrome.programIconSize),
         ])
 
         addSubview(markHost)
@@ -1303,13 +1591,6 @@ private final class WorkspacePaneHeaderView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
-    }
-
-    /// The prompt mark uses the title's face in its monospaced design, so the
-    /// two characters sit on the type scale instead of a fixed size.
-    private static func markFont(from font: NSFont) -> NSFont {
-        guard let descriptor = font.fontDescriptor.withDesign(.monospaced) else { return font }
-        return NSFont(descriptor: descriptor, size: font.pointSize) ?? font
     }
 
     private static func makeButton(symbol: String, label: String, identifier: String) -> HeaderButton {
@@ -1385,9 +1666,10 @@ private final class WorkspacePaneHeaderView: NSView {
         let fits = bounds.width >= padding * 2 + clusterWidth
         let markWidthValue = markSlotWidth
         // Keep a readable title slot beside the cluster; below that, drop the
-        // kind mark so the title can use the leading padding.
+        // leading slot so the title can use the leading padding. With no
+        // progress, program icon or browser globe, the slot is already gone.
         let titleMinimum = WorkspaceChrome.current.controlSize
-        let reserves = fits
+        let reserves = markWidthValue > 0 && fits
             && bounds.width >= titleLeading + markWidthValue
                 + WorkspaceChrome.current.titleMark + clusterWidth
                 + WorkspaceChrome.current.textGap + titleMinimum
@@ -1401,53 +1683,134 @@ private final class WorkspacePaneHeaderView: NSView {
         markHost.isHidden = !reserves
         textAfterMark?.isActive = reserves
         textLeading?.isActive = !reserves
-        updateMarkVisibility()
+        syncActivityAnimation()
     }
 
-    /// The mark is the kind glyph while idle and the spinner while busy.
+    /// One leading slot, in the order the program owns it: its progress, its
+    /// own bundle icon, a browser's globe, or nothing.
     private func updateMark() {
         let chrome = WorkspaceChrome.current
-        markLabel.isHidden = kind != .terminal
-        markImage.isHidden = kind != .browser
+        activity.stopAnimation(nil)
+        activity.isHidden = true
+        activity.setAccessibilityElement(false)
+        progressHost.isHidden = true
+        progressHost.setAccessibilityElement(false)
+        programIcon.isHidden = true
+        programIcon.image = nil
+        browserMarkImage.isHidden = true
+        progressIsIndeterminate = false
+
+        if let progress {
+            let presentation = ProgressPresentation(progress)
+            let label = progressAccessibilityLabel(presentation)
+            if let percent = presentation.percent, !presentation.indeterminate {
+                progressHost.rootView = AnyView(progressView(percent: percent, paused: presentation.paused))
+                progressHost.isHidden = false
+                progressHost.setAccessibilityElement(true)
+                progressHost.setAccessibilityRole(.progressIndicator)
+                progressHost.setAccessibilityLabel(label)
+                progressHost.setAccessibilityValue("\(percent) percent")
+            } else {
+                progressIsIndeterminate = true
+                activity.isHidden = false
+                activity.setAccessibilityElement(true)
+                activity.setAccessibilityLabel(label)
+            }
+            updateSlotWidth(chrome.programIconSize)
+            syncActivityAnimation()
+            return
+        }
+
         if kind == .browser {
-            markImage.image = NSImage(
+            browserMarkImage.image = NSImage(
                 systemSymbolName: "globe",
                 accessibilityDescription: nil
             )
-            markImage.symbolConfiguration = .init(
+            browserMarkImage.symbolConfiguration = .init(
                 pointSize: chrome.symbolPointSize,
                 weight: .regular
             )
+            browserMarkImage.isHidden = false
+            updateSlotWidth(chrome.programIconSize)
+            syncActivityAnimation()
+            return
+        }
+
+        let bundledProgram = ProgramIconCache.bundlePath(forExecutable: executablePath) != nil
+        guard bundledProgram else {
+            updateSlotWidth(0)
+            syncActivityAnimation()
+            return
+        }
+        // Reserve the slot while the icon loads, so the title does not move
+        // when it arrives. Only an app-bundle executable gets an icon.
+        if let icon = ProgramIconCache.iconIfCached(forExecutable: executablePath) {
+            programIcon.image = icon
+            programIcon.isHidden = false
         } else {
-            markLabel.font = Self.markFont(from: chrome.headerFont)
+            _ = ProgramIconCache.icon(forExecutable: executablePath) { [weak self] in
+                self?.updateMark()
+            }
         }
-        let markWidthValue = max(
-            max(markLabel.intrinsicContentSize.width, markImage.intrinsicContentSize.width),
-            activity.intrinsicContentSize.width
-        )
-        activity.isHidden = !showsActivity
-        if abs(markWidthValue - markSlotWidth) > 0.01 {
-            markSlotWidth = markWidthValue
-            updateControlAnchors(force: true)
+        updateSlotWidth(chrome.programIconSize)
+        syncActivityAnimation()
+    }
+
+    private func progressView(percent: Int, paused: Bool) -> some View {
+        let view = ProgressView(value: Double(percent), total: 100)
+            .progressViewStyle(.circular)
+            .controlSize(.small)
+        if paused {
+            return AnyView(view.tint(Color(nsColor: .secondaryLabelColor)))
         }
-        updateMarkVisibility()
+        return AnyView(view)
+    }
+
+    private func progressAccessibilityLabel(_ presentation: ProgressPresentation) -> String {
+        let program = titleLabel.stringValue
+        var parts: [String] = []
+        if !program.isEmpty { parts.append(program) }
+        if let percent = presentation.percent, !presentation.indeterminate {
+            parts.append("\(percent) percent")
+        } else {
+            parts.append("in progress")
+        }
+        if presentation.error { parts.append("error") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func updateSlotWidth(_ width: CGFloat) {
+        let value = max(0, width)
+        guard abs(value - markSlotWidth) > 0.01 else { return }
+        markSlotWidth = value
+        updateControlAnchors(force: true)
+    }
+
+    private func syncActivityAnimation() {
+        let running = progressIsIndeterminate && reservesMark && !markHost.isHidden
+        guard running != activityRunning else { return }
+        activityRunning = running
+        if running {
+            activity.startAnimation(nil)
+        } else {
+            activity.stopAnimation(nil)
+        }
     }
 
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
+        let previousTitle = titleLabel.stringValue
         titleLabel.stringValue = model.title
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         subtitleLabel.toolTip = model.fullPath ?? model.subtitle
-        if model.isBusy != showsActivity {
-            showsActivity = model.isBusy
-            activity.setAccessibilityElement(showsActivity)
-            if showsActivity {
-                activity.startAnimation(nil)
-            } else {
-                activity.stopAnimation(nil)
-            }
-            updateMarkVisibility()
+        if executablePath != model.executable || progress != model.progress
+            || (previousTitle != model.title && progress != nil)
+        {
+            executablePath = model.executable
+            progress = model.progress
+            updateMark()
         }
+        (closeButton as? HeaderButton)?.setHeaderEnabled(model.closeEnabled)
         self.zoomed = zoomed
         zoomMenuItem?.state = zoomed ? .on : .off
         let zoomTitle = zoomed ? "Restore Pane" : "Zoom Pane"
@@ -1470,13 +1833,6 @@ private final class WorkspacePaneHeaderView: NSView {
         needsLayout = true
     }
 
-    private func updateMarkVisibility() {
-        let showsMark = reservesMark && !showsActivity
-        markLabel.isHidden = !showsMark || kind != .terminal
-        markImage.isHidden = !showsMark || kind != .browser
-        activity.isHidden = !reservesMark || !showsActivity
-    }
-
     /// Text and the mark follow the pane's focus: the focused pane's title is
     /// the primary colour, an unfocused one is secondary. The controls hide.
     func setActive(_ active: Bool, animated: Bool) {
@@ -1496,7 +1852,7 @@ private final class WorkspacePaneHeaderView: NSView {
     func setHoverPreviewForCheck(_ hovered: Bool) {
         setHovering(hovered)
         for button in buttons {
-            (button as? HeaderButton)?.setHovering(hovered)
+            (button as? HeaderButton)?.setHoverPreview(hovered)
         }
     }
 
@@ -1534,14 +1890,30 @@ private final class WorkspacePaneHeaderView: NSView {
 
     var controlsVisible: Bool { showsControlsAlways || isActive || isHovering }
 
-    /// The title label's frame, for checks.
-    var titleFrame: NSRect { convert(titleLabel.bounds, from: titleLabel) }
-    /// The kind mark's frame, for checks. A text field's frame extends past
-    /// its alignment rect, so the visible leading edge uses that rect.
+    /// The title label's visible frame, for checks. A label's cell insets its
+    /// drawing two points inside the view, so the alignment rect is the text.
+    var titleFrame: NSRect {
+        let rect = titleLabel.alignmentRect(forFrame: titleLabel.bounds)
+        return convert(rect, from: titleLabel)
+    }
+    /// The visible leading slot's frame, for checks: progress, then the
+    /// program's icon, then the browser globe. Zero when the slot collapses.
     var markFrame: NSRect {
-        let view: NSView = (kind == .browser && !markImage.isHidden) ? markImage : markLabel
-        let rect = view.alignmentRect(forFrame: view.bounds)
-        return convert(rect, from: view)
+        guard reservesMark else { return .zero }
+        let visible: NSView? = if !activity.isHidden {
+            activity
+        } else if !progressHost.isHidden {
+            progressHost
+        } else if !browserMarkImage.isHidden {
+            browserMarkImage
+        } else if !programIcon.isHidden {
+            programIcon
+        } else {
+            nil
+        }
+        guard let visible else { return .zero }
+        let rect = visible.alignmentRect(forFrame: visible.bounds)
+        return convert(rect, from: visible)
     }
     /// The path label's frame, for checks.
     var pathFrame: NSRect { convert(subtitleLabel.bounds, from: subtitleLabel) }

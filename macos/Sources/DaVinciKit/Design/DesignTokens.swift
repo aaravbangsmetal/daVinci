@@ -76,27 +76,17 @@ public enum DesignTokens {
         /// The selected quick-connect row. Quiet grey in both appearances; the
         /// accent fill is never used here.
         public static var selected: NSColor { .tertiarySystemFill }
-        /// The rounded hover fill under one pane header control. It is the
-        /// pane paper blended toward the label colour, so it follows light,
-        /// dark and Increase Contrast without a fixed colour.
-        public static var headerControlHover: NSColor { paperFill(0.10) }
-        /// The pressed header-control fill, a little further toward the label.
-        public static var headerControlPressed: NSColor { paperFill(0.16) }
-
-        /// Resolve the paper and the label inside the appearance, then blend.
-        /// `blended(withFraction:of:)` needs both inputs already resolved.
-        private static func paperFill(_ fraction: CGFloat) -> NSColor {
-            NSColor(name: nil) { appearance in
-                var result = Surface.pane
-                appearance.performAsCurrentDrawingAppearance {
-                    result = Surface.pane.blended(
-                        withFraction: fraction,
-                        of: .labelColor
-                    ) ?? Surface.pane
-                }
-                return result
-            }
-        }
+        /// How far the pane paper moves toward the label colour under one
+        /// header control. The card blends its own live paper, so a theme or
+        /// tone change needs no new colour here: light goes slightly darker,
+        /// dark slightly lighter.
+        public static let headerControlHover: CGFloat = 0.06
+        /// The pressed header-control step, a little further than hover.
+        public static let headerControlPressed: CGFloat = 0.10
+        /// Increase Contrast strengthens both steps, so the pointer state
+        /// stays visible when the system asks for more contrast.
+        public static let headerControlHoverIncreaseContrast: CGFloat = 0.12
+        public static let headerControlPressedIncreaseContrast: CGFloat = 0.18
     }
 
     /// Settings sidebar tints. They are the only decorative chrome colour and
@@ -125,6 +115,9 @@ public enum DesignTokens {
         public static var primary: NSColor { .labelColor }
         public static var secondary: NSColor { .secondaryLabelColor }
         public static var tertiary: NSColor { .tertiaryLabelColor }
+        /// The dimmed glyph of a control that is visible but not available,
+        /// such as Close on the only pane.
+        public static var quaternary: NSColor { .quaternaryLabelColor }
         public static var disabled: NSColor { .disabledControlTextColor }
     }
 
@@ -270,6 +263,21 @@ public enum DesignTokens {
         public static let paneMinimumWidth: CGFloat = 280
     }
 
+    /// Text bounds that are part of the contract rather than a protocol
+    /// constant. They count characters after cleaning.
+    public enum Limit {
+        /// The longest program title a pane header shows.
+        public static let paneTitle = 128
+    }
+
+    /// Background polling cadences. The program owns its title and progress,
+    /// so a pane that reports progress is asked more often than an idle one.
+    public enum Poll {
+        public static let paneInfoLocal: TimeInterval = 1.5
+        public static let paneInfoRemote: TimeInterval = 10
+        public static let paneProgress: TimeInterval = 0.5
+    }
+
     // MARK: Lines and alpha
 
     public enum Line {
@@ -298,6 +306,12 @@ public enum DesignTokens {
         public static let settingsTile: CGFloat = 11
         /// A pane header control's symbol. Small and quiet next to the title.
         public static let paneControl: CGFloat = 11
+        /// The foreground program's own icon at the leading edge of the pane
+        /// header. It occupies the same one slot as the progress indicator.
+        public static let paneProgram: CGFloat = 16
+        /// The leading progress indicator: a small native spinner or a small
+        /// circular determinate ring.
+        public static let paneProgress: CGFloat = 16
         /// The app icon in the Settings version row.
         public static let appIcon: CGFloat = 40
         /// Symbol above an empty-state title.

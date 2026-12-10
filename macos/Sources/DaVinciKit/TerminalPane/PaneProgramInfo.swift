@@ -1,4 +1,5 @@
 import Foundation
+import Workspace
 
 /// What `pane.info` reported about a pane's foreground program. Every value
 /// is untrusted program- or OS-controlled text: it is shown, never executed
@@ -8,12 +9,36 @@ public struct PaneProgramInfo: Equatable, Sendable {
     public var executable: String?
     public var cwd: String?
     public var title: String?
+    /// The program's own progress report, from OSC 9;4.
+    public var progress: WorkspacePaneProgress?
 
-    public init(name: String? = nil, executable: String? = nil, cwd: String? = nil, title: String? = nil) {
+    /// True when the daemon actually described a foreground program. A title
+    /// alone is not a program: an old daemon can keep one after its process
+    /// left. An empty answer (a leader that is exiting, or set-user-ID facts
+    /// on an old daemon) must not erase what this pane already showed.
+    public var hasProgramFacts: Bool {
+        name != nil || executable != nil
+    }
+
+    /// Keep the last known facts when a later answer describes no program.
+    /// A real foreground answer replaces them wholesale, so a program's own
+    /// title and progress disappear when its shell returns.
+    public func merged(with answer: PaneProgramInfo) -> PaneProgramInfo {
+        answer.hasProgramFacts ? answer : self
+    }
+
+    public init(
+        name: String? = nil,
+        executable: String? = nil,
+        cwd: String? = nil,
+        title: String? = nil,
+        progress: WorkspacePaneProgress? = nil
+    ) {
         self.name = Self.clean(name)
         self.executable = Self.clean(executable, limit: 4096)
         self.cwd = Self.clean(cwd, limit: 4096)
-        self.title = Self.clean(title)
+        self.title = Self.cleanTitle(title)
+        self.progress = progress
     }
 
     public init(result: [String: Any]) {
@@ -21,8 +46,26 @@ public struct PaneProgramInfo: Equatable, Sendable {
             name: result["name"] as? String,
             executable: result["executable"] as? String,
             cwd: result["cwd"] as? String,
-            title: result["title"] as? String
+            title: result["title"] as? String,
+            progress: Self.progress(from: result["progress"])
         )
+    }
+
+    /// Unknown states, malformed percents and anything that is not an object
+    /// count as absent, as the `pane.info` contract says.
+    static func progress(from value: Any?) -> WorkspacePaneProgress? {
+        guard let object = value as? [String: Any],
+              let raw = object["state"] as? String,
+              let state = WorkspacePaneProgress.State(rawValue: raw)
+        else { return nil }
+        var percent: Int?
+        if let number = object["percent"] as? NSNumber {
+            let value = number.doubleValue
+            if value.isFinite {
+                percent = min(100, max(0, Int(value.rounded())))
+            }
+        }
+        return WorkspacePaneProgress(state: state, percent: percent)
     }
 
     /// Control characters and surrounding space are dropped, and the length
@@ -35,38 +78,85 @@ public struct PaneProgramInfo: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         return text.count > limit ? String(text.prefix(limit)) : text
     }
+
+    /// A program-set title is one line of chrome text: C0/C1 controls and the
+    /// bidi overrides that could reorder the rest of the header are dropped,
+    /// whitespace runs collapse, and the result is bounded by the token.
+    static func cleanTitle(_ value: String?) -> String? {
+        guard let value else { return nil }
+        var scalars = String.UnicodeScalarView()
+        var pendingSpace = false
+        for scalar in value.unicodeScalars {
+            // Whitespace collapses first, so a newline or tab becomes the one
+            // space between words instead of being dropped as a control.
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                pendingSpace = !scalars.isEmpty
+                continue
+            }
+            if CharacterSet.controlCharacters.contains(scalar)
+                || (0x202A...0x202E).contains(scalar.value)
+                || (0x2066...0x2069).contains(scalar.value)
+            {
+                continue
+            }
+            if pendingSpace {
+                scalars.append(" ")
+                pendingSpace = false
+            }
+            scalars.append(scalar)
+        }
+        let text = String(scalars).trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        let limit = DesignTokens.Limit.paneTitle
+        return text.count > limit ? String(text.prefix(limit)) : text
+    }
 }
 
 /// A pane header's title line and its path subtitle.
 ///
-/// An explicit session rename wins, then the program the daemon reports, then
-/// the working directory's last path component, and only then the neutral
-/// starting state. The directory is the subtitle when it is not the title.
+/// A user rename wins, then the title the foreground program set, then the
+/// program's display name plus its working directory. Before the first answer
+/// the title is empty: the program owns the header, so daVinci never invents
+/// a name or a starting placeholder.
 public struct PaneTitle: Equatable, Sendable {
-    /// Shown until the pane has a rename, a program name or a directory. It is
-    /// deliberately not `TabTitle.fallback`, which names a session.
-    public static let starting = "Starting…"
-
     public let title: String
-    /// The working directory, home-shortened, when it is not the title.
+    /// The working directory, home-shortened, when it is not the title. A
+    /// program-set title owns the whole line, so it has no subtitle.
     public let directory: String?
     /// The working directory as reported, for the path label's tooltip.
     public let fullPath: String?
 
     public init(
         explicitName: String?,
+        programTitle: String? = nil,
         programName: String?,
         cwd: String?,
         home: String = NSHomeDirectory()
     ) {
         let renamed = TabTitle.clean(explicitName)
+        let title = PaneProgramInfo.cleanTitle(programTitle)
         let program = PaneProgramInfo.clean(programName)
         let path = PaneProgramInfo.clean(cwd, limit: 4096)
         let directoryName = path.map(TabTitle.directoryName)
-        let resolved = renamed ?? program ?? directoryName ?? PaneTitle.starting
         let shortened = path.map { PaneTitle.shortened($0, home: home) }
+        let resolved: String
+        if let renamed {
+            resolved = renamed
+            self.directory = shortened == renamed ? nil : shortened
+        } else if let title {
+            resolved = title
+            self.directory = nil
+        } else if let program {
+            resolved = program
+            self.directory = shortened == program ? nil : shortened
+        } else if let directoryName {
+            resolved = directoryName
+            self.directory = shortened == directoryName ? nil : shortened
+        } else {
+            resolved = ""
+            self.directory = nil
+        }
         self.title = resolved
-        self.directory = shortened == resolved ? nil : shortened
         self.fullPath = path
     }
 

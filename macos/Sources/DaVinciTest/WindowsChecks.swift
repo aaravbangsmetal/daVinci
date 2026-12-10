@@ -543,9 +543,10 @@ enum WindowsChecks {
                     && controlFrames.allSatisfy { abs($0.midY - buttonsFrame.midY) <= 0.5 }
                     && abs(topCard.headerFrame.height - headerHeight) <= 0.5
             )
+            let leadingFrame = markFrame.isEmpty ? titleFrame : markFrame
             check(
                 "windows: the first title starts after the window buttons",
-                markFrame.minX >= buttonsFrame.maxX + DesignTokens.Space.windowButtonClearance - 0.5
+                leadingFrame.minX >= buttonsFrame.maxX + DesignTokens.Space.windowButtonClearance - 0.5
             )
             let content = [titleFrame, markFrame] + controlFrames
             check(

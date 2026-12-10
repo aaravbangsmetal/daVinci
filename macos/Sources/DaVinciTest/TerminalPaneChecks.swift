@@ -11,7 +11,6 @@ import Workspace
 enum TerminalPaneChecks {
     static func run(_ check: (String, Bool) -> Void) {
         frameConversionChecks(check)
-        activityChecks(check)
         renderChecks(check)
         cursorPointerChecks(check)
         paperChecks(check)
@@ -20,66 +19,6 @@ enum TerminalPaneChecks {
         if ProcessInfo.processInfo.environment["DAVINCI_LIVE_TEST"] == "1" {
             liveRenderChecks(check)
             liveDaemonChecks(check)
-        }
-    }
-
-    /// The header's activity signal: one prompt frame never starts it, output
-    /// that continues past the sustain interval does, and the idle tick ends
-    /// it. The state machine takes its own clock, so the check is immediate.
-    private static func activityChecks(_ check: (String, Bool) -> Void) {
-        check(
-            "pane: the header model carries activity",
-            WorkspacePaneHeader(title: "make", isBusy: true).isBusy
-        )
-        check(
-            "pane: activity needs about 250 ms of output",
-            abs(PaneActivityState.sustainInterval - 0.25) < 0.001
-        )
-        check(
-            "pane: activity hides after about 400 ms idle",
-            abs(PaneActivityState.idleInterval - 0.4) < 0.001
-        )
-
-        var prompt = PaneActivityState()
-        check("pane: a single frame is not activity", !prompt.noteOutput(at: 10) && !prompt.isBusy)
-        check(
-            "pane: a prompt does not start the spinner",
-            !prompt.noteOutput(at: 10.2) && !prompt.isBusy
-        )
-
-        var sustained = PaneActivityState()
-        _ = sustained.noteOutput(at: 20)
-        _ = sustained.noteOutput(at: 20.1)
-        check(
-            "pane: sustained output starts activity",
-            sustained.noteOutput(at: 20.3) && sustained.isBusy
-        )
-        check(
-            "pane: output while busy stays busy",
-            !sustained.noteOutput(at: 20.5) && sustained.isBusy
-        )
-        check("pane: the idle tick hides activity", sustained.idleTick() && !sustained.isBusy)
-        check("pane: an idle tick at rest changes nothing", !sustained.idleTick())
-
-        var gapped = PaneActivityState()
-        _ = gapped.noteOutput(at: 30)
-        check(
-            "pane: a frame after a long gap starts a new burst",
-            !gapped.noteOutput(at: 30.5) && !gapped.isBusy
-        )
-
-        var reset = PaneActivityState()
-        _ = reset.noteOutput(at: 40)
-        _ = reset.noteOutput(at: 40.1)
-        _ = reset.noteOutput(at: 40.3)
-        check("pane: a reset stops activity", reset.reset() && !reset.isBusy)
-        check("pane: resetting an idle tracker changes nothing", !reset.reset())
-
-        if let client = try? DavinciClient(onWake: {}) {
-            let pane = TerminalPaneView(client: client)
-            check("pane: a fresh pane is not busy", !pane.isBusy)
-        } else {
-            check("pane: a client allocates for the activity check", false)
         }
     }
 

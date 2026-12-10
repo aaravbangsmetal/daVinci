@@ -25,11 +25,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     /// Called when a click or programmatic focus makes this pane first
     /// responder, so the workspace can follow focus in its model.
     public var onFocus: (() -> Void)?
-    /// True while the foreground program is producing output continuously.
-    /// The header shows its spinner from this flag.
-    public private(set) var isBusy = false
-    /// Called when `isBusy` changes.
-    var onBusyChange: (() -> Void)?
 
     /// Latest frame projected onto the interaction models. Row identities are
     /// the engine's, so a selection survives output arriving above it.
@@ -43,11 +38,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private var findController: FindBarController?
     private var pendingFindRefresh = false
     private var lastSize: PaneViewSize?
-    private var activity = PaneActivityState()
-    private var activityIdleWork: DispatchWorkItem?
-    /// The clock before which frames are not program output: a resize, a
-    /// scroll or a font change reflows the grid without the program writing.
-    private var activityMutedUntil: TimeInterval = 0
 
     public init(client: DavinciClient) {
         WorkspaceChrome.installDesignTokens()
@@ -83,7 +73,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         surface.apply(font: TerminalFont(family: family, size: size, weight: weight))
         surface.apply(theme: theme)
         lastSize = nil
-        muteActivity()
         layout()
     }
 
@@ -99,7 +88,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public func begin(streamID: UInt64) {
         self.streamID = streamID
         lastSize = measuredViewSize()
-        resetActivity()
         resetInteraction()
         surface.invalidateFrame()
     }
@@ -136,7 +124,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         guard changed else { return }
-        muteActivity()
         clampScrollAfterResize(height: newSize.height)
         surface.invalidateFrame()
         reportMeasuredSizeIfNeeded()
@@ -388,7 +375,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
             totalLines: Self.scrollbackLineCeiling
         )
         scroll.scroll(byLines: lines)
-        muteActivity()
         guard streamID != 0 else { return }
         applyScrollTarget()
     }
@@ -452,7 +438,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     private func jumpToBottomIfNeeded() {
         guard streamID != 0, !scroll.isAtBottom else { return }
-        muteActivity()
         do {
             try client.scroll(streamID: streamID, kind: .bottom)
             scroll.jumpToBottom()
@@ -528,7 +513,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         surface.mouseReportingEnabled = mouse.tracking.reportsButtons
         guard next != content else { return }
         content = next
-        noteOutputActivity()
         if retained.merge(next.lines) {
             contentVersion &+= 1
         }
@@ -572,67 +556,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         )
     }
 
-    // MARK: - Activity
-
-    /// A frame can change because the program wrote, or because the grid
-    /// reflowed under a resize, scroll or font change. Only the first is
-    /// program activity; the others mute the signal briefly.
-    private func muteActivity() {
-        activityMutedUntil = Self.activityClock() + PaneActivityState.muteInterval
-    }
-
-    private func noteOutputActivity() {
-        let now = Self.activityClock()
-        guard now >= activityMutedUntil else { return }
-        if activity.noteOutput(at: now) {
-            publishActivity()
-        }
-        if activity.isBusy {
-            scheduleActivityIdleCheck()
-        }
-    }
-
-    private func scheduleActivityIdleCheck() {
-        activityIdleWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.activityIdleWork = nil
-                if self.activity.idleTick() {
-                    self.publishActivity()
-                }
-            }
-        }
-        activityIdleWork = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + PaneActivityState.idleInterval,
-            execute: work
-        )
-    }
-
-    private func publishActivity() {
-        guard isBusy != activity.isBusy else { return }
-        isBusy = activity.isBusy
-        if !isBusy {
-            activityIdleWork?.cancel()
-            activityIdleWork = nil
-        }
-        onBusyChange?()
-    }
-
-    private func resetActivity() {
-        activityIdleWork?.cancel()
-        activityIdleWork = nil
-        activityMutedUntil = 0
-        if activity.reset() {
-            publishActivity()
-        }
-    }
-
-    private static func activityClock() -> TimeInterval {
-        ProcessInfo.processInfo.systemUptime
-    }
-
     // MARK: - TerminalInputSink
 
     public func send(_ event: TerminalInputEvent) {
@@ -672,57 +595,6 @@ extension TerminalPaneView: WorkspacePaneFocusable {
     }
 }
 
-/// Debounces terminal output frames into a busy flag. One frame, such as a
-/// shell prompt, never counts; the pane reads busy once output has continued
-/// for `sustainInterval`, and idle after `idleInterval` without a frame. Times
-/// are monotonic uptime seconds; the view schedules the idle tick.
-struct PaneActivityState {
-    /// How long output must keep arriving before the pane reads busy.
-    static let sustainInterval: TimeInterval = 0.25
-    /// How long after the last frame the program reads idle.
-    static let idleInterval: TimeInterval = 0.4
-    /// How long a resize, scroll or font change keeps frames from counting as
-    /// program output.
-    static let muteInterval: TimeInterval = 0.3
-
-    private(set) var isBusy = false
-    private var candidateStart: TimeInterval?
-    private var lastOutput: TimeInterval?
-
-    /// Records one output frame. Returns true when busy begins.
-    mutating func noteOutput(at time: TimeInterval) -> Bool {
-        defer { lastOutput = time }
-        guard !isBusy else { return false }
-        if let start = candidateStart, let last = lastOutput,
-           time - last <= Self.idleInterval
-        {
-            guard time - start >= Self.sustainInterval else { return false }
-            isBusy = true
-            candidateStart = nil
-            return true
-        }
-        candidateStart = time
-        return false
-    }
-
-    /// Records that the idle interval passed. Returns true when busy ends.
-    mutating func idleTick() -> Bool {
-        guard isBusy else { return false }
-        isBusy = false
-        candidateStart = nil
-        lastOutput = nil
-        return true
-    }
-
-    mutating func reset() -> Bool {
-        candidateStart = nil
-        lastOutput = nil
-        guard isBusy else { return false }
-        isBusy = false
-        return true
-    }
-}
-
 extension WorkspaceChrome {
     /// Workspace cannot import the tokens, so the app hands them over before
     /// the first pane card is built. A pane exists before its workspace, so
@@ -740,7 +612,7 @@ extension WorkspaceChrome {
             headerControls: tokens.Space.headerControls,
             controlSize: tokens.Height.paneControl,
             symbolPointSize: tokens.Icon.paneControl,
-            headerControlRadius: tokens.Radius.control,
+            programIconSize: tokens.Icon.paneProgram,
             windowButtonGap: tokens.Space.windowButtonClearance,
             paneInset: tokens.Space.paneInset,
             paneGap: tokens.Space.paneGap,
@@ -760,6 +632,8 @@ extension WorkspaceChrome {
             },
             headerControlHover: tokens.Fill.headerControlHover,
             headerControlPressed: tokens.Fill.headerControlPressed,
+            headerControlHoverIncreaseContrast: tokens.Fill.headerControlHoverIncreaseContrast,
+            headerControlPressedIncreaseContrast: tokens.Fill.headerControlPressedIncreaseContrast,
             applyEdge: { view, shows in tokens.applyPaneEdge(to: view, showsEdge: shows) }
         )
     }
