@@ -34,17 +34,17 @@ enum MenuChecks {
         check(
             "menu: the app menu lists the standard items in order",
             itemTitles(menu.items[0].submenu) == [
-                "About daVinci", "Check for Updates\u{2026}", "Settings",
+                "About daVinci", "Check for Updates\u{2026}", "Settings\u{2026}",
                 "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
             ]
         )
-        let settings = submenu(titled: "Settings", in: menu)
+        let settings = menu.items[0].submenu?.items.first { $0.title == "Settings\u{2026}" }
         check(
-            "menu: the Settings submenu opens every real pane",
-            itemTitles(settings) == [
-                "Settings\u{2026}", "General", "Interface", "Themes", "Terminal",
-                "Shortcuts", "Notifications", "Remote Hosts", "Developer",
-            ]
+            "menu: Settings is one plain Command-comma item",
+            settings?.submenu == nil
+                && settings?.keyEquivalent == ","
+                && settings?.action == #selector(AppDelegate.showSettings(_:))
+                && settings?.identifier?.rawValue == ShortcutAction.settings.rawValue
         )
         check(
             "menu: File keeps the session list and adds the navigation commands",
@@ -108,10 +108,23 @@ enum MenuChecks {
         )
 
         let identifiers = allItems(in: menu).compactMap(\.identifier?.rawValue)
+        // The per-pane Settings commands left the menu with the single
+        // Settings… item. They stay in the catalogue so a recorded binding
+        // still opens its pane.
+        let settingsPaneActions: Set<ShortcutAction> = [
+            .settingsGeneral, .settingsInterface, .settingsThemes, .settingsTerminal,
+            .settingsShortcuts, .settingsNotifications, .settingsRemoteHosts,
+            .settingsDeveloper,
+        ]
         let missing = ShortcutAction.allCases
+            .filter { !settingsPaneActions.contains($0) }
             .map(\.rawValue)
             .filter { !identifiers.contains($0) }
-        check("menu: every shortcut action has a menu item", missing.isEmpty)
+        check("menu: every other shortcut action has a menu item", missing.isEmpty)
+        check(
+            "menu: the Settings pane commands stay in the catalogue",
+            settingsPaneActions.allSatisfy { ShortcutAction(rawValue: $0.rawValue) == $0 }
+        )
         let actionIdentifiers = identifiers.filter { ShortcutAction(rawValue: $0) != nil }
         check(
             "menu: no shortcut action has two menu items",
@@ -222,8 +235,9 @@ enum MenuChecks {
                     .keyEquivalentModifierMask == [.control]
         )
         check(
-            "menu: a settings action shows no chord by default",
-            shortcut(named: "settings-general", in: menu)?.keyEquivalent == ""
+            "menu: a Settings pane command is not a menu item",
+            shortcut(named: "settings-general", in: menu) == nil
+                && ShortcutAction(rawValue: "settings-general") != nil
         )
 
         MainMenuBuilder.applyShortcuts(.defaults, to: menu)

@@ -48,9 +48,10 @@ public final class QuickConnectPanel: NSWindowController {
     private let stack = NSStackView()
     private let searchField = NSSearchField()
     private let hintLabel = NSTextField(labelWithString: "")
+    private let slotView = NSView()
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
-    private var listHeightConstraint: NSLayoutConstraint?
+    private var slotHeightConstraint: NSLayoutConstraint?
     private var savedMachines: [SavedMachine]
     private var query = ""
     private var highlightRadius: CGFloat = 0
@@ -184,6 +185,10 @@ public final class QuickConnectPanel: NSWindowController {
     public var fieldFocusRingType: NSFocusRingType { searchField.focusRingType }
 
     public var fieldControlSize: NSControl.ControlSize { searchField.controlSize }
+    /// The hint is one centred line, never trailing-aligned.
+    public var hintAlignment: NSTextAlignment { hintLabel.alignment }
+    /// The reserved slot height: one row when empty, one row per result.
+    public var rowSlotHeight: CGFloat { slotHeightConstraint?.constant ?? 0 }
 
     public func moveSelection(by delta: Int) {
         guard !rows.isEmpty else { return }
@@ -308,6 +313,30 @@ public final class QuickConnectPanel: NSWindowController {
         scrollView.borderType = .noBorder
         scrollView.setAccessibilityIdentifier("quick-connect.rows")
 
+        // One row slot is always reserved. The hint and the results share it,
+        // so an empty panel and a one-result panel are exactly as tall.
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        slotView.translatesAutoresizingMaskIntoConstraints = false
+        slotView.addSubview(hintLabel)
+        slotView.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            hintLabel.centerXAnchor.constraint(equalTo: slotView.centerXAnchor),
+            hintLabel.centerYAnchor.constraint(equalTo: slotView.centerYAnchor),
+            hintLabel.leadingAnchor.constraint(
+                greaterThanOrEqualTo: slotView.leadingAnchor,
+                constant: DesignTokens.Space.m
+            ),
+            hintLabel.trailingAnchor.constraint(
+                lessThanOrEqualTo: slotView.trailingAnchor,
+                constant: -DesignTokens.Space.m
+            ),
+            scrollView.leadingAnchor.constraint(equalTo: slotView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: slotView.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: slotView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: slotView.bottomAnchor),
+        ])
+
         stack.orientation = .vertical
         stack.alignment = .width
         stack.distribution = .fill
@@ -320,15 +349,16 @@ public final class QuickConnectPanel: NSWindowController {
         )
         stack.setAccessibilityIdentifier("quick-connect.panel")
         stack.addArrangedSubview(searchField)
-        stack.addArrangedSubview(hintLabel)
-        stack.addArrangedSubview(scrollView)
+        stack.addArrangedSubview(slotView)
         stack.widthAnchor.constraint(
             equalToConstant: DesignTokens.QuickConnect.width
         ).isActive = true
 
-        let listHeight = scrollView.heightAnchor.constraint(equalToConstant: 0)
-        listHeight.isActive = true
-        listHeightConstraint = listHeight
+        let slotHeight = slotView.heightAnchor.constraint(
+            equalToConstant: DesignTokens.Height.quickConnectRow
+        )
+        slotHeight.isActive = true
+        slotHeightConstraint = slotHeight
 
         highlightRadius = searchField.fittingSize.height / 2
         let surface = GlassSurface.makePanel(
@@ -357,8 +387,8 @@ public final class QuickConnectPanel: NSWindowController {
     }
 
     private func refresh() {
-        listHeightConstraint?.constant =
-            CGFloat(rows.count) * DesignTokens.Height.quickConnectRow
+        slotHeightConstraint?.constant =
+            CGFloat(max(1, rows.count)) * DesignTokens.Height.quickConnectRow
         scrollView.isHidden = rows.isEmpty
         hintLabel.stringValue = hint ?? ""
         hintLabel.isHidden = hint == nil

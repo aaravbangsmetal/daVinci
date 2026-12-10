@@ -116,74 +116,13 @@ public enum MainMenuBuilder {
         updates.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.checkForUpdates.rawValue)
         menu.addItem(.separator())
 
-        let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        let settingsMenu = NSMenu(title: "Settings")
-        let openSettings = settingsMenu.addItem(
+        let settings = menu.addItem(
             withTitle: "Settings\u{2026}",
             action: #selector(AppDelegate.showSettings(_:)),
             keyEquivalent: ""
         )
-        openSettings.target = settingsTarget
-        openSettings.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.settings.rawValue)
-        settingsMenu.addItem(.separator())
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "General",
-            command: .settingsGeneral,
-            shortcut: .settingsGeneral,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Interface",
-            command: .settingsInterface,
-            shortcut: .settingsInterface,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Themes",
-            command: .settingsThemes,
-            shortcut: .settingsThemes,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Terminal",
-            command: .settingsTerminal,
-            shortcut: .settingsTerminal,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Shortcuts",
-            command: .settingsShortcuts,
-            shortcut: .settingsShortcuts,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Notifications",
-            command: .settingsNotifications,
-            shortcut: .settingsNotifications,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Remote Hosts",
-            command: .settingsRemoteHosts,
-            shortcut: .settingsRemoteHosts,
-            target: commandTarget
-        )
-        addSettingsCommand(
-            to: settingsMenu,
-            title: "Developer",
-            command: .settingsDeveloper,
-            shortcut: .settingsDeveloper,
-            target: commandTarget
-        )
-        settings.submenu = settingsMenu
-        menu.addItem(settings)
+        settings.target = settingsTarget
+        settings.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.settings.rawValue)
         menu.addItem(.separator())
 
         let hide = menu.addItem(
@@ -754,27 +693,6 @@ public enum MainMenuBuilder {
             item.identifier = NSUserInterfaceItemIdentifier(shortcut.rawValue)
         }
         setSymbol(symbol, on: item, accessibilityDescription: title)
-        return item
-    }
-
-    /// A Settings pane item. It always carries its catalogue identifier, so a
-    /// recorded chord shows in the submenu and opens that pane.
-    @discardableResult
-    private static func addSettingsCommand(
-        to menu: NSMenu,
-        title: String,
-        command: MenuCommand,
-        shortcut: ShortcutAction,
-        target: AnyObject?
-    ) -> NSMenuItem {
-        let item = menu.addItem(
-            withTitle: title,
-            action: #selector(AppDelegate.performMenuCommand(_:)),
-            keyEquivalent: ""
-        )
-        item.representedObject = command.rawValue
-        item.target = target
-        item.identifier = NSUserInterfaceItemIdentifier(shortcut.rawValue)
         return item
     }
 

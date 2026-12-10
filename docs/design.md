@@ -206,6 +206,7 @@ the only exception.
 | `title3` | 15 semibold | overlay title |
 | `headline` | 13 semibold | section header |
 | `settingsSection` | 13 semibold, alias of `headline` | a Settings section title outside a card |
+| `aboutTitle` | 17 bold | the app name in the About window |
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
@@ -312,6 +313,13 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 | `Icon.toast` | 16 | the warning or spinner at a toast's leading edge |
+| `About.icon` | 64 | the app icon in the About window |
+
+### About
+
+| Token | Value | Use |
+|---|---|---|
+| `About.width` | 300 | the About window's content width; its height follows the content |
 
 ### Command palette
 
@@ -597,16 +605,23 @@ Increase Contrast uses the one separator hairline above, without an accent.
   multi-step wizard.
 - The panel is `QuickConnect.width` (320) wide with `Space.m` padding on every
   side. Its outer corner radius is concentric with the field: the field's real
-  fitting height divided by two, plus the padding. It uses `GlassSurface` with
-  continuous corners, so it stays a squircle at every text size.
+  fitting height divided by two, plus the padding. It uses the system overlay
+  material through `GlassSurface`: `NSGlassEffectView` on macOS 26 and later,
+  and `Glass.fallbackMaterial` (`.popover`) below. It has continuous corners
+  and no custom background colour or alpha, so it is neither more transparent
+  nor darker than the system material.
 - One native `NSSearchField`, `controlSize = .large` and
   `focusRingType = .none`, with the placeholder `user@host or a saved host`.
-  It keeps the system bezel and the magnifier. It accepts `user@host`,
-  `user@host:port`, `ssh://user@host` (with an optional port) and a saved host
-  name. The field is the first responder and the only text control.
-- With nothing typed, one centred line in `Font.callout` and
-  `secondaryLabelColor` says `Type an SSH destination, like user@host:22`,
-  with `Space.m` above and below.
+  It keeps the system bezel and the magnifier and has no custom fill, layer
+  colour or border. It accepts `user@host`, `user@host:port`, `ssh://user@host`
+  (with an optional port) and a saved host name. The field is the first
+  responder and the only text control.
+- Below the field one row slot of `Height.quickConnectRow` (28) is always
+  reserved. With nothing typed the slot holds one centred line in
+  `Font.callout` and `secondaryLabelColor` that says
+  `Type an SSH destination, like user@host:22`. Results replace the hint, one
+  per row. The panel height is field + `max(1, rows) × Height.quickConnectRow`
+  + `Space.m` insets, so the empty and one-result states have the same height.
 - For a valid destination the first row is `SSH to “<destination>”`. Below it
   come the saved hosts whose name or destination contains the typed text,
   case-insensitively, at most five. A saved row shows its name and, in
@@ -787,7 +802,22 @@ or the empty pane paper while the first frame arrives.
 
 ### About
 
-- The stock about panel, showing the bundle's icon.
+- A small titled and closable `NSWindow`, non-resizable, with an empty title
+  and only the close button enabled. It is one instance, centred the first
+  time; Command-W and Escape close it.
+- Content, top to bottom and centred: the app icon
+  (`NSApp.applicationIconImage`, the generic icon) at `About.icon` (64); the
+  name in `Font.aboutTitle`; `Version <short version> (<build>)` in
+  `Font.callout` and `secondaryLabelColor`; the local daemon's version as
+  `davincid <version>` in `Font.caption1` and `secondaryLabelColor`, only when
+  the connected daemon reports one; and one bordered `Star on GitHub` button
+  with the `star` SF Symbol.
+- The button opens `AppLinks.repository`, the single repository URL constant.
+  It opens the page; starring itself needs a signed-in GitHub session.
+- No paragraph, licence line, marketing copy or copy-version action. The
+  Developer settings pane copies diagnostics.
+- The window content is `About.width` (300) wide with `Space.xxl` padding; it
+  resizes to its fitting height after the optional daemon line resolves.
 
 ### Menus and shortcuts
 
@@ -796,10 +826,10 @@ or the empty pane paper while the first frame arrives.
   `servicesMenu`, `windowsMenu` and `helpMenu`. There is no SwiftUI `App` or
   scene.
 - Order: app menu, File, Edit, View, Window, Help.
-  - App menu: About daVinci, Check for Updates…, a Settings submenu
-    (Settings… ⌘, then General, Interface, Themes, Terminal, Shortcuts,
-    Notifications, Remote Hosts and Developer), then Services, Hide ⌘H,
-    Hide Others ⌥⌘H, Show All and Quit ⌘Q.
+  - App menu: About daVinci, Check for Updates…, Settings… ⌘,, then Services,
+    Hide ⌘H, Hide Others ⌥⌘H, Show All and Quit ⌘Q. Settings is one plain item
+    that opens the Settings window; the per-pane commands stay in the
+    shortcut catalogue so a recorded binding still opens its pane.
   - File: New Session ⌘N, New Window ⇧⌘N, Add Remote Host…, Go to Directory…
     ⇧⌘O, the Sessions list (Session 1–9 on ⌘1–⌘9), Next Session ⌃⇥,
     Previous Session ⌃⇧⇥, First Session, Last Session, Rename Session…,

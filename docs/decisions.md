@@ -421,3 +421,15 @@ and a document window closes when its document closes.
 This gives up the full-window failure page as a target surface. A failure can
 be missed when the user is looking elsewhere; the announcement and the machine
 state carry it. Revisit if a failure needs a decision that a toast cannot hold.
+
+**About and menu.** The owner asked for a clean About window and one Settings
+item. The About window is a small native window with the generic icon, the
+name, the bundle version, the daemon's version when it reports one, and one
+`Star on GitHub` button that opens `AppLinks.repository`; the marketing
+paragraph, licence line and copy action are gone. Apple HIG places Settings…
+with Command-comma directly after About and Check for Updates, so the app menu
+carries one plain item and the per-pane Settings commands stay in the shortcut
+catalogue. The quick-connect panel keeps the system overlay material and a
+native search field, with one reserved row for the hint so its height cannot
+change on the first keystroke. Starring needs a signed-in GitHub session, so
+the button opens the repository page rather than claiming a one-click star.

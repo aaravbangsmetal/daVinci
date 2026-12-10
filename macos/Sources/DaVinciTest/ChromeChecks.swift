@@ -50,12 +50,12 @@ enum ChromeChecks {
             about?.title == "About daVinci"
                 && about?.representedObject as? String == MenuCommand.about.rawValue
         )
-        let settings = app?.items.first { $0.submenu?.title == "Settings" }?.submenu
+        let settings = app?.items.first { $0.title == "Settings\u{2026}" }
         check(
-            "chrome: Settings uses Command-comma",
-            settings?.items.contains {
-                $0.keyEquivalent == "," && $0.action == #selector(AppDelegate.showSettings(_:))
-            } == true
+            "chrome: Settings is one plain Command-comma item",
+            settings?.submenu == nil
+                && settings?.keyEquivalent == ","
+                && settings?.action == #selector(AppDelegate.showSettings(_:))
         )
         check(
             "chrome: Quit uses Command-Q",
@@ -211,23 +211,14 @@ enum ChromeChecks {
     // MARK: - About
 
     private static func aboutChecks(_ check: (String, Bool) -> Void) {
-        let options = AboutPanel.options(clientVersion: "9.8.7")
         check(
             "chrome: About names daVinci and carries a version",
-            options[.applicationName] as? String == "daVinci"
-                && (options[.applicationVersion] as? String)?.isEmpty == false
+            AboutPanel.applicationName == "daVinci"
+                && !AboutPanel.version(clientVersion: "9.8.7").isEmpty
         )
         check(
             "chrome: About carries a build number",
-            (options[.version] as? String)?.hasPrefix("Build ") == true
-        )
-        check(
-            "chrome: About credits explain the daemon/session model",
-            (options[.credits] as? NSAttributedString)?.string.contains("daemon") == true
-        )
-        check(
-            "chrome: About uses the system default icon",
-            options[.applicationIcon] == nil
+            !AboutPanel.buildNumber().isEmpty
         )
     }
 
