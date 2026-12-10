@@ -33,10 +33,10 @@ public enum ConfigLoader {
     # is preferable to an old frame.
     window.restoreFrames = true
 
-    # The terminal font family. An empty string uses SF Mono, the macOS
-    # standard monospaced face (default), so no font validation is needed on
-    # a clean install.
-    terminal.font.family = ""
+    # The terminal font family (default "Menlo"). An empty string selects
+    # SF Mono, the macOS system monospaced face, so the system choice stays
+    # available without a font validation step on a clean install.
+    terminal.font.family = "Menlo"
 
     # Terminal font size in points, from 8 through 72 (default 12). The bound
     # keeps text readable and keeps metrics inside the renderer's budgets.

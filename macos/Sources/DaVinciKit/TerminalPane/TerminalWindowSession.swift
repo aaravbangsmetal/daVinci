@@ -243,6 +243,10 @@ public final class TerminalWindowSession: NSObject {
     private var theme: SystemTheme?
     /// The latest `pane.info` per pane ID, for title lines.
     private var paneInfo: [String: PaneProgramInfo] = [:]
+    /// The exact grid last declared to each pane's daemon stream. The
+    /// workspace's coalesced resize requests only trigger a check; the pane
+    /// view's measured size is the single authority.
+    private var lastDeclaredSizes: [String: PaneViewSize] = [:]
     private var paneInfoTimer: Timer?
     /// A faster timer for panes whose program reports progress.
     private var paneProgressTimer: Timer?
@@ -938,12 +942,15 @@ public final class TerminalWindowSession: NSObject {
         }
 
         let view = TerminalPaneView(client: client)
-        view.automaticallyReportsViewSize = false
         view.onError = { [weak self] error in
             self?.reportPaneError(error)
         }
         view.onFocus = { [weak self] in
             self?.paneDidBecomeFocused(newPane)
+        }
+        view.onMetricsChanged = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.declareSize(of: view, paneID: newPane)
         }
         client.setWakeHandler { [weak view] in
             view?.refresh()
@@ -1108,25 +1115,34 @@ public final class TerminalWindowSession: NSObject {
 
     // MARK: - Sizes
 
+    /// The renderer's exact cell metrics in device pixels, with the backing
+    /// scale they were measured at. The workspace uses this only to notice
+    /// that a layout pass changed a pane; the declared grid always comes from
+    /// the pane view.
     private func cellMetrics(for pane: WorkspaceID) -> WorkspaceCellMetrics {
         guard let view = paneViews[pane.description] else { return .standard }
         let metrics = view.surface.renderer.metrics
         guard metrics.cellWidth > 0, metrics.cellHeight > 0 else { return .standard }
+        let scale = max(1, metrics.scale)
         return WorkspaceCellMetrics(
-            cellWidth: Int(metrics.cellWidth.rounded(.up)),
-            cellHeight: Int(metrics.cellHeight.rounded(.up))
+            cellWidth: max(1, Int((metrics.cellWidth * scale).rounded())),
+            cellHeight: max(1, Int((metrics.cellHeight * scale).rounded())),
+            scale: scale
         )
     }
 
+    /// The one writer for a pane's grid. The workspace coalesces the requests
+    /// and this declares the pane view's exact size at most once per change.
     private func send(_ size: WorkspacePaneSize) {
-        guard let view = paneViews[size.pane.description], view.streamID != 0 else { return }
-        let scale = max(1, view.window?.backingScaleFactor ?? 2)
-        let viewSize = PaneViewSize(
-            cols: size.cols,
-            rows: size.rows,
-            cellWidth: Int((Double(size.cellWidth) * scale).rounded(.up)),
-            cellHeight: Int((Double(size.cellHeight) * scale).rounded(.up))
-        )
+        guard let view = paneViews[size.pane.description] else { return }
+        declareSize(of: view, paneID: size.pane.description)
+    }
+
+    private func declareSize(of view: TerminalPaneView, paneID: String) {
+        guard view.streamID != 0 else { return }
+        let viewSize = view.measuredViewSize()
+        guard lastDeclaredSizes[paneID] != viewSize else { return }
+        lastDeclaredSizes[paneID] = viewSize
         do {
             try view.client.setViewSize(streamID: view.streamID, size: viewSize)
         } catch let error as DavinciClientError {
@@ -1338,12 +1354,15 @@ public final class TerminalWindowSession: NSObject {
             }
             view.frame = contentView.bounds
             view.autoresizingMask = [.width, .height]
-            view.automaticallyReportsViewSize = false
             view.onError = { [weak self] error in
                 self?.reportPaneError(error)
             }
             view.onFocus = { [weak self] in
                 self?.paneDidBecomeFocused(paneID)
+            }
+            view.onMetricsChanged = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.declareSize(of: view, paneID: paneID)
             }
             view.client.setWakeHandler { [weak view] in
                 view?.refresh()
@@ -1400,6 +1419,7 @@ public final class TerminalWindowSession: NSObject {
             let size = view.measuredViewSize()
             let stream = try view.client.attach(paneID: paneID, size: size)
             view.begin(streamID: stream)
+            lastDeclaredSizes[paneID] = size
             syncTheme()
             return true
         } catch let error as DavinciClientError {
@@ -1444,6 +1464,7 @@ public final class TerminalWindowSession: NSObject {
 
     private func detachView(paneID: String) {
         guard let view = paneViews.removeValue(forKey: paneID) else { return }
+        lastDeclaredSizes[paneID] = nil
         if view.streamID != 0 {
             try? view.client.detach(streamID: view.streamID)
         }

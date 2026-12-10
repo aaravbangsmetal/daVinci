@@ -11,7 +11,8 @@ public enum FontRole: String, Codable, Sendable {
 }
 
 /// The four faces the reference renderer needs. An empty family selects the
-/// system monospaced face (SF Mono); fixtures name a family to stay stable.
+/// system monospaced face (SF Mono); the app's default is Menlo, and fixtures
+/// name a family to stay stable.
 public struct TerminalFont: @unchecked Sendable {
     public let regular: CTFont
     public let bold: CTFont
@@ -128,10 +129,10 @@ public struct TerminalMetrics: Equatable, Sendable {
         self.cellWidth = max(1 / scale, (advance.width * scale).rounded() / scale)
         self.ascent = CTFontGetAscent(face)
         self.descent = CTFontGetDescent(face)
-        // A tall leading spreads rows apart; cap it so line spacing stays
-        // close to the face. The height rounds to the nearest device pixel, so
-        // 12 pt SF Mono is a 14 pt cell; the glyph line is centred inside it.
-        self.leading = min(CTFontGetLeading(face), TerminalFont.maximumLeading)
+        // Line height is the face's own: ascent + descent + leading, with
+        // nothing added. The height rounds to the nearest device pixel, so
+        // 12 pt Menlo is a 14 pt cell; the glyph line is centred inside it.
+        self.leading = CTFontGetLeading(face)
         let line = ascent + descent + leading
         self.cellHeight = max(1 / scale, (line * scale).rounded() / scale)
     }

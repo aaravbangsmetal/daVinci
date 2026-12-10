@@ -36,7 +36,7 @@ public final class FontCatalog {
 
     public init(
         primaryFamily: String = "Menlo",
-        size: CGFloat = 13,
+        size: CGFloat = 12,
         userFallbackFamilies: [String] = [],
         maxFallbackCache: Int = 512
     ) {

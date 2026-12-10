@@ -19,12 +19,12 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public private(set) var streamID: UInt64 = 0
     public private(set) var dirtyRows: [UInt32] = []
     public var onError: ((DavinciClientError) -> Void)?
-    /// The split host sends one coalesced size for every pane. A pane inside
-    /// that host must not also report its own layout size.
-    public var automaticallyReportsViewSize = true
     /// Called when a click or programmatic focus makes this pane first
     /// responder, so the workspace can follow focus in its model.
     public var onFocus: (() -> Void)?
+    /// Called when the cell geometry changes, so the host can declare the
+    /// pane's new exact grid through its one size path.
+    public var onMetricsChanged: (() -> Void)?
 
     /// Latest frame projected onto the interaction models. Row identities are
     /// the engine's, so a selection survives output arriving above it.
@@ -37,7 +37,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private var lastSentScroll = 0
     private var findController: FindBarController?
     private var pendingFindRefresh = false
-    private var lastSize: PaneViewSize?
 
     public init(client: DavinciClient) {
         WorkspaceChrome.installDesignTokens()
@@ -72,8 +71,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         let size = CGFloat(min(72, max(8, fontSize)))
         surface.apply(font: TerminalFont(family: family, size: size, weight: weight))
         surface.apply(theme: theme)
-        lastSize = nil
-        layout()
+        onMetricsChanged?()
     }
 
     public func apply(theme: TerminalThemeVariant) {
@@ -87,7 +85,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func begin(streamID: UInt64) {
         self.streamID = streamID
-        lastSize = measuredViewSize()
         resetInteraction()
         surface.invalidateFrame()
     }
@@ -96,23 +93,22 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         surface.invalidateFrame()
     }
 
+    /// The grid this pane's program should see: the exact cell advance and
+    /// line height the renderer draws with against the surface's drawable
+    /// bounds. This is the only place a pane's size is derived; the host
+    /// forwards it through one coalesced writer.
     public func measuredViewSize() -> PaneViewSize {
         let metrics = surface.renderer.metrics
-        let scale = max(1, window?.backingScaleFactor ?? 2)
+        let scale = max(1, metrics.scale)
         let bounds = surface.bounds.isEmpty ? frame : surface.bounds
         let columns = max(2, min(2000, Int(bounds.width / metrics.cellWidth)))
         let rows = max(1, min(1000, Int(bounds.height / metrics.cellHeight)))
         return PaneViewSize(
             cols: columns,
             rows: rows,
-            cellWidth: Int((metrics.cellWidth * scale).rounded(.up)),
-            cellHeight: Int((metrics.cellHeight * scale).rounded(.up))
+            cellWidth: max(1, Int((metrics.cellWidth * scale).rounded())),
+            cellHeight: max(1, Int((metrics.cellHeight * scale).rounded()))
         )
-    }
-
-    public override func layout() {
-        super.layout()
-        reportMeasuredSizeIfNeeded()
     }
 
     /// A resize changes how many rows fit. Clamp the scroll position to the
@@ -126,21 +122,6 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         guard changed else { return }
         clampScrollAfterResize(height: newSize.height)
         surface.invalidateFrame()
-        reportMeasuredSizeIfNeeded()
-    }
-
-    private func reportMeasuredSizeIfNeeded() {
-        guard automaticallyReportsViewSize, streamID != 0 else { return }
-        let size = measuredViewSize()
-        guard size != lastSize else { return }
-        lastSize = size
-        do {
-            try client.setViewSize(streamID: streamID, size: size)
-        } catch let error as DavinciClientError {
-            onError?(error)
-        } catch {
-            onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
-        }
     }
 
     public override func becomeFirstResponder() -> Bool {

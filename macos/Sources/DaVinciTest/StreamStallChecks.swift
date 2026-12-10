@@ -87,6 +87,30 @@ enum StreamStallChecks {
             waitUntil { paneIDs.allSatisfy { session.paneView(forPaneID: $0)?.streamID != 0 } }
         )
 
+        // The program must see exactly the columns the renderer fits.
+        let measuredPane = paneIDs[0]
+        if let view = session.paneView(forPaneID: measuredPane) {
+            view.send(.text("tput cols\r"))
+            var reported: Int?
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                if let text = liveText(session: session, paneID: measuredPane),
+                   let value = lastNumberLine(text)
+                {
+                    reported = value
+                    break
+                }
+            }
+            let expected = view.measuredViewSize().cols
+            print("stress: tput cols=\(reported.map(String.init) ?? "none") expected=\(expected)")
+            check(
+                "stream: tput cols equals floor(drawable width / cell width)",
+                reported == expected
+            )
+        }
+
+
         for (index, paneID) in paneIDs.enumerated() {
             session.paneView(forPaneID: paneID)?.surface.isRenderVisible = true
             let command: String
@@ -209,6 +233,14 @@ enum StreamStallChecks {
             params: ["pane_id": paneID, "source": "screen", "limit_bytes": 65_536]
         ) else { return nil }
         return result["text"] as? String
+    }
+
+    private static func lastNumberLine(_ text: String) -> Int? {
+        for line in text.split(separator: "\n").reversed() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let value = Int(trimmed) { return value }
+        }
+        return nil
     }
 
     private static func stamp(in text: String) -> Int? {

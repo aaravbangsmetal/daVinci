@@ -400,6 +400,35 @@ Terminal. A configurable `terminal.environment` table is a separate change: it
 needs a protocol change to carry the table to the daemon, so it is not part of
 this decision.
 
+## D41 — One pane size authority; Menlo 12 default
+
+**Accepted.** The owner asked for full-width programs and Menlo 12 as the
+default.
+
+- **One size authority.** A pane's grid is derived in the pane view from the
+  renderer's exact, device-pixel-snapped cell advance and line height and the
+  surface's drawable bounds:
+  `cols = floor(drawableWidth / cellWidth)`,
+  `rows = floor(drawableHeight / cellHeight)`, with the existing clamps. The
+  workspace no longer rounds the cell up to a whole point and divides by that
+  larger number, which dropped about a tenth of the columns. The split host
+  still coalesces layout changes, and the session is the single writer of
+  `pane.attach`; it drops an unchanged size and sends at most one per settled
+  value. A resize that arrives while an attach is in flight waits for the
+  reply and then applies the newest size, so a drag cannot build a queue of
+  subscriptions or ping-pong between two grids.
+- **Font.** `terminal.font.family` defaults to `"Menlo"` at
+  `terminal.font.size = 12` and `terminal.font.weight = "regular"`. This
+  supersedes batch14's SF Mono default. The system monospaced face stays
+  selectable as "SF Mono" (the empty family). "Line height 0%" means the
+  cell height is the face's own ascent + descent + leading, rounded to the
+  nearest device pixel, with nothing added; the old cap on leading is removed.
+  There is no line-spacing setting in this batch.
+
+This gives up the workspace's independent grid arithmetic. The cost is that
+the session must compare sizes it already has; the benefit is that the program
+always sees the columns the renderer draws.
+
 ## D42 — Lighter glass panes, one gap, inactive parity
 
 **Accepted.** The owner asked for panes that read as lightly tinted glass, a
