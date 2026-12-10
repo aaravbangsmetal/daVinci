@@ -104,6 +104,11 @@ pub const Client = struct {
     },
 
     pub fn init(allocator: std.mem.Allocator, wake: ?Wake) Error!*Client {
+        // A daemon can close a socket while this process is still writing to
+        // it. The default SIGPIPE action would kill the whole app, so the
+        // client ignores it and reports the write as EndOfStream instead.
+        // The daemon does the same for its own sockets.
+        ignoreSigpipe();
         const self = try allocator.create(Client);
         errdefer allocator.destroy(self);
         const render = try terminal.RenderState.init(allocator);
@@ -767,6 +772,24 @@ pub fn makeAbiFrame(source: terminal.RenderFrame, sequence: u64) abi.Frame {
         .image_bytes = 0,
         .image_data = null,
     };
+}
+
+fn ignoreSigpipe() void {
+    const action: std.c.Sigaction = .{
+        .handler = .{ .handler = std.c.SIG.IGN },
+        .mask = 0,
+        .flags = 0,
+    };
+    _ = std.c.sigaction(.PIPE, &action, null);
+}
+
+test "the client ignores SIGPIPE before it opens a transport" {
+    const testing = std.testing;
+    const client = try Client.init(testing.allocator, null);
+    defer client.deinit();
+    var action: std.c.Sigaction = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.sigaction(.PIPE, null, &action));
+    try testing.expect(action.handler.handler == std.c.SIG.IGN);
 }
 
 test "queued input survives a full outgoing queue" {
