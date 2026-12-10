@@ -326,7 +326,7 @@ enum DesignRenderChecks {
             )
             let glass = glassBackdropChecks(appearance: appearance)
             report(
-                "pane glass \(appearance.name) stays legible over black and white",
+                "pane glass \(appearance.name) is translucent and legible over black and white",
                 glass.problems
             )
             if glass.shots.count == 2 {
@@ -334,6 +334,14 @@ enum DesignRenderChecks {
                 save(glass.shots[1], "glass-white-\(appearance.name)", in: out)
             }
             print(glass.summary)
+
+            let edge = paneEdgeChecks(appearance: appearance)
+            report("pane card \(appearance.name) has one edge tone on all four sides", edge.problems)
+            print(edge.summary)
+
+            let steady = paneToneSteadyChecks(appearance: appearance)
+            report("pane tone \(appearance.name) stays steady in a non-key window", steady.problems)
+            print(steady.summary)
 
             if let band = renderTerminalBand(appearance: appearance) {
                 save(band.shot, "terminal-band-\(appearance.name)", in: out)
@@ -1204,9 +1212,12 @@ enum DesignRenderChecks {
         let white = fills[1]
         let blackRatio = contrast(black)
         let whiteRatio = contrast(white)
+        let shift = abs(black.luminance - white.luminance)
         var problems: [String] = []
-        if abs(black.luminance - white.luminance) < 3 {
-            problems.append("the pane fill does not shift between the backdrops")
+        if shift < 12 {
+            problems.append(
+                String(format: "the pane fill barely shifts between the backdrops (%.1f levels)", shift)
+            )
         }
         if blackRatio < 7 || whiteRatio < 7 {
             problems.append(
@@ -1214,10 +1225,200 @@ enum DesignRenderChecks {
             )
         }
         let summary = String(
-            format: "glass %@: fill %@ over black, %@ over white; text %.2f:1 and %.2f:1",
-            appearance.name, black.hex, white.hex, blackRatio, whiteRatio
+            format: "glass %@: fill %@ over black, %@ over white (shift %.1f levels); text %.2f:1 and %.2f:1",
+            appearance.name, black.hex, white.hex, shift, blackRatio, whiteRatio
         )
         return (problems, summary, shots)
+    }
+
+    /// The installed pane surface over a plain test ground: the first device
+    /// pixel inside each side of the card must be the same tone on all four
+    /// sides, and the card must paint a surface of its own. This renders the
+    /// same `GlassSurface.makePane` factory the app installs, so a material
+    /// whose edge comes from WindowServer and whose tone washes out is caught.
+    static func paneEdgeChecks(
+        appearance: Appearance
+    ) -> (problems: [String], summary: String) {
+        let saved = WorkspaceChrome.current
+        var chrome = saved
+        chrome.makePaneSurface = { content, radius, tint in
+            GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+        }
+        WorkspaceChrome.current = chrome
+        defer { WorkspaceChrome.current = saved }
+
+        let size = NSRect(x: 0, y: 0, width: 620, height: 420)
+        let container = NSView(frame: size)
+        container.appearance = appearance.appearance
+        container.wantsLayer = true
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            container.layer?.backgroundColor = NSColor.black.cgColor
+        }
+        let card = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 91),
+            style: WorkspacePaneCardStyle.standard
+        )
+        card.frame = size.insetBy(dx: 10, dy: 10)
+        card.paneMaterial = .glass
+        container.addSubview(card)
+        card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~"), zoomed: false)
+        card.setFocus(true, showsFocus: true, animated: false)
+        card.refreshForAccessibilityDisplay()
+        card.layoutSubtreeIfNeeded()
+
+        let shot = snapshot(container, appearance: appearance)
+        func tone(_ x: CGFloat, _ y: CGFloat) -> RGB {
+            // Floor, not round: the sample names the device pixel that
+            // contains the point, so the first pixel inside an edge is the
+            // edge the eye sees rather than the one after it.
+            shot[
+                min(max(Int((x * scale).rounded(.down)), 0), shot.width - 1),
+                min(max(Int((y * scale).rounded(.down)), 0), shot.height - 1)
+            ]
+        }
+        let frame = card.frame
+        // The first device pixel inside each boundary, away from the rounded
+        // corners and any antialiasing on the frame itself.
+        let inside = 0.5 / scale
+        let samples = [
+            ("left", tone(frame.minX + inside, frame.midY)),
+            ("right", tone(frame.maxX - inside, frame.midY)),
+            ("top", tone(frame.midX, frame.minY + inside)),
+            ("bottom", tone(frame.midX, frame.maxY - inside)),
+        ]
+        var problems: [String] = []
+        if let first = samples.first,
+           let bad = samples.first(where: { $0.1.distance(to: first.1) > 2 }) {
+            problems.append("the \(bad.0) edge is \(bad.1.hex), not the \(first.0)'s \(first.1.hex)")
+        }
+        let ground = tone(4, 4)
+        let body = tone(frame.midX, frame.midY)
+        if body.distance(to: ground) <= 2 {
+            problems.append("the installed pane surface paints no tone of its own over the test ground")
+        }
+        // The rendered surface must belong to the appearance: the card is
+        // darker than the window base in dark and lighter in light, the same
+        // relation the tokens and the live material keep. An uncontrolled
+        // system glass renders one near-white tone in both and fails here.
+        let windowTone = appearance.resolve(DesignTokens.Surface.window)
+        if appearance == .dark, body.luminance >= windowTone.luminance {
+            problems.append(
+                "the installed pane body \(body.hex) is not darker than the window base \(windowTone.hex)"
+            )
+        } else if appearance == .light, body.luminance <= windowTone.luminance {
+            problems.append(
+                "the installed pane body \(body.hex) is not lighter than the window base \(windowTone.hex)"
+            )
+        }
+        if card.paneSurfaceViewForChecks == nil {
+            problems.append("the card installs no pane surface")
+        }
+        let sides = samples.map { "\($0.0) \($0.1.hex)" }.joined(separator: ", ")
+        let tones = samples.map { $0.1.luminance }
+        let spread = (tones.max() ?? 0) - (tones.min() ?? 0)
+        let summary = String(
+            format: "edge %@: %@; body %@ on ground %@; spread %.0f",
+            appearance.name, sides, body.hex, ground.hex, spread
+        )
+        return (problems, summary)
+    }
+
+    /// The installed pane surface in a non-key window. The material is pinned
+    /// active, so two non-key renders keep one tone and the state never follows
+    /// the window. The offscreen window cannot become key, so the check proves
+    /// the material is the behind-window material in the `.active` state and
+    /// that two non-key renders of the card agree; the live tone follows from
+    /// the active state. The follows-window tone is printed as evidence.
+    static func paneToneSteadyChecks(
+        appearance: Appearance
+    ) -> (problems: [String], summary: String) {
+        let saved = WorkspaceChrome.current
+        var chrome = saved
+        chrome.makePaneSurface = { content, radius, tint in
+            GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+        }
+        WorkspaceChrome.current = chrome
+        defer { WorkspaceChrome.current = saved }
+
+        let size = NSSize(width: 160, height: 160)
+        let surface = WorkspaceChrome.current.makePaneSurface(
+            NSView(),
+            DesignTokens.Radius.pane,
+            DesignTokens.Surface.pane.withAlphaComponent(DesignTokens.Surface.paneGlassTint)
+        ).view
+        surface.frame = NSRect(origin: .zero, size: size)
+
+        guard let effect = surface as? NSVisualEffectView else {
+            let shot = snapshot(surface, appearance: appearance)
+            let tone = shot[shot.width / 2, shot.height / 2]
+            return (
+                ["the installed pane surface is system glass, which renders \(tone.hex) in a non-key window and cannot be pinned active"],
+                "tone \(appearance.name): system glass \(tone.hex) in a non-key window"
+            )
+        }
+
+        var problems: [String] = []
+        if effect.state != .active {
+            problems.append("the pane material state is \(effect.state.rawValue), not active")
+        }
+        if effect.blendingMode != .behindWindow {
+            problems.append("the pane material does not sample behind the window")
+        }
+        if effect.material != DesignTokens.Glass.paneFallbackMaterial {
+            problems.append("the pane material is \(effect.material.rawValue), not the pane token")
+        }
+
+        // The tones are evidence, not a pass condition: macOS 26 and 27
+        // differ in how much of the key state a layer render shows. The state
+        // assertion above is the guarantee: `.active` never follows the window.
+        let activeShot = snapshot(effect, appearance: appearance)
+        let active = activeShot[activeShot.width / 2, activeShot.height / 2]
+        effect.state = .followsWindowActiveState
+        let followingShot = snapshot(effect, appearance: appearance)
+        let following = followingShot[followingShot.width / 2, followingShot.height / 2]
+        effect.state = .active
+
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.appearance = appearance.appearance
+        container.wantsLayer = true
+        let card = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 92),
+            style: WorkspacePaneCardStyle.standard
+        )
+        card.frame = container.bounds
+        card.paneMaterial = .glass
+        container.addSubview(card)
+        card.apply(header: WorkspacePaneHeader(title: "zsh", subtitle: "~"), zoomed: false)
+        card.setFocus(true, showsFocus: true, animated: false)
+        card.refreshForAccessibilityDisplay()
+        card.layoutSubtreeIfNeeded()
+        let first = snapshot(container, appearance: appearance)
+        let second = snapshot(container, appearance: appearance)
+        let firstTone = first[first.width / 2, first.height / 2]
+        let secondTone = second[second.width / 2, second.height / 2]
+        if firstTone.distance(to: secondTone) > 2 {
+            problems.append(
+                "two non-key renders differ: \(firstTone.hex) and \(secondTone.hex)"
+            )
+        }
+        // The shipped card keeps its active tone in the non-key render. Meas-
+        // ure the follows-window tone as evidence and restore the shipped
+        // state; the material-state assertion is the pass condition.
+        var followsCardTone = firstTone
+        if let cardMaterial = card.paneSurfaceViewForChecks as? NSVisualEffectView {
+            cardMaterial.state = .followsWindowActiveState
+            let followsCard = snapshot(container, appearance: appearance)
+            followsCardTone = followsCard[followsCard.width / 2, followsCard.height / 2]
+            cardMaterial.state = .active
+        } else {
+            problems.append("the card installs no pane material")
+        }
+
+        let summary = String(
+            format: "tone %@: active material %@, follows-window %@; card %@ / %@ non-key, follows-window %@",
+            appearance.name, active.hex, following.hex, firstTone.hex, secondTone.hex, followsCardTone.hex
+        )
+        return (problems, summary)
     }
 
     static func renderPalette(appearance: Appearance) -> Shot? {
@@ -2450,8 +2651,9 @@ enum DesignRenderChecks {
             if !(36...44).contains(window.luminance) {
                 problems.append(String(format: "the gap is %.1f, want 36–44", window.luminance))
             }
-            if !(22...28).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 22–28", pane.luminance))
+            // The pane is the system text background, not a darkened step.
+            if !(28...32).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 28–32", pane.luminance))
             }
         } else {
             if !(228...236).contains(window.luminance) {

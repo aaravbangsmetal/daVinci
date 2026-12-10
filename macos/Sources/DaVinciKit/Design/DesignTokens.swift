@@ -47,21 +47,9 @@ public enum DesignTokens {
         /// for the light gap.
         private static let windowLightLift: CGFloat = 0.22
         /// A pane's paper when it is not focused, and the base of Paper. It is
-        /// the system paper itself; the pane no longer takes a dark step
-        /// deeper than the system surface.
-        public static let paneDarken: CGFloat = 0.14
-        public static var pane: NSColor {
-            NSColor(name: nil) { appearance in
-                var result = Tone.panePaper
-                appearance.performAsCurrentDrawingAppearance {
-                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    result = dark
-                        ? (Tone.panePaper.blended(withFraction: paneDarken, of: .black) ?? Tone.panePaper)
-                        : Tone.panePaper
-                }
-                return result
-            }
-        }
+        /// the system paper itself; the pane takes no dark step deeper than the
+        /// system surface, so the terminal paper and the card report one tone.
+        public static var pane: NSColor { Tone.panePaper }
         /// The focused pane's paper: the pane paper shaded by `Focus.shade`.
         /// It is darker than the unfocused paper in both appearances, and the
         /// unfocused pane still carries the veil, so focus reads as a quiet
@@ -69,12 +57,12 @@ public enum DesignTokens {
         public static var paneFocused: NSColor { Focus.shadedPaper }
         /// Panels and popovers.
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
-        /// The pane paper's alpha inside the glass card. The system material
-        /// supplies the rim and the backdrop shift; this tint keeps the paper
-        /// and text legible. 0.80 is the measured value that keeps the default
-        /// text at 7:1 over the darkest and the brightest test backdrop; the
-        /// measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.72
+        /// The pane paper's alpha inside the glass card. The behind-window
+        /// material supplies the rim-free surface and the backdrop shift; this
+        /// tint keeps the paper and text legible. 0.80 is the measured value
+        /// that keeps the default text at 7:1 over the darkest and the
+        /// brightest test backdrop; the measurement is in `docs/design.md`.
+        public static let paneGlassTint: CGFloat = 0.80
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use
@@ -82,9 +70,12 @@ public enum DesignTokens {
     public enum Glass {
         /// Floating overlays that sit over the app's content.
         public static var fallbackMaterial: NSVisualEffectView.Material { .popover }
-        /// A pane card samples the desktop behind the window, like the window
-        /// base does. `underWindowBackground` is the semantic material meant
-        /// to sit beneath a window background.
+        /// The pane card's one material on every macOS version. It samples the
+        /// desktop behind the window like the window base does, so the card
+        /// keeps a steady tone and shows the backdrop through its paper. The
+        /// system glass is not used for panes: its specular edge appears on the
+        /// horizontal sides only, and it dims the paper when the window is not
+        /// key.
         public static var paneFallbackMaterial: NSVisualEffectView.Material { .underWindowBackground }
     }
 
@@ -332,8 +323,9 @@ public enum DesignTokens {
     // MARK: Focus
 
     public enum Focus {
-        /// How far an unfocused pane's veil dims its content.
-        public static let inactiveDim: CGFloat = 0.01
+        /// How far an unfocused pane's veil dims its content. The veil is the
+        /// window base tone, so the step is measured from the rendered paper.
+        public static let inactiveDim: CGFloat = 0.2
         /// How far the focused paper moves toward black. The two appearances
         /// have different paper brightness, so one fraction cannot produce the
         /// same rendered step in both; each value is measured against the

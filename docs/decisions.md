@@ -560,3 +560,40 @@ the button opens the repository page rather than claiming a one-click star.
 - **Evidence.** A design render check measures the four window edges and both divider directions from the bitmap for the 1-, 2- and 4-pane windows in light and dark at 1× and 2×, and fails an edge that differs from `Space.paneGap` by more than 0.5 pt.
 
 This gives up the old equal button inset inside the first card when AppKit's frame resolves one point above the token; the window edge is the standard, and the buttons remain fully inside the header row. Revisit if AppKit exposes a public window-button layout guide that can keep both the gap and equal inner insets.
+
+## D47 — Pane cards use a controlled behind-window material
+
+**Accepted.** The owner asked for one card edge on every side, real
+translucency, and a pane tone that stays the same when the window is not key.
+The system glass could not meet all three: its specular edge appears on the top
+and bottom edges only, two bright lines make a stacked gap read wider than a
+side-by-side one, and its paper washes toward white when the window resigns
+key. Panes therefore use `NSVisualEffectView` with
+`Glass.paneFallbackMaterial` (`.underWindowBackground`), blending
+`.behindWindow` and state `.active`, on every macOS release. The card paints one
+paper layer at `Surface.paneGlassTint` above it. This is the pre-26 fallback
+promoted to the one pane material; floating overlays still use
+`NSGlassEffectView` through `GlassSurface`.
+
+- **Edges.** The material draws no rim, so the first pixel inside the card has
+  the one paper tone on all four sides. The gap stays `Space.paneGap` (6), the
+  card frame and `Radius.pane` are unchanged.
+- **Translucency.** The tint returns from the 0.72 used with system glass to
+  the measured 0.80, and the 14% dark step on the pane paper is removed. The
+  paper is `Tone.panePaper` again, so the terminal, the colour query and the
+  card report one tone. Over a black and a white test backdrop the default text
+  keeps 13.2:1 and 7.1:1 in dark and 9.2:1 and 13.8:1 in light; the fills shift
+  by about 51 levels, so the backdrop shows through.
+- **Key state.** The material and the window base are pinned `.active`.
+  `NSVisualEffectView` itself measures 58 against 40 in a non-key dark render
+  and 228 against 240 in light when its state follows the window; pinning the
+  material active keeps the card tone steady. No colour is hardcoded and no
+  white is forced.
+- **Focus.** `Focus.inactiveDim` returns to 0.2, so the unfocused pane still
+  carries the veil and the focused pane remains the quieter, darker one. The
+  light and dark steps are unchanged from D42.
+
+This gives up the system glass's dynamic edge on pane cards and spends one
+behind-window material per card. Revisit if AppKit exposes a glass state that
+keeps one uniform edge and one inactive tone, or if the material's cost shows
+up in a budget.

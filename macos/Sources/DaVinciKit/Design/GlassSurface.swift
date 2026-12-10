@@ -41,26 +41,19 @@ public enum GlassSurface {
     }
 
     /// A pane card's surface. It fills its host and keeps the card's header
-    /// and body together; the card paints the paper tint itself when the
-    /// backend does not apply one.
+    /// and body together; the card paints the paper tint itself.
+    ///
+    /// Panes use the behind-window material on every macOS version, never the
+    /// system glass. The system glass draws its specular edge on its horizontal
+    /// sides only, which makes a stacked gap read wider than a side-by-side
+    /// one, and it dims the paper when the window resigns key. The material is
+    /// pinned active and the card tints it once, so the tone follows the
+    /// system appearance rather than the window's key state.
     public static func makePane(
         content: NSView,
         cornerRadius: CGFloat,
         tint: NSColor?
     ) -> WorkspacePaneSurface {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !forcesFallback {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.tintColor = tint
-            glass.style = .clear
-            glass.contentView = content
-            fill(content, in: glass)
-            glass.setAccessibilityElement(false)
-            return WorkspacePaneSurface(view: glass, appliesTint: true, installsContent: true)
-        }
-        #endif
-
         let fallback = NSVisualEffectView()
         fallback.material = DesignRules.paneFallbackMaterial
         fallback.blendingMode = .behindWindow
@@ -168,18 +161,6 @@ public enum GlassSurface {
             content.topAnchor.constraint(equalTo: host.topAnchor, constant: 0),
             content.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: 0),
         ])
-    }
-
-    /// Frame-fill for the pane surface. A pane card can move its content back
-    /// to the card when the material switches to Paper, and constraints that
-    /// still named the old material would then conflict.
-    private static func fill(_ content: NSView, in host: NSView) {
-        content.translatesAutoresizingMaskIntoConstraints = true
-        content.frame = host.bounds
-        content.autoresizingMask = [.width, .height]
-        if content.superview !== host {
-            host.addSubview(content)
-        }
     }
 }
 
