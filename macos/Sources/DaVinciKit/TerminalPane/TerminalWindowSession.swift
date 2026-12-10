@@ -244,6 +244,8 @@ public final class TerminalWindowSession: NSObject {
     /// The latest `pane.info` per pane ID, for title lines.
     private var paneInfo: [String: PaneProgramInfo] = [:]
     private var paneInfoTimer: Timer?
+    /// A faster timer for panes whose program reports progress.
+    private var paneProgressTimer: Timer?
     private var paneInfoInFlight = false
     private let programNamer = PaneProgramNamer()
     /// False once the daemon answers `unsupported`, so an older daemon is
@@ -306,6 +308,7 @@ public final class TerminalWindowSession: NSObject {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         MainActor.assumeIsolated {
             paneInfoTimer?.invalidate()
+            paneProgressTimer?.invalidate()
         }
     }
 
@@ -942,9 +945,6 @@ public final class TerminalWindowSession: NSObject {
         view.onFocus = { [weak self] in
             self?.paneDidBecomeFocused(newPane)
         }
-        view.onBusyChange = { [weak self] in
-            self?.paneActivityChanged()
-        }
         client.setWakeHandler { [weak view] in
             view?.refresh()
         }
@@ -1286,7 +1286,7 @@ public final class TerminalWindowSession: NSObject {
         let tabID = tab.daemonTabID
         view.headerProvider = { [weak self] pane in
             self?.paneHeader(tabID: tabID, paneID: pane.description)
-                ?? WorkspacePaneHeader(title: PaneTitle.starting)
+                ?? WorkspacePaneHeader(title: "")
         }
         view.onHeaderCommand = { [weak self] _, command in
             self?.performHeaderCommand(command)
@@ -1344,9 +1344,6 @@ public final class TerminalWindowSession: NSObject {
             }
             view.onFocus = { [weak self] in
                 self?.paneDidBecomeFocused(paneID)
-            }
-            view.onBusyChange = { [weak self] in
-                self?.paneActivityChanged()
             }
             view.client.setWakeHandler { [weak view] in
                 view?.refresh()
@@ -1507,33 +1504,29 @@ public final class TerminalWindowSession: NSObject {
         onUpdate?()
     }
 
-    /// A pane's output started or stopped. Only the header changes, so the
-    /// session refreshes the titles rather than the whole layout.
-    private func paneActivityChanged() {
-        for workspace in tabWorkspaces.values {
-            workspace.view.refreshHeaders()
-        }
-    }
-
-    /// A pane's title line: an explicit rename, the program's display name,
-    /// the directory name or the neutral starting state. The directory is the
-    /// subtitle when it differs. A program that has exited leaves no name, so
-    /// the directory or starting state shows again.
+    /// A pane's title line: an explicit rename, the title the foreground
+    /// program set, then its display name and working directory. An empty
+    /// answer before the first fact leaves the header empty rather than
+    /// inventing a program. Close is unavailable when this tab has one pane.
     private func paneHeader(tabID: String, paneID: String) -> WorkspacePaneHeader {
         let tab = tabs.first(where: { $0.daemonTabID == tabID })
         let info = paneInfo[paneID]
         let name = info.flatMap { programNamer.displayName(for: $0, readsFiles: endpoint == .local) }
         let title = PaneTitle(
             explicitName: tab?.tab.title.explicitName,
+            programTitle: info?.title,
             programName: name,
             cwd: info?.cwd ?? tab?.tab.title.directory
         )
+        let paneCount = tabWorkspaces[tabID]?.view.splitLayout.paneCount ?? 1
         return WorkspacePaneHeader(
             title: title.title,
             subtitle: title.directory,
             fullPath: title.fullPath,
-            shortcuts: headerShortcuts(),
-            isBusy: paneViews[paneID]?.isBusy ?? false
+            executable: info?.executable,
+            progress: info?.progress,
+            closeEnabled: paneCount > 1,
+            shortcuts: headerShortcuts()
         )
     }
 
@@ -1557,10 +1550,14 @@ public final class TerminalWindowSession: NSObject {
 
     /// Asks the daemon what runs in each visible pane. Local requests are
     /// cheap; a remote one opens an SSH control channel, so it is asked less
-    /// often. Requests run on the control queue, never on the main thread.
+    /// often. A pane whose program reports progress is asked at the faster
+    /// progress cadence. Requests run on the control queue, never on the main
+    /// thread.
     private func startPaneInfoPolling() {
         guard paneInfoTimer == nil else { return }
-        let interval: TimeInterval = endpoint == .local ? 1.5 : 10
+        let interval = endpoint == .local
+            ? DesignTokens.Poll.paneInfoLocal
+            : DesignTokens.Poll.paneInfoRemote
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPaneInfo() }
         }
@@ -1570,14 +1567,25 @@ public final class TerminalWindowSession: NSObject {
         refreshPaneInfo()
     }
 
-    private func refreshPaneInfo() {
+    /// `only` limits a fast progress poll to the panes that reported progress.
+    /// The base poll skips them, so no pane is asked twice per turn.
+    private func refreshPaneInfo(only: Set<String>? = nil) {
         guard paneInfoSupported, !paneInfoInFlight,
               window?.occlusionState.contains(.visible) != false,
               let workspace = selectedWorkspaceView
         else { return }
         checkSessionConnection()
-        let paneIDs = workspace.splitLayout.paneIDs.map(\.description)
-        guard !paneIDs.isEmpty else { return }
+        let visible = workspace.splitLayout.paneIDs.map(\.description)
+        let paneIDs: [String]
+        if let only {
+            paneIDs = visible.filter(only.contains)
+        } else {
+            paneIDs = visible.filter { paneInfo[$0]?.progress == nil }
+        }
+        guard !paneIDs.isEmpty else {
+            updateProgressPolling()
+            return
+        }
         paneInfoInFlight = true
         let client = self.client
         controlQueue.async { [weak self] in
@@ -1600,22 +1608,58 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
+    /// Run the fast timer only while at least one visible program reports
+    /// progress. Every other pane stays on the base cadence.
+    private func updateProgressPolling() {
+        let hasProgress = selectedWorkspaceView?.splitLayout.paneIDs.contains {
+            paneInfo[$0.description]?.progress != nil
+        } ?? false
+        guard hasProgress, paneInfoSupported else {
+            paneProgressTimer?.invalidate()
+            paneProgressTimer = nil
+            return
+        }
+        guard paneProgressTimer == nil else { return }
+        let interval = DesignTokens.Poll.paneProgress
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let workspace = self.selectedWorkspaceView else { return }
+                let progressPanes = Set(workspace.splitLayout.paneIDs.map(\.description).filter {
+                    self.paneInfo[$0]?.progress != nil
+                })
+                self.refreshPaneInfo(only: progressPanes)
+            }
+        }
+        timer.tolerance = interval * 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        paneProgressTimer = timer
+    }
+
     private func applyPaneInfo(_ answers: [String: PaneProgramInfo], unsupported: Bool) {
         paneInfoInFlight = false
         if unsupported {
             paneInfoSupported = false
             paneInfoTimer?.invalidate()
             paneInfoTimer = nil
+            paneProgressTimer?.invalidate()
+            paneProgressTimer = nil
         }
         var changed = false
-        for (paneID, info) in answers where paneInfo[paneID] != info {
-            paneInfo[paneID] = info
-            changed = true
+        for (paneID, info) in answers {
+            // A failed or empty answer keeps the last name and title. Only a
+            // real foreground answer replaces them, so the header never drops
+            // back to an empty title once it knows one.
+            let next = paneInfo[paneID]?.merged(with: info) ?? info
+            if paneInfo[paneID] != next {
+                paneInfo[paneID] = next
+                changed = true
+            }
         }
         let live = Set(tabs.flatMap(\.paneIDs))
         for paneID in paneInfo.keys where !live.contains(paneID) {
             paneInfo[paneID] = nil
         }
+        updateProgressPolling()
         if changed {
             selectedWorkspaceView?.refreshHeaders()
         }
