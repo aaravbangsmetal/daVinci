@@ -745,13 +745,27 @@ public final class TerminalView: NSView {
         setAsleep(false)
     }
 
+    /// Counts AppKit's visibility callbacks in debug builds. The render gate
+    /// depends on them, so a check can prove an ancestor hide and show reach
+    /// this nested view without introducing a view subclass.
+    #if DEBUG
+        public private(set) var visibilityHideCount = 0
+        public private(set) var visibilityUnhideCount = 0
+    #endif
+
     public override func viewDidHide() {
         super.viewDidHide()
+        #if DEBUG
+            visibilityHideCount += 1
+        #endif
         refreshVisibility()
     }
 
     public override func viewDidUnhide() {
         super.viewDidUnhide()
+        #if DEBUG
+            visibilityUnhideCount += 1
+        #endif
         refreshVisibility()
     }
 

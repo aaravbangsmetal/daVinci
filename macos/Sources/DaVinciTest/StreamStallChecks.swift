@@ -20,39 +20,28 @@ enum StreamStallChecks {
         }
     }
 
-    @MainActor
-    private final class HideProbe: NSView {
-        private(set) var hides = 0
-        private(set) var unhides = 0
-        override func viewDidHide() {
-            hides += 1
-            super.viewDidHide()
-        }
-        override func viewDidUnhide() {
-            unhides += 1
-            super.viewDidUnhide()
-        }
-    }
-
     private static func probeAppKitVisibility(_ check: (String, Bool) -> Void) {
         let window = AppWindow.make(version: "probe")
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let nested = NSView(frame: host.bounds)
-        let probe = HideProbe(frame: nested.bounds)
-        nested.addSubview(probe)
+        let terminal = TerminalView(frame: nested.bounds)
+        nested.addSubview(terminal)
         host.addSubview(nested)
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let hidesBefore = terminal.visibilityHideCount
+        let unhidesBefore = terminal.visibilityUnhideCount
         host.isHidden = true
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        let hiddenNotice = probe.hides
+        let hiddenNotice = terminal.visibilityHideCount - hidesBefore
         host.isHidden = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        print("probe: ancestor hide callbacks=\(hiddenNotice), unhide callbacks=\(probe.unhides)")
+        let shownNotice = terminal.visibilityUnhideCount - unhidesBefore
+        print("probe: ancestor hide callbacks=\(hiddenNotice), unhide callbacks=\(shownNotice)")
         check("stream probe: AppKit reports one hide to a nested view", hiddenNotice == 1)
-        check("stream probe: AppKit reports one unhide to a nested view", probe.unhides == 1)
+        check("stream probe: AppKit reports one unhide to a nested view", shownNotice == 1)
         window.orderOut(nil as Any?)
     }
 
