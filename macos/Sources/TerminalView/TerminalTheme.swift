@@ -4,12 +4,11 @@ import CoreText
 import Foundation
 
 extension TerminalFont {
-    /// The system monospaced face at 12 pt, the native macOS body size with a
-    /// 7 pt advance and a 14 pt cell at 1x.
+    /// The app's default face size. Menlo at 12 pt is the native macOS body
+    /// size with a 7 pt advance and a 14 pt cell at 1x.
     public static let defaultSize: CGFloat = 12
     /// The settings value that also selects the system face.
     public static let systemFamilyName = "SF Mono"
-    static let maximumLeading: CGFloat = 1
 
     static func system(
         size: CGFloat,

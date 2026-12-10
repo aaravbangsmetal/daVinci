@@ -107,19 +107,15 @@ enum TerminalSplitChecks {
                 check("splits: every placement has a view", false)
                 continue
             }
-            let metrics = view.surface.renderer.metrics
-            let expected = WorkspacePaneSize(
-                pane: placement.pane,
-                rect: workspace.contentRect(for: placement),
-                metrics: WorkspaceCellMetrics(
-                    cellWidth: Int(metrics.cellWidth.rounded(.up)),
-                    cellHeight: Int(metrics.cellHeight.rounded(.up))
-                )
-            )
+            let expected = view.measuredViewSize()
             let sizes = daemon.attachSizes(for: placement.pane.description)
             check(
-                "splits: pane \(placement.pane.description.suffix(4)) reports its rectangle",
-                sizes.contains { $0.cols == expected.cols && $0.rows == expected.rows }
+                "splits: pane \(placement.pane.description.suffix(4)) reports its exact grid",
+                sizes.contains {
+                    $0.cols == expected.cols && $0.rows == expected.rows
+                        && $0.cellWidth == expected.cellWidth
+                        && $0.cellHeight == expected.cellHeight
+                }
             )
         }
 
@@ -165,7 +161,54 @@ enum TerminalSplitChecks {
             !hasOverlap(session.selectedWorkspaceView?.panePlacements() ?? [])
         )
 
+        dragCoalescingChecks(check)
+
         window.orderOut(nil)
+    }
+
+    /// A simulated 60-step divider drag: the coalescer bounds the traffic,
+    /// never repeats a settled size, and the final value is the last one.
+    private static func dragCoalescingChecks(_ check: (String, Bool) -> Void) {
+        let coalescer = PaneResizeCoalescer(interval: 0.016)
+        let pane = WorkspaceID.random()
+        var sent: [WorkspacePaneSize] = []
+        coalescer.send = { sent.append($0) }
+        var time = 0.0
+        var last: WorkspacePaneSize?
+        for step in 0..<60 {
+            let width = 280 + step * 9
+            let rect = WorkspaceRect(x: 0, y: 0, width: width, height: 600)
+            let size = WorkspacePaneSize(
+                pane: pane,
+                rect: rect,
+                metrics: WorkspaceCellMetrics(cellWidth: 14, cellHeight: 28, scale: 2)
+            )
+            coalescer.request(size)
+            last = size
+            _ = coalescer.drain(at: time)
+            time += 0.004
+        }
+        _ = coalescer.drain(at: time, force: true)
+
+        check(
+            "splits: a 60-step drag coalesces its updates",
+            !sent.isEmpty && sent.count < 60
+        )
+        check(
+            "splits: a drag's final value is its last size",
+            sent.last?.rect == last?.rect && sent.last?.cols == last?.cols
+        )
+        check(
+            "splits: a drag never repeats the previous size",
+            zip(sent, sent.dropFirst()).allSatisfy { $0.cols != $1.cols || $0.rect != $1.rect }
+        )
+        let settled = sent
+        coalescer.request(last!)
+        _ = coalescer.drain(at: time + 1, force: true)
+        check(
+            "splits: a settled size is not sent again",
+            sent.count == settled.count
+        )
     }
 
     private static func hasOverlap(_ placements: [WorkspacePanePlacement]) -> Bool {

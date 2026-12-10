@@ -635,17 +635,23 @@ settles in about 0.4 s; the token is the pace people perceive.
 
 ### Terminal
 
-- SF Mono 12 (`NSFont.monospacedSystemFont`), stored as
-  `terminal.font.family = ""` and listed as "SF Mono" at the top of the font
-  picker, then installed fixed-pitch families, each drawn in its own face. A
-  family the user chose wins. `terminal.font.weight` selects the regular
-  face's weight (Light, Regular or Medium); bold steps one heavier. Cell width
-  is the `0` advance rounded to a whole backing pixel, so glyphs keep the
-  face's tracking.
-- Cell height is ascent + descent + leading rounded to the nearest backing
-  pixel; rows and columns share an edge with no gap or seam. Baselines snap to
-  the backing grid, so a glyph is rasterized at phase 0 and sampled 1:1 from
-  the atlas.
+- Menlo 12 at Regular weight, stored as `terminal.font.family = "Menlo"`,
+  `terminal.font.size = 12` and `terminal.font.weight = "regular"`. The font
+  picker lists the system monospaced face as "SF Mono" at the top (the empty
+  family, `terminal.font.family = ""`), then installed fixed-pitch families,
+  each drawn in its own face. A family the user chose wins.
+  `terminal.font.weight` selects the regular face's weight (Light, Regular or
+  Medium); bold steps one heavier. Cell width is the `0` advance rounded to a
+  whole backing pixel, so glyphs keep the face's tracking.
+- Line height is the font's own: ascent + descent + leading rounded to the
+  nearest backing pixel, with nothing added and no line-spacing setting. Rows
+  and columns share an edge with no gap or seam. Baselines snap to the backing
+  grid, so a glyph is rasterized at phase 0 and sampled 1:1 from the atlas.
+- A pane's grid is `floor(drawable width / cell width)` by
+  `floor(drawable height / cell height)`, from those snapped cell metrics and
+  the surface's drawable bounds; the leftover is less than one cell and stays
+  in the padding. One pane size authority feeds one coalesced writer, so a
+  settled size is declared once and a drag never ping-pongs between two grids.
 - 256-colour, truecolour, reverse-video and default-background cells paint the
   full cell box behind the text; an erase that carries a background colour
   keeps its fill, and a default-background cell leaves the paper. The text is

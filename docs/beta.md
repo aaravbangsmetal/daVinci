@@ -25,6 +25,10 @@ contract; P16.4 is the task that declares and freezes v1 after the remaining
 cross-version evidence lands. The beta pins the current generation so an
 accidental bump cannot ship unnoticed.
 
+`terminal.font.family` defaults to `"Menlo"` at `terminal.font.size = 12` with
+the regular weight. An empty family selects the system monospaced face, which
+the picker lists as "SF Mono", so that choice stays available.
+
 `config.toml` carries no version field; the schema number is a source constant
 because the file must keep working when it is absent or hand-edited. The drift
 test also pins the eight active keys (`appearance`, `window.restoreFrames`,

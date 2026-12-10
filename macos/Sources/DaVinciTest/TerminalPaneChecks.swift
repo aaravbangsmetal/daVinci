@@ -1,5 +1,6 @@
 import AppKit
 import CDavinci
+import CoreText
 @testable import DaVinciKit
 import Darwin
 import Foundation
@@ -10,6 +11,7 @@ import Workspace
 @MainActor
 enum TerminalPaneChecks {
     static func run(_ check: (String, Bool) -> Void) {
+        fontDefaultChecks(check)
         frameConversionChecks(check)
         renderChecks(check)
         cursorPointerChecks(check)
@@ -22,6 +24,46 @@ enum TerminalPaneChecks {
         }
     }
 
+    /// Menlo 12 is the shipped default, and its cell height is the face's own
+    /// ascent + descent + leading with nothing added.
+    private static func fontDefaultChecks(_ check: (String, Bool) -> Void) {
+        let config = AppConfig.default
+        check(
+            "pane: the default terminal font is Menlo 12 regular",
+            config.terminalFontFamily == "Menlo"
+                && config.terminalFontSize == 12
+                && config.terminalFontWeight == .regular
+        )
+        check(
+            "pane: the documented default file selects Menlo",
+            ConfigLoader.defaultFile.contains("terminal.font.family = \"Menlo\"")
+                && (try? ConfigLoader.parse(Data(ConfigLoader.defaultFile.utf8)))?.terminalFontFamily == "Menlo"
+        )
+        let choices = TerminalFontCatalog.installedChoices(current: config.terminalFontFamily)
+        check(
+            "pane: the default font is selectable in Settings",
+            choices.contains { $0.family == "Menlo" }
+        )
+
+        let font = TerminalFont(
+            family: config.terminalFontFamily,
+            size: CGFloat(config.terminalFontSize),
+            weight: config.terminalFontWeight
+        )
+        let name = CTFontCopyPostScriptName(font.regular) as String
+        check("pane: the default family resolves to Menlo", name.lowercased().contains("menlo"))
+        let line = CTFontGetAscent(font.regular)
+            + CTFontGetDescent(font.regular)
+            + CTFontGetLeading(font.regular)
+        for scale in [CGFloat(1), 2] {
+            let metrics = TerminalMetrics(font: font, displayScale: scale)
+            let expected = (line * scale).rounded() / scale
+            check(
+                "pane: the default line height is the face's own at \(Int(scale))x",
+                abs(metrics.cellHeight - expected) < 0.001
+            )
+        }
+    }
     /// Proves the pane builds a real, drawable surface: the surface is in the
     /// window hierarchy, fills the pane, and renders a synthetic frame through
     /// the same draw path the app uses.
@@ -631,8 +673,10 @@ enum TerminalPaneChecks {
             check("pane: a fast burst keeps every character", burstText == burst)
             check("pane: a fast burst keeps its order", burstText.hasSuffix(burst))
 
-            // A pane resize must reach the daemon as a new view size so the
-            // grid reflows instead of staying at the old row count.
+            // The pane view is the one size authority. It measures the exact
+            // grid from its drawable bounds and renderer metrics; the host
+            // declares that size through the single coalesced writer (proved
+            // end to end by the split checks).
             let metrics = pane.surface.renderer.metrics
             pane.frame = NSRect(
                 x: 0,
@@ -640,16 +684,11 @@ enum TerminalPaneChecks {
                 width: 100 * metrics.cellWidth,
                 height: 30 * metrics.cellHeight
             )
-            let resizeDeadline = Date().addingTimeInterval(2)
-            while server.lastAttach(for: paneID)?.rows != 30,
-                  Date() < resizeDeadline
-            {
-                usleep(20_000)
-            }
-            let resized = server.lastAttach(for: paneID)
+            pane.layoutSubtreeIfNeeded()
+            let resized = pane.measuredViewSize()
             check(
-                "pane: a resize reports the new view size",
-                resized?.cols == 100 && resized?.rows == 30
+                "pane: a resize changes the measured grid authority",
+                resized.cols == 100 && resized.rows == 30
             )
 
             try client.detach(streamID: stream)

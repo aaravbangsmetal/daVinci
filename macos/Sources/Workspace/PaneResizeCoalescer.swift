@@ -1,13 +1,18 @@
 import Foundation
 
 /// Cell size for one pane. A pane with unknown metrics is not resized.
+/// The cells are the renderer's device-pixel-snapped advance and line height,
+/// so `floor(width * scale / cellWidth)` is exactly the columns that fit.
 public struct WorkspaceCellMetrics: Equatable, Sendable {
     public var cellWidth: Int
     public var cellHeight: Int
+    /// Backing pixels per point at the time the cells were measured.
+    public var scale: CGFloat
 
-    public init(cellWidth: Int, cellHeight: Int) {
+    public init(cellWidth: Int, cellHeight: Int, scale: CGFloat = 1) {
         self.cellWidth = cellWidth
         self.cellHeight = cellHeight
+        self.scale = scale
     }
 
     public static let standard = WorkspaceCellMetrics(cellWidth: 8, cellHeight: 16)
@@ -31,12 +36,15 @@ public struct WorkspacePaneSize: Equatable, Sendable {
         self.rect = rect
         self.cellWidth = metrics.cellWidth
         self.cellHeight = metrics.cellHeight
+        let scale = Double(max(1, metrics.scale))
+        let columns = Int((Double(rect.width) * scale / Double(max(metrics.cellWidth, 1))).rounded(.down))
+        let rows = Int((Double(rect.height) * scale / Double(max(metrics.cellHeight, 1))).rounded(.down))
         self.cols = min(
-            max(rect.width / max(metrics.cellWidth, 1), WorkspaceLimits.minColumns),
+            max(columns, WorkspaceLimits.minColumns),
             WorkspaceLimits.maxColumns
         )
         self.rows = min(
-            max(rect.height / max(metrics.cellHeight, 1), WorkspaceLimits.minRows),
+            max(rows, WorkspaceLimits.minRows),
             WorkspaceLimits.maxRows
         )
     }
