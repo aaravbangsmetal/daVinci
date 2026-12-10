@@ -549,7 +549,12 @@ final class WorkspacePaneCardView: NSView {
     /// The paper alpha this card draws: 1 in Paper, the glass tint over the
     /// material in Glass.
     var paperAlpha: CGFloat {
-        effectivePaneMaterial == .glass ? WorkspaceChrome.current.paneTintAlpha : 1
+        guard effectivePaneMaterial == .glass else { return 1 }
+        // The system glass washes out when the window resigns key, which made
+        // a background window look white. Paint the paper solid then, so the
+        // pane keeps its own tone in the background.
+        if window?.isKeyWindow != true { return 1 }
+        return WorkspaceChrome.current.paneTintAlpha
     }
 
     /// The card's paper. Both focus states use the same paper; focus is the
@@ -1031,7 +1036,11 @@ final class WorkspacePaneCardView: NSView {
 
     /// No edge at rest. Increase Contrast asks for the one separator hairline.
     private func updateEdge() {
-        WorkspaceChrome.current.applyEdge(self, WorkspaceMotion.increaseContrast)
+        // One hairline on all four sides. The glass carries its own specular
+        // light on the horizontal edges only, which made a stacked gap read
+        // wider than a side-by-side one; the drawn edge gives every side the
+        // same boundary.
+        WorkspaceChrome.current.applyEdge(self, true)
     }
 }
 
@@ -1132,6 +1141,7 @@ private final class HeaderButton: NSButton {
                 self?.hoverPreview = nil
                 self?.setHovering(false)
                 self?.setPressed(false)
+
             }
         })
         windowObservers.append(center.addObserver(
