@@ -1406,6 +1406,16 @@ pub const Service = struct {
             .allocator = self.allocator,
         };
         entry.attachments[index] = stored;
+        // Re-attaching the same pane replaces this connection's previous
+        // view. Retire it first: a long resize drag re-attaches many times,
+        // and leaked subscribers would exhaust the pane's bounded slots and
+        // freeze the view.
+        for (&entry.attachments, 0..) |*slot, other| {
+            if (other == index) continue;
+            const previous = slot.* orelse continue;
+            if (previous.pane.id != pane.id) continue;
+            self.retireAttachment(entry, other);
+        }
         stored.pane_subscription = pane.subscribe(stored, onPaneOutput) catch {
             entry.subscriptions.end(self.allocator, attachment.stream_id);
             stored.attachment.deinit();
@@ -2525,6 +2535,85 @@ test "pane.attach returns a snapshot and detach ends the subscription" {
     const parsed = try callControl(&service, client, &buffer, detach);
     defer parsed.deinit();
     try testing.expect(parsed.value.object.get("result") != null);
+}
+
+test "re-attaching the same pane retires the previous subscription" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-reattach.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+
+    // Attach twice on the same connection, as a view does for every settled
+    // size. The second attach must replace the first subscription instead of
+    // leaking a subscriber slot.
+    var streams: [2]u64 = undefined;
+    for (0..2) |index| {
+        const request = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":{d},\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{ index + 2, pane_id });
+        defer testing.allocator.free(request);
+        try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = request }));
+
+        var saw_end = false;
+        const deadline = peer.monotonicMs() + 2_000;
+        while (!saw_end and peer.monotonicMs() < deadline) {
+            var frames: std.ArrayList(protocol.Frame) = .empty;
+            defer freeFrames(testing.allocator, &frames);
+            try service.step(&wait);
+            readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+                error.Timeout => continue,
+                else => return err,
+            };
+            for (frames.items) |frame| switch (frame.header.message_type) {
+                .response => {
+                    const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                    defer parsed.deinit();
+                    streams[index] = jsonU64(parsed.value.object.get("result").?.object, "stream_id").?;
+                },
+                .snapshot_end => {
+                    try testing.expectEqual(streams[index], frame.header.stream_id);
+                    saw_end = true;
+                },
+                else => {},
+            };
+        }
+        try testing.expect(saw_end);
+    }
+    try testing.expect(streams[0] != streams[1]);
+
+    const pane = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    var subscribers: usize = 0;
+    for (pane.subscribers) |slot| {
+        if (slot != null) subscribers += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), subscribers);
+
+    const detach_old = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":10,\"method\":\"pane.detach\",\"params\":{{\"stream_id\":{d}}}}}", .{streams[0]});
+    defer testing.allocator.free(detach_old);
+    const retired = try callControl(&service, client, &buffer, detach_old);
+    defer retired.deinit();
+    try expectResultCode(retired, "not_found");
+
+    const detach_new = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":11,\"method\":\"pane.detach\",\"params\":{{\"stream_id\":{d}}}}}", .{streams[1]});
+    defer testing.allocator.free(detach_new);
+    const live = try callControl(&service, client, &buffer, detach_new);
+    defer live.deinit();
+    try testing.expect(live.value.object.get("result") != null);
 }
 
 test "windowed attach records live output so its acknowledgment keeps the client" {
