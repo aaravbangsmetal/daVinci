@@ -33,6 +33,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var focusDim: CGFloat
     public var focusDuration: TimeInterval
     public var structuralDuration: TimeInterval
+    /// How far a closing card contracts toward its centre.
+    public var cardCloseScale: CGFloat
     /// The unfocused-pane veil colour: the window base tone.
     public var focusVeil: NSColor
     /// A pane's paper. The focused pane uses the same paper; focus is the
@@ -79,6 +81,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         focusDim: CGFloat,
         focusDuration: TimeInterval,
         structuralDuration: TimeInterval,
+        cardCloseScale: CGFloat,
         focusVeil: NSColor,
         panePaper: NSColor,
         focusedPaper: NSColor,
@@ -109,6 +112,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.focusDim = focusDim
         self.focusDuration = focusDuration
         self.structuralDuration = structuralDuration
+        self.cardCloseScale = cardCloseScale
         self.focusVeil = focusVeil
         self.panePaper = panePaper
         self.focusedPaper = focusedPaper
@@ -142,7 +146,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
         paneContentGap: 2,
         focusDim: 0.2,
         focusDuration: 0.15,
-        structuralDuration: 0.2,
+        structuralDuration: 0.24,
+        cardCloseScale: 0.94,
         focusVeil: fallbackWindowTone,
         panePaper: fallbackPanePaper,
         focusedPaper: fallbackFocusedPaper,
@@ -423,6 +428,13 @@ enum WorkspaceMotion {
     static var duration: TimeInterval { WorkspaceChrome.current.structuralDuration }
     /// Focus moving from one pane to another.
     static var focusDuration: TimeInterval { WorkspaceChrome.current.focusDuration }
+    /// The system spring used by a structural change. Zero bounce keeps the
+    /// motion quiet; the duration token is its perceptual pace.
+    static func springAnimation(bounce: CGFloat = 0) -> CASpringAnimation {
+        let spring = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
+        spring.duration = spring.settlingDuration
+        return spring
+    }
     static var timingFunction: CAMediaTimingFunction {
         CAMediaTimingFunction(name: .easeInEaseOut)
     }
@@ -518,6 +530,10 @@ final class WorkspacePaneCardView: NSView {
     var headerControlsAlways = false {
         didSet { header.showsControlsAlways = headerControlsAlways }
     }
+    /// True while a closing card is playing its fade-out over the workspace.
+    /// It must not take clicks anywhere it overlaps its siblings.
+    var ignoresHitTesting = false
+
     /// The pre-v2 name for `paneMaterial == .glass`.
     var translucent: Bool {
         get { paneMaterial == .glass }
@@ -598,6 +614,10 @@ final class WorkspacePaneCardView: NSView {
     }
 
     override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        ignoresHitTesting ? nil : super.hitTest(point)
+    }
 
     override var wantsUpdateLayer: Bool { true }
 

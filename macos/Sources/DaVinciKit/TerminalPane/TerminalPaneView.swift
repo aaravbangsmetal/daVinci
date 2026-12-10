@@ -623,6 +623,7 @@ extension WorkspaceChrome {
             focusDim: tokens.Focus.inactiveDim,
             focusDuration: tokens.Motion.focus.duration,
             structuralDuration: tokens.Motion.structural.duration,
+            cardCloseScale: tokens.Motion.cardCloseScale,
             focusVeil: tokens.Focus.veil,
             panePaper: tokens.Surface.pane,
             focusedPaper: tokens.Surface.paneFocused,

@@ -406,10 +406,15 @@ public enum DesignTokens {
 
         public static let hover = Motion(duration: 0.12, timing: .easeOut)
         public static let overlay = Motion(duration: 0.20, timing: .easeInEaseOut)
-        /// Structural changes such as a split appearing or closing.
-        public static let structural = Motion(duration: 0.20, timing: .easeInEaseOut)
+        /// Structural changes such as a split appearing or closing. The
+        /// duration is the spring's perceptual pace; it settles a little
+        /// longer, with no bounce.
+        public static let structural = Motion(duration: 0.24, timing: .easeInEaseOut)
         /// Focus moving between panes.
         public static let focus = Motion(duration: 0.15, timing: .easeInEaseOut)
+        /// How far a closing card contracts toward its centre before it
+        /// finishes fading. Small: the siblings carry the motion.
+        public static let cardCloseScale: CGFloat = 0.94
 
         /// Zero when Reduce Motion is on, so callers never branch.
         @MainActor public var effectiveDuration: TimeInterval {

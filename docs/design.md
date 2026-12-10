@@ -49,9 +49,11 @@ The reasons are recorded in [decisions](decisions.md) D34–D38.
 9. **No decorative colour.** Colour comes from the accent, the Settings
    category tiles, connection status dots, program icons and terminal content.
    Chrome is otherwise monochrome.
-10. **Motion is quiet.** 0.15–0.25 s, ease in/out. Hover and pressed feedback
-    uses `Motion.hover`. No scaling from 0.92, no springs on structural
-    changes. Reduce Motion disables all of it.
+10. **Motion is quiet.** 0.15–0.25 s perceived pace. Hover and pressed feedback
+    uses `Motion.hover`; a structural split or close uses the system spring
+    with zero bounce at `Motion.structural`. No scaling from 0.92 and no
+    flashy springs. Reduce Motion keeps a plain cross-fade and drops every
+    frame motion.
 11. **Every UI PR attaches evidence:** `scripts/design-shot` renders in light
     and dark at 2× (before and after when chrome changed) and the
     `scripts/design-ax` results for the live window. Add a real window capture
@@ -379,7 +381,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `hover` | 0.12 s ease-out |
 | `focus` | 0.15 s ease-in-out |
 | `overlay` | 0.20 s ease-in-out |
-| `structural` | 0.20 s ease-in-out |
+| `structural` | 0.24 s perceptual pace, a zero-bounce system spring |
+| `cardCloseScale` | 0.94 |
+
+A structural change animates the card layers, not the view layout. The
+terminal body takes its final size before the first frame, pinned to the card's
+top-left and clipped by the card; the PTY gets one final resize. A split card
+springs from its old frame while the new card grows from a zero-width or
+zero-height rect on the shared edge and fades in. A closing card contracts to
+`cardCloseScale` toward its centre and fades out while its siblings expand.
+The spring's `CASpringAnimation(perceptualDuration:bounce:)` has bounce 0 and
+settles in about 0.4 s; the token is the pace people perceive.
 
 
 ## 3. Recipes
@@ -604,6 +616,11 @@ Increase Contrast uses the one separator hairline above, without an accent.
   model inside the split view's resize callback; the model follows the pointer.
   Cards follow every frame, the gap stays equal, and the PTY sizes still go
   through the coalescing path.
+- A split or close is one spring: the focused card moves to its new frame, a
+  new card grows out of the shared edge and fades in, and a closing card
+  contracts and fades while its sibling expands. The animation retargets from
+  the presentation frame when another change interrupts it. Reduce Motion
+  cross-fades with no frame motion.
 - Every split owns one ratio. A nested split never borrows its parent's or a
   sibling's ratio, so dragging one column's row divider leaves the other
   column's row divider where it was. A parent resize scales the nested divider

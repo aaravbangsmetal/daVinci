@@ -59,6 +59,7 @@ struct WorkspaceTestsMain {
         paneFocusChecks(reporter)
         chromePixelChecks(reporter)
         paneGapChecks(reporter)
+        structuralMotionChecks(reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) workspace tests passed")
@@ -1748,6 +1749,192 @@ struct WorkspaceTestsMain {
         print("chrome pixels: gap \(gutter.text) focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) edge \(edge.text)")
     }
 
+    /// A split grows the new card out of the shared edge, the old card
+    /// springs to its smaller frame, and the body takes its final size at the
+    /// start. Close contracts the closing card while its sibling expands.
+    @MainActor
+    private static func structuralMotionChecks(_ reporter: Reporter) {
+        let savedChrome = WorkspaceChrome.current
+        defer {
+            WorkspaceChrome.current = savedChrome
+            WorkspaceMotion.reduceMotionOverride = nil
+        }
+        WorkspaceChrome.current = .fallback
+        WorkspaceMotion.reduceMotionOverride = false
+
+        let a = id(1)
+        let b = id(2)
+        let windowSize = NSSize(width: 900, height: 600)
+        let view = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: windowSize),
+            splitLayout: SplitLayout(pane: a)
+        )
+        view.isAutomaticResizeDraining = false
+        view.cardStyle = .standard
+        view.headerProvider = { _ in WorkspacePaneHeader(title: "pane") }
+        view.setContentView(NSView(), for: a)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: windowSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        defer { window.close() }
+
+        guard let cardA = view.paneCard(a) else {
+            reporter.check("motion: the first card exists", false)
+            return
+        }
+        let oldA = cardA.convert(cardA.bounds, to: view)
+        try? view.splitPane(a, direction: .right, newPane: b, splitID: id(101))
+        view.layoutSubtreeIfNeeded()
+        guard let motionA = view.structuralMotionForCheck(a),
+              let motionB = view.structuralMotionForCheck(b),
+              let cardB = view.paneCard(b) else {
+            reporter.check("motion: split records both cards", false)
+            return
+        }
+        let finalA = cardA.convert(cardA.bounds, to: view)
+        let finalB = cardB.convert(cardB.bounds, to: view)
+        reporter.check(
+            "motion: the focused card springs to its smaller frame",
+            approx(Double(motionA.from.width), Double(oldA.width), 0.5)
+                && approx(Double(motionA.to.width), Double(finalA.width), 0.5)
+                && finalA.width < oldA.width
+        )
+        reporter.check(
+            "motion: the new card grows out of the shared edge",
+            motionB.fadesIn
+                && motionB.from.width == 0
+                && approx(Double(motionB.from.minX), Double(finalB.minX), 0.5)
+                && approx(Double(motionB.from.height), Double(finalB.height), 0.5)
+                && approx(Double(motionB.to.width), Double(finalB.width), 0.5)
+        )
+        reporter.check(
+            "motion: both cards carry a bounds and position spring",
+            view.structuralAnimationKeysForCheck(a).contains("pane.structural.bounds")
+                && view.structuralAnimationKeysForCheck(a).contains("pane.structural.position")
+                && view.structuralAnimationKeysForCheck(b).contains("pane.structural.bounds")
+                && view.structuralAnimationKeysForCheck(b).contains("pane.structural.position")
+                && view.structuralAnimationKeysForCheck(b).contains("pane.structural.opacity")
+        )
+        let body = cardB.body
+        reporter.check(
+            "motion: the terminal takes its final size at the start",
+            body != nil
+                && approx(Double(body?.frame.width ?? -1), Double(cardB.bodyRect.width), 0.5)
+                && approx(Double(body?.frame.height ?? -1), Double(cardB.bodyRect.height), 0.5),
+            "body \(body?.frame ?? .zero) rect \(cardB.bodyRect)"
+        )
+        reporter.check(
+            "motion: the spring has no bounce and the token duration",
+            WorkspaceMotion.springAnimation().bounce == 0
+                && WorkspaceMotion.springAnimation().perceptualDuration == 0.24
+        )
+
+        // A second change while the first spring is still in flight clears
+        // the old animations and retargets from the presented frame.
+        let c = id(3)
+        try? view.splitPane(b, direction: .down, newPane: c, splitID: id(102))
+        view.layoutSubtreeIfNeeded()
+        let finalC = view.paneCard(c)
+        reporter.check(
+            "motion: an interrupted split retargets the moving cards",
+            view.structuralMotionForCheck(b) != nil
+                && view.structuralMotionForCheck(c) != nil
+                && view.structuralAnimationKeysForCheck(b).contains("pane.structural.bounds")
+                && view.structuralAnimationKeysForCheck(b).contains("pane.structural.position")
+                && view.structuralAnimationKeysForCheck(c).contains("pane.structural.bounds")
+                && finalC.map { motion in
+                    approx(Double(view.structuralMotionForCheck(c)?.to.width ?? -1),
+                           Double(motion.convert(motion.bounds, to: view).width),
+                           0.5)
+                } ?? false
+        )
+
+        // Reduce Motion is a cross-fade with no frame animation.
+        let reduced = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: windowSize),
+            splitLayout: SplitLayout(pane: a)
+        )
+        reduced.isAutomaticResizeDraining = false
+        reduced.cardStyle = .standard
+        reduced.headerProvider = { _ in WorkspacePaneHeader(title: "pane") }
+        reduced.setContentView(NSView(), for: a)
+        let reducedWindow = NSWindow(
+            contentRect: NSRect(origin: .zero, size: windowSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        reducedWindow.isReleasedWhenClosed = false
+        reducedWindow.contentView = reduced
+        reduced.layoutSubtreeIfNeeded()
+        defer { reducedWindow.close() }
+        WorkspaceMotion.reduceMotionOverride = true
+        try? reduced.splitPane(a, direction: .right, newPane: b, splitID: id(201))
+        reporter.check(
+            "motion: Reduce Motion records a fade and no frame animation",
+            reduced.structuralMotionForCheck(b)?.fadesIn == true
+                && !reduced.structuralAnimationKeysForCheck(a).contains("pane.structural.bounds")
+                && !reduced.structuralAnimationKeysForCheck(b).contains("pane.structural.bounds")
+        )
+        WorkspaceMotion.reduceMotionOverride = false
+
+        // Closing two panes contracts the closing card and expands the
+        // sibling. The closing card is removed when its animation ends.
+        let closeView = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: windowSize),
+            splitLayout: SplitLayout(pane: a)
+        )
+        closeView.isAutomaticResizeDraining = false
+        closeView.cardStyle = .standard
+        closeView.headerProvider = { _ in WorkspacePaneHeader(title: "pane") }
+        for pane in [a] { closeView.setContentView(NSView(), for: pane) }
+        let closeWindow = NSWindow(
+            contentRect: NSRect(origin: .zero, size: windowSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        closeWindow.isReleasedWhenClosed = false
+        closeWindow.contentView = closeView
+        closeView.layoutSubtreeIfNeeded()
+        defer { closeWindow.close() }
+        try? closeView.splitPane(a, direction: .right, newPane: b, splitID: id(301))
+        closeView.layoutSubtreeIfNeeded()
+        guard let closingCard = closeView.paneCard(b) else {
+            reporter.check("motion: the closing card exists", false)
+            return
+        }
+        let openB = closingCard.convert(closingCard.bounds, to: closeView)
+        try? closeView.closePane(b)
+        guard let closeMotion = closeView.structuralMotionForCheck(b) else {
+            reporter.check("motion: close records the closing card", false)
+            return
+        }
+        reporter.check(
+            "motion: the closing card contracts toward its centre",
+            closeMotion.to.width < openB.width
+                && closeMotion.to.height < openB.height
+                && closeView.subviews.contains { $0 === closingCard }
+        )
+        reporter.check(
+            "motion: the sibling expands into the space",
+            closeView.structuralMotionForCheck(a).map { motion in
+                motion.to.width > motion.from.width
+            } ?? false
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        reporter.check(
+            "motion: the closing card leaves after its animation",
+            !closeView.subviews.contains { $0 === closingCard }
+        )
+    }
+
     /// Every edge keeps one gap: the outer inset on the window edges and the
     /// same value between cards, at rest and at each step of a divider drag.
     @MainActor
@@ -1974,7 +2161,7 @@ struct WorkspaceTestsMain {
         reporter.check("motion: Reduce Motion off is respected", !WorkspaceMotion.reduceMotion)
         reporter.check(
             "motion: focus and structural durations come from the tokens",
-            WorkspaceMotion.focusDuration == 0.15 && WorkspaceMotion.duration == 0.2
+            WorkspaceMotion.focusDuration == 0.15 && WorkspaceMotion.duration == 0.24
         )
     }
 }
