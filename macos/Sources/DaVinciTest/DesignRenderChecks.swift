@@ -364,6 +364,9 @@ enum DesignRenderChecks {
             for (name, shot) in surfaces {
                 save(shot, "\(name)-\(appearance.name)", in: out)
             }
+            if let shot = AboutChecks.renderDesignShot(appearance: appearance) {
+                save(shot, "about-\(appearance.name)", in: out)
+            }
         }
         return failures
     }
@@ -1620,7 +1623,7 @@ enum DesignRenderChecks {
         return view
     }
 
-    private static func snapshot(
+    static func snapshot(
         _ view: NSView,
         appearance: Appearance,
         afterAttach: ((NSView) -> Void)? = nil
@@ -1731,7 +1734,8 @@ enum DesignRenderChecks {
         }
     }
 
-    private static func save(_ shot: Shot, _ name: String, in directory: URL) {        let url = directory.appendingPathComponent("\(name).png")
+    static func save(_ shot: Shot, _ name: String, in directory: URL) {
+        let url = directory.appendingPathComponent("\(name).png")
         guard let image = shot.cgImage else { return }
         let rep = NSBitmapImageRep(cgImage: image)
         rep.size = NSSize(width: CGFloat(shot.width) / scale, height: CGFloat(shot.height) / scale)
