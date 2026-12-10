@@ -25,15 +25,20 @@ public enum AboutPanel {
         return clientVersion
     }
 
-    /// `Version <short version> (<build>)`, from the bundle.
+    /// `Version <short version>`, from the bundle.
     public static func versionText(clientVersion: String, bundle: Bundle = .main) -> String {
-        "Version \(version(clientVersion: clientVersion, bundle: bundle)) (\(buildNumber(bundle: bundle)))"
+        "Version \(version(clientVersion: clientVersion, bundle: bundle))"
+    }
+
+    /// `Server <version>`, only for a running daemon that reports a version.
+    public static func serverText(version: String) -> String {
+        "Server \(version)"
     }
 
     /// The running local daemon's release version, when its status file
     /// reports one. The daemon protocol does not carry a release version, so
     /// the line stays absent for a daemon that does not write it. Reading the
-    /// tiny status file runs off the main thread from the About window.
+    /// tiny status file happens off the main thread.
     public nonisolated static func localDaemonVersion(
         socketPath: String = TerminalDaemonLocator.selectedSocketPath()
     ) -> String? {
@@ -50,10 +55,14 @@ public enum AboutPanel {
     }
 }
 
-/// Links the app opens outside itself. The repository lives here once, so the
-/// About window and any future Help action cannot disagree.
+/// Links the app opens outside itself. They live here once, so the About
+/// window and any future Help action cannot disagree.
 public enum AppLinks {
     public static let repository = URL(
         string: "https://github.com/aaravbangsmetal/daVinci"
+    )
+    /// The release notes the About window's `What's new` link opens.
+    public static let releaseNotes = URL(
+        string: "https://github.com/aaravbangsmetal/daVinci/releases"
     )
 }

@@ -132,6 +132,8 @@ public enum DesignTokens {
         /// such as Close on the only pane.
         public static var quaternary: NSColor { .quaternaryLabelColor }
         public static var disabled: NSColor { .disabledControlTextColor }
+        /// A link that opens outside the app, such as About's release notes.
+        public static var link: NSColor { .linkColor }
     }
 
     // MARK: Type
