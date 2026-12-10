@@ -400,6 +400,47 @@ Terminal. A configurable `terminal.environment` table is a separate change: it
 needs a protocol change to carry the table to the daemon, so it is not part of
 this decision.
 
+## D42 — Lighter glass panes, one gap, inactive parity
+
+**Accepted.** The owner asked for panes that read as lightly tinted glass, a
+window that keeps their tone in the background, a focused pane only a hair
+darker, and one even gap at every edge and during divider drags.
+
+- **Tone.** The pane paper and the terminal paper are the system text
+  background in both appearances. The dark step on the paper from D37/D38 is
+  removed; it superseded the owner's reading of the dark surfaces as about a
+  tenth too deep. The focused paper is the same paper shaded toward black by
+  `Focus.shadeDark` (0.12) or `Focus.shadeLight` (0.075), resolved inside the
+  appearance. The rendered body is 4–6 levels darker than the unfocused body
+  in dark and 8–13 in light. The terminal's own selection and ANSI palette
+  keep `Tone.darkModeScale`, so program colours and their AA floor are
+  unchanged; only the paper moves. `Tone.panePaper` is the one source the
+  chrome, the terminal and the `theme.set` reply read.
+- **Window base.** The gap is the system's behind-window tone: the under-page
+  background in dark (`#282828`, lum 40) and the window background 2% deeper
+  in light (`#E8E8E8`, lum 232). Cards measure within 1 level of the contract
+  and at least 6 levels from the gap in both appearances.
+- **Glass.** The pane tint drops from 0.84 to 0.80. Measured over a black and
+  a white backdrop, the default text keeps 13.2:1 and 7.1:1 in dark and 9.2:1
+  and 13.8:1 in light, so the system rim and backdrop shift stay visible
+  without hand-drawing them.
+- **Inactive parity.** Pane surfaces and the window base are `.active`, not
+  `.followsWindowActiveState`, so the content keeps one tone when the window
+  resigns key. AppKit's own window buttons and title treatment still dim.
+  `NSGlassEffectView` has no state property; its paper tint carries the tone.
+- **Gaps.** One `Space.paneGap` on every edge: the outer inset, the split
+  divider and the space between cards. Each card frame is checked at rest and
+  at three divider positions on both axes, within one device pixel at 1× and
+  2×. During a drag AppKit owns the frames; the split is not repositioned from
+  the model inside the resize callback, which removes the inconsistent-state
+  warnings and the gap jitter.
+
+This gives up the extra-dark paper from D37/D38 and the 5% white lift on the
+dark gap. It costs one more system material state per pane and a tint alpha
+that is measured rather than chosen. Revisit if the system glass changes how
+much its inactive state shifts the paper, or if a future SDK exposes a glass
+state property.
+
 ## D43 — The program owns the pane header
 
 **Accepted.** The pane header reports the foreground program instead of a
