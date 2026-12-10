@@ -170,6 +170,8 @@ comptime {
     std.debug.assert(@offsetOf(KinfoProc, "e_tpgid") == 576);
 }
 
+/// Converts one KERN_PROC_PID sample into the same shape proc_pidinfo uses,
+/// so the existing identity and race checks run unchanged.
 pub fn sysctlLeaderInfo(pid: c.pid_t) ?BsdInfo {
     var mib = [4]c_int{ ctl_kern, kern_proc, kern_proc_pid, pid };
     var info: KinfoProc = std.mem.zeroes(KinfoProc);
@@ -223,6 +225,8 @@ const Darwin = struct {
         return info;
     }
 
+    /// Public so the generic reader's `@hasDecl` check sees it; `@hasDecl`
+    /// only reports public declarations.
     pub fn leaderInfoSysctl(_: Darwin, pid: c.pid_t) ?BsdInfo {
         return sysctlLeaderInfo(pid);
     }
