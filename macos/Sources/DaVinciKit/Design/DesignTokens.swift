@@ -49,7 +49,19 @@ public enum DesignTokens {
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper itself; the pane no longer takes a dark step
         /// deeper than the system surface.
-        public static var pane: NSColor { Tone.panePaper }
+        public static let paneDarken: CGFloat = 0.14
+        public static var pane: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = Tone.panePaper
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    result = dark
+                        ? (Tone.panePaper.blended(withFraction: paneDarken, of: .black) ?? Tone.panePaper)
+                        : Tone.panePaper
+                }
+                return result
+            }
+        }
         /// The focused pane's paper: the pane paper shaded by `Focus.shade`.
         /// It is darker than the unfocused paper in both appearances, and the
         /// unfocused pane still carries the veil, so focus reads as a quiet
@@ -62,7 +74,7 @@ public enum DesignTokens {
         /// and text legible. 0.80 is the measured value that keeps the default
         /// text at 7:1 over the darkest and the brightest test backdrop; the
         /// measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.80
+        public static let paneGlassTint: CGFloat = 0.72
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use
@@ -81,6 +93,7 @@ public enum DesignTokens {
     /// `controlBackgroundColor` matched the base.
     public enum Fill {
         public static var hover: NSColor { .quaternarySystemFill }
+        public static var field: NSColor { .quaternarySystemFill }
         public static var pressed: NSColor { .tertiarySystemFill }
         /// The selected quick-connect row. Quiet grey in both appearances; the
         /// accent fill is never used here.
@@ -89,9 +102,9 @@ public enum DesignTokens {
         /// header control. The card blends its own live paper, so a theme or
         /// tone change needs no new colour here: light goes slightly darker,
         /// dark slightly lighter.
-        public static let headerControlHover: CGFloat = 0.06
+        public static let headerControlHover: CGFloat = 0.025
         /// The pressed header-control step, a little further than hover.
-        public static let headerControlPressed: CGFloat = 0.10
+        public static let headerControlPressed: CGFloat = 0.05
         /// Increase Contrast strengthens both steps, so the pointer state
         /// stays visible when the system asks for more contrast.
         public static let headerControlHoverIncreaseContrast: CGFloat = 0.12
@@ -320,7 +333,7 @@ public enum DesignTokens {
 
     public enum Focus {
         /// How far an unfocused pane's veil dims its content.
-        public static let inactiveDim: CGFloat = 0.2
+        public static let inactiveDim: CGFloat = 0.01
         /// How far the focused paper moves toward black. The two appearances
         /// have different paper brightness, so one fraction cannot produce the
         /// same rendered step in both; each value is measured against the
