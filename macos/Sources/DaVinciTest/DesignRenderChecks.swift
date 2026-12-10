@@ -179,8 +179,8 @@ enum DesignRenderChecks {
                 paperProblems(unfocused.card, expectFocused: false)
             )
             report(
-                "pane \(appearance.name) focused and unfocused papers are one",
-                paperEqualProblems(focused: focused.card, unfocused: unfocused.card)
+                "pane \(appearance.name) focus is the one documented shade",
+                focusShadeProblems(focused: focused.card, unfocused: unfocused.card)
             )
             report(
                 "pane glass \(appearance.name) draws the paper at the token alpha",
@@ -197,22 +197,22 @@ enum DesignRenderChecks {
                     : ["alpha is \(reduced.card.paperAlpha)"]
             )
             WorkspaceMotion.reduceTransparencyOverride = false
-            if appearance == .dark {
-                report(
-                    "two pane cards \(appearance.name): focus is subtle and darker",
-                    focusToneProblems(focused: focused, unfocused: unfocused)
-                )
-                print(String(
-                    format: "focus dark: fill %.1f focused / %.1f unfocused; ink %.1f / %.1f",
-                    fillLuminance(focused), fillLuminance(unfocused),
-                    titleInkLuminance(focused), titleInkLuminance(unfocused)
-                ))
-            } else {
+            report(
+                "two pane cards \(appearance.name): focus is subtle and darker",
+                focusToneProblems(focused: focused, unfocused: unfocused, appearance: appearance)
+            )
+            if appearance == .light {
                 report(
                     "two pane cards \(appearance.name): the unfocused text has less contrast",
                     textContrastProblems(focused: focused, unfocused: unfocused)
                 )
             }
+            print(String(
+                format: "focus %@: fill %.1f focused / %.1f unfocused; ink %.1f / %.1f",
+                appearance.name,
+                fillLuminance(focused), fillLuminance(unfocused),
+                titleInkLuminance(focused), titleInkLuminance(unfocused)
+            ))
             let highContrast = renderPane(focused: true, appearance: appearance, increaseContrast: true)
             save(highContrast.shot, "pane-increase-contrast-\(appearance.name)", in: out)
             report(
@@ -1835,21 +1835,33 @@ enum DesignRenderChecks {
             && abs(actual.alphaComponent - expected.alphaComponent) < 0.01
     }
 
-    /// Both focus states draw the same `Surface.pane` paper; focus is the
-    /// veil over the other panes, never a lifted paper.
+    /// The focused card draws the shaded focused paper; the unfocused card
+    /// draws the system pane paper. Focus is one quiet tone step, not a
+    /// second surface.
     static func paperProblems(_ card: WorkspacePaneCardView, expectFocused: Bool) -> [String] {
-        colorsMatch(card.paperColor, DesignTokens.Surface.pane, in: card.effectiveAppearance)
+        let want = expectFocused ? DesignTokens.Surface.paneFocused : DesignTokens.Surface.pane
+        return colorsMatch(card.paperColor, want, in: card.effectiveAppearance)
             ? []
-            : ["the card paper is not the pane paper in the \(expectFocused ? "focused" : "unfocused") card"]
+            : ["the card paper is not the \(expectFocused ? "focused" : "unfocused") paper"]
     }
 
-    static func paperEqualProblems(
+    /// Focus must be visible in both appearances: the focused paper is the
+    /// pane paper shaded toward black, never lifted.
+    static func focusShadeProblems(
         focused: WorkspacePaneCardView,
         unfocused: WorkspacePaneCardView
     ) -> [String] {
-        colorsMatch(focused.paperColor, unfocused.paperColor, in: focused.effectiveAppearance)
-            ? []
-            : ["the focused and unfocused panes use different papers"]
+        var problems: [String] = []
+        if colorsMatch(focused.paperColor, unfocused.paperColor, in: focused.effectiveAppearance) {
+            problems.append("the focused and unfocused panes use one paper")
+        }
+        if !colorsMatch(focused.paperColor, DesignTokens.Surface.paneFocused, in: focused.effectiveAppearance) {
+            problems.append("the focused paper is not the token shade")
+        }
+        if !colorsMatch(unfocused.paperColor, DesignTokens.Surface.pane, in: focused.effectiveAppearance) {
+            problems.append("the unfocused paper is not the pane paper")
+        }
+        return problems
     }
 
     static func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, in appearance: NSAppearance) -> Bool {
@@ -1904,25 +1916,32 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// Dark focus tone: the focused fill is only 2–8 levels darker than the
-    /// unfocused one, and its title ink is at least 10 levels brighter. The
-    /// unfocused veil uses the window base, never black.
-    static func focusToneProblems(focused: PaneRender, unfocused: PaneRender) -> [String] {
+    /// Focus tone: the focused fill is 4–6 levels darker than the unfocused
+    /// one in dark and 8–13 in light, and its title ink is at least 10 levels
+    /// brighter. The unfocused veil uses the window base, never black.
+    static func focusToneProblems(
+        focused: PaneRender,
+        unfocused: PaneRender,
+        appearance: Appearance
+    ) -> [String] {
         var problems: [String] = []
         let focusedFill = fillLuminance(focused)
         let unfocusedFill = fillLuminance(unfocused)
         let lift = unfocusedFill - focusedFill
-        if lift < 2 || lift > 8 {
+        let range: ClosedRange<Double> = appearance == .dark ? 4...6 : 8...13
+        if !range.contains(lift) {
             problems.append(
                 String(format: "fill focused %.1f, unfocused %.1f, lift %.1f", focusedFill, unfocusedFill, lift)
             )
         }
-        let focusedInk = titleInkLuminance(focused)
-        let unfocusedInk = titleInkLuminance(unfocused)
-        if focusedInk - unfocusedInk < 10 {
-            problems.append(
-                String(format: "title ink focused %.1f, unfocused %.1f", focusedInk, unfocusedInk)
-            )
+        if appearance == .dark {
+            let focusedInk = titleInkLuminance(focused)
+            let unfocusedInk = titleInkLuminance(unfocused)
+            if focusedInk - unfocusedInk < 10 {
+                problems.append(
+                    String(format: "title ink focused %.1f, unfocused %.1f", focusedInk, unfocusedInk)
+                )
+            }
         }
         return problems
     }
@@ -2103,34 +2122,50 @@ enum DesignRenderChecks {
         )
     }
 
-    /// The dark appearance is one `Tone` step deeper than the system paper;
-    /// the light appearance and the accent are unchanged, and the dark palette
-    /// keeps AA.
+    /// The pane paper is the system paper in both appearances. The window
+    /// base keeps the measured gap tone, and focus is one documented shade
+    /// darker than the paper.
     static func toneProblems(_ appearance: Appearance) -> [String] {
         var problems: [String] = []
-        let scale = Double(Tone.darkModeScale)
-        func scaled(_ rgb: RGB) -> RGB {
-            RGB(
-                Int((Double(rgb.r) * scale).rounded()),
-                Int((Double(rgb.g) * scale).rounded()),
-                Int((Double(rgb.b) * scale).rounded())
-            )
+        func resolved(_ color: NSColor) -> RGB {
+            var rgb = RGB(0, 0, 0)
+            appearance.appearance.performAsCurrentDrawingAppearance {
+                let c = color.usingColorSpace(.sRGB) ?? color
+                rgb = RGB(
+                    Int((c.redComponent * 255).rounded()),
+                    Int((c.greenComponent * 255).rounded()),
+                    Int((c.blueComponent * 255).rounded())
+                )
+            }
+            return rgb
         }
-        let systemPane = appearance.resolve(.textBackgroundColor)
-        let window = appearance.resolve(DesignTokens.Surface.window)
-        let pane = appearance.resolve(DesignTokens.Surface.pane)
+        let window = resolved(DesignTokens.Surface.window)
+        let pane = resolved(DesignTokens.Surface.pane)
+        let focusedPaper = resolved(DesignTokens.Surface.paneFocused)
+        print("tone \(appearance.name): gap \(window.hex) \(window.luminance), pane \(pane.hex) \(pane.luminance), focused \(focusedPaper.hex) \(focusedPaper.luminance)")
+        if appearance == .dark {
+            if !(36...44).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 36–44", window.luminance))
+            }
+            if !(27...33).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 27–33", pane.luminance))
+            }
+        } else {
+            if !(228...236).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 228–236", window.luminance))
+            }
+            if !(245...255).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 245–255", pane.luminance))
+            }
+        }
         if appearance == .dark, window.luminance <= pane.luminance {
             problems.append("the window base is not lighter than the pane in dark")
         }
         if appearance == .light, window.luminance >= pane.luminance {
             problems.append("the window base is not darker than the pane in light")
         }
-        let wantPane = appearance == .dark ? scaled(systemPane) : systemPane
-        if pane.distance(to: wantPane) > 2 {
-            problems.append("the pane is \(pane.hex), want \(wantPane.hex)")
-        }
-        if !colorsMatch(DesignTokens.Surface.paneFocused, DesignTokens.Surface.pane, in: appearance.appearance) {
-            problems.append("the focused paper is not the pane paper")
+        if focusedPaper.luminance >= pane.luminance {
+            problems.append("the focused paper is not darker than the pane paper")
         }
         if !colorsMatch(DesignTokens.Focus.veil, DesignTokens.Surface.window, in: appearance.appearance) {
             problems.append("the focus veil is not the window base")

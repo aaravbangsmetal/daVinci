@@ -577,9 +577,9 @@ enum WindowsChecks {
         let material = workspace.subviews.compactMap { $0 as? NSVisualEffectView }.first {
             $0.material == .windowBackground
                 && $0.blendingMode == .behindWindow
-                && $0.state == .followsWindowActiveState
+                && $0.state == .active
         }
-        check("windows: the window base is the behind-window material", material != nil)
+        check("windows: the window base is the active behind-window material", material != nil)
 
         let hide = WindowHideDelegate()
         let options = hide.window(

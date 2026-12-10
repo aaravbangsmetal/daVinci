@@ -58,6 +58,7 @@ struct WorkspaceTestsMain {
         performanceChecks(reporter)
         paneFocusChecks(reporter)
         chromePixelChecks(reporter)
+        paneGapChecks(reporter)
 
         if reporter.failures == 0 {
             print("all \(reporter.checks) workspace tests passed")
@@ -1591,6 +1592,9 @@ struct WorkspaceTestsMain {
         window.contentView = view
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        // The offscreen layer render has no behind-window material, so paint
+        // the token window base into the fixture.
+        view.setWindowBaseForCheck(WorkspaceChrome.fallbackWindowTone, appearance: appearance)
         defer { window.close() }
 
         guard let focused = view.paneCard(a), let other = view.paneCard(b) else {
@@ -1663,13 +1667,14 @@ struct WorkspaceTestsMain {
         }
 
         let gutter = pixel(1, 100)
-        let windowColor = rgb(.windowBackgroundColor, in: appearance)
+        let windowColor = rgb(WorkspaceChrome.fallbackWindowTone, in: appearance)
         reporter.check("chrome: gap is the window surface", gutter.distance(to: windowColor) <= 2, gutter.text)
         let frame = focused.convert(focused.bounds, to: view)
         let otherFrame = other.convert(other.bounds, to: view)
         // The header sits directly on the card's paper, so it is a clean
         // sample of the pane surface without the program's body in between.
         let focusedHeader = pixel(frame.midX, frame.minY + 8)
+        let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 8)
         let focusedPaperColor = rgb(focusedPaper, in: appearance)
         // The card's material can shift the last few levels in an offscreen
         // layer render, so the paper is compared against the window surface
@@ -1681,16 +1686,16 @@ struct WorkspaceTestsMain {
             "\(focusedHeader.text), paper \(focusedPaperColor.text)"
         )
         reporter.check(
-            "chrome: both focus states use the pane paper",
+            "chrome: focus shades one paper instead of lifting it",
             focused.paperColor == WorkspaceChrome.current.focusedPaper
                 && other.paperColor == WorkspaceChrome.current.panePaper
-                && sameColor(focused.paperColor, other.paperColor)
+                && !sameColor(focused.paperColor, other.paperColor)
+                && focusedHeader.luminance < unfocusedHeader.luminance
         )
-        let unfocusedHeader = pixel(otherFrame.midX, otherFrame.minY + 8)
         let lift = unfocusedHeader.luminance - focusedHeader.luminance
         reporter.check(
             "chrome: the unfocused pane is only slightly lighter",
-            lift >= 2 && lift <= 8,
+            lift >= 4 && lift <= 6.01,
             "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) lift \(lift)"
         )
 
@@ -1743,6 +1748,103 @@ struct WorkspaceTestsMain {
         print("chrome pixels: gap \(gutter.text) focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) edge \(edge.text)")
     }
 
+    /// Every edge keeps one gap: the outer inset on the window edges and the
+    /// same value between cards, at rest and at each step of a divider drag.
+    @MainActor
+    private static func paneGapChecks(_ reporter: Reporter) {
+        let a = id(1)
+        let b = id(2)
+        let c = id(3)
+        let d = id(4)
+        var layout = SplitLayout(pane: a)
+        _ = try! layout.split(a, direction: .right, newPane: b, splitID: id(101))
+        _ = try! layout.split(a, direction: .down, newPane: c, splitID: id(102))
+        _ = try! layout.split(b, direction: .down, newPane: d, splitID: id(103))
+        try! layout.focus(a)
+
+        let size = NSSize(width: 1_200, height: 800)
+        let view = SplitWorkspaceView(
+            frame: NSRect(origin: .zero, size: size),
+            splitLayout: layout
+        )
+        view.isAutomaticResizeDraining = false
+        view.cardStyle = .standard
+        view.minimumPaneWidth = 280
+        view.minimumPaneHeight = 160
+        view.headerProvider = { _ in WorkspacePaneHeader(title: "pane") }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        defer { window.close() }
+
+        guard let rest = cardFrames(view) else {
+            reporter.check("gaps: cards exist", false)
+            return
+        }
+        let style = WorkspacePaneCardStyle.standard
+        let tolerance = 0.5
+
+        func checkGaps(_ label: String, _ frames: [WorkspaceID: NSRect]) {
+            let outerLeft = frames[a]!.minX
+            let outerTop = frames[a]!.minY
+            let outerRight = view.bounds.width - frames[b]!.maxX
+            let outerBottom = view.bounds.height - frames[c]!.maxY
+            let columnGapTop = frames[b]!.minX - frames[a]!.maxX
+            let columnGapBottom = frames[d]!.minX - frames[c]!.maxX
+            let rowGapLeft = frames[c]!.minY - frames[a]!.maxY
+            let rowGapRight = frames[d]!.minY - frames[b]!.maxY
+            let gaps = [
+                outerLeft, outerTop, outerRight, outerBottom,
+                columnGapTop, columnGapBottom, rowGapLeft, rowGapRight,
+            ]
+            reporter.check(
+                "gaps \(label): every edge keeps one gap",
+                gaps.allSatisfy { abs($0 - style.gap) <= tolerance },
+                gaps.map { String(format: "%.2f", $0) }.joined(separator: ", ")
+            )
+        }
+
+        checkGaps("at rest", rest)
+        let rootExtent = view.splitExtentForCheck(id(101)) ?? size.width
+        for ratio in [0.3, 0.5, 0.7] {
+            view.simulateDividerDragForCheck(id(101), to: rootExtent * CGFloat(ratio))
+            view.layoutSubtreeIfNeeded()
+            guard let frames = cardFrames(view) else {
+                reporter.check("gaps drag \(ratio): cards exist", false)
+                return
+            }
+            checkGaps("drag \(ratio)", frames)
+            view.endDividerDrag()
+        }
+        let rowExtent = view.splitExtentForCheck(id(102)) ?? size.height
+        for ratio in [0.3, 0.5, 0.7] {
+            view.simulateDividerDragForCheck(id(102), to: rowExtent * CGFloat(ratio))
+            view.layoutSubtreeIfNeeded()
+            guard let frames = cardFrames(view) else {
+                reporter.check("gaps stacked drag \(ratio): cards exist", false)
+                return
+            }
+            checkGaps("stacked drag \(ratio)", frames)
+            view.endDividerDrag()
+        }
+    }
+
+    @MainActor
+    private static func cardFrames(_ view: SplitWorkspaceView) -> [WorkspaceID: NSRect]? {
+        var frames: [WorkspaceID: NSRect] = [:]
+        for placement in view.panePlacements() {
+            guard let card = view.paneCard(placement.pane) else { return nil }
+            frames[placement.pane] = card.convert(card.bounds, to: view)
+        }
+        return frames
+    }
+
     /// The focus veil follows the same visibility rule as the contract: two
     /// or more panes, this pane unfocused, and Dim inactive panes on.
     @MainActor
@@ -1793,8 +1895,9 @@ struct WorkspaceTestsMain {
             "focused \(focused.veilAlphaValue) unfocused \(unfocused.veilAlphaValue) want \(dim)"
         )
         reporter.check(
-            "focus: focused and unfocused panes share one paper",
-            sameColor(focused.paperColor, unfocused.paperColor),
+            "focus: the focused pane is shaded darker than the others",
+            !sameColor(focused.paperColor, unfocused.paperColor)
+                && focused.paperColor == WorkspaceChrome.current.focusedPaper,
             "\(focused.paperColor) vs \(unfocused.paperColor)"
         )
         reporter.check(
