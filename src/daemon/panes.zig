@@ -54,6 +54,81 @@ pub const FeedError = terminal.Error || error{
     SequenceExhausted,
 };
 
+/// The title and progress a program reported, with the PTY foreground
+/// process group that owned the terminal when the daemon applied it. One
+/// slot each: a burst of reports overwrites rather than allocates.
+pub const ProgramInfo = struct {
+    pub const Progress = struct {
+        state: terminal.Effects.Progress.State,
+        percent: ?u8,
+        pgid: ?c.pid_t,
+    };
+
+    title_bytes: [terminal.Effects.Queue.title_limit]u8 = undefined,
+    title_len: usize = 0,
+    title_pgid: ?c.pid_t = null,
+    progress: ?Progress = null,
+
+    pub fn recordTitle(self: *ProgramInfo, value: []const u8, foreground: ?c.pid_t) void {
+        const len = @min(value.len, self.title_bytes.len);
+        @memcpy(self.title_bytes[0..len], value[0..len]);
+        self.title_len = len;
+        self.title_pgid = foreground;
+    }
+
+    pub fn title(self: *const ProgramInfo, foreground: ?c.pid_t) ?[]const u8 {
+        if (self.title_len == 0) return null;
+        const owner = self.title_pgid orelse return null;
+        const current = foreground orelse return null;
+        if (owner != current) return null;
+        return self.title_bytes[0..self.title_len];
+    }
+
+    pub fn recordProgress(
+        self: *ProgramInfo,
+        report: terminal.Effects.Progress,
+        foreground: ?c.pid_t,
+    ) void {
+        if (report.state == .remove) {
+            self.progress = null;
+            return;
+        }
+        self.progress = .{
+            .state = report.state,
+            .percent = report.percent,
+            .pgid = foreground,
+        };
+    }
+
+    /// Returns the progress only while the group that set it still owns the
+    /// terminal. A different foreground group clears the stale slot, so a
+    /// reused group id can never inherit it.
+    /// A full reset clears the terminal's title and progress. The daemon
+    /// clears its copies in the same loop turn as the reset.
+    pub fn reset(self: *ProgramInfo) void {
+        self.title_len = 0;
+        self.title_pgid = null;
+        self.progress = null;
+    }
+
+    pub fn reportedProgress(self: *ProgramInfo, foreground: ?c.pid_t) ?Progress {
+        const value = self.progress orelse return null;
+        const current = foreground orelse {
+            self.progress = null;
+            return null;
+        };
+        const owner = value.pgid orelse {
+            self.progress = null;
+            return null;
+        };
+        if (owner != current) {
+            self.progress = null;
+            return null;
+        }
+        return value;
+    }
+};
+
 pub const Pane = struct {
     gpa: Allocator,
     loop: *EventLoop,
@@ -72,13 +147,26 @@ pub const Pane = struct {
     exit_status: ?pty.ExitStatus = null,
     /// Monotonic count of prompt starts seen in the authoritative terminal.
     prompt_count: u64 = 0,
-    /// The latest title the program set, for `pane.info`. Untrusted bytes,
-    /// bounded by the effect queue's title limit; never logged.
-    title_bytes: [terminal.Effects.Queue.title_limit]u8 = undefined,
-    title_len: usize = 0,
+    /// The program facts `pane.info` reports: the last title and progress,
+    /// each with the foreground process group that owned the terminal when
+    /// the daemon applied it. Untrusted bytes, never logged.
+    program: ProgramInfo = .{},
 
-    pub fn title(self: *const Pane) ?[]const u8 {
-        return if (self.title_len == 0) null else self.title_bytes[0..self.title_len];
+    /// The foreground title only while the group that set it still owns the
+    /// terminal; a program's title never sticks to a later prompt.
+    pub fn title(self: *const Pane, foreground: ?c.pid_t) ?[]const u8 {
+        return self.program.title(foreground);
+    }
+
+    /// The progress only while the group that set it still owns the terminal.
+    pub fn progress(self: *Pane, foreground: ?c.pid_t) ?ProgramInfo.Progress {
+        return self.program.reportedProgress(foreground);
+    }
+
+    /// The PTY's foreground process group for the effect being applied.
+    fn sampledForeground(self: *const Pane) ?c.pid_t {
+        const handle = self.handle orelse return null;
+        return self.loop.foregroundGroup(handle);
     }
 
     /// Allocates the authority and its bounded effect queue. The pane joins
@@ -150,6 +238,7 @@ pub const Pane = struct {
                 .clipboard_write = dropClipboard,
             });
             if (drained.reply_overflow) return error.ReplyOverflow;
+            if (drained.reset) self.program.reset();
             if (self.reply_error) |err| return err;
 
             try self.publish(.{ .output = slice });
@@ -173,6 +262,7 @@ pub const Pane = struct {
             .clipboard_write = dropClipboard,
         });
         if (drained.reply_overflow) return error.ReplyOverflow;
+        if (drained.reset) self.program.reset();
         if (self.reply_error) |err| return err;
     }
 
@@ -269,11 +359,8 @@ fn countEffect(context: *anyopaque, effect: terminal.Effects.Effect) void {
             .prompt_start => self.prompt_count +|= 1,
             else => {},
         },
-        .title => |value| {
-            const len = @min(value.len, self.title_bytes.len);
-            @memcpy(self.title_bytes[0..len], value[0..len]);
-            self.title_len = len;
-        },
+        .title => |value| self.program.recordTitle(value, self.sampledForeground()),
+        .progress => |report| self.program.recordProgress(report, self.sampledForeground()),
         else => {},
     }
 }
@@ -296,6 +383,70 @@ extern "c" fn cfmakeraw(settings: *c.termios) void;
 const test_size: pty.Size = .{ .cols = 80, .rows = 24 };
 const test_id = model.Id.fromInt(1);
 const poll: c.timespec = .{ .sec = 0, .nsec = 0 };
+
+test "pane info: a title belongs to the foreground process group" {
+    var info: ProgramInfo = .{};
+    info.recordTitle("shell-title", 10);
+    try testing.expectEqualStrings("shell-title", info.title(10).?);
+    try testing.expect(info.title(11) == null);
+    try testing.expect(info.title(null) == null);
+
+    // A program's title is not shown after it leaves the foreground.
+    info.recordTitle("program-title", 20);
+    try testing.expectEqualStrings("program-title", info.title(20).?);
+    try testing.expect(info.title(10) == null);
+
+    // The shell sets a new title at its prompt, so it is reported again.
+    info.recordTitle("new-shell-title", 10);
+    try testing.expectEqualStrings("new-shell-title", info.title(10).?);
+    try testing.expect(info.title(20) == null);
+}
+
+test "pane info: progress belongs to the setting process group" {
+    var info: ProgramInfo = .{};
+    info.recordProgress(.{ .state = .set, .percent = 50 }, 20);
+    const found = info.reportedProgress(20) orelse return error.MissingProgress;
+    try testing.expectEqual(terminal.Effects.Progress.State.set, found.state);
+    try testing.expectEqual(@as(?u8, 50), found.percent);
+
+    // The group leaves the foreground: one sample clears the slot.
+    try testing.expect(info.reportedProgress(10) == null);
+    try testing.expect(info.reportedProgress(20) == null);
+
+    // OSC 9;4;0 removes the report for the same group.
+    info.recordProgress(.{ .state = .set, .percent = 10 }, 20);
+    info.recordProgress(.{ .state = .remove, .percent = null }, 20);
+    try testing.expect(info.reportedProgress(20) == null);
+
+    // A report with no known owner is never reported.
+    info.recordProgress(.{ .state = .indeterminate, .percent = null }, null);
+    try testing.expect(info.reportedProgress(20) == null);
+
+    // The contract states map to the daemon's enum.
+    info.recordProgress(.{ .state = .failed, .percent = 90 }, 30);
+    const failed = info.reportedProgress(30) orelse return error.MissingProgress;
+    try testing.expectEqual(terminal.Effects.Progress.State.failed, failed.state);
+
+    // A burst of reports overwrites one slot; the last report wins.
+    for (0..200) |_| info.recordProgress(.{ .state = .set, .percent = 1 }, 30);
+    info.recordProgress(.{ .state = .set, .percent = 73 }, 30);
+    const latest = info.reportedProgress(30) orelse return error.MissingProgress;
+    try testing.expectEqual(@as(?u8, 73), latest.percent);
+}
+
+test "pane info: a full terminal reset clears the title and progress" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    fixture.pane.program.recordTitle("notes", 5);
+    fixture.pane.program.recordProgress(.{ .state = .set, .percent = 50 }, 5);
+    try testing.expectEqualStrings("notes", fixture.pane.title(5).?);
+    try testing.expect(fixture.pane.program.reportedProgress(5) != null);
+
+    try fixture.pane.processOutput("\x1bc");
+    try testing.expect(fixture.pane.title(5) == null);
+    try testing.expect(fixture.pane.program.reportedProgress(5) == null);
+}
 
 const Fixture = struct {
     loop: *EventLoop,

@@ -5,6 +5,25 @@ pub const Progress = struct {
     pub const State = enum { remove, set, failed, indeterminate, paused };
     state: State,
     percent: ?u8,
+
+    /// -1 means the program omitted the percentage. A value above 100 is
+    /// clamped so a malformed report can never leave the contract's range.
+    pub fn percentFromReport(value: i8) ?u8 {
+        if (value < 0) return null;
+        return @min(@as(u8, @intCast(value)), 100);
+    }
+
+    /// The names `pane.info` uses. A remove report is never stored, so it
+    /// has no contract name.
+    pub fn controlName(state: State) ?[]const u8 {
+        return switch (state) {
+            .set => "normal",
+            .failed => "error",
+            .indeterminate => "indeterminate",
+            .paused => "paused",
+            .remove => null,
+        };
+    }
 };
 
 pub const SemanticPrompt = union(enum) {
@@ -53,6 +72,10 @@ pub const Drain = struct {
     dropped_effects: usize,
     /// Current engine state, even if a hold transition missed the queue.
     render_held: bool,
+    /// The program performed a full reset (RIS) during this mutation. A
+    /// callback cannot enqueue a plain effect without a new variant, so the
+    /// owner clears its own program state after the drain.
+    reset: bool = false,
 };
 
 /// Holds everything the engine produced during one mutation. Callbacks only
@@ -95,6 +118,7 @@ pub const Queue = struct {
     reply_overflow: bool = false,
     dropped_effects: usize = 0,
     render_held: bool = false,
+    reset_pending: bool = false,
     active_view: ?ViewToken = null,
     /// The scheme the authority last declared. A queued authority's color
     /// scheme callback reads it; a mirror has no queue and never answers.
@@ -251,6 +275,7 @@ pub const Queue = struct {
             .reply_overflow = self.reply_overflow,
             .dropped_effects = dropped,
             .render_held = self.render_held,
+            .reset = self.reset_pending,
         };
         self.event_count = 0;
         self.clipboard_part_count = 0;
@@ -258,9 +283,49 @@ pub const Queue = struct {
         self.reply_overflow = false;
         self.payload_len = 0;
         self.dropped_effects = 0;
+        self.reset_pending = false;
         return result;
     }
 };
+
+test "a full reset flag survives an overrun and clears on drain" {
+    const Noop = struct {
+        fn reply(_: *anyopaque, _: []const u8) void {}
+        fn effect(_: *anyopaque, _: Effect) void {}
+        fn clipboard(_: *anyopaque, _: ViewToken, _: ClipboardWrite) void {}
+    };
+    const sinks: Sinks = .{
+        .context = undefined,
+        .reply = Noop.reply,
+        .effect = Noop.effect,
+        .clipboard_write = Noop.clipboard,
+    };
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    for (0..Queue.event_limit) |_| queue.append(.bell);
+    queue.reset_pending = true;
+    const first = queue.drain(sinks);
+    try std.testing.expect(first.reset);
+    const second = queue.drain(sinks);
+    try std.testing.expect(!second.reset);
+}
+
+test "progress percent stays inside the contract range" {
+    try std.testing.expectEqual(@as(?u8, null), Progress.percentFromReport(-1));
+    try std.testing.expectEqual(@as(?u8, 0), Progress.percentFromReport(0));
+    try std.testing.expectEqual(@as(?u8, 50), Progress.percentFromReport(50));
+    try std.testing.expectEqual(@as(?u8, 100), Progress.percentFromReport(100));
+    try std.testing.expectEqual(@as(?u8, 100), Progress.percentFromReport(127));
+}
+
+test "progress states use the pane.info names" {
+    try std.testing.expectEqualStrings("normal", Progress.controlName(.set).?);
+    try std.testing.expectEqualStrings("error", Progress.controlName(.failed).?);
+    try std.testing.expectEqualStrings("indeterminate", Progress.controlName(.indeterminate).?);
+    try std.testing.expectEqualStrings("paused", Progress.controlName(.paused).?);
+    try std.testing.expect(Progress.controlName(.remove) == null);
+}
 
 test "queue init reports allocation failure" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });

@@ -8,6 +8,8 @@ const Pty = pty.Pty;
 const limits = @import("protocol").limits;
 const Queue = @import("kqueue.zig").Queue;
 
+extern "c" fn tcgetpgrp(fd: c.fd_t) c.pid_t;
+
 pub const PaneHandle = enum(u64) { _ };
 pub const ControlHandle = enum(u64) { _ };
 
@@ -136,6 +138,14 @@ pub const EventLoop = struct {
     pub fn processFacts(loop: *EventLoop, handle: PaneHandle) ?pty.ProcessFacts {
         const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return null;
         return pty.ProcessFacts.read(&pane.device);
+    }
+
+    /// The PTY's foreground process group, or null when the pane has no
+    /// device or the terminal is gone. Used to attribute titles and progress.
+    pub fn foregroundGroup(loop: *EventLoop, handle: PaneHandle) ?c.pid_t {
+        const pane = loop.findPane(@bitCast(@backingInt(handle))) orelse return null;
+        const pgid = tcgetpgrp(pane.device.master);
+        return if (pgid > 0) pgid else null;
     }
 
     fn adoptPane(loop: *EventLoop, device: Pty, child: ?ChildWatch, slave: ?c.fd_t) !PaneHandle {

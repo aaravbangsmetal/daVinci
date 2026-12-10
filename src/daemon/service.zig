@@ -1133,14 +1133,25 @@ pub const Service = struct {
             return self.replyError(entry, request_id, "not_found", "Pane not found.");
 
         // A pane whose child is gone has no foreground process to describe.
+        const foreground = if (pane.handle) |handle| self.loop.foregroundGroup(handle) else null;
         const facts: ?pty.ProcessFacts = if (pane.handle) |handle| self.loop.processFacts(handle) else null;
+        const Progress = struct {
+            state: []const u8,
+            percent: ?u8 = null,
+        };
         const Result = struct {
             name: ?[]const u8 = null,
             executable: ?[]const u8 = null,
             cwd: ?[]const u8 = null,
             title: ?[]const u8 = null,
+            progress: ?Progress = null,
         };
-        var result: Result = .{ .title = validText(pane.title()) };
+        var result: Result = .{ .title = validText(pane.title(foreground)) };
+        if (pane.progress(foreground)) |progress| {
+            if (terminal.Effects.Progress.controlName(progress.state)) |state| {
+                result.progress = .{ .state = state, .percent = progress.percent };
+            }
+        }
         if (facts) |*sample| {
             result.name = validText(sample.name());
             result.executable = validText(sample.executable());
@@ -2823,7 +2834,7 @@ fn createDevicePane(service: *Service, client: c.fd_t, buffer: []u8) ![32]u8 {
     return pane_id;
 }
 
-test "pane.info reports the program title and omits facts it cannot read" {
+test "pane.info omits a title and facts it cannot attribute" {
     var home: [64:0]u8 = undefined;
     const template = "/private/tmp/davinci-info.XXXXXX";
     @memcpy(home[0..template.len], template);
@@ -2855,10 +2866,10 @@ test "pane.info reports the program title and omits facts it cannot read" {
     const parsed = try callControl(&service, client, &buffer, request);
     defer parsed.deinit();
     const result = parsed.value.object.get("result").?.object;
-    try testing.expectEqualStrings("notes", result.get("title").?.string);
-    // The test PTY has no foreground process, so its facts are omitted,
-    // never sent as null.
-    for ([_][]const u8{ "name", "executable", "cwd" }) |key| {
+    // The test PTY has no foreground process, so no title can be attributed
+    // to a group and the program facts are omitted, never sent as null.
+    try testing.expect(result.get("title") == null);
+    for ([_][]const u8{ "name", "executable", "cwd", "progress" }) |key| {
         if (result.get(key)) |value| try testing.expect(value == .string);
     }
 
