@@ -19,7 +19,14 @@ const Mutex = @import("mutex.zig").Mutex;
 
 const limits = protocol.limits;
 const handshake = protocol.handshake;
+const binary = protocol.binary;
 const transport = transport_mod.Transport;
+
+/// One cumulative OUTPUT_ACK frame: header plus the 16-byte payload. A single
+/// in-flight ack may borrow this much beyond the input budget, so a full queue
+/// can never strand an exhausted daemon window. The queue stays bounded to
+/// `max_outgoing_bytes + ack_frame_len`.
+pub const ack_frame_len = protocol.header_len + @sizeOf(binary.OutputAck);
 
 /// Both endpoints are built from the same pinned libghostty-vt release.
 pub const engine_build_id = "libghostty-vt-1.0.2";
@@ -132,7 +139,15 @@ pub const Event = union(enum) {
     },
 };
 
-const FrameKind = enum { administrative, input };
+const FrameKind = enum { administrative, input, ack };
+
+/// The newest attach request in flight. Only one runs at a time; a size change
+/// that arrives meanwhile is applied once this reply lands.
+const PendingAttach = struct {
+    request_id: u64,
+    pane_id: u128,
+    size: attach.ViewSize,
+};
 
 const OutgoingFrame = struct {
     bytes: []u8,
@@ -170,7 +185,9 @@ pub const Connection = struct {
 
     version: u32 = 0,
     engine_matches: bool = false,
-    pending_attach: ?u64 = null,
+    pending_attach: ?PendingAttach = null,
+    /// The view size the daemon applied for the current subscription.
+    attached_size: attach.ViewSize = .{ .cols = 0, .rows = 0 },
     next_request_id: u64 = 0,
     next_input_sequence: u64 = 1,
     last_ready_generation: u64 = 0,
@@ -183,6 +200,9 @@ pub const Connection = struct {
     flow_window: ?u32 = null,
     last_ack: ?protocol.binary.OutputAck = null,
     deferred_ack: ?protocol.binary.OutputAck = null,
+    /// True while an OUTPUT_ACK frame is still in the outgoing queue. At most
+    /// one is outstanding; a newer cumulative reading waits in `deferred_ack`.
+    ack_queued: bool = false,
     catch_up: bool = false,
     history_requested: bool = false,
 
@@ -380,7 +400,6 @@ pub const Connection = struct {
     }
 
     pub fn nextWake(self: *const Connection, now_ms: u64) ?u64 {
-        _ = now_ms;
         if (self.state == .closed) return null;
         var earliest: ?u64 = null;
         if (self.state == .disconnected and self.source != null) {
@@ -394,6 +413,11 @@ pub const Connection = struct {
         }
         if (self.state == .ready and self.needsAttach() and self.pending_attach == null) {
             earliest = earlier(earliest, self.reattach_at);
+        }
+        // Nothing has to arrive for a parked ack: its own step must run even
+        // when the daemon is paused waiting for it.
+        if (self.deferred_ack != null and self.state == .ready and self.outgoing.items.len == 0) {
+            earliest = earlier(earliest, now_ms);
         }
         return earliest;
     }
@@ -427,6 +451,9 @@ pub const Connection = struct {
         self.flush(now_ms);
         if (self.transport == null) return;
         self.maybeAttach(now_ms);
+        // A parked ack is retried on every step, not only when a frame
+        // arrives; the daemon may be paused waiting for exactly that ack.
+        self.maybeAck();
         self.flush(now_ms);
     }
 
@@ -494,9 +521,20 @@ pub const Connection = struct {
                 break :blk old.pane_id != options_attach.pane_id or
                     !std.meta.eql(old.view_size, options_attach.view_size);
             } else false;
-            if (changed) self.session.requestReattach();
+            if (changed and value != null) {
+                // A snapshot already in flight is allowed to finish. Asking
+                // again on every layout step would discard it forever under a
+                // continuous drag; the newest size follows once it is live.
+                switch (self.session.state) {
+                    // A response with no snapshot frame yet is not a transfer
+                    // in progress; the next attach replaces it.
+                    .snapshotting => {},
+                    else => self.session.requestReattach(),
+                }
+            }
             self.reattach_at = now_ms;
-            self.pending_attach = null;
+            // While an attach is in flight the newest size is applied after
+            // its reply, so a drag never builds a queue of subscriptions.
             self.maybeAttach(now_ms);
         }
     }
@@ -534,6 +572,8 @@ pub const Connection = struct {
         self.flow_window = null;
         self.last_ack = null;
         self.deferred_ack = null;
+        self.ack_queued = false;
+        self.attached_size = .{ .cols = 0, .rows = 0 };
         self.handshake_deadline = now_ms + self.options.handshake_deadline_ms;
         self.session.disconnected();
         self.sendHello(now_ms);
@@ -683,15 +723,35 @@ pub const Connection = struct {
     }
 
     fn handleResponse(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
-        const request_id = self.pending_attach orelse return error.UnsolicitedResponse;
-        self.pending_attach = null;
+        // A response to a request this connection no longer waits for, or one
+        // it never sent, is untrusted: ignore it instead of ending the link.
+        const pending_attach = self.pending_attach orelse return;
         const pending: protocol.control.PendingRequest = .{
-            .request_id = request_id,
+            .request_id = pending_attach.request_id,
             .method = .@"pane.attach",
         };
-        const response = protocol.control.decodeResponse(self.allocator, self.version, frame, pending) catch
-            return error.InvalidResponse;
+        const response = protocol.control.decodeResponse(self.allocator, self.version, frame, pending) catch |err| switch (err) {
+            // An older attach was replaced while its reply was in flight. The
+            // newest request is still pending; its reply will arrive.
+            error.UnexpectedRequestId => return,
+            else => return error.InvalidResponse,
+        };
         defer response.deinit();
+        self.pending_attach = null;
+
+        const wanted = self.options.attach orelse {
+            // The view detached before the reply. The connection owns the
+            // subscription, so it ends with this transport.
+            return;
+        };
+        if (wanted.pane_id != pending_attach.pane_id) {
+            // The view switched panes while this request was in flight. Its
+            // stream belongs to the pane nobody is watching; ask for the new
+            // pane now that the id is free.
+            self.reattach_at = now_ms;
+            self.maybeAttach(now_ms);
+            return;
+        }
 
         if (response.outcome == .failure) {
             const failure: AttachFailure = if (response.outcome.failure.code) |code| switch (code) {
@@ -707,6 +767,8 @@ pub const Connection = struct {
         self.flow_window = attached.output_window_bytes;
         self.last_ack = null;
         self.deferred_ack = null;
+        self.ack_queued = false;
+        self.attached_size = pending_attach.size;
         self.session.beginAttach(attached.stream_id, attached.epoch);
         self.exit_reported = false;
         self.reattach.reset();
@@ -756,6 +818,20 @@ pub const Connection = struct {
             }
         }
         if (update.changed) self.frame_generation +%= 1;
+        // The first snapshot after an attach applies any size change that
+        // arrived while its request was in flight, so the settled grid wins.
+        if (self.options.attach) |wanted| {
+            if (self.session.isLive() and !std.meta.eql(wanted.view_size, self.attached_size)) {
+                self.session.requestReattach();
+                self.reattach_at = now_ms;
+                self.maybeAttach(now_ms);
+            }
+        }
+        self.maybeAck();
+    }
+
+    fn retryDeferredAck(self: *Connection) void {
+        if (self.deferred_ack == null) return;
         self.maybeAck();
     }
 
@@ -763,28 +839,29 @@ pub const Connection = struct {
         if (self.flow_window == null) return;
         if (self.state != .ready) return;
 
-        if (self.deferred_ack) |ack| {
-            if (!self.sendAck(ack)) return;
-            self.deferred_ack = null;
-        }
-
-        const ack = self.session.takeAck() orelse return;
+        // Acks are cumulative, so the newest reading supersedes any parked
+        // one. Keeping one slot also bounds the borrowed queue headroom.
+        if (self.session.takeAck()) |ack| self.deferred_ack = ack;
+        const ack = self.deferred_ack orelse return;
         if (self.last_ack) |previous| {
             if (previous.highest_sequence_applied == ack.highest_sequence_applied and
                 previous.total_output_bytes_consumed == ack.total_output_bytes_consumed)
+            {
+                self.deferred_ack = null;
                 return;
+            }
         }
-        if (!self.sendAck(ack)) {
-            self.deferred_ack = ack;
-            return;
-        }
+        if (self.ack_queued) return;
+        if (!self.sendAck(ack)) return;
+        self.deferred_ack = null;
     }
 
     fn sendAck(self: *Connection, ack: protocol.binary.OutputAck) bool {
         var payload: [16]u8 = undefined;
         const encoded = protocol.binary.encode(&payload, .{ .output_ack = ack }) catch return false;
-        self.queueFrame(.output_ack, self.session.stream_id, 0, encoded, .administrative) catch return false;
+        self.queueFrame(.output_ack, self.session.stream_id, 0, encoded, .ack) catch return false;
         self.last_ack = ack;
+        self.ack_queued = true;
         return true;
     }
 
@@ -821,7 +898,11 @@ pub const Connection = struct {
         }).encode(self.allocator) catch return;
         defer self.allocator.free(payload);
         self.queueFrame(.request, 0, 0, payload, .administrative) catch return;
-        self.pending_attach = request_id;
+        self.pending_attach = .{
+            .request_id = request_id,
+            .pane_id = options_attach.pane_id,
+            .size = options_attach.view_size,
+        };
     }
 
     fn queueFrame(
@@ -833,7 +914,14 @@ pub const Connection = struct {
         kind: FrameKind,
     ) !void {
         const encoded_len = try protocol.encodedLen(payload.len);
-        if (encoded_len > self.options.max_outgoing_bytes -| self.outgoing_bytes) return error.QueueFull;
+        // Input and other administration stay inside the configured budget;
+        // one outstanding ack may borrow its fixed frame size so it can never
+        // be stranded behind a full queue.
+        const limit = if (kind == .ack)
+            self.options.max_outgoing_bytes + ack_frame_len
+        else
+            self.options.max_outgoing_bytes;
+        if (encoded_len > limit -| self.outgoing_bytes) return error.QueueFull;
         const bytes = try self.allocator.alloc(u8, encoded_len);
         errdefer self.allocator.free(bytes);
         _ = try protocol.encode(bytes, .{
@@ -847,9 +935,15 @@ pub const Connection = struct {
     }
 
     fn flush(self: *Connection, now_ms: u64) void {
+        if (self.transport == null) return;
         var written: usize = 0;
-        while (self.outgoing.items.len != 0) {
+        while (true) {
             if (written >= self.options.write_budget) return;
+            if (self.outgoing.items.len == 0) {
+                // Space just freed: a parked ack must use it now.
+                self.retryDeferredAck();
+                if (self.outgoing.items.len == 0) return;
+            }
             const current_transport = self.transport orelse return;
             const frame = &self.outgoing.items[0];
             if (frame.offset == frame.bytes.len) {
@@ -878,6 +972,7 @@ pub const Connection = struct {
     fn finishFirstFrame(self: *Connection) void {
         const frame = self.outgoing.orderedRemove(0);
         self.outgoing_bytes -= frame.bytes.len;
+        if (frame.kind == .ack) self.ack_queued = false;
         self.allocator.free(frame.bytes);
     }
 
@@ -900,6 +995,7 @@ pub const Connection = struct {
         self.flow_window = null;
         self.last_ack = null;
         self.deferred_ack = null;
+        self.ack_queued = false;
         self.pushEvent(.{ .disconnected = .{ .machine = self.options.machine, .reason = reason } });
         if (input_frames != 0) {
             self.pushEvent(.{ .input_incomplete = .{
@@ -937,6 +1033,7 @@ pub const Connection = struct {
         for (self.outgoing.items) |frame| self.allocator.free(frame.bytes);
         self.outgoing.clearRetainingCapacity();
         self.outgoing_bytes = 0;
+        self.ack_queued = false;
     }
 
     fn pushEvent(self: *Connection, event: Event) void {

@@ -3,6 +3,7 @@ import BrowserPane
 import CDavinci
 import DaVinciKit
 import Darwin
+import Foundation
 
 @main
 struct DaVinciTestMain {
@@ -13,6 +14,18 @@ struct DaVinciTestMain {
 
         if CommandLine.arguments.contains("--settings-shots") {
             exit(Int32(SettingsShots.run(arguments: CommandLine.arguments)))
+        }
+
+        // The opt-in live stress runs only its own checks, so unrelated
+        // window-server work cannot make a ten-minute stream sample noisy.
+        if ProcessInfo.processInfo.environment["DAVINCI_ONLY_STRESS"] == "1" {
+            var stressFailures = 0
+            StreamStallChecks.run { name, condition in
+                print(condition ? "ok: \(name)" : "FAIL: \(name)")
+                if !condition { stressFailures += 1 }
+            }
+            print(stressFailures == 0 ? "all stream checks passed" : "\(stressFailures) stream check(s) failed")
+            exit(stressFailures == 0 ? 0 : 1)
         }
 
         // `--design` renders the chrome offscreen and checks its pixels only.
@@ -87,6 +100,7 @@ struct DaVinciTestMain {
         TerminalPaneChecks.run(check)
         TerminalUXChecks.run(check)
         TerminalSplitChecks.run(check)
+        StreamStallChecks.run(check)
         WindowsChecks.run(check)
         MachineChecks.run(check)
         ShortcutChecks.run(check)
