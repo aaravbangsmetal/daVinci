@@ -843,6 +843,58 @@ test "a size change during an attach waits for the response and applies the late
     try testing.expectEqual(view_42.cols, conn.session.view_size.cols);
 }
 
+test "a pane change during an attach ignores the old reply and attaches the new pane" {
+    const other_pane: u128 = pane + 1;
+    const snapshot = try makeSnapshot(testing.allocator, "first\r\n");
+    defer testing.allocator.free(snapshot);
+    const second_snapshot = try makeSnapshot(testing.allocator, "second\r\n");
+    defer testing.allocator.free(second_snapshot);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try appendWelcome(&peer.incoming, testing.allocator);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    const initial_requested = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(initial_requested);
+    try testing.expectEqualSlices(u16, &.{view.cols}, initial_requested);
+
+    peer.clearWritten();
+    try conn.setAttach(.{ .pane_id = other_pane, .view_size = view }, 2000);
+    try testing.expectEqual(@as(usize, 0), peer.written().len);
+
+    var stale: std.ArrayList(u8) = .empty;
+    defer stale.deinit(testing.allocator);
+    try appendAttachResponse(&stale, testing.allocator, 0, stream, epoch);
+    try appendSnapshot(&stale, testing.allocator, stream, 0, epoch, snapshot);
+    try peer.push(stale.items);
+    try pump(&conn, 3000, 1, &report);
+    try testing.expectEqual(@as(usize, 0), report.attached);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+    try testing.expectEqual(other_pane, conn.session.pane_id);
+
+    const follow_up = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(follow_up);
+    try testing.expectEqualSlices(u16, &.{view.cols}, follow_up);
+
+    var fresh: std.ArrayList(u8) = .empty;
+    defer fresh.deinit(testing.allocator);
+    try appendAttachResponse(&fresh, testing.allocator, 1, 5, 8);
+    try appendSnapshot(&fresh, testing.allocator, 5, 20, 8, second_snapshot);
+    try peer.push(fresh.items);
+    try pump(&conn, 4000, 2, &report);
+    try testing.expectEqual(@as(usize, 1), report.attached);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+}
+
 test "a gap catches up with the READY prefix and fetches history only on demand" {
     const snapshot = try makeSnapshot(testing.allocator, "history\r\nlive\r\n");
     defer testing.allocator.free(snapshot);

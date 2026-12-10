@@ -145,6 +145,7 @@ const FrameKind = enum { administrative, input, ack };
 /// that arrives meanwhile is applied once this reply lands.
 const PendingAttach = struct {
     request_id: u64,
+    pane_id: u128,
     size: attach.ViewSize,
 };
 
@@ -728,9 +729,17 @@ pub const Connection = struct {
         defer response.deinit();
         self.pending_attach = null;
 
-        if (self.options.attach == null) {
+        const wanted = self.options.attach orelse {
             // The view detached before the reply. The connection owns the
             // subscription, so it ends with this transport.
+            return;
+        };
+        if (wanted.pane_id != pending_attach.pane_id) {
+            // The view switched panes while this request was in flight. Its
+            // stream belongs to the pane nobody is watching; ask for the new
+            // pane now that the id is free.
+            self.reattach_at = now_ms;
+            self.maybeAttach(now_ms);
             return;
         }
 
@@ -879,7 +888,11 @@ pub const Connection = struct {
         }).encode(self.allocator) catch return;
         defer self.allocator.free(payload);
         self.queueFrame(.request, 0, 0, payload, .administrative) catch return;
-        self.pending_attach = .{ .request_id = request_id, .size = options_attach.view_size };
+        self.pending_attach = .{
+            .request_id = request_id,
+            .pane_id = options_attach.pane_id,
+            .size = options_attach.view_size,
+        };
     }
 
     fn queueFrame(
