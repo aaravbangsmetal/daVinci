@@ -1349,7 +1349,7 @@ enum DesignRenderChecks {
         surface.frame = NSRect(origin: .zero, size: size)
 
         guard let effect = surface as? NSVisualEffectView else {
-            let shot = snapshotCached(surface, appearance: appearance)
+            let shot = snapshot(surface, appearance: appearance)
             let tone = shot[shot.width / 2, shot.height / 2]
             return (
                 ["the installed pane surface is system glass, which renders \(tone.hex) in a non-key window and cannot be pinned active"],
@@ -1368,10 +1368,10 @@ enum DesignRenderChecks {
             problems.append("the pane material is \(effect.material.rawValue), not the pane token")
         }
 
-        let activeShot = snapshotCached(effect, appearance: appearance)
+        let activeShot = snapshot(effect, appearance: appearance)
         let active = activeShot[activeShot.width / 2, activeShot.height / 2]
         effect.state = .followsWindowActiveState
-        let followingShot = snapshotCached(effect, appearance: appearance)
+        let followingShot = snapshot(effect, appearance: appearance)
         let following = followingShot[followingShot.width / 2, followingShot.height / 2]
         effect.state = .active
         if active.distance(to: following) < 6 {
@@ -1394,8 +1394,8 @@ enum DesignRenderChecks {
         card.setFocus(true, showsFocus: true, animated: false)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
-        let first = snapshotCached(container, appearance: appearance)
-        let second = snapshotCached(container, appearance: appearance)
+        let first = snapshot(container, appearance: appearance)
+        let second = snapshot(container, appearance: appearance)
         let firstTone = first[first.width / 2, first.height / 2]
         let secondTone = second[second.width / 2, second.height / 2]
         if firstTone.distance(to: secondTone) > 2 {
@@ -1409,7 +1409,7 @@ enum DesignRenderChecks {
         var followsCardTone = firstTone
         if let cardMaterial = card.paneSurfaceViewForChecks as? NSVisualEffectView {
             cardMaterial.state = .followsWindowActiveState
-            let followsCard = snapshotCached(container, appearance: appearance)
+            let followsCard = snapshot(container, appearance: appearance)
             followsCardTone = followsCard[followsCard.width / 2, followsCard.height / 2]
             cardMaterial.state = .active
             // The paper tint compresses the material's 12–18 level state step
