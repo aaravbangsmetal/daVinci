@@ -57,6 +57,17 @@ public enum TerminalFailure: Equatable, Sendable {
 
     public var isRetryable: Bool { true }
 
+    /// The local background service stopped answering. The window says it in
+    /// the owner's words and offers Reconnect, which starts the daemon again.
+    public var isServiceFailure: Bool {
+        switch self {
+        case .daemonDown, .daemonStartFailed, .interrupted:
+            true
+        default:
+            false
+        }
+    }
+
     /// VoiceOver hears the same cause and action as the screen.
     public var accessibilityHelp: String {
         "\(actionTitle) connects this window to the daemon again."

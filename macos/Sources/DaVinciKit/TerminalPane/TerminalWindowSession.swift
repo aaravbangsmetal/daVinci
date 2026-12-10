@@ -162,7 +162,6 @@ public final class TerminalWindowSession: NSObject {
 
     public let containerView = NSView(frame: .zero)
     public let contentView: NSView = PaneContentView(frame: .zero)
-    public let overlay = TerminalStatusOverlay()
     public let firstRunView = FirstRunView()
     public let paneView: TerminalPaneView
     public let client: DavinciClient
@@ -171,8 +170,11 @@ public final class TerminalWindowSession: NSObject {
     /// a reachable machine, so it stays connected instead of looking offline.
     public var onConnectionStateChange: ((MachineConnectionState) -> Void)?
     /// Reports a first connection that failed before the window could be shown.
-    /// The cause is the same `TerminalFailure` the overlay would display.
+    /// The cause is the same `TerminalFailure` the failure toast displays.
     public var onStartFailure: ((TerminalFailure) -> Void)?
+    /// Called when the last session in this window ends. The owner closes the
+    /// window; a remote controller also releases its window record.
+    public var onWindowEmpty: (() -> Void)?
 
     /// True once the first `window.list` round trip has produced a window.
     public private(set) var isReady = false
@@ -251,6 +253,11 @@ public final class TerminalWindowSession: NSObject {
     private var themeSync: TerminalThemeSync?
     /// True once an older daemon answered `unknown_method`; logged once.
     private var themeUnsupported = false
+    /// The delayed progress toast for a connection that is taking a while.
+    private var connectingToastWork: DispatchWorkItem?
+    /// True after the daemon connection first reached ready, so a later drop
+    /// is a change of state rather than the first attempt.
+    private var didSeeConnected = false
 
     public init(
         endpoint: Endpoint = .local,
@@ -267,19 +274,19 @@ public final class TerminalWindowSession: NSObject {
 
         contentView.autoresizingMask = [.width, .height]
         containerView.addSubview(contentView)
-        containerView.addSubview(overlay)
         containerView.addSubview(firstRunView)
         paneView.frame = contentView.bounds
         paneView.autoresizingMask = [.width, .height]
         contentView.addSubview(paneView)
         firstRunView.isHidden = true
 
-        client.setWakeHandler { [weak self] in self?.refreshAll() }
-        paneView.onError = { [weak self] error in
-            self?.onConnectionStateChange?(.disconnected(reason: .network))
-            self?.presentFailure(.interrupted(detail: TerminalWindowSession.describe(error)))
+        client.setWakeHandler { [weak self] in
+            self?.refreshAll()
+            self?.checkSessionConnection()
         }
-        overlay.onAction = { [weak self] in self?.start() }
+        paneView.onError = { [weak self] error in
+            self?.reportPaneError(error)
+        }
 
         themeSync = TerminalThemeSync { [weak self] params in
             self?.deliverTheme(params)
@@ -307,7 +314,7 @@ public final class TerminalWindowSession: NSObject {
         containerView.autoresizingMask = [.width, .height]
         window.contentView = containerView
         let bounds = containerView.bounds
-        for child in [contentView, overlay, firstRunView] {
+        for child in [contentView, firstRunView] {
             child.frame = bounds
             child.autoresizingMask = [.width, .height]
         }
@@ -339,14 +346,76 @@ public final class TerminalWindowSession: NSObject {
     }
 
     /// Reachable from a test hook and from a remote connection failure. The
-    /// overlay keeps its Retry action bound to a fresh `start()`.
+    /// failure is a toast in this window; its action runs `start()` again.
+    /// A local service failure uses the owner's words for the background
+    /// service; every other case uses the failure's own title and action.
     public func presentFailure(_ failure: TerminalFailure) {
-        overlay.show(
-            title: failure.title,
-            detail: failure.detail,
-            actionTitle: failure.actionTitle
+        if endpoint == .local, failure.isServiceFailure {
+            presentSessionFailure(
+                title: "The background service is unreachable",
+                detail: failure.detail,
+                actionTitle: "Reconnect"
+            )
+        } else {
+            presentSessionFailure(
+                title: failure.title,
+                detail: failure.detail,
+                actionTitle: failure.actionTitle
+            )
+        }
+    }
+
+    /// Every window-level failure is one toast for this session's cause.
+    private func presentSessionFailure(
+        title: String,
+        detail: String,
+        actionTitle: String?
+    ) {
+        guard let window else { return }
+        ConnectionToast.showFailure(
+            title: title,
+            reason: detail,
+            actionTitle: actionTitle,
+            in: window,
+            cause: .session
+        ) { [weak self] in
+            self?.reconnect()
+        }
+    }
+
+    /// Retry from a toast: show progress at once, then run the same start path
+    /// that starts the daemon when it is not running.
+    private func reconnect() {
+        guard !started else { return }
+        if let window {
+            ConnectionToast.showConnecting(
+                title: "Reconnecting\u{2026}",
+                in: window,
+                cause: .session
+            )
+        }
+        start()
+    }
+
+    /// The C client reconnects on its own. A dropped connection still needs a
+    /// toast so the window never looks frozen, and it clears when a start
+    /// succeeds.
+    private func checkSessionConnection() {
+        guard isReady else { return }
+        let state = client.connectionState
+        if state == 1 {
+            didSeeConnected = true
+            if let window {
+                ConnectionToast.dismissConnecting(cause: .session, in: window)
+            }
+            return
+        }
+        guard didSeeConnected else { return }
+        presentSessionFailure(
+            title: "The background service is unreachable",
+            detail: "The connection to the background service was lost.",
+            actionTitle: "Reconnect"
         )
-        overlay.actionButton.setAccessibilityHelp(failure.accessibilityHelp)
     }
 
     /// Apply the terminal font and palette from `config.toml` to every live
@@ -468,12 +537,7 @@ public final class TerminalWindowSession: NSObject {
         guard !started else { return }
         started = true
         firstRunView.hide()
-        switch endpoint {
-        case .local:
-            overlay.show(title: "Connecting to the daemon", detail: "Starting your shell…")
-        case .remote:
-            overlay.show(title: "Connecting to the machine", detail: "Opening a terminal over SSH…")
-        }
+        scheduleConnectingToast()
         let client = self.client
         let endpoint = self.endpoint
         let forceNewWindow = self.forceNewWindow
@@ -501,9 +565,24 @@ public final class TerminalWindowSession: NSObject {
 
     private func apply(_ result: SetupResult) {
         started = false
+        cancelConnectingToast()
         switch result {
         case let .ready(layout):
+            let reattached = didSeeConnected
             isReady = true
+            didSeeConnected = true
+            if let window {
+                ConnectionToast.dismiss(cause: .session, in: window)
+            }
+            if reattached {
+                // A restarted daemon keeps the layout but no viewer stream
+                // survives it. Reopen every pane's stream against the daemon
+                // that answered this start.
+                for (paneID, view) in paneViews {
+                    view.begin(streamID: 0)
+                    _ = attach(view, paneID: paneID)
+                }
+            }
             applyLayout(layout, selectLast: false)
             syncTheme(force: true)
             onConnectionStateChange?(.connected)
@@ -521,6 +600,30 @@ public final class TerminalWindowSession: NSObject {
             }
             presentFailure(presented)
         }
+    }
+
+    /// Show progress only when the start is slow enough that the empty paper
+    /// would otherwise look stuck. A fast start never shows a toast.
+    private func scheduleConnectingToast() {
+        cancelConnectingToast()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.started, let window = self.window else { return }
+            ConnectionToast.showConnecting(
+                title: "Connecting\u{2026}",
+                in: window,
+                cause: .session
+            )
+        }
+        connectingToastWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + DesignTokens.Toast.connectingDelay,
+            execute: work
+        )
+    }
+
+    private func cancelConnectingToast() {
+        connectingToastWork?.cancel()
+        connectingToastWork = nil
     }
 
     // MARK: - Sessions
@@ -656,6 +759,7 @@ public final class TerminalWindowSession: NSObject {
             selectedTabIndex = 0
         }
         pruneDetachedViews()
+        dismissControlFailure()
         showSelectedTab(focus: true)
     }
 
@@ -670,6 +774,7 @@ public final class TerminalWindowSession: NSObject {
                 tabs.append(tab)
                 selectedTabIndex = tabs.count - 1
             }
+            dismissControlFailure()
             showSelectedTab(focus: true)
         case let .failed(failure):
             handle(failure)
@@ -680,6 +785,7 @@ public final class TerminalWindowSession: NSObject {
         switch outcome {
         case let .layout(layout):
             isReady = true
+            dismissControlFailure()
             applyLayout(layout, selectLast: true)
         case let .failed(failure):
             handle(failure)
@@ -699,10 +805,11 @@ public final class TerminalWindowSession: NSObject {
                 daemonWindowID = nil
                 selectedTabIndex = 0
                 updateWindowTitle()
-                showEmptyState()
                 notifyUpdate()
+                closeEmptyWindow()
                 return
             }
+            dismissControlFailure()
             if index < selectedTabIndex {
                 selectedTabIndex -= 1
             } else if index == selectedTabIndex {
@@ -943,6 +1050,7 @@ public final class TerminalWindowSession: NSObject {
             window?.makeFirstResponder(view)
         }
         workspace.view.flushResizes()
+        dismissControlFailure()
         notifyUpdate()
     }
 
@@ -1130,12 +1238,11 @@ public final class TerminalWindowSession: NSObject {
 
     private func showSelectedTab(focus: Bool) {
         guard tabs.indices.contains(selectedTabIndex) else {
-            showEmptyState()
+            closeEmptyWindow()
             return
         }
         let tab = tabs[selectedTabIndex]
         guard let workspace = workspace(for: tab) else { return }
-        overlay.hide()
         for (tabID, other) in tabWorkspaces {
             other.view.isHidden = tabID != tab.daemonTabID
         }
@@ -1287,10 +1394,7 @@ public final class TerminalWindowSession: NSObject {
 
     private func reportPaneError(_ error: DavinciClientError) {
         onConnectionStateChange?(.disconnected(reason: .network))
-        showError(
-            title: "The terminal connection was interrupted",
-            detail: TerminalWindowSession.describe(error)
-        )
+        presentFailure(.interrupted(detail: TerminalWindowSession.describe(error)))
     }
 
     @discardableResult
@@ -1368,27 +1472,32 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    private func showEmptyState() {
-        for workspace in tabWorkspaces.values {
-            workspace.view.isHidden = true
-        }
-        paneView.isHidden = true
-        for view in paneViews.values {
-            view.isHidden = true
-        }
-        overlay.onAction = { [weak self] in self?.newTab() }
-        overlay.show(
-            title: "No sessions",
-            detail: "Press Command-N to open a session.",
-            actionTitle: "New Session"
+    /// The last session has ended. The window closes as a document window
+    /// does; the app stays running and a Dock click opens a new one. The
+    /// owner clears its window records after the close.
+    private func closeEmptyWindow() {
+        guard let window else { return }
+        window.close()
+        onWindowEmpty?()
+    }
+
+    /// A control failure is a toast with no retry path. It stays until the
+    /// user closes it or the next control call succeeds.
+    private func showError(title: String, detail: String) {
+        guard let window else { return }
+        ConnectionToast.showFailure(
+            title: title,
+            reason: detail,
+            actionTitle: nil,
+            in: window,
+            cause: .control
         )
         notifyUpdate()
     }
 
-    private func showError(title: String, detail: String) {
-        overlay.onAction = nil
-        overlay.show(title: title, detail: detail)
-        notifyUpdate()
+    private func dismissControlFailure() {
+        guard let window else { return }
+        ConnectionToast.dismiss(cause: .control, in: window)
     }
 
     private func notifyUpdate() {
@@ -1466,6 +1575,7 @@ public final class TerminalWindowSession: NSObject {
               window?.occlusionState.contains(.visible) != false,
               let workspace = selectedWorkspaceView
         else { return }
+        checkSessionConnection()
         let paneIDs = workspace.splitLayout.paneIDs.map(\.description)
         guard !paneIDs.isEmpty else { return }
         paneInfoInFlight = true
