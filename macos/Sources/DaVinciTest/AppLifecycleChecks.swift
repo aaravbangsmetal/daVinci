@@ -40,15 +40,13 @@ enum AppLifecycleChecks {
             "app lifecycle: the app menu lists the Services submenu",
             app.servicesMenu?.title == "Services" && services != nil
         )
-        let settingsMenu = app.mainMenu?.items.first?.submenu?.items.first {
-            $0.submenu?.title == "Settings"
-        }?.submenu
-        let settings = settingsMenu?.items.first {
-            $0.keyEquivalent == ","
+        let settings = app.mainMenu?.items.first?.submenu?.items.first {
+            $0.title == "Settings\u{2026}"
         }
         check(
             "app lifecycle: Settings uses Command-comma and the AppDelegate action",
-            settings?.keyEquivalentModifierMask == [.command]
+            settings?.submenu == nil
+                && settings?.keyEquivalentModifierMask == [.command]
                 && settings?.action == #selector(AppDelegate.showSettings(_:))
         )
         check(
