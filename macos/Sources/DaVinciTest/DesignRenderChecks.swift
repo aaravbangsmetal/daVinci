@@ -284,6 +284,10 @@ enum DesignRenderChecks {
                     accentProblems(shot, allowed: nil)
                 )
             }
+            report(
+                "quick connect field \(appearance.name): standard inset, text after the magnifier and fill",
+                quickConnectFieldProblems(appearance: appearance)
+            )
             if let shot = renderQuickConnect(appearance: appearance, state: .result) {
                 save(shot, "quick-connect-result-\(appearance.name)", in: out)
                 report(
@@ -490,6 +494,108 @@ enum DesignRenderChecks {
         content.frame = container.bounds
         container.addSubview(content)
         return snapshot(container, appearance: appearance)
+    }
+
+    /// The quick-connect search field keeps the panel's standard inset, starts
+    /// its text and field editor after the magnifier, and paints the quiet
+    /// fill across its own frame. A borderless search field loses the cell's
+    /// text inset for its field editor, so this reads the real editor's origin
+    /// rather than trusting the cell alone.
+    static func quickConnectFieldProblems(appearance: Appearance) -> [String] {
+        let panel = QuickConnectPanel()
+        defer { panel.close() }
+        guard let window = panel.window, let content = panel.contentView else {
+            return ["the panel has no content"]
+        }
+        window.appearance = appearance.appearance
+        content.layoutSubtreeIfNeeded()
+        guard let field = allSubviews(content).compactMap({ $0 as? NSSearchField }).first else {
+            return ["the panel has no search field"]
+        }
+        guard let cell = field.cell as? NSSearchFieldCell else {
+            return ["the search field has no search cell"]
+        }
+        // The panel makes the field first responder when it opens. A hidden
+        // window still creates the field editor, so the geometry is the same
+        // one the user sees; AppKit only posts the begin-editing notification
+        // once the app is active, so post it here as the live panel would.
+        _ = window.makeFirstResponder(field)
+        NotificationCenter.default.post(
+            name: NSControl.textDidBeginEditingNotification,
+            object: field
+        )
+        content.layoutSubtreeIfNeeded()
+
+        var problems: [String] = []
+        let fieldFrame = field.convert(field.bounds, to: content)
+        let inset = DesignTokens.Space.m
+        let leading = fieldFrame.minX
+        let trailing = content.bounds.maxX - fieldFrame.maxX
+        let top = content.bounds.maxY - fieldFrame.maxY
+        if abs(leading - inset) > 0.5 {
+            problems.append(String(format: "the field starts %.1f pt in, not %.1f", leading, inset))
+        }
+        if abs(trailing - inset) > 0.5 {
+            problems.append(String(format: "the field ends %.1f pt in, not %.1f", trailing, inset))
+        }
+        if abs(top - inset) > 0.5 {
+            problems.append(String(format: "the field top inset is %.1f, not %.1f", top, inset))
+        }
+
+        let button = cell.searchButtonRect(forBounds: field.bounds)
+        let glyphWidth = cell.searchButtonCell?.image?.size.width ?? 0
+        let magnifierEnd = button.midX + glyphWidth / 2
+        let text = cell.searchTextRect(forBounds: field.bounds)
+        if text.minX < magnifierEnd {
+            problems.append(
+                String(
+                    format: "the cell text starts at %.1f, before the magnifier ends at %.1f",
+                    text.minX, magnifierEnd
+                )
+            )
+        }
+        var editorOrigin = CGFloat.zero
+        if let editor = field.currentEditor() as? NSTextView {
+            editorOrigin = editor.textContainerOrigin.x
+        } else {
+            problems.append("the field has no editor to measure")
+        }
+        if abs(editorOrigin - text.minX) > 0.5 {
+            problems.append(
+                String(format: "the field editor text starts at %.1f, not %.1f", editorOrigin, text.minX)
+            )
+        }
+
+        let fill = allSubviews(content).first {
+            $0.accessibilityIdentifier() == "quick-connect.field.fill"
+        }
+        if let fill, let box = fill as? NSBox {
+            let fillFrame = fill.convert(fill.bounds, to: content)
+            if abs(fillFrame.minX - fieldFrame.minX) > 0.5
+                || abs(fillFrame.minY - fieldFrame.minY) > 0.5
+                || abs(fillFrame.width - fieldFrame.width) > 0.5
+                || abs(fillFrame.height - fieldFrame.height) > 0.5 {
+                problems.append(
+                    String(
+                        format: "the fill is %@, the field is %@",
+                        NSStringFromRect(fillFrame), NSStringFromRect(fieldFrame)
+                    )
+                )
+            }
+            let radius = box.cornerRadius
+            if abs(radius - fieldFrame.height / 2) > 0.5 {
+                problems.append(
+                    String(format: "the fill radius is %.1f, not half the field height %.1f",
+                           radius, fieldFrame.height / 2)
+                )
+            }
+            if !colorsMatch(box.fillColor, DesignTokens.Fill.field, in: appearance.appearance) {
+                problems.append("the fill is not the Fill.field token")
+            }
+        } else {
+            problems.append("the field has no quiet fill behind it")
+        }
+        return problems
     }
 
     /// A Glass pane card over a distinct test backdrop. Offscreen renders
@@ -2824,4 +2930,5 @@ struct Shot {
             intent: .defaultIntent
         )
     }
+
 }
