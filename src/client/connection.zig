@@ -526,7 +526,9 @@ pub const Connection = struct {
                 // again on every layout step would discard it forever under a
                 // continuous drag; the newest size follows once it is live.
                 switch (self.session.state) {
-                    .awaiting_snapshot, .snapshotting => {},
+                    // A response with no snapshot frame yet is not a transfer
+                    // in progress; the next attach replaces it.
+                    .snapshotting => {},
                     else => self.session.requestReattach(),
                 }
             }
