@@ -141,6 +141,10 @@ public final class SplitWorkspaceView: NSView {
     fileprivate var isLayingOutSplitTree = false
     fileprivate var isSimulatingDividerDragForCheck = false
     private var isDraggingDivider = false
+    /// The split the pointer is moving. Its frames belong to AppKit for the
+    /// duration of the drag; re-applying the model position from inside the
+    /// split view's resize callback would fight the drag and warn.
+    private var activeDragSplit: WorkspaceID?
     private var hasLaidOutCards = false
     private var isFullScreen = false
     /// A test renders the full-screen layout without entering a real space,
@@ -169,7 +173,9 @@ public final class SplitWorkspaceView: NSView {
         }
         material.material = .windowBackground
         material.blendingMode = .behindWindow
-        material.state = .followsWindowActiveState
+        // The cards keep the same tone when the window is inactive, so the
+        // window base must not fall back to the flat inactive fill either.
+        material.state = .active
         material.autoresizingMask = [.width, .height]
         addSubview(material)
         zoomHost.isHidden = true
@@ -376,6 +382,10 @@ public final class SplitWorkspaceView: NSView {
             return
         }
         isDraggingDivider = true
+        // AppKit has already moved the two slots to the pointer's position.
+        // Do not set the divider from the model inside this callback; the
+        // model follows the drag, not the other way round.
+        activeDragSplit = split
         pendingRatios[split] = clamped
         updateFrames()
         scheduleResizeTimer()
@@ -423,6 +433,7 @@ public final class SplitWorkspaceView: NSView {
 
     public func endDividerDrag() {
         isDraggingDivider = false
+        activeDragSplit = nil
         stopDragEndTimer()
         _ = drainResizes(force: true)
         onLayoutChanged?(splitLayout)
@@ -656,6 +667,10 @@ public final class SplitWorkspaceView: NSView {
 
     var isFullScreenForChecks: Bool { isFullScreen }
 
+    /// Test access: the behind-window material's activity state. The cards
+    /// and the gap keep one tone when the window resigns key.
+    var windowBaseStateForCheck: NSVisualEffectView.State { material.state }
+
     /// Test access: a split view's divider coordinate in its own bounds.
     func dividerPositionForCheck(_ split: WorkspaceID) -> CGFloat? {
         splitViews[split]?.position
@@ -887,7 +902,12 @@ public final class SplitWorkspaceView: NSView {
         // still the split's own value; no other split reads or writes it.
         let ratio = ratios[model.id] ?? model.ratio
         let position = CGFloat(ratio) * extent - style.gap / 2
-        split.apply(position: position)
+        // The dragged split is already where the pointer put it. Applying the
+        // model ratio again from this resize callback rounds the slot frames
+        // and can make the gap move under the pointer.
+        if split.splitID != activeDragSplit {
+            split.apply(position: position)
+        }
         for child in [model.first, model.second] {
             if case .split(let nested) = child, let view = splitViews[nested.id] {
                 applyPositions(view, ratios: ratios, style: style)
