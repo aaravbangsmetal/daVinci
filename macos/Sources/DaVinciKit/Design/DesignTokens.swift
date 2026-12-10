@@ -49,7 +49,7 @@ public enum DesignTokens {
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper itself; the pane no longer takes a dark step
         /// deeper than the system surface.
-        public static let paneDarken: CGFloat = 0.14
+        public static let paneDarken: CGFloat = 0.06
         public static var pane: NSColor {
             NSColor(name: nil) { appearance in
                 var result = Tone.panePaper
@@ -74,7 +74,7 @@ public enum DesignTokens {
         /// and text legible. 0.80 is the measured value that keeps the default
         /// text at 7:1 over the darkest and the brightest test backdrop; the
         /// measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.72
+        public static let paneGlassTint: CGFloat = 0.68
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use

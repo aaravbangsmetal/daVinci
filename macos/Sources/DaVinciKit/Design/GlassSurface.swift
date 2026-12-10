@@ -53,7 +53,7 @@ public enum GlassSurface {
             let glass = NSGlassEffectView()
             glass.cornerRadius = cornerRadius
             glass.tintColor = tint
-            glass.style = .clear
+            glass.style = .regular
             glass.contentView = content
             fill(content, in: glass)
             glass.setAccessibilityElement(false)

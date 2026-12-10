@@ -2450,8 +2450,8 @@ enum DesignRenderChecks {
             if !(36...44).contains(window.luminance) {
                 problems.append(String(format: "the gap is %.1f, want 36–44", window.luminance))
             }
-            if !(22...28).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 22–28", pane.luminance))
+            if !(25...31).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 25–31", pane.luminance))
             }
         } else {
             if !(228...236).contains(window.luminance) {
