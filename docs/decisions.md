@@ -400,6 +400,39 @@ Terminal. A configurable `terminal.environment` table is a separate change: it
 needs a protocol change to carry the table to the daemon, so it is not part of
 this decision.
 
+## D43 — The program owns the pane header
+
+**Accepted.** The pane header reports the foreground program instead of a
+daVinci mark or an output heuristic.
+
+- **No mark.** The leading slot shows the program's own progress, then its
+  application-bundle icon from `NSWorkspace`, then a browser's globe, then
+  nothing. A bare executable gets no invented glyph; a program that wants one
+  puts it in its title. The `>_` mark and its font are gone.
+- **Title.** A user rename wins, then the current foreground program's OSC 0/2
+  title (cleaned and bounded), then its display name with the working
+  directory as the subtitle, then the directory, then an empty title. There is
+  no `Starting…` placeholder. An empty or failed `pane.info` answer keeps the
+  last known facts; only a real answer replaces them, so a set-user-ID program
+  on an older daemon cannot blank the header.
+- **Progress.** Only OSC 9;4 report progress. `indeterminate` is a small
+  native spinner; `normal` with a percent is a small circular determinate
+  indicator; `paused` dims it; `error` adds an accessible description and no
+  new colour. A pane that reports progress is polled at 0.5 s until it stops.
+  The output-rate heuristic (`PaneActivityState`, `isBusy`, `onBusyChange`)
+  is removed, so a redrawing program such as `top` never looks busy.
+- **Controls.** Each header control is a 22 pt circle (`height / 2`), with no
+  fill at rest. Hover and press blend the card's live paper toward
+  `labelColor` by 6% and 10% (stronger with Increase Contrast), so the fill
+  follows light, dark, themes and the tone change without a fixed colour. The
+  pointer is re-read after layout, key-window changes and actions, so a
+  relayout cannot leave a stuck fill. On a window's only pane, Close stays
+  visible but disabled and dimmed.
+
+This gives up the header's daVinci identity mark and the "something is
+running" heuristic. Revisit if programs commonly report progress that needs a
+different shape, or if AppKit gains a public circular determinate control.
+
 ## D44 — Failures are toasts; an empty window closes
 
 **Accepted.** The owner asked for failures to read as notifications instead of

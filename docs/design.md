@@ -150,15 +150,18 @@ measure 2 pt lower and make a 42 pt header).
 
 The system fills for pointer states. They differ from the pane paper in both
 appearances, so hover and press stay visible where `controlBackgroundColor`
-matched the base.
+matched the base. Header-control fills are fractions of the live pane paper
+blended toward `labelColor`, not fixed colours.
 
-| Token | Colour | Use |
+| Token | Value | Use |
 |---|---|---|
 | `Fill.hover` | `NSColor.quaternarySystemFill` | pointer hover on chrome |
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
 | `Fill.selected` | `NSColor.tertiarySystemFill` | the selected quick-connect row |
-| `Fill.headerControlHover` | the pane paper blended 10% toward `labelColor` | the rounded hover fill under one pane header control |
-| `Fill.headerControlPressed` | the pane paper blended 16% toward `labelColor` | the same fill while pressed |
+| `Fill.headerControlHover` | 0.06 | how far the card's live paper moves toward `labelColor` under a hovered pane header control |
+| `Fill.headerControlPressed` | 0.10 | the same step while the control is pressed |
+| `Fill.headerControlHoverIncreaseContrast` | 0.12 | the hover step with Increase Contrast |
+| `Fill.headerControlPressedIncreaseContrast` | 0.18 | the pressed step with Increase Contrast |
 
 ### Settings colours
 
@@ -190,6 +193,7 @@ connected stays quiet.
 | `textPrimary` | `NSColor.labelColor` |
 | `textSecondary` | `NSColor.secondaryLabelColor` |
 | `textTertiary` | `NSColor.tertiaryLabelColor` |
+| `textQuaternary` | `NSColor.quaternaryLabelColor` |
 | `textDisabled` | `NSColor.disabledControlTextColor` |
 
 ### Type
@@ -228,7 +232,7 @@ window-button logic switches off.
 | `Space.panePadding` | 12 | header and grid padding at the sides and bottom; the header mark aligns with column 0 |
 | `Space.paneContentGap` | 2 | header to terminal grid |
 | `Space.windowButtonClearance` | 12 | minimum gap from the standard window buttons to the first header's content |
-| `Space.paneTitleMark` | 6 | between the header's kind mark and the title |
+| `Space.paneTitleMark` | 6 | between the header's leading slot and the title |
 | `Space.headerControls` | 2 | between two pane header controls; the pitch is 24 |
 | `Space.titleToPath` | 6 | pane title to path |
 | `Space.settingsCard` | 16 | a Settings card's inner padding |
@@ -277,7 +281,7 @@ Every header in every row uses the same height.
 | Token | Value | Use |
 |---|---|---|
 | `Space.panePadding` | 12 | leading and trailing inset, and the mark's grid alignment |
-| `Space.paneTitleMark` | 6 | kind mark to title |
+| `Space.paneTitleMark` | 6 | leading slot to title |
 | `Space.titleToPath` | 6 | title to path |
 | `Space.s` | 6 | text to the control cluster |
 | `Space.headerControls` | 2 | between the header controls; pitch 24 |
@@ -285,6 +289,15 @@ Every header in every row uses the same height.
 | `Height.paneControl` | 22 | the square control box |
 | `Height.paneHeader` | 40 | the one header row, before a measurement |
 | `Icon.paneControl` | 11 | a header control's symbol |
+
+### Pane header text and polling
+
+| Token | Value | Use |
+|---|---|---|
+| `Limit.paneTitle` | 128 | the longest program-set title, in characters, after cleaning |
+| `Poll.paneInfoLocal` | 1.5 s | how often a local pane is asked for its program facts |
+| `Poll.paneInfoRemote` | 10 s | the same question over SSH |
+| `Poll.paneProgress` | 0.5 s | how often a pane that reports progress is asked while it does |
 
 ### Lines and alpha
 
@@ -309,6 +322,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.sidebar` | 16 | sidebar symbol, including the Server status tile |
 | `Icon.settingsTile` | 11 | a Settings sidebar row's symbol inside its 20 pt tile |
 | `Icon.paneControl` | 11 | pane header control symbol |
+| `Icon.paneProgram` | 16 | the foreground program's own icon in the header's leading slot |
+| `Icon.paneProgress` | 16 | the program progress indicator in the same leading slot |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 | `Icon.toast` | 16 | the warning or spinner at a toast's leading edge |
@@ -439,14 +454,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
 - Corners follow rule 5, with continuous curve.
 - Header `Height.paneHeader` (40) in every pane in every row, the same paper
   as the pane, no separator.
-  - Leading, in this order: a kind mark, `Space.paneTitleMark`, the program
-    name, then the folder in `secondaryLabelColor`. Nothing else.
-  - The kind mark is `>_` in the title face's monospaced design for a terminal
-    and `globe` for a browser, `secondaryLabelColor` and hidden from
-    VoiceOver. It shares one leading slot with the activity spinner: while
-    the program is busy, the spinner replaces the mark, so the title never
-    shifts.
-  - In every card except the top-left one the mark's leading edge is
+  - Leading, in this order: one leading slot, `Space.paneTitleMark`, the
+    title, then the folder in `secondaryLabelColor`. Nothing else.
+  - The leading slot shows, in order of preference, the program's own
+    progress, the program's icon, a browser's `globe`, or nothing. It is
+    `Icon.paneProgram` (16) wide and hidden from VoiceOver. When it is empty
+    the slot collapses and the title starts where it would have been.
+  - An icon appears only when the foreground executable lives inside an
+    application bundle; `NSWorkspace` supplies the bundle's own icon. A shell
+    or other bare executable gets no invented glyph. A program that wants a
+    glyph puts it in its own title.
+  - In every card except the top-left one the slot's leading edge is
     `Space.panePadding` (12), the same as the terminal grid's leading edge, so
     it sits above column 0 of the text. In the top-left card it starts after
     the standard window buttons by `Space.windowButtonClearance` (12).
@@ -456,16 +474,16 @@ Increase Contrast uses the one separator hairline above, without an accent.
   - The path follows `Space.titleToPath` later, in the body style and
     `secondaryLabelColor`, truncated in the middle. Its tooltip shows the
     full path.
-  - While a foreground program is actively producing output, a small native
-    activity spinner (`NSProgressIndicator`, `.spinning`, `.small`,
-    `isDisplayedWhenStopped = false`) replaces the kind mark. The mark slot
-    reserves the spinner's width, so starting or stopping work never moves the
-    title. A single output frame, such as one shell prompt, never starts it:
-    the spinner appears only after about 250 ms of continuing frames and stops
-    after about 400 ms with no output. Selection, find, scroll, resize and
-    font changes are not program activity. The spinner's accessibility label
-    is "Program running"; it leaves the VoiceOver tree while stopped, and the
-    pane's name stays the accessible title.
+  - Output is never a progress signal. A program reports progress itself with
+    OSC 9;4; the header shows `indeterminate` as a small native spinner
+    (`NSProgressIndicator`, `.spinning`, `.small`,
+    `isDisplayedWhenStopped = false`), `normal` with a percent as a small
+    circular determinate indicator, `paused` as the same indicator dimmed with
+    `secondaryLabelColor`, and `error` with an accessible "error" description
+    and no separate colour. Its VoiceOver label is "<program>, <percent>
+    percent" or "<program>, in progress". The slot is reserved while the
+    indicator is present. A pane that reports progress is polled at
+    `Poll.paneProgress` until it stops.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.
@@ -473,10 +491,19 @@ Increase Contrast uses the one separator hairline above, without an accent.
   Down (`rectangle.split.1x2`), Zoom and Close (`xmark`). There is no capsule
   and no More button. Each is a plain `NSButton` of `Height.paneControl` (22),
   `Icon.paneControl` (11) and `Space.headerControls` (2) apart:
-  - At rest the glyph is `tertiaryLabelColor`. On hover or press it is
-    `labelColor`, over a rounded fill of `Radius.control`:
-    `Fill.headerControlHover` (paper blended 10% toward the label) or
-    `Fill.headerControlPressed` (16%). No literal colours.
+  - At rest the glyph is `tertiaryLabelColor` and there is no fill. On hover
+    or press the glyph is `labelColor` over a circular fill of
+    `Radius.capsule(height:)` (height / 2). The fill is the card's live
+    `paperColor` blended toward `labelColor` by
+    `Fill.headerControlHover` (6%) or `Fill.headerControlPressed` (10%), so
+    light goes slightly darker and dark slightly lighter, and a theme or tone
+    change flows through without a new colour. Increase Contrast uses the
+    stronger token steps. The pointer is re-read after layout, a key-window
+    change and an action, so a moved or hidden control never keeps a fill.
+  - When the window has one pane the Close control stays visible but
+    `isEnabled = false`: its glyph is `textQuaternary`, it takes no hover or
+    press fill and no action, and VoiceOver reads it as dimmed. A second pane
+    enables it again. The menu and ⌘W still close the window.
   - Zoom uses `arrow.up.left.and.arrow.down.right`; while the pane is zoomed
     it uses `arrow.down.right.and.arrow.up.left` and its tooltip and
     accessibility label become "Restore Pane".
@@ -503,14 +530,24 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 ### Pane title
 
-- The title resolves in this order:
+- The program owns the header. The title resolves in this order:
   1. an explicit session rename;
-  2. the daemon's program name for the pane;
-  3. the working directory's last path component;
-  4. a neutral starting state (`Starting…`) until one of those exists.
-- Never `Terminal`; never a hardcoded shell, program or host name. A real
-  `zsh` appears because the daemon reports it, not because the code assumes
-  it.
+  2. the title the foreground program set with OSC 0 or 2;
+  3. the program's display name, with the working directory as the subtitle;
+  4. the working directory's last path component;
+  5. an empty title before the first answer.
+- A program-set title is cleaned before display: C0/C1 controls and bidi
+  overrides are dropped, whitespace runs collapse, surrounding space is
+  trimmed, and the result is capped by `Limit.paneTitle`. An empty result
+  counts as absent. It replaces the name and directory, so it has no subtitle.
+- Never `Starting…`, never `Terminal`; never a hardcoded shell, program or
+  host name. A real `zsh` appears because the daemon reports it, not because
+  the code assumes it.
+- Never go backwards. After a name or title is known, a failed or empty
+  `pane.info` answer (a timeout, a set-user-ID process on an older daemon, a
+  leader that is exiting) keeps the last known values. Only a real new answer
+  replaces them; when a program exits, the shell's own name and title take
+  over.
 - The subtitle is the working directory when it differs from the title. Its
   tooltip shows the full path.
 - The window title stays the session name; the pane title is never the window
@@ -897,12 +934,13 @@ Every UI change is checked in:
     less contrast;
   - the pane edge is one uniform separator hairline with Increase Contrast and
     absent at rest;
-  - every header is 40 pt with a 13 pt medium title, a 13 pt regular path, the
-    `>_` mark above column 0 and no capsule;
+  - every header is 40 pt with a 13 pt medium title and a 13 pt regular path;
+    the leading slot starts above column 0 and sits in no capsule;
   - the four controls are 22 pt with 11 pt symbols, visible on the focused pane
-    and on hover, and filled only on hover or press;
-  - the header's native activity spinner replaces the mark while the program
-    is busy and never moves the title;
+    and on hover, have a circular fill only on hover or press, and Close is
+    disabled and faded on a single pane;
+  - a program's reported progress draws the native spinner or the circular
+    determinate indicator in the leading slot, and output alone draws nothing;
   - the window buttons sit inside the first pane with equal leading and top
     insets, their row centre matches every header, and the first title starts
     after them;
