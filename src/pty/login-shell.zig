@@ -154,34 +154,44 @@ fn prepareBase(
     }
 
     var env: std.ArrayList([:0]const u8) = .empty;
+    // The pane's terminal facts. TERM_PROGRAM_VERSION is omitted because the
+    // daemon does not compile the release identity module.
     try env.appendSlice(allocator, &.{
         "TERM=xterm-256color",
         "COLORTERM=truecolor",
         "TERM_PROGRAM=daVinci",
         try envEntry(allocator, "DAVINCI_PANE", options.pane),
         try envEntry(allocator, "DAVINCI_SOCKET", options.socket),
-        try envEntry(allocator, "SHELL", account.shell),
     });
-    const defaults = .{
-        .{ "HOME", account.home },
-        .{ "USER", account.name },
-        .{ "LOGNAME", account.name },
-        .{ "PATH", "/usr/bin:/bin:/usr/sbin:/sbin" },
-        .{ "LANG", "en_US.UTF-8" },
-    };
-    var inherited_defaults = @as([defaults.len]bool, @splat(false));
+    // Identity comes from the account record, never from the daemon's
+    // environment, so a program sees the account it actually runs as.
+    try env.appendSlice(allocator, &.{
+        try envEntry(allocator, "HOME", account.home),
+        try envEntry(allocator, "USER", account.name),
+        try envEntry(allocator, "LOGNAME", account.name),
+        try envEntry(allocator, "SHELL", account.shell),
+        "PATH=" ++ default_path,
+    });
+
+    // The user's locale, time zone, temporary directory and SSH agent socket
+    // are the only facts a pane takes from the daemon's environment. Anything
+    // else, including agent configuration, session ids, secrets and
+    // nested-terminal markers, stays with the daemon. An allowlist needs no
+    // list of bad names.
+    var locale_from_inherited = false;
     for (options.inherited_env) |entry| {
         const end = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
         if (end == 0) continue;
         const key = entry[0..end];
-        if (strip(key)) continue;
-        inline for (defaults, 0..) |default, i| {
-            if (std.mem.eql(u8, key, default[0])) inherited_defaults[i] = true;
-        }
+        const value = entry[end + 1 ..];
+        if (!allowsInherited(key, value)) continue;
+        if (localeFromInherited(key)) locale_from_inherited = true;
         try env.append(allocator, entry);
     }
-    inline for (defaults, inherited_defaults) |default, inherited| {
-        if (!inherited) try env.append(allocator, try envEntry(allocator, default[0], default[1]));
+    if (!locale_from_inherited) {
+        // A UTF-8 locale is required for correct character width and input;
+        // the C locale would miscount and misdecode non-ASCII text.
+        try env.append(allocator, "LANG=en_US.UTF-8");
     }
     return .{
         .path = account.shell,
@@ -192,23 +202,34 @@ fn prepareBase(
     };
 }
 
-fn envEntry(allocator: Allocator, key: []const u8, value: []const u8) Allocator.Error![:0]const u8 {
-    return allocator.printSentinel("{s}={s}", .{ key, value }, 0);
+/// launchd's default user path. The login shell's own startup (/etc/zprofile
+/// runs path_helper, then the user's rc files) builds the rest, as it does for
+/// every login shell on macOS. This is an invariant, not a preference: a
+/// daemon started from a shell must not leak that shell's PATH.
+pub const default_path = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// True when an inherited daemon variable may reach a pane unchanged. The
+/// daemon's own auto-start uses the same rule, so its environment is already
+/// clean before a pane copies the allowlisted values.
+pub fn allowsInherited(key: []const u8, value: []const u8) bool {
+    if (value.len == 0) return false;
+    if (std.mem.eql(u8, key, "LANG") or std.mem.eql(u8, key, "LC_ALL") or
+        std.mem.startsWith(u8, key, "LC_") or std.mem.eql(u8, key, "TZ")) return true;
+    // A path that is not absolute cannot name a directory or a socket.
+    if (std.mem.eql(u8, key, "TMPDIR") or std.mem.eql(u8, key, "SSH_AUTH_SOCK"))
+        return value[0] == '/';
+    return false;
 }
 
-fn strip(key: []const u8) bool {
-    // A pane gets its own metadata. Launchd/XPC and Core Foundation use
-    // private variables to describe the daemon's launch context.
-    for ([_][]const u8{
-        "DAVINCI_",      "XPC_", "__XPC_", "LAUNCHD_", "__LAUNCHD_", "__CF",
-        "TERM_PROGRAM_",
-    }) |prefix| {
-        if (std.mem.startsWith(u8, key, prefix)) return true;
-    }
-    for ([_][]const u8{ "TERM", "COLORTERM", "TERM_PROGRAM", "SHELL", "LaunchInstanceID", "SECURITYSESSIONID" }) |name| {
-        if (std.mem.eql(u8, key, name)) return true;
-    }
-    return false;
+/// True when the inherited variable already chooses the pane's locale, so the
+/// UTF-8 fallback is not needed.
+pub fn localeFromInherited(key: []const u8) bool {
+    return std.mem.eql(u8, key, "LANG") or std.mem.eql(u8, key, "LC_ALL") or
+        std.mem.eql(u8, key, "LC_CTYPE");
+}
+
+fn envEntry(allocator: Allocator, key: []const u8, value: []const u8) Allocator.Error![:0]const u8 {
+    return allocator.printSentinel("{s}={s}", .{ key, value }, 0);
 }
 
 const testing = std.testing;
@@ -229,25 +250,6 @@ test "login shell: start through login with the account and the requested cwd" {
     defer arena.deinit();
     var options = test_options;
     options.cwd = "/tmp";
-    options.inherited_env = &.{
-        "LANG=fr_CA.UTF-8",
-        "LC_CTYPE=C",
-        "PATH=/custom/bin:/bin",
-        "SSH_AUTH_SOCK=/tmp/test-agent=socket",
-        "DAVINCI_PROFILE=dev",
-        "DAVINCI_PANE=stale",
-        "DAVINCI_SOCKET=stale",
-        "TERM=dumb",
-        "COLORTERM=stale",
-        "TERM_PROGRAM=other",
-        "TERM_PROGRAM_VERSION=stale",
-        "SHELL=/bin/false",
-        "XPC_SERVICE_NAME=daemon",
-        "__CF_USER_TEXT_ENCODING=internal",
-        "LAUNCHD_SOCKET=internal",
-        "LaunchInstanceID=internal",
-        "SECURITYSESSIONID=internal",
-    };
     const launch = try prepare(arena.allocator(), test_account, options);
     try testing.expect(launch.path == null);
     try testing.expect(launch.rerun_launcher);
@@ -259,29 +261,135 @@ test "login shell: start through login with the account and the requested cwd" {
     try testing.expectEqualStrings("davinci-test", launch.argv[3]);
     try testing.expectEqualStrings("/bin/zsh", launch.argv[4]);
 
+    // A default home keeps the account's directory instead of the process's.
+    var no_cwd = test_options;
+    no_cwd.cwd = null;
+    const home_launch = try prepare(arena.allocator(), test_account, no_cwd);
+    try testing.expectEqualStrings("/tmp/davinci-test", home_launch.cwd.?);
+}
+
+test "login shell: pass only the allowlisted environment to a pane" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.inherited_env = &.{
+        "OPENCODE_CONFIG_CONTENT=x",
+        "XAI_API_KEY=x",
+        "TMUX=x",
+        "NODE_OPTIONS=x",
+        "DYLD_INSERT_LIBRARIES=x",
+        "PATH=/tmp/evil:/usr/bin",
+        "LANG=fr_FR.UTF-8",
+        "LC_CTYPE=UTF-8",
+        "TZ=Europe/Paris",
+        "TMPDIR=relative",
+        "SSH_AUTH_SOCK=/tmp/agent.sock",
+        "HOME=/elsewhere",
+        "USER=stale",
+        "LOGNAME=stale",
+        "SHELL=/bin/false",
+        "TERM=dumb",
+        "COLORTERM=stale",
+        "TERM_PROGRAM=other",
+        "TERM_PROGRAM_VERSION=stale",
+        "DAVINCI_PROFILE=dev",
+        "DAVINCI_PANE=stale",
+        "DAVINCI_SOCKET=stale",
+        "XPC_SERVICE_NAME=daemon",
+        "__CF_USER_TEXT_ENCODING=internal",
+        "LAUNCHD_SOCKET=internal",
+        "LaunchInstanceID=internal",
+        "SECURITYSESSIONID=internal",
+    };
+    const launch = try prepare(arena.allocator(), test_account, options);
+
     const expected = [_][]const u8{
         "TERM=xterm-256color",
         "COLORTERM=truecolor",
         "TERM_PROGRAM=daVinci",
         "DAVINCI_PANE=test-pane",
         "DAVINCI_SOCKET=/tmp/davinci-test.sock",
-        "SHELL=/bin/zsh",
-        "LANG=fr_CA.UTF-8",
-        "LC_CTYPE=C",
-        "PATH=/custom/bin:/bin",
-        "SSH_AUTH_SOCK=/tmp/test-agent=socket",
         "HOME=/tmp/davinci-test",
         "USER=davinci-test",
         "LOGNAME=davinci-test",
+        "SHELL=/bin/zsh",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG=fr_FR.UTF-8",
+        "LC_CTYPE=UTF-8",
+        "TZ=Europe/Paris",
+        "SSH_AUTH_SOCK=/tmp/agent.sock",
     };
     try testing.expectEqual(expected.len, launch.env.len);
     for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
 
-    // A default home keeps the account's directory instead of the process's.
-    var no_cwd = test_options;
-    no_cwd.cwd = null;
-    const home_launch = try prepare(arena.allocator(), test_account, no_cwd);
-    try testing.expectEqualStrings("/tmp/davinci-test", home_launch.cwd.?);
+test "login shell: pass an absolute TMPDIR and drop a relative SSH agent socket" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.inherited_env = &.{
+        "TMPDIR=/tmp/pane-tmp/",
+        "SSH_AUTH_SOCK=agent.sock",
+        "TZ=UTC",
+    };
+    const launch = try prepare(arena.allocator(), test_account, options);
+
+    const expected = [_][]const u8{
+        "TERM=xterm-256color",
+        "COLORTERM=truecolor",
+        "TERM_PROGRAM=daVinci",
+        "DAVINCI_PANE=test-pane",
+        "DAVINCI_SOCKET=/tmp/davinci-test.sock",
+        "HOME=/tmp/davinci-test",
+        "USER=davinci-test",
+        "LOGNAME=davinci-test",
+        "SHELL=/bin/zsh",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "TMPDIR=/tmp/pane-tmp/",
+        "TZ=UTC",
+        "LANG=en_US.UTF-8",
+    };
+    try testing.expectEqual(expected.len, launch.env.len);
+    for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
+
+test "login shell: fall back to a UTF-8 locale only when none arrived" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    var empty = test_options;
+    empty.inherited_env = &.{};
+    const fallback = try prepare(arena.allocator(), test_account, empty);
+    try testing.expect(hasEnv(fallback.env, "LANG=en_US.UTF-8"));
+
+    // Any of the three locale variables already selects the locale.
+    for ([_][:0]const u8{ "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "LC_CTYPE=UTF-8" }) |entry| {
+        var options = test_options;
+        options.inherited_env = &.{entry};
+        const launch = try prepare(arena.allocator(), test_account, options);
+        try testing.expect(!hasEnv(launch.env, "LANG=en_US.UTF-8"));
+        if (!std.mem.eql(u8, entry, "LANG=C.UTF-8")) {
+            try testing.expect(hasEnv(launch.env, entry));
+        }
+    }
+
+    // An empty value is not a locale and does not suppress the fallback.
+    var blank = test_options;
+    blank.inherited_env = &.{ "LANG=", "LC_ALL=", "LC_CTYPE=" };
+    const launch = try prepare(arena.allocator(), test_account, blank);
+    try testing.expect(hasEnv(launch.env, "LANG=en_US.UTF-8"));
+    for (launch.env) |entry| {
+        try testing.expect(!std.mem.eql(u8, entry, "LANG="));
+        try testing.expect(!std.mem.eql(u8, entry, "LC_ALL="));
+        try testing.expect(!std.mem.eql(u8, entry, "LC_CTYPE="));
+    }
+}
+
+fn hasEnv(env: []const [:0]const u8, entry: []const u8) bool {
+    for (env) |actual| {
+        if (std.mem.eql(u8, actual, entry)) return true;
+    }
+    return false;
 }
 
 test "login shell: the fallback starts the shell directly" {
@@ -349,7 +457,7 @@ test "login shell: zsh uses login startup and gets PATH and UTF-8 in a PTY" {
         \\[[ -o login && -o interactive ]] && command -v stty >/dev/null &&
         \\  locale charmap | grep -qx UTF-8
         \\exit $?
-    , null);
+    , null, &.{});
 }
 
 test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {
@@ -357,7 +465,7 @@ test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {
         \\shopt -q login_shell && [[ $- == *i* ]] && command -v stty >/dev/null &&
         \\  locale charmap | grep -qx UTF-8
         \\exit $?
-    , null);
+    , null, &.{});
 }
 
 test "login shell: fish uses login startup and gets PATH and UTF-8 in a PTY" {
@@ -369,31 +477,96 @@ test "login shell: fish uses login startup and gets PATH and UTF-8 in a PTY" {
     try checkShell(std.mem.span(executable), ".config/fish/config.fish", "set -g davinci_test_started 1\n",
         \\test "$davinci_test_started" = 1; and status is-login; and status is-interactive
         \\and command -q stty; and locale charmap | grep -qx UTF-8
-    );
+    , &.{});
 }
 
-fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8, command: ?[:0]const u8) !void {
+test "login shell: a leaked daemon variable never reaches a real shell" {
+    try checkShellOutput("/bin/zsh", ".zprofile",
+        \\for name in LEAK_PROBE OPENCODE_CONFIG_CONTENT TMUX NODE_OPTIONS; do
+        \\  eval "value=\${$name+x}"
+        \\  if [ -n "$value" ]; then echo "$name=set"; else echo "$name=unset"; fi
+        \\done
+        \\case ":$PATH:" in *:/tmp/evil:*) echo PATH_EVIL=yes;; *) echo PATH_EVIL=no;; esac
+        \\exit 0
+    , &.{
+        "LEAK_PROBE=1",
+        "OPENCODE_CONFIG_CONTENT=x",
+        "TMUX=x",
+        "NODE_OPTIONS=x",
+        "PATH=/tmp/evil:/usr/bin",
+    }, &.{ "LEAK_PROBE=unset", "OPENCODE_CONFIG_CONTENT=unset", "TMUX=unset", "NODE_OPTIONS=unset", "PATH_EVIL=no" });
+}
+
+fn checkShell(shell: [:0]const u8, profile: []const u8, contents: []const u8, command: ?[:0]const u8, inherited: []const [:0]const u8) !void {
     const harness = @import("spawn-test.zig");
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     if (std.fs.path.dirname(profile)) |dir| try tmp.dir.createDirPath(testing.io, dir);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = profile, .data = contents });
+    var path_buffer: [c.PATH_MAX]u8 = undefined;
+    const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
 
+    var output: [4096]u8 = undefined;
+    const run = try runShell(harness, shell, path_buffer[0..path_len], command, inherited, &output);
+    try harness.expectExitedZero(run.status);
+}
+
+/// Runs an interactive shell with a script and checks the expected lines. The
+/// script runs inside the shell, so this covers a real login shell with a
+/// clean environment and never reads a value back into the test log.
+fn checkShellOutput(
+    shell: [:0]const u8,
+    profile: []const u8,
+    script: [:0]const u8,
+    inherited: []const [:0]const u8,
+    expected: []const []const u8,
+) !void {
+    const harness = @import("spawn-test.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    if (std.fs.path.dirname(profile)) |dir| try tmp.dir.createDirPath(testing.io, dir);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = profile, .data = "" });
+    var path_buffer: [c.PATH_MAX]u8 = undefined;
+    const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
+
+    var output: [4096]u8 = undefined;
+    const run = try runShell(harness, shell, path_buffer[0..path_len], script, inherited, &output);
+    try harness.expectExitedZero(run.status);
+    for (expected) |line| {
+        if (std.mem.indexOf(u8, run.output, line) == null) {
+            std.debug.print("login shell: missing {s}\n", .{line});
+            return error.MissingOutput;
+        }
+    }
+}
+
+const ShellRun = struct { status: u32, output: []const u8 };
+
+fn runShell(
+    harness: type,
+    shell: [:0]const u8,
+    home_dir: []const u8,
+    command: ?[:0]const u8,
+    inherited: []const [:0]const u8,
+    output: []u8,
+) !ShellRun {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    var path_buffer: [c.PATH_MAX]u8 = undefined;
-    const path_len = try tmp.dir.realPath(testing.io, &path_buffer);
-    const home = try allocator.dupeSentinel(u8, path_buffer[0..path_len], 0);
-    var options = try prepareDirect(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, test_options);
+    const home = try allocator.dupeSentinel(u8, home_dir, 0);
+    var options = try prepareDirect(allocator, .{ .name = test_account.name, .home = home, .shell = shell }, .{
+        .inherited_env = inherited,
+        .pane = test_options.pane,
+        .socket = test_options.socket,
+        .size = test_options.size,
+    });
     var argv: [4][:0]const u8 = undefined;
     if (command) |script| {
         argv = .{ options.argv[0], "-i", "-c", script };
         options.argv = &argv;
     }
-    var output: [4096]u8 = undefined;
-    const run = try harness.runToExit(options, &output);
-    try harness.expectExitedZero(run.status);
+    const run = try harness.runToExit(options, output);
+    return .{ .status = run.status, .output = run.output };
 }
 
 // ------------------------------------------------------------ login session
@@ -481,13 +654,11 @@ fn loginShellIntegration(comptime commands: []const u8, expect_status: u8) !void
         return error.SkipZigTest;
     }
 
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".zshrc", .data = "" });
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = ".zprofile", .data = "" });
-    var zdot_buffer: [c.PATH_MAX]u8 = undefined;
-    const zdot_len = try tmp.dir.realPath(testing.io, &zdot_buffer);
-    const zdot = try allocator.dupeSentinel(u8, zdot_buffer[0..zdot_len], 0);
+    // A pane no longer receives ZDOTDIR from the daemon, so this test runs the
+    // account's own zsh startup. Skip when the account has one, so the test
+    // never executes the owner's configuration from a test run.
+    if (accountHasStartupFile(account.home))
+        return error.SkipZigTest;
 
     var cwd_tmp = testing.tmpDir(.{});
     defer cwd_tmp.cleanup();
@@ -497,8 +668,10 @@ fn loginShellIntegration(comptime commands: []const u8, expect_status: u8) !void
 
     const env = [_][:0]const u8{
         "LANG=en_US.UTF-8",
-        "LOGIN_TEST_VALUE=custom-value",
-        try allocator.printSentinel("ZDOTDIR={s}", .{zdot}, 0),
+        "LEAK_PROBE=1",
+        "OPENCODE_CONFIG_CONTENT=x",
+        "TMUX=x",
+        "PATH=/tmp/evil:/usr/bin",
     };
 
     // A fresh account has no last-login entry and a refused login never
@@ -522,7 +695,11 @@ fn loginShellIntegration(comptime commands: []const u8, expect_status: u8) !void
     try testing.expect(std.mem.indexOf(u8, session.output, "Last login:") != null);
     try testing.expect(std.mem.indexOf(u8, session.output, "PANE=login-test-pane") != null);
     try testing.expect(std.mem.indexOf(u8, session.output, "SOCKET=/tmp/davinci-login-test.sock") != null);
-    try testing.expect(std.mem.indexOf(u8, session.output, "VALUE=custom-value") != null);
+    // The shell prints only set/unset, never a value.
+    try testing.expect(std.mem.indexOf(u8, session.output, "LEAK_PROBE=unset") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "OPENCODE_CONFIG_CONTENT=unset") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "TMUX=unset") != null);
+    try testing.expect(std.mem.indexOf(u8, session.output, "PATH_EVIL=no") != null);
     try testing.expect(std.mem.indexOf(u8, session.output, "TERM=xterm-256color") != null);
     try testing.expect(std.mem.indexOf(u8, session.output, "COLORTERM=truecolor") != null);
     try testing.expect(std.mem.indexOf(u8, session.output, "TERM_PROGRAM=daVinci") != null);
@@ -535,11 +712,27 @@ fn loginShellIntegration(comptime commands: []const u8, expect_status: u8) !void
     } else return error.MissingCwd;
 }
 
+fn accountHasStartupFile(home: []const u8) bool {
+    var buffer: [c.PATH_MAX:0]u8 = undefined;
+    for ([_][]const u8{ ".zshenv", ".zprofile", ".zshrc", ".zlogin" }) |name| {
+        const path = std.fmt.bufPrintSentinel(buffer[0..buffer.len], "{s}/{s}", .{ home, name }, 0) catch
+            return true;
+        if (c.access(path.ptr, c.F_OK) == 0) {
+            std.debug.print("login shell: the account home has zsh startup files; skipping\n", .{});
+            return true;
+        }
+    }
+    return false;
+}
+
 test "login shell: a default pane prints the login record, keeps the cwd and exits with the shell status" {
     try loginShellIntegration(
         \\echo PANE=$DAVINCI_PANE
         \\echo SOCKET=$DAVINCI_SOCKET
-        \\echo VALUE=$LOGIN_TEST_VALUE
+        \\for name in LEAK_PROBE OPENCODE_CONFIG_CONTENT TMUX; do
+        \\  if printenv "$name" >/dev/null; then echo "$name=set"; else echo "$name=unset"; fi
+        \\done
+        \\case ":$PATH:" in *:/tmp/evil:*) echo PATH_EVIL=yes;; *) echo PATH_EVIL=no;; esac
         \\echo TERM=$TERM
         \\echo COLORTERM=$COLORTERM
         \\echo TERM_PROGRAM=$TERM_PROGRAM

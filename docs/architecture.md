@@ -83,6 +83,27 @@ On `NOTE_EXIT`, drain the PTY to EOF or no-data, then reap and publish `EXIT` af
 
 A default pane starts `/usr/bin/login` as the same user (`-flp -l`) so macOS prints its login record, writes utmpx and reads `.hushlogin`. `-p` keeps the pane's environment and `-l` keeps the working directory. `login` forks the shell and exits 0, so a supervisor process (the daemon's direct child) starts `login`, and a wrapper waits for the shell and returns its status through a private FIFO. The supervisor still starts in its own session with the PTY as its controlling terminal, so termination, draining and exit reporting are unchanged. When `/usr/bin/login` is unavailable, the pane starts the shell directly.
 
+### Pane environment
+
+A pane starts from an allowlist, never from the daemon's whole environment.
+Anything that started the daemon, including an agent, a terminal or a
+development shell, stays with the daemon. `login -p` then preserves the
+allowlisted vector into the shell.
+
+| Source | Variables |
+|---|---|
+| daVinci sets | `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET` |
+| the account record (`getpwuid`), never the environment | `HOME`, `USER`, `LOGNAME`, `SHELL` |
+| a fixed value | `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, launchd's default user path. The login shell's own startup (`/etc/zprofile` runs `path_helper`, then the user's rc files) builds the rest, as it does for every login shell on macOS |
+| the daemon's environment, only when present and well-formed | `LANG`, `LC_ALL`, every `LC_*`, `TZ`; `TMPDIR` and `SSH_AUTH_SOCK` only when absolute |
+| fallback when none of `LANG`, `LC_ALL`, `LC_CTYPE` arrived | `LANG=en_US.UTF-8`, because a UTF-8 locale is required for correct character width and input |
+
+Everything else is dropped. The CLI auto-start (`davincid bridge`) and the app
+start the daemon with the same allowlist plus `DAVINCI_SOCKET`, so a daemon
+started from a shell cannot pass that shell's config, keys, session ids,
+`PATH`, `NODE_OPTIONS`, `DYLD_*` or nested-terminal markers to a pane. A user
+adds a variable in their own shell rc files, as on any Mac.
+
 ## Mirroring invariants
 
 - `OUTPUT`, `RESIZE`, `RESET` and `EXIT` share a contiguous per-pane `u64` sequence.

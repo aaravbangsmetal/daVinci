@@ -78,10 +78,12 @@ public enum TerminalDaemonLocator {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         // The daemon binds the socket it is given. Set it explicitly so a
-        // custom profile never starts on the account default.
-        var environment = ProcessInfo.processInfo.environment
-        environment["DAVINCI_SOCKET"] = path
-        process.environment = environment
+        // custom profile never starts on the account default. Its environment
+        // reaches every pane, so it gets the same allowlist a pane gets.
+        process.environment = daemonEnvironment(
+            inherited: ProcessInfo.processInfo.environment,
+            socketPath: path
+        )
         try process.run()
 
         let deadline = Date().addingTimeInterval(5)
@@ -90,6 +92,48 @@ public enum TerminalDaemonLocator {
             usleep(50_000)
         }
         throw LocatorError.startTimeout
+    }
+
+    /// The daemon's environment reaches every pane, so it must not carry the
+    /// app's inherited agent configuration, session ids or secrets. The same
+    /// allowlist a pane applies is built here before the daemon starts.
+    static func daemonEnvironment(
+        inherited: [String: String],
+        socketPath: String,
+        locale: Locale = .current
+    ) -> [String: String] {
+        var environment: [String: String] = [
+            "DAVINCI_SOCKET": socketPath,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        var hasLocale = false
+        for (name, value) in inherited where !value.isEmpty {
+            if name == "LANG" || name == "LC_ALL" || name.hasPrefix("LC_") || name == "TZ" {
+                environment[name] = value
+                if name == "LANG" || name == "LC_ALL" || name == "LC_CTYPE" {
+                    hasLocale = true
+                }
+            } else if name == "TMPDIR" || name == "SSH_AUTH_SOCK" {
+                if value.hasPrefix("/") {
+                    environment[name] = value
+                }
+            }
+        }
+        if !hasLocale {
+            environment["LANG"] = preferredUTF8Locale(locale: locale)
+        }
+        return environment
+    }
+
+    /// `<language>_<REGION>.UTF-8` when the system ships that locale, else the
+    /// invariant UTF-8 default. A UTF-8 locale keeps character width correct.
+    static func preferredUTF8Locale(locale: Locale) -> String {
+        let language = locale.language.languageCode?.identifier ?? "en"
+        let region = locale.region?.identifier ?? "US"
+        let candidate = "\(language)_\(region).UTF-8"
+        return FileManager.default.fileExists(atPath: "/usr/share/locale/\(candidate)")
+            ? candidate
+            : "en_US.UTF-8"
     }
 
     public enum LocatorError: Error, Sendable {

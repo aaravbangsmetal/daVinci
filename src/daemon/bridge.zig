@@ -9,6 +9,7 @@
 const std = @import("std");
 const c = std.c;
 const socket = @import("socket.zig");
+const pty = @import("pty");
 
 const relay_buffer_bytes: usize = 64 * 1024;
 const start_timeout_ms: u64 = 5_000;
@@ -73,7 +74,7 @@ fn connectOrStart(envp: [*:null]const ?[*:0]const u8, path: [:0]const u8, start:
     }
     if (!start) return error.NotRunning;
 
-    try spawnDaemon(envp);
+    try spawnDaemon(envp, path);
     const deadline = nowMs() + start_timeout_ms;
     while (nowMs() < deadline) {
         sleepMs(retry_ms);
@@ -125,10 +126,48 @@ fn setNonblocking(fd: c.fd_t) ConnectError!void {
     if (c.fcntl(fd, c.F.SETFL, flags | nonblock) < 0) return error.Fcntl;
 }
 
-fn spawnDaemon(envp: [*:null]const ?[*:0]const u8) !void {
+/// Starts the daemon with the same allowlist a pane uses. The environment that
+/// started the bridge may hold agent configuration, session ids and secrets;
+/// the daemon's environment reaches every pane, so it must not carry them.
+fn spawnDaemon(envp: [*:null]const ?[*:0]const u8, path: [:0]const u8) !void {
     var buffer: [4096]u8 = undefined;
     const executable = try selfExecutable(&buffer);
-    _ = try spawnExecutable(executable, envp);
+
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const env = try daemonEnvironment(allocator, envp, path);
+
+    const pointers = try allocator.allocSentinel(?[*:0]const u8, env.len, null);
+    for (env, 0..) |item, slot| pointers[slot] = item.ptr;
+    _ = try spawnExecutable(executable, pointers.ptr);
+}
+
+/// The environment the daemon starts with when the bridge auto-starts it.
+/// `davincid` reads only DAVINCI_SOCKET from its environment; the rest is the
+/// same allowlist a pane uses, so locale, time zone, TMPDIR and the SSH agent
+/// socket keep working without carrying the launching shell's state.
+fn daemonEnvironment(
+    allocator: std.mem.Allocator,
+    envp: [*:null]const ?[*:0]const u8,
+    path: [:0]const u8,
+) ![]const [:0]const u8 {
+    var env: std.ArrayList([:0]const u8) = .empty;
+    try env.append(allocator, try std.fmt.allocPrintSentinel(allocator, "DAVINCI_SOCKET={s}", .{path}, 0));
+    try env.append(allocator, "PATH=" ++ pty.default_path);
+    var has_locale = false;
+    var index: usize = 0;
+    while (envp[index]) |entry| : (index += 1) {
+        const bytes = std.mem.span(entry);
+        const end = std.mem.indexOfScalar(u8, bytes, '=') orelse continue;
+        if (end == 0) continue;
+        const key = bytes[0..end];
+        if (!pty.allowsInherited(key, bytes[end + 1 ..])) continue;
+        if (pty.localeFromInherited(key)) has_locale = true;
+        try env.append(allocator, try allocator.dupeSentinel(u8, bytes, 0));
+    }
+    if (!has_locale) try env.append(allocator, "LANG=en_US.UTF-8");
+    return env.items;
 }
 
 fn selfExecutable(buffer: []u8) ![:0]const u8 {
@@ -735,4 +774,43 @@ test "a real daemon handshake passes through the bridge" {
     const welcome = (try decoder.next(testing.allocator, &rest)) orelse return error.MissingWelcome;
     defer welcome.deinit(testing.allocator);
     try testing.expectEqual(protocol.MessageType.welcome, welcome.header.message_type);
+}
+
+test "daemon auto-start receives only the allowlisted environment" {
+    const inherited = [_:null]?[*:0]const u8{
+        "OPENCODE_CONFIG_CONTENT=x",
+        "TMUX=x",
+        "PATH=/tmp/evil:/usr/bin",
+        "LANG=fr_FR.UTF-8",
+        "SSH_AUTH_SOCK=/tmp/agent.sock",
+        "TMPDIR=relative",
+        null,
+    };
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const env = try daemonEnvironment(arena.allocator(), &inherited, "/tmp/davinci-test.sock");
+
+    const expected = [_][]const u8{
+        "DAVINCI_SOCKET=/tmp/davinci-test.sock",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG=fr_FR.UTF-8",
+        "SSH_AUTH_SOCK=/tmp/agent.sock",
+    };
+    try testing.expectEqual(expected.len, env.len);
+    for (expected, env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
+
+test "daemon auto-start gets the UTF-8 fallback when no locale arrived" {
+    const inherited = [_:null]?[*:0]const u8{ "TMUX=x", null };
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const env = try daemonEnvironment(arena.allocator(), &inherited, "/tmp/davinci-sock");
+
+    const expected = [_][]const u8{
+        "DAVINCI_SOCKET=/tmp/davinci-sock",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "LANG=en_US.UTF-8",
+    };
+    try testing.expectEqual(expected.len, env.len);
+    for (expected, env) |entry, actual| try testing.expectEqualStrings(entry, actual);
 }
