@@ -399,3 +399,25 @@ pane runs the login shell, so the variable arrives the same way it would in
 Terminal. A configurable `terminal.environment` table is a separate change: it
 needs a protocol change to carry the table to the daemon, so it is not part of
 this decision.
+
+## D44 — Failures are toasts; an empty window closes
+
+**Accepted.** The owner asked for failures to read as notifications instead of
+covering the window, and for the last pane to end its window. Apple HIG prefers
+a non-modal indicator with an action over an alert for a connection problem,
+and a document window closes when its document closes.
+
+- Every window-level connecting, disconnect, failure and control-error state
+  is a toast in the content's bottom trailing corner. The pane area always
+  shows the panes.
+- The toast grows with its text between `Toast.minWidth` (320) and
+  `Toast.maxWidth` (480), so a real host name is not cut; the full text stays
+  in the tooltip and VoiceOver.
+- One toast per cause per window, stacked upward. A control failure stays until
+  closed or the next success. Reconnect runs the existing start path.
+- Closing the last session closes the window; the app keeps running with no
+  window and a Dock click opens a new one. There is no empty-session page.
+
+This gives up the full-window failure page as a target surface. A failure can
+be missed when the user is looking elsewhere; the announcement and the machine
+state carry it. Revisit if a failure needs a decision that a toast cannot hold.

@@ -276,6 +276,13 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
                 guard let self, let window else { return }
                 self.failed(window, host: host, failure: failure, anchor: anchor)
             }
+            session.onWindowEmpty = { [weak self, weak window] in
+                guard let self, let window else { return }
+                DispatchQueue.main.async {
+                    self.removeWindow(window, machine: machine)
+                    self.release(window)
+                }
+            }
             session.attach(to: window)
             sessions[key] = session
             session.start()

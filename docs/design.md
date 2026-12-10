@@ -311,7 +311,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.paneControl` | 11 | pane header control symbol |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
-| `Icon.toast` | 16 | the warning or spinner at a connection toast's leading edge |
+| `Icon.toast` | 16 | the warning or spinner at a toast's leading edge |
 
 ### Command palette
 
@@ -333,7 +333,9 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `Toast.maxWidth` | 480 | the widest a connection toast may grow; its subtitle truncates at its tail |
+| `Toast.minWidth` | 320 | the narrowest a toast may be; a short message still reads as one surface |
+| `Toast.maxWidth` | 480 | the widest a toast may grow; its title and detail truncate at their tails |
+| `Toast.connectingDelay` | 1 s | how long a start may take before its progress toast appears |
 
 ### Motion
 
@@ -407,6 +409,9 @@ Increase Contrast uses the one separator hairline above, without an accent.
   Add Remote Host…. The first nine session rows keep the ⌘1–⌘9 number keys.
 - Names are lowercase letters only, one word, unique, and stored against the
   daemon tab id. Rename validates before it writes.
+- When the last session in a window ends, the window closes as a document
+  window does. The app keeps running with no window, and a Dock click opens a
+  new one. There is no empty-session page.
 - There is no tab strip, tab bar or tab menu item anywhere.
 
 ### Panes
@@ -619,45 +624,63 @@ Increase Contrast uses the one separator hairline above, without an accent.
   It lists every machine and its sessions, offers Connect or Disconnect, then
   Saved Hosts and Add Remote Host…. The panel orders out on connect, the host
   is saved in `machines.toml` and the window appears only once SSH connects.
-- A failed connection shows the Connection toast in the window it was started
+- A failed connection shows the failure toast in the window it was started
   from; no window opens. A changed host key or a rejected login stops there.
 - There is no listener, account, relay, pairing, Tailscale or web client.
 
-### Overlays (find, failure, undo, status)
+### Overlays (find, pane failure, undo, status)
 
 - `GlassSurface`, which uses `NSGlassEffectView` on macOS 26+ and
   `NSVisualEffectView(.popover)` below.
 - Radius `Radius.overlay`. No hand-made shadow, rim or border.
-- Toast: 32 pt tall, 13 pt message, 11 pt countdown.
+- Undo toast: 32 pt tall, 13 pt message, 11 pt countdown.
+- A window-level failure or connection state is never a page or a full-window
+  overlay. `PaneFailureOverlay` stays inside one pane when a single pane's
+  program ends; the window shows a toast in the recipe below.
 
-### Connection toast
+### Toasts
 
-- A remote window stays off screen until its session reports connected. While
-  SSH opens, the window the action started from shows `Connecting to <host>…`
-  with a native small spinner. On success the toast closes and the remote
-  window comes forward. On failure the hidden window is released and the same
-  window shows the failure in place.
+Every window-level progress or failure state is one toast in the bottom
+trailing corner of the window content. The pane area always shows the panes,
+or the empty pane paper while the first frame arrives.
+
+- **Cases.**
+  - A start that takes longer than `Toast.connectingDelay` shows a native
+    small spinner and a `Connecting…` title in our own words. It dismisses
+    itself on success; a fast start shows nothing.
+  - The local background service disconnecting or not answering shows the
+    warning glyph, `The background service is unreachable`, the reason in one
+    line, a Reconnect button and a close button. Reconnect runs the same start
+    path and starts the daemon when it is not running. The last frames stay
+    visible underneath.
+  - A version mismatch or other `TerminalFailure` uses its title, detail and
+    action title.
+  - A control failure shows its title and detail with a close button and no
+    action. It stays until closed or until the next control command succeeds.
+  - A remote host failure keeps `Can't reach <host>`, the reason and Retry.
+- **One per cause.** A repeat updates the existing toast; it never stacks a
+  duplicate. Up to three stack upward with `Space.m` gaps, the oldest
+  dismissed first.
 - Composed from system views only: `GlassSurface` + `NSStackView` +
   `NSImageView` + `NSTextField` + `NSButton`. No custom `NSView`.
-- Capsule shape: radius is half the fitting height. Padding is `Space.l` (12)
-  horizontally and `Space.m` (8) vertically. The width grows to
-  `Toast.maxWidth` (480); the subtitle truncates at its tail and keeps the
-  full text in its tooltip and accessibility value.
-- Leading to trailing: `exclamationmark.triangle.fill` in `secondaryLabelColor`
-  at `Icon.toast` (16); a vertical stack with `Can't reach <host>` in
-  `Font.headline` over the real reason in `Font.callout` and
-  `secondaryLabelColor`; a bordered `Retry` button (`bezelStyle = .push`,
-  `controlSize = .regular`, `borderShape = .capsule` on macOS 26 and later);
-  and a borderless circular close button with `xmark`, which fills with
-  `Fill.hover` under the pointer.
-- Known SSH causes become one plain sentence each; unknown text passes through.
-  A failure toast never dismisses itself.
-- Placement is the anchor window's content: trailing and bottom `Space.l`,
-  above the panes and below sheets. Up to three stack upward with `Space.m`
-  gaps, the oldest dismissed first; a newer toast for the same host replaces
-  the older one.
-- Retry reconnects in place and the warning glyph becomes a spinner. Close and
-  Escape dismiss the toast while focus is inside it. The toast is an
+- **Width.** The capsule grows with its text from `Toast.minWidth` (320) to
+  `Toast.maxWidth` (480). The labels keep content compression resistance at
+  `.defaultHigh` and a preferred maximum layout width, so text truncates only
+  at the maximum. The full title and detail stay in the tooltip and the
+  accessibility value.
+- **Layout.** Leading glyph at `Icon.toast` (16), centred on the two lines.
+  Title in `Font.headline` over detail in `Font.callout` and
+  `secondaryLabelColor`, one line each. The action is a bordered `NSButton`
+  (`bezelStyle = .push`, `controlSize = .regular`, `borderShape = .capsule`
+  on macOS 26 and later). The close button is a borderless circle with
+  `xmark`, which fills with `Fill.hover` under the pointer. Padding is
+  `Space.l` (12) horizontally and `Space.m` (8) vertically. The capsule
+  radius is half the fitting height.
+- **Placement.** Inside the content safe area, inset `Space.l` from the
+  bottom and trailing edges, above the panes and below sheets. Full screen
+  keeps the inset. It is never on the rim.
+- Retry and Reconnect run in place and the warning glyph becomes a spinner.
+  Close and Escape dismiss the toast while focus is inside it. The toast is an
   accessibility group labelled with the title, its buttons are labelled, and a
   failure posts an announcement with the title and the reason.
 - It fades and slides in with `Motion.focus`; Reduce Motion fades only.
