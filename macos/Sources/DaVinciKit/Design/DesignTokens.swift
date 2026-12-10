@@ -31,21 +31,21 @@ public enum DesignTokens {
                         result = .underPageBackgroundColor
                     } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
                         .usingColorSpace(.sRGB),
-                        let window = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                        let paper = NSColor(cgColor: NSColor.textBackgroundColor.cgColor)?
                             .usingColorSpace(.sRGB) {
-                        // The raw system window background is much lighter on
-                        // some OS releases; the selected-content grey keeps
-                        // the gap in the measured 228–236 band on macOS 26 and
-                        // 27 without a fixed fill.
-                        result = selected.blended(withFraction: windowLightMix, of: window) ?? selected
+                        // The raw system window background moves by 15 levels
+                        // between macOS 26 and 27. The selected-content grey
+                        // lifted a little toward the system paper stays in the
+                        // measured 228–236 band on both.
+                        result = selected.blended(withFraction: windowLightLift, of: paper) ?? selected
                     }
                 }
                 return result
             }
         }
-        /// The share of the window background mixed into the selected-content
-        /// grey for the light gap.
-        private static let windowLightMix: CGFloat = 0.5
+        /// The share of the system paper mixed into the selected-content grey
+        /// for the light gap.
+        private static let windowLightLift: CGFloat = 0.22
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper itself; the pane no longer takes a dark step
         /// deeper than the system surface.

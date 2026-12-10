@@ -89,7 +89,7 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | dark: `NSColor.underPageBackgroundColor`; light: the selected-content grey and the window background averaged | the window base and the gap between panes; it is the tone the behind-window material resolves to |
+| `Surface.window` | dark: `NSColor.underPageBackgroundColor`; light: the selected-content grey lifted 22% toward the system paper | the window base and the gap between panes; it is the tone the behind-window material resolves to |
 | `Surface.pane` | `NSColor.textBackgroundColor` | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | `Surface.pane` shaded toward black by `Focus.shade` | the focused pane's paper; the other panes keep the plain paper |
 | `Surface.paneGlassTint` | 0.80 | Glass paper alpha inside the system material; glyphs stay opaque |
@@ -142,9 +142,9 @@ Measured in the offscreen render (`davinci-app-test --design`): the window-base
 fill is 10 levels lighter than the focused card in dark (`#282828` against
 `#1D1D1D`) and 10 levels darker than it in light (`#E4E4E4` against `#EEEEEE`).
 The live behind-window material measures `#282828` in dark. The raw light
-window background is much lighter on macOS 26 than on 27, so the gap averages
-the system selected-content grey with it; the result stays in the measured
-228–236 band on both releases.
+window background moves 15 levels between macOS 26 and 27, so the gap takes the
+system selected-content grey and lifts it 22% toward the system paper; the
+result stays in the measured 228–236 band on both releases.
 The paper tint over a black and a white test backdrop is `#151515` and
 `#484848` in dark, with the default text at 13.2:1 and 7.1:1; in light it is
 `#C0C0C0` and `#F3F3F3`, at 9.2:1 and 13.8:1. Both backdrops keep 7:1 with the

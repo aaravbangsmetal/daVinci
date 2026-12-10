@@ -190,9 +190,9 @@ public struct WorkspaceChrome: @unchecked Sendable {
                     result = .underPageBackgroundColor
                 } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
                     .usingColorSpace(.sRGB),
-                    let window = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
+                    let paper = NSColor(cgColor: NSColor.textBackgroundColor.cgColor)?
                         .usingColorSpace(.sRGB) {
-                    result = selected.blended(withFraction: 0.5, of: window) ?? selected
+                    result = selected.blended(withFraction: 0.22, of: paper) ?? selected
                 }
             }
             return result
