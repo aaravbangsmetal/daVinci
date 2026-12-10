@@ -29,6 +29,9 @@ pub const abortChild = child_exit.abort;
 pub const spawn = spawn_mod.spawn;
 pub const LoginShellOptions = login_shell.Options;
 pub const spawnLoginShell = login_shell.spawn;
+pub const default_path = login_shell.default_path;
+pub const allowsInherited = login_shell.allowsInherited;
+pub const localeFromInherited = login_shell.localeFromInherited;
 pub const launcher_argument = launcher.argument;
 pub const runLauncher = launcher.run;
 
