@@ -91,7 +91,16 @@ enum DesignRenderChecks {
             let unfocused = renderPane(focused: false, appearance: appearance)
             let hovered = renderPane(focused: false, appearance: appearance, hovered: true)
             let pressed = renderPane(focused: true, appearance: appearance, pressed: true)
-            let busy = renderPane(focused: true, appearance: appearance, busy: true)
+            let progress = renderPane(
+                focused: true,
+                appearance: appearance,
+                progress: WorkspacePaneProgress(state: .indeterminate)
+            )
+            let determinate = renderPane(
+                focused: true,
+                appearance: appearance,
+                progress: WorkspacePaneProgress(state: .normal, percent: 40)
+            )
             for (state, render) in [
                 ("focused", focused), ("unfocused", unfocused),
                 ("hovered", hovered), ("pressed", pressed),
@@ -116,32 +125,40 @@ enum DesignRenderChecks {
                     )
                 )
             }
-            save(busy.shot, "pane-busy-\(appearance.name)", in: out)
+            save(progress.shot, "pane-progress-\(appearance.name)", in: out)
             report(
-                "pane busy \(appearance.name) header matches the spec",
-                headerProblems(busy.card, active: true, controlsVisible: true)
+                "pane progress \(appearance.name) header matches the spec",
+                headerProblems(progress.card, active: true, controlsVisible: true)
             )
             report(
-                "pane busy \(appearance.name) shows the native spinner",
-                activityProblems(busy.card, busy: true)
+                "pane progress \(appearance.name) shows the native spinner",
+                progressProblems(progress.card, progress: .init(state: .indeterminate))
             )
             report(
-                "pane idle \(appearance.name) hides the native spinner",
-                activityProblems(focused.card, busy: false)
+                "pane idle \(appearance.name) draws no progress",
+                progressProblems(focused.card, progress: nil)
             )
             report(
-                "pane \(appearance.name) reserves the spinner before the title",
-                activityReserveProblems(idle: focused.card, busy: busy.card)
+                "pane \(appearance.name) reserves the leading slot before the title",
+                progressReserveProblems(idle: focused.card, progress: progress.card)
             )
-            let busyReduced = renderPane(
+            save(determinate.shot, "pane-determinate-\(appearance.name)", in: out)
+            report(
+                "pane determinate \(appearance.name) shows a circular indicator",
+                progressProblems(
+                    determinate.card,
+                    progress: .init(state: .normal, percent: 40)
+                )
+            )
+            let progressReduced = renderPane(
                 focused: true,
                 appearance: appearance,
-                busy: true,
+                progress: WorkspacePaneProgress(state: .indeterminate),
                 reduceMotion: true
             )
             report(
-                "pane busy \(appearance.name) keeps the spinner with Reduce Motion",
-                activityProblems(busyReduced.card, busy: true)
+                "pane progress \(appearance.name) keeps the spinner with Reduce Motion",
+                progressProblems(progressReduced.card, progress: .init(state: .indeterminate))
             )
             report(
                 "pane focused \(appearance.name) carries no veil",
@@ -351,7 +368,7 @@ enum DesignRenderChecks {
         increaseContrast: Bool = false,
         hovered: Bool = false,
         pressed: Bool = false,
-        busy: Bool = false,
+        progress: WorkspacePaneProgress? = nil,
         reduceMotion: Bool = false
     ) -> PaneRender {
         WorkspaceMotion.increaseContrastOverride = increaseContrast
@@ -370,7 +387,7 @@ enum DesignRenderChecks {
         card.paneMaterial = .glass
         container.addSubview(card)
         card.apply(
-            header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src", isBusy: busy),
+            header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src", progress: progress),
             zoomed: false
         )
         // `showsFocus` is true for the contract's two-or-more-panes case.
@@ -379,7 +396,7 @@ enum DesignRenderChecks {
         card.setHeaderPressedForCheck(pressed)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
-        let shot = busy
+        let shot = progress != nil
             ? snapshotCached(container, appearance: appearance)
             : snapshot(container, appearance: appearance)
         return PaneRender(shot: shot, card: card)
@@ -549,7 +566,11 @@ enum DesignRenderChecks {
         workspace.paneBackgroundColor = DesignTokens.Surface.pane
         var headers: [WorkspaceID: WorkspacePaneHeader] = [
             first: WorkspacePaneHeader(title: "zsh", subtitle: "~"),
-            right: WorkspacePaneHeader(title: "make", subtitle: "~/src", isBusy: true),
+            right: WorkspacePaneHeader(
+                title: "make",
+                subtitle: "~/src",
+                progress: WorkspacePaneProgress(state: .normal, percent: 40)
+            ),
             lower: WorkspacePaneHeader(title: "nvim", subtitle: "README.md"),
         ]
         if panes >= 4 {
@@ -653,9 +674,10 @@ enum DesignRenderChecks {
             cardProblems.append("a header control is off the button row")
         }
         let clearance = WorkspaceChrome.current.windowButtonGap
-        if markFrame.minX < buttons.maxX + clearance - 0.5 {
+        let leadingFrame = markFrame.isEmpty ? titleFrame : markFrame
+        if leadingFrame.minX < buttons.maxX + clearance - 0.5 {
             cardProblems.append(
-                "the mark starts at \(markFrame.minX), before the buttons' \(buttons.maxX) plus \(clearance)"
+                "the leading content starts at \(leadingFrame.minX), before the buttons' \(buttons.maxX) plus \(clearance)"
             )
         }
         for frame in [titleFrame, markFrame] + controlFrames {
@@ -1588,9 +1610,6 @@ enum DesignRenderChecks {
         } else {
             problems.append("no path label")
         }
-        if allSubviews(card).compactMap({ $0 as? NSImageView }).contains(where: { !$0.isHidden }) {
-            problems.append("the terminal header shows an image icon")
-        }
         if abs(card.contentTop - (DesignTokens.Height.paneHeader + DesignTokens.Space.paneContentGap)) > 1 {
             problems.append(
                 "content starts \(card.contentTop) pt down, want header plus \(DesignTokens.Space.paneContentGap)"
@@ -1615,13 +1634,27 @@ enum DesignRenderChecks {
                         : "a control does not rest in the tertiary text colour"
                 )
             }
-            let fill = expectedControlFill(index: index, hovered: hovered, pressed: pressed)
-            if let fill {
-                if !fillMatches(button, fill) {
+            let fraction: CGFloat?
+            if pressed && index == 0 {
+                fraction = WorkspaceMotion.increaseContrast
+                    ? DesignTokens.Fill.headerControlPressedIncreaseContrast
+                    : DesignTokens.Fill.headerControlPressed
+            } else if hovered {
+                fraction = WorkspaceMotion.increaseContrast
+                    ? DesignTokens.Fill.headerControlHoverIncreaseContrast
+                    : DesignTokens.Fill.headerControlHover
+            } else {
+                fraction = nil
+            }
+            if let fraction {
+                if !fillMatches(button, controlFill(card, button: button, fraction: fraction)) {
                     problems.append("a header control is not on its pointer fill")
                 }
             } else if !fillMatches(button, .clear) {
                 problems.append("a resting control still draws a fill")
+            }
+            if abs((button.layer?.cornerRadius ?? 0) - button.bounds.height / 2) > 0.01 {
+                problems.append("a header control's fill is not a circle")
             }
         }
         let size = DesignTokens.Height.paneControl
@@ -1649,30 +1682,38 @@ enum DesignRenderChecks {
             problems.append("the controls are not a plain stack")
         }
         let mark = card.headerMarkFrame
-        if abs(mark.minX - card.bodyRect.minX) > 0.5 {
-            problems.append(
-                "the mark starts at \(mark.minX), the grid at \(card.bodyRect.minX)"
-            )
+        if !mark.isEmpty {
+            if abs(mark.minX - card.bodyRect.minX) > 0.5 {
+                problems.append(
+                    "the leading slot starts at \(mark.minX), the grid at \(card.bodyRect.minX)"
+                )
+            }
+        } else {
+            if abs(card.headerTitleFrame.minX - card.bodyRect.minX) > 0.5 {
+                problems.append(
+                    "the title starts at \(card.headerTitleFrame.minX), the grid at \(card.bodyRect.minX)"
+                )
+            }
         }
-        let markLabel = allSubviews(card)
-            .first { $0.accessibilityIdentifier() == "pane.header.mark" } as? NSTextField
-        if markLabel?.stringValue != ">_" {
-            problems.append("the terminal mark is not the bare prompt")
-        }
-        if markLabel?.isAccessibilityElement() != false {
-            problems.append("the mark is exposed to VoiceOver")
+        if allSubviews(card).contains(where: { $0.accessibilityIdentifier() == "pane.header.mark" }) {
+            problems.append("the removed prompt mark is still in the header")
         }
         return problems
     }
 
-    private static func expectedControlFill(
-        index: Int,
-        hovered: Bool,
-        pressed: Bool
-    ) -> NSColor? {
-        if pressed && index == 0 { return DesignTokens.Fill.headerControlPressed }
-        if hovered { return DesignTokens.Fill.headerControlHover }
-        return nil
+    /// The circular fill the card's live paper should produce under a control.
+    private static func controlFill(
+        _ card: WorkspacePaneCardView,
+        button: NSView,
+        fraction: CGFloat
+    ) -> NSColor {
+        var fill = card.paperColor
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let paper = card.paperColor.usingColorSpace(.sRGB) ?? card.paperColor
+            let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .labelColor
+            fill = paper.blended(withFraction: fraction, of: label) ?? paper
+        }
+        return fill
     }
 
     static func headerLabel(_ identifier: String, in card: WorkspacePaneCardView) -> NSTextField? {
@@ -1685,62 +1726,83 @@ enum DesignRenderChecks {
         } as? NSProgressIndicator
     }
 
-    /// The pane header's activity spinner is the system control with the
-    /// contract's style and accessibility state.
-    static func activityProblems(_ card: WorkspacePaneCardView, busy: Bool) -> [String] {
-        guard let spinner = activityIndicator(in: card) else {
-            return ["no activity spinner"]
+    static func progressIndicator(in card: WorkspacePaneCardView) -> NSView? {
+        allSubviews(card).first {
+            $0.accessibilityIdentifier() == "pane.header.progress"
         }
+    }
+
+    /// The header draws only the program's own report: an indeterminate
+    /// overhead spinner, a circular determinate ring, or nothing.
+    static func progressProblems(
+        _ card: WorkspacePaneCardView,
+        progress: WorkspacePaneProgress?
+    ) -> [String] {
+        guard let spinner = activityIndicator(in: card),
+              let ring = progressIndicator(in: card)
+        else { return ["the header has no progress slot"] }
         var problems: [String] = []
-        if spinner.style != .spinning {
-            problems.append("spinner style is \(spinner.style)")
+        let determinate = progress.map {
+            $0.state != .indeterminate && $0.percent != nil
+        } ?? false
+        if progress == nil {
+            if !spinner.isHidden || !ring.isHidden {
+                problems.append("an idle header still draws progress")
+            }
+            if spinner.isAccessibilityElement() {
+                problems.append("the idle spinner is exposed to VoiceOver")
+            }
+            return problems
         }
-        if spinner.controlSize != .small {
-            problems.append("spinner control size is \(spinner.controlSize)")
-        }
-        if spinner.isDisplayedWhenStopped {
-            problems.append("the stopped spinner is still drawn")
-        }
-        if spinner.accessibilityLabel() != "Program running" {
-            problems.append("the spinner label is \(spinner.accessibilityLabel() ?? "nil")")
-        }
-        if spinner.isAccessibilityElement() != busy {
-            problems.append(
-                "the spinner is an accessibility element: \(spinner.isAccessibilityElement()), want \(busy)"
-            )
-        }
-        if busy, spinner.frame.isEmpty {
-            problems.append("the busy spinner has no frame")
+        if determinate {
+            if !spinner.isHidden {
+                problems.append("the determinate indicator keeps the spinner")
+            }
+            if ring.isHidden {
+                problems.append("the determinate indicator is hidden")
+            }
+            if ring.accessibilityLabel()?.contains("percent") != true {
+                problems.append("the ring label is \(ring.accessibilityLabel() ?? "nil")")
+            }
+        } else {
+            if spinner.isHidden {
+                problems.append("the indeterminate spinner is hidden")
+            }
+            if spinner.style != .spinning || spinner.controlSize != .small {
+                problems.append("the spinner is not the system small spinner")
+            }
+            if spinner.isDisplayedWhenStopped {
+                problems.append("the stopped spinner is still drawn")
+            }
+            if spinner.accessibilityLabel()?.contains("in progress") != true {
+                problems.append("the spinner label is \(spinner.accessibilityLabel() ?? "nil")")
+            }
+            if !spinner.isAccessibilityElement() {
+                problems.append("the running spinner is not an accessibility element")
+            }
         }
         return problems
     }
 
-    /// The spinner's space is reserved in the mark slot, so starting work
-    /// never moves the title and never overlaps the text.
-    static func activityReserveProblems(
+    /// The leading slot sits above column 0 and ends before the title starts.
+    static func progressReserveProblems(
         idle: WorkspacePaneCardView,
-        busy: WorkspacePaneCardView
+        progress: WorkspacePaneCardView
     ) -> [String] {
         var problems: [String] = []
         let idleTitle = idle.headerTitleFrame
-        let busyTitle = busy.headerTitleFrame
-        if abs(idleTitle.minX - busyTitle.minX) > 0.5 {
+        let progressTitle = progress.headerTitleFrame
+        if progressTitle.minX <= idleTitle.minX {
             problems.append(
-                "the title starts at \(busyTitle.minX) busy, \(idleTitle.minX) idle"
+                "the title does not follow the slot: \(progressTitle.minX) with progress, \(idleTitle.minX) idle"
             )
         }
-        guard let spinner = activityIndicator(in: busy) else {
-            return problems + ["no activity spinner"]
+        let slot = progress.headerMarkFrame
+        if abs(slot.minX - progress.bodyRect.minX) > 0.5 {
+            problems.append("the leading slot is at \(slot.minX), not the grid's \(progress.bodyRect.minX)")
         }
-        let title = headerLabel("pane.header.title", in: busy)
-        let textLeading = title?.superview.map {
-            busy.convert($0.bounds, from: $0).minX
-        } ?? busyTitle.minX
-        let spinnerFrame = busy.convert(spinner.bounds, from: spinner)
-        if spinnerFrame.maxX > textLeading + 0.5 {
-            problems.append(
-                "the spinner \(spinnerFrame) crosses the title's leading edge \(textLeading)"
-            )
+        if slot.maxX > progressTitle.minX + 0.5 {
+            problems.append("the leading slot \(slot) crosses the title at \(progressTitle.minX)")
         }
         return problems
     }

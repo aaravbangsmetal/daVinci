@@ -1012,17 +1012,20 @@ struct WorkspaceTestsMain {
                     0.5
                 )
         )
+        let leftLeading = leftMark.isEmpty ? leftTitle : leftMark
+        let rightLeading = rightMark.isEmpty ? rightTitle : rightMark
+        let lowerLeading = lowerMark.isEmpty ? lowerTitle : lowerMark
         reporter.check(
-            "the first card starts its mark after the window buttons",
-            approx(Double(leftMark.minX), Double(buttons.maxX + clearance), 0.5),
-            "mark \(leftMark) buttons \(buttons)"
+            "the first card starts its content after the window buttons",
+            approx(Double(leftLeading.minX), Double(buttons.maxX + clearance), 0.5),
+            "leading \(leftLeading) buttons \(buttons)"
         )
         reporter.check(
-            "every other mark aligns with the terminal grid",
-            approx(Double(rightMark.minX - rightFrame.minX), Double(style.padding), 0.5)
-                && approx(Double(rightMark.minX - rightFrame.minX), Double(right.bodyRect.minX), 0.5)
-                && approx(Double(lowerMark.minX - lowerFrame(lower, view).minX), Double(style.padding), 0.5)
-                && approx(Double(lowerMark.minX - lowerFrame(lower, view).minX), Double(lower.bodyRect.minX), 0.5)
+            "every other leading slot or title aligns with the terminal grid",
+            approx(Double(rightLeading.minX - rightFrame.minX), Double(style.padding), 0.5)
+                && approx(Double(rightLeading.minX - rightFrame.minX), Double(right.bodyRect.minX), 0.5)
+                && approx(Double(lowerLeading.minX - lowerFrame(lower, view).minX), Double(style.padding), 0.5)
+                && approx(Double(lowerLeading.minX - lowerFrame(lower, view).minX), Double(lower.bodyRect.minX), 0.5)
         )
         reporter.check(
             "only the top row acts as the title bar",
@@ -1159,11 +1162,15 @@ struct WorkspaceTestsMain {
             buttons.allSatisfy { $0.contentTintColor == .labelColor }
         )
         reporter.check(
-            "pane header: a hovered control sits on the hover fill",
+            "pane header: a hovered control sits on the paper blend",
             buttons.allSatisfy {
                 sameColor(
                     layerFill($0),
-                    resolvedColor(WorkspaceChrome.current.headerControlHover, in: $0)
+                    expectedControlFill(
+                        focused,
+                        button: $0,
+                        fraction: WorkspaceChrome.current.headerControlHover
+                    )
                 )
             }
         )
@@ -1178,11 +1185,21 @@ struct WorkspaceTestsMain {
         )
         focused.setHeaderPressedForCheck(true)
         reporter.check(
-            "pane header: a pressed control sits on the pressed fill",
+            "pane header: a pressed control sits on the stronger blend",
             sameColor(
                 layerFill(buttons[0]),
-                resolvedColor(WorkspaceChrome.current.headerControlPressed, in: buttons[0])
+                expectedControlFill(
+                    focused,
+                    button: buttons[0],
+                    fraction: WorkspaceChrome.current.headerControlPressed
+                )
             )
+        )
+        reporter.check(
+            "pane header: every control fill is a circle",
+            buttons.allSatisfy {
+                abs(($0.layer?.cornerRadius ?? 0) - $0.bounds.height / 2) < 0.01
+            }
         )
         focused.setHeaderPressedForCheck(false)
 
@@ -1274,31 +1291,37 @@ struct WorkspaceTestsMain {
             unfocused.areControlsVisible
         )
 
-        let mark = focused.headerMarkFrame
         reporter.check(
-            "pane header: the mark starts above column 0 of the grid",
-            approx(Double(mark.minX), Double(focused.bodyRect.minX), 0.5),
-            "mark \(mark) grid \(focused.bodyRect.minX)"
+            "pane header: an unbundled program gets no invented mark",
+            focused.headerMarkFrame == .zero
+                && allSubviews(of: focused)
+                    .compactMap { $0 as? NSImageView }
+                    .allSatisfy { $0.isHidden },
+            "mark \(focused.headerMarkFrame)"
         )
-        let markLabel = allSubviews(of: focused)
-            .first { $0.accessibilityIdentifier() == "pane.header.mark" } as? NSTextField
         reporter.check(
-            "pane header: the terminal mark is a bare prompt and is hidden from VoiceOver",
-            markLabel?.stringValue == ">_"
-                && markLabel?.isAccessibilityElement() == false
+            "pane header: with no leading slot the title starts at the grid",
+            approx(Double(focused.headerTitleFrame.minX), Double(focused.bodyRect.minX), 0.5),
+            "title \(focused.headerTitleFrame.minX) grid \(focused.bodyRect.minX)"
         )
 
-        let idleTitleMinX = focused.headerTitleFrame.minX
-        var busyHeader = header
-        busyHeader.isBusy = true
-        focused.apply(header: busyHeader, zoomed: false)
+        var progressHeader = header
+        progressHeader.progress = WorkspacePaneProgress(state: .indeterminate)
+        focused.apply(header: progressHeader, zoomed: false)
         focused.layoutSubtreeIfNeeded()
+        let spinner = allSubviews(of: focused)
+            .first { $0.accessibilityIdentifier() == "pane.header.activity" } as? NSProgressIndicator
         reporter.check(
-            "pane header: the spinner replaces the mark without moving the title",
+            "pane header: program progress occupies the slot before the title",
             approx(Double(focused.headerMarkFrame.minX), Double(focused.bodyRect.minX), 0.5)
-                && approx(Double(focused.headerTitleFrame.minX), Double(idleTitleMinX), 0.5),
-            "mark \(focused.headerMarkFrame) title \(focused.headerTitleFrame.minX) was \(idleTitleMinX)"
+                && focused.headerTitleFrame.minX > focused.headerMarkFrame.maxX,
+            "mark \(focused.headerMarkFrame) title \(focused.headerTitleFrame.minX)"
         )
+        reporter.check(
+            "pane header: progress is a native spinner while indeterminate",
+            spinner?.style == .spinning && spinner?.isAccessibilityElement() == true
+        )
+        focused.apply(header: header, zoomed: false)
 
         let longHeader = WorkspacePaneHeader(
             title: "a very long program name",
@@ -1487,6 +1510,23 @@ struct WorkspaceTestsMain {
             resolved = color.usingColorSpace(.sRGB)
         }
         return resolved
+    }
+
+    /// The circular fill a control should draw: the card's live paper blended
+    /// toward the label by the token fraction.
+    @MainActor
+    private static func expectedControlFill(
+        _ card: WorkspacePaneCardView,
+        button: NSView,
+        fraction: CGFloat
+    ) -> NSColor? {
+        var expected: NSColor?
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let paper = card.paperColor.usingColorSpace(.sRGB) ?? card.paperColor
+            let label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .labelColor
+            expected = paper.blended(withFraction: fraction, of: label)
+        }
+        return expected
     }
 
     @MainActor
