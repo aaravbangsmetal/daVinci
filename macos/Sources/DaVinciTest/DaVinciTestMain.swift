@@ -87,6 +87,7 @@ struct DaVinciTestMain {
         TerminalPaneChecks.run(check)
         TerminalUXChecks.run(check)
         TerminalSplitChecks.run(check)
+        StreamStallChecks.run(check)
         WindowsChecks.run(check)
         MachineChecks.run(check)
         ShortcutChecks.run(check)

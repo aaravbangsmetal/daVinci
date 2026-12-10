@@ -680,6 +680,169 @@ test "a windowed attach acknowledges contiguous output and counts only output by
     try testing.expect(std.mem.indexOf(u8, peer.written(), "\"screen_only\":false") != null);
 }
 
+test "the ack headroom is exactly one cumulative acknowledgement frame" {
+    var payload: [16]u8 = undefined;
+    const encoded = try protocol.binary.encode(&payload, .{ .output_ack = .{
+        .highest_sequence_applied = 7,
+        .total_output_bytes_consumed = 4096,
+    } });
+    try testing.expectEqual(connection.ack_frame_len, try protocol.encodedLen(encoded.len));
+}
+
+test "a deferred acknowledgement is retried once the transport writes again" {
+    const snapshot = try makeSnapshot(testing.allocator, "ready\r\n");
+    defer testing.allocator.free(snapshot);
+    // The live output exactly exhausts the requested output window, so the
+    // daemon has no credit left and sends nothing until it is acknowledged.
+    const output_len = 65536 - "abc".len;
+    const output = try testing.allocator.alloc(u8, output_len);
+    defer testing.allocator.free(output);
+    @memset(output, 'a');
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponseWindowed(&script, testing.allocator, 0, stream, epoch, 65536);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, snapshot);
+    try appendOutput(&script, testing.allocator, stream, 1, "abc");
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+        .max_outgoing_bytes = 1024,
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 3, &report);
+    try testing.expectEqual(@as(usize, 1), report.attached);
+    const first_ack = (try lastAck(testing.allocator, peer.written())).?;
+    try testing.expectEqual(@as(u64, 1), first_ack.highest_sequence_applied);
+    try testing.expectEqual(@as(u64, 3), first_ack.total_output_bytes_consumed);
+
+    // Fill the outgoing queue with one input frame, then stop accepting
+    // writes so the acknowledgement cannot be queued yet.
+    peer.clearWritten();
+    peer.write_chunk = 0;
+    const input = try testing.allocator.alloc(u8, 999);
+    defer testing.allocator.free(input);
+    @memset(input, 'k');
+    try conn.sendInput(input);
+
+    var live: std.ArrayList(u8) = .empty;
+    defer live.deinit(testing.allocator);
+    try appendOutput(&live, testing.allocator, stream, 2, output);
+    try peer.push(live.items);
+    try pump(&conn, 2000, 1, &report);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+
+    // The link accepts writes again but the daemon sends no further frame.
+    // The ack must go out from the client alone, or the stream stays paused.
+    peer.write_chunk = std.math.maxInt(usize);
+    try pump(&conn, 3000, 2, &report);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+
+    const received = try lastAck(testing.allocator, peer.written());
+    try testing.expect(received != null);
+    if (received) |ack| {
+        try testing.expectEqual(@as(u64, 2), ack.highest_sequence_applied);
+        try testing.expectEqual(@as(u64, 3 + output_len), ack.total_output_bytes_consumed);
+    }
+}
+
+fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
+    var columns: std.ArrayList(u16) = .empty;
+    errdefer columns.deinit(allocator);
+    var frames: std.ArrayList(protocol.Frame) = .empty;
+    defer freeFrames(allocator, &frames);
+    try writtenFrames(allocator, bytes, &frames);
+    for (frames.items) |frame| {
+        if (frame.header.message_type != .request) continue;
+        const request = try protocol.control.decodeRequest(allocator, protocol.handshake.version_max, frame);
+        defer request.deinit();
+        const call = switch (request.outcome) {
+            .call => |call| call,
+            .rejected => continue,
+        };
+        if (call.method != .@"pane.attach") continue;
+        const size = call.params.get("view_size") orelse return error.InvalidResult;
+        if (size != .object) return error.InvalidResult;
+        const cols = switch (size.object.get("cols") orelse return error.InvalidResult) {
+            .integer => |value| if (value >= 0 and value <= std.math.maxInt(u16))
+                @as(u16, @intCast(value))
+            else
+                return error.InvalidResult,
+            .number_string => |text| std.fmt.parseInt(u16, text, 10) catch return error.InvalidResult,
+            else => return error.InvalidResult,
+        };
+        try columns.append(allocator, cols);
+    }
+    return columns.toOwnedSlice(allocator);
+}
+
+test "a size change during an attach waits for the response and applies the latest size" {
+    const view_41: attach.ViewSize = .{ .cols = 41, .rows = 12, .cell_w = 8, .cell_h = 16 };
+    const view_42: attach.ViewSize = .{ .cols = 42, .rows = 12, .cell_w = 8, .cell_h = 16 };
+    const snapshot = try makeSnapshot(testing.allocator, "first\r\n");
+    defer testing.allocator.free(snapshot);
+    const second_snapshot = try makeSnapshot(testing.allocator, "second\r\n");
+    defer testing.allocator.free(second_snapshot);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try appendWelcome(&peer.incoming, testing.allocator);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    const initial_requested = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(initial_requested);
+    try testing.expectEqualSlices(u16, &.{view.cols}, initial_requested);
+
+    // Two layout passes arrive while the first request is still unanswered.
+    // They must not replace the pending request or disconnect on its reply.
+    peer.clearWritten();
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_41 }, 2000);
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_42 }, 2000);
+    try testing.expectEqual(@as(usize, 0), peer.written().len);
+
+    var first: std.ArrayList(u8) = .empty;
+    defer first.deinit(testing.allocator);
+    try appendAttachResponse(&first, testing.allocator, 0, stream, epoch);
+    try appendSnapshot(&first, testing.allocator, stream, 0, epoch, snapshot);
+    try peer.push(first.items);
+    try pump(&conn, 3000, 1, &report);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+    try testing.expectEqual(@as(usize, 0), report.gaps);
+
+    const follow_up = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(follow_up);
+    try testing.expectEqualSlices(u16, &.{view_42.cols}, follow_up);
+
+    var second: std.ArrayList(u8) = .empty;
+    defer second.deinit(testing.allocator);
+    try appendAttachResponse(&second, testing.allocator, 1, 5, 8);
+    try appendSnapshot(&second, testing.allocator, 5, 20, 8, second_snapshot);
+    try peer.push(second.items);
+    try pump(&conn, 4000, 2, &report);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+    try testing.expectEqual(@as(usize, 0), report.gaps);
+    try testing.expectEqual(@as(usize, 2), report.attached);
+    try testing.expectEqual(connection.State.ready, conn.state);
+    try testing.expectEqual(view_42.cols, conn.session.view_size.cols);
+}
+
 test "a gap catches up with the READY prefix and fetches history only on demand" {
     const snapshot = try makeSnapshot(testing.allocator, "history\r\nlive\r\n");
     defer testing.allocator.free(snapshot);
