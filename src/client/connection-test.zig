@@ -755,6 +755,38 @@ test "a deferred acknowledgement is retried once the transport writes again" {
     }
 }
 
+fn appendSnapshotBegin(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    begin_sequence: u64,
+    attach_epoch: u32,
+    bytes: []const u8,
+) !void {
+    var begin: [20]u8 = undefined;
+    const begin_payload = try binary.encode(&begin, .{ .snapshot_begin = .{
+        .epoch = attach_epoch,
+        .size = view.wire(),
+        .length = bytes.len,
+    } });
+    try appendFrame(list, allocator, .snapshot_begin, stream_id, begin_sequence, begin_payload);
+}
+
+fn appendSnapshotRest(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    bytes: []const u8,
+) !void {
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const length = @min(terminal.Snapshot.chunk_bytes, bytes.len - offset);
+        try appendFrame(list, allocator, .snapshot_chunk, stream_id, 0, bytes[offset..][0..length]);
+        offset += length;
+    }
+    try appendFrame(list, allocator, .snapshot_end, stream_id, 0, &.{});
+}
+
 fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
     var columns: std.ArrayList(u16) = .empty;
     errdefer columns.deinit(allocator);
@@ -841,6 +873,50 @@ test "a size change during an attach waits for the response and applies the late
     try testing.expectEqual(@as(usize, 2), report.attached);
     try testing.expectEqual(connection.State.ready, conn.state);
     try testing.expectEqual(view_42.cols, conn.session.view_size.cols);
+}
+
+test "a size change during a snapshot does not discard it" {
+    const view_42: attach.ViewSize = .{ .cols = 42, .rows = 12, .cell_w = 8, .cell_h = 16 };
+    const snapshot = try makeSnapshot(testing.allocator, "first\r\n");
+    defer testing.allocator.free(snapshot);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try appendWelcome(&peer.incoming, testing.allocator);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 1, &report);
+    peer.clearWritten();
+
+    var opening: std.ArrayList(u8) = .empty;
+    defer opening.deinit(testing.allocator);
+    try appendAttachResponse(&opening, testing.allocator, 0, stream, epoch);
+    try appendSnapshotBegin(&opening, testing.allocator, stream, 0, epoch, snapshot);
+    try peer.push(opening.items);
+    try pump(&conn, 2000, 1, &report);
+    try testing.expectEqual(session.State.snapshotting, conn.session.state);
+
+    // A layout pass during a snapshot must not throw it away; the newest size
+    // follows after the screen is restored.
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_42 }, 3000);
+    try testing.expectEqual(@as(usize, 0), peer.written().len);
+
+    var rest: std.ArrayList(u8) = .empty;
+    defer rest.deinit(testing.allocator);
+    try appendSnapshotRest(&rest, testing.allocator, stream, snapshot);
+    try peer.push(rest.items);
+    try pump(&conn, 4000, 1, &report);
+    try testing.expectEqual(@as(usize, 0), report.disconnected);
+    const requested = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(requested);
+    try testing.expectEqualSlices(u16, &.{view_42.cols}, requested);
 }
 
 test "a pane change during an attach ignores the old reply and attaches the new pane" {

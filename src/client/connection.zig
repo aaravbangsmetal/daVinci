@@ -521,7 +521,15 @@ pub const Connection = struct {
                 break :blk old.pane_id != options_attach.pane_id or
                     !std.meta.eql(old.view_size, options_attach.view_size);
             } else false;
-            if (changed and value != null) self.session.requestReattach();
+            if (changed and value != null) {
+                // A snapshot already in flight is allowed to finish. Asking
+                // again on every layout step would discard it forever under a
+                // continuous drag; the newest size follows once it is live.
+                switch (self.session.state) {
+                    .awaiting_snapshot, .snapshotting => {},
+                    else => self.session.requestReattach(),
+                }
+            }
             self.reattach_at = now_ms;
             // While an attach is in flight the newest size is applied after
             // its reply, so a drag never builds a queue of subscriptions.
