@@ -6,6 +6,8 @@ const Facts = process_facts.Facts;
 const BsdInfo = process_facts.BsdInfo;
 const spawn = @import("spawn.zig");
 
+extern "c" fn getpgrp() c.pid_t;
+
 const group: c.pid_t = 123;
 const tty_dev: u32 = 456;
 const leader: BsdInfo = leaderInfo: {
@@ -23,10 +25,13 @@ const leader: BsdInfo = leaderInfo: {
 const Source = struct {
     groups: [2]c.pid_t = @splat(group),
     reports: [2]?BsdInfo = @splat(leader),
+    /// The KERN_PROC samples, used only when proc_pidinfo is refused.
+    sysctl_reports: [2]?BsdInfo = .{ null, null },
     device: ?u32 = tty_dev,
     path: ?[c.PATH_MAX]u8 = pathBytes("/bin"),
     group_calls: usize = 0,
     info_calls: usize = 0,
+    sysctl_calls: usize = 0,
 
     pub fn foregroundGroup(source: *Source, _: c.fd_t) c.pid_t {
         defer source.group_calls += 1;
@@ -40,6 +45,11 @@ const Source = struct {
     pub fn leaderInfo(source: *Source, _: c.pid_t) ?BsdInfo {
         defer source.info_calls += 1;
         return source.reports[source.info_calls];
+    }
+
+    pub fn leaderInfoSysctl(source: *Source, _: c.pid_t) ?BsdInfo {
+        defer source.sysctl_calls += 1;
+        return source.sysctl_reports[source.sysctl_calls];
     }
 
     pub fn leaderCwd(source: *Source, _: c.pid_t) ?[c.PATH_MAX]u8 {
@@ -105,6 +115,39 @@ fn stopChild(pid: c.pid_t) c.pid_t {
     }
 }
 
+test "process facts: a set-user-ID program is read through KERN_PROC" {
+    if (c.access("/usr/bin/top", c.X_OK) != 0) return error.SkipZigTest;
+    const launcher_path: [:0]const u8 = @import("pty_test_options").launcher_path ++ "";
+    var child = try spawn.spawnWithLauncher(testing.allocator, launcher_path, .{
+        .argv = &.{ "/usr/bin/top", "-l", "2", "-s", "1" },
+        .env = &.{"TERM=xterm-256color"},
+        .cwd = "/private/tmp",
+        .size = .{ .cols = 80, .rows = 24 },
+    }, null);
+    defer if (child.pty.master >= 0) child.pty.close();
+    var reaped = false;
+    defer if (!reaped) {
+        _ = stopChild(child.pid);
+    };
+
+    // top settles after the first sample; poll so a loaded host cannot race
+    // the test.
+    var found = false;
+    for (0..300) |_| {
+        const live = Facts.read(&child.pty);
+        if (live.name()) |name| {
+            if (std.mem.eql(u8, name, "top")) {
+                found = true;
+                break;
+            }
+        }
+        var pause: c.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        _ = c.nanosleep(&pause, null);
+    }
+    try testing.expect(found);
+    reaped = stopChild(child.pid) == child.pid;
+}
+
 test "process facts: denied or missing process information stays unknown" {
     var no_device: Source = .{ .device = null };
     const unavailable = no_device.read();
@@ -156,6 +199,39 @@ test "process facts: reject a foreground change even if both leader samples matc
         const facts = source.read();
         try expectUnknown(&facts, null);
     }
+}
+
+test "process facts: fall back to KERN_PROC when proc_pidinfo is refused" {
+    var source: Source = .{ .reports = .{ null, null }, .sysctl_reports = .{ leader, leader } };
+    const facts = source.read();
+    try testing.expectEqual(@as(?c.pid_t, group), facts.pgid);
+    try testing.expectEqualStrings("sleep", facts.name() orelse return error.MissingName);
+    try testing.expectEqualStrings("/bin", facts.cwd() orelse return error.MissingCwd);
+    try testing.expectEqual(@as(usize, 2), source.sysctl_calls);
+}
+
+test "process facts: the KERN_PROC fallback keeps the before and after race check" {
+    var reused = leader;
+    reused.start_usec += 1;
+    var wrong_terminal = leader;
+    wrong_terminal.tty_dev += 1;
+    var exited = leader;
+    exited.flags = 4; // PROC_FLAG_INEXIT
+    var zombie = leader;
+    zombie.status = 5; // SZOMB
+
+    for ([_]?BsdInfo{ null, reused, wrong_terminal, exited, zombie }) |after| {
+        var source: Source = .{ .reports = .{ null, null }, .sysctl_reports = .{ leader, after } };
+        const facts = source.read();
+        try expectUnknown(&facts, group);
+    }
+}
+
+test "process facts: KERN_PROC reads the real process identity" {
+    const info = process_facts.sysctlLeaderInfo(c.getpid()) orelse return error.SysctlRefused;
+    try testing.expectEqual(@as(u32, @intCast(c.getpid())), info.pid);
+    try testing.expectEqual(@as(u32, @intCast(getpgrp())), info.pgid);
+    try testing.expect(info.start_sec != 0);
 }
 
 test "process facts: use a terminated short name and omit malformed paths" {

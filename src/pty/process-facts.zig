@@ -43,7 +43,7 @@ pub fn readWith(master: c.fd_t, slave_path: [:0]const u8, source: anytype) Facts
 
 fn readLeader(pgid: c.pid_t, slave_path: [:0]const u8, source: anytype) ?Facts {
     const tty_dev = source.ttyDevice(slave_path) orelse return null;
-    const before = source.leaderInfo(pgid) orelse return null;
+    const before = leaderInfo(source, pgid) orelse return null;
     if (!before.matches(pgid, tty_dev)) return null;
 
     const cwd = source.leaderCwd(pgid);
@@ -57,9 +57,9 @@ fn readLeader(pgid: c.pid_t, slave_path: [:0]const u8, source: anytype) ?Facts {
     else
         null;
 
-    // proc_pidinfo calls are separate samples. Reject an exiting or reused
-    // PID and an observable exec or foreground change during the lookup.
-    const after = source.leaderInfo(pgid) orelse return null;
+    // The samples are separate reads. Reject an exiting or reused PID and an
+    // observable exec or foreground change during the lookup.
+    const after = leaderInfo(source, pgid) orelse return null;
     if (!after.matches(pgid, tty_dev) or
         before.start_sec != after.start_sec or before.start_usec != after.start_usec or
         !std.mem.eql(u8, &before.name, &after.name) or
@@ -76,6 +76,19 @@ fn readLeader(pgid: c.pid_t, slave_path: [:0]const u8, source: anytype) ?Facts {
         if (path[0] == '/' and text(&path) != null) facts.executable_bytes = path;
     }
     return facts;
+}
+
+/// proc_pidinfo refuses a process that runs with set-user-ID credentials.
+/// Fall back to KERN_PROC, whose public kinfo_proc carries the same identity
+/// facts for any process.
+fn leaderInfo(source: anytype, pgid: c.pid_t) ?BsdInfo {
+    if (source.leaderInfo(pgid)) |info| return info;
+    const Source = switch (@typeInfo(@TypeOf(source))) {
+        .pointer => |pointer| pointer.child,
+        else => @TypeOf(source),
+    };
+    if (@hasDecl(Source, "leaderInfoSysctl")) return source.leaderInfoSysctl(pgid);
+    return null;
 }
 
 fn text(bytes: []const u8) ?[]const u8 {
@@ -115,6 +128,69 @@ pub const BsdInfo = extern struct {
     }
 };
 
+// Darwin <sys/sysctl.h> and <sys/proc.h> for KERN_PROC_PID. The layout is the
+// stable LP64 ABI; the comptime checks fail the build if it ever moves.
+const ctl_kern = 1;
+const kern_proc = 14;
+const kern_proc_pid = 1;
+const p_wexit = 0x00002000; // P_WEXIT
+
+const KinfoProc = extern struct {
+    /// The union starts with two pointers and the timeval view of them.
+    start_time: c.timeval,
+    p_vmspace: ?*anyopaque,
+    p_sigacts: ?*anyopaque,
+    p_flag: c_int,
+    p_stat: u8,
+    _pad_status: [3]u8,
+    p_pid: c.pid_t,
+    _before_comm: [199]u8,
+    p_comm: [comm_capacity + 1]u8,
+    _before_eproc: [36]u8,
+    _before_ppid: [264]u8,
+    e_ppid: c.pid_t,
+    e_pgid: c.pid_t,
+    e_jobc: c_short,
+    _pad_jobc: [2]u8,
+    e_tdev: u32,
+    e_tpgid: c.pid_t,
+    _rest: [68]u8,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(KinfoProc) == 648);
+    std.debug.assert(@offsetOf(KinfoProc, "start_time") == 0);
+    std.debug.assert(@offsetOf(KinfoProc, "p_flag") == 32);
+    std.debug.assert(@offsetOf(KinfoProc, "p_stat") == 36);
+    std.debug.assert(@offsetOf(KinfoProc, "p_pid") == 40);
+    std.debug.assert(@offsetOf(KinfoProc, "p_comm") == 243);
+    std.debug.assert(@offsetOf(KinfoProc, "e_ppid") == 560);
+    std.debug.assert(@offsetOf(KinfoProc, "e_pgid") == 564);
+    std.debug.assert(@offsetOf(KinfoProc, "e_tdev") == 572);
+    std.debug.assert(@offsetOf(KinfoProc, "e_tpgid") == 576);
+}
+
+pub fn sysctlLeaderInfo(pid: c.pid_t) ?BsdInfo {
+    var mib = [4]c_int{ ctl_kern, kern_proc, kern_proc_pid, pid };
+    var info: KinfoProc = std.mem.zeroes(KinfoProc);
+    var size: usize = @sizeOf(KinfoProc);
+    if (c.sysctl(&mib, mib.len, &info, &size, null, 0) != 0) return null;
+    if (size != @sizeOf(KinfoProc)) return null;
+
+    var result: BsdInfo = std.mem.zeroes(BsdInfo);
+    result.pid = @intCast(info.p_pid);
+    result.pgid = @intCast(info.e_pgid);
+    result.tty_dev = info.e_tdev;
+    result.tty_pgid = @intCast(info.e_tpgid);
+    result.status = info.p_stat;
+    result.flags = if (info.p_flag & p_wexit != 0) proc_flag_inexit else 0;
+    result.start_sec = @intCast(info.start_time.sec);
+    result.start_usec = @intCast(info.start_time.usec);
+    @memcpy(result.comm[0..], info.p_comm[0..comm_capacity]);
+    @memcpy(result.name[0..info.p_comm.len], info.p_comm[0..]);
+    return result;
+}
+
 const VnodeInfoPath = extern struct {
     // Unused struct vnode_info (stat, vnode type, padding and fsid), LP64.
     vnode_info: [152]u8 align(8),
@@ -145,6 +221,10 @@ const Darwin = struct {
         var info: BsdInfo = undefined;
         if (proc_pidinfo(pid, proc_pidtbsdinfo, 0, &info, @sizeOf(BsdInfo)) != @sizeOf(BsdInfo)) return null;
         return info;
+    }
+
+    pub fn leaderInfoSysctl(_: Darwin, pid: c.pid_t) ?BsdInfo {
+        return sysctlLeaderInfo(pid);
     }
 
     fn leaderCwd(_: Darwin, pid: c.pid_t) ?[c.PATH_MAX]u8 {
