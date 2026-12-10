@@ -89,39 +89,44 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | `NSColor.windowBackgroundColor` blended 5% toward white in dark and black in light | the window base and the gap between panes; it is the tone the behind-window window material resolves to |
-| `Surface.pane` | `NSColor.textBackgroundColor`, `Tone.darkened` | a pane card's paper and the terminal paper |
-| `Surface.paneFocused` | alias of `Surface.pane` | the focused pane's paper; focus is the veil over the others |
-| `Surface.paneGlassTint` | 0.84 | Glass paper alpha inside the system material; glyphs stay opaque |
+| `Surface.window` | dark: `NSColor.underPageBackgroundColor`; light: the selected-content grey lifted 22% toward the system paper | the window base and the gap between panes; it is the tone the behind-window material resolves to |
+| `Surface.pane` | `NSColor.textBackgroundColor` | a pane card's paper and the terminal paper |
+| `Surface.paneFocused` | `Surface.pane` shaded toward black by `Focus.shade` | the focused pane's paper; the other panes keep the plain paper |
+| `Surface.paneGlassTint` | 0.80 | Glass paper alpha inside the system material; glyphs stay opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
 In Glass, the card's header and body are the `contentView` of a system glass
 surface and the paper tint is applied once at `Surface.paneGlassTint`. In
 Paper, the paper is opaque. Reduce Transparency and Increase Contrast use
-Paper. 0.84 is measured: the default text keeps 7:1 over the darkest and the
-brightest test backdrop (section 7). The terminal's own palette still supplies
-cell colours, but the paper follows the focus rules in the Panes recipe; the
-card sets it through `TerminalView.surfaceColor`.
+Paper. 0.80 is measured: the default text keeps 7:1 over the darkest and the
+brightest test backdrop (section 7), and the system glass rim, edge light and
+backdrop shift stay visible. The terminal's own palette still supplies cell
+colours, but the paper follows the focus rules in the Panes recipe; the card
+sets it through `TerminalView.surfaceColor`.
 
 ### Tone
 
-The dark appearance is one measured step deeper than AppKit's system surfaces.
-One scale drives the pane paper, the terminal paper, its selection and its ANSI
-palette, so the depth is a token rather than scattered values. Light, the
-window base, the accent and the system label colours do not move. The window
-base stays untone so the gap reads as its own, lighter surface in dark.
+The pane paper is the system text background in both appearances. The dark
+appearance no longer takes a second step on the paper; the terminal's own
+selection and ANSI palette keep one measured scale so terminal content stays
+legible on the system paper. Light, the accent and the system label colours do
+not move.
 
 | Token | Value | Use |
 |---|---|---|
-| `Tone.darkModeScale` | 0.9 | the fraction a dark surface keeps after the step toward black |
-| `Tone.darkened` | dynamic | resolves a semantic colour at the scale in dark only; light is unchanged |
-| `Tone.minimumTextContrast` | 4.5 | the AA floor the dark ANSI palette keeps against the deeper paper |
+| `Tone.panePaper` | `NSColor.textBackgroundColor` | the one paper the chrome and the terminal share |
+| `Tone.darkModeScale` | 0.9 | the fraction the dark selection and ANSI palette keep after the step toward black |
+| `Tone.darkened` | dynamic | resolves a semantic colour at the scale in dark only, for overlays and the terminal hover preview |
+| `Tone.minimumTextContrast` | 4.5 | the AA floor the dark ANSI palette keeps against the paper |
 
 `Tone` lives in `TerminalTheme.swift` because `TerminalView` cannot see the
-chrome tokens and both sides use the same value. `DesignTokens.Surface.pane`
-calls `Tone.darkened`; `TerminalTheme.palette(for: .dark)` calls `Tone.scaled`
-and lifts only the entries that would fall under `minimumTextContrast`. Never
-paint a black veil over text to deepen it; the paper itself is the tone.
+chrome tokens and both sides use the same value.
+`DesignTokens.Surface.pane` is `Tone.panePaper`; `TerminalTheme.palette(for:)`
+uses the same property for its background, so a program's colour query and the
+card report one paper. The dark palette still scales its selection and ANSI
+entries and lifts only the entries that would fall under
+`minimumTextContrast`. Never paint a black veil over text to deepen it; the
+paper itself is the tone.
 
 ### Glass
 
@@ -134,17 +139,20 @@ tokens rather than a colour of its own.
 | `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the pre-26 pane material; it samples behind the window like the window base |
 
 Measured in the offscreen render (`davinci-app-test --design`): the window-base
-fill is 31 levels lighter than the pane in dark (`#3F3F3F` against `#202020`)
-and 23 levels darker in light (`#E3E3E3` against `#FAFAFA`). The live
-behind-window material measures `#282828` and `#F6F6F6` in the same fixture
-without the token fill. The paper tint over a
-black and a white test backdrop is `#161616` and `#3F3F3F` in dark, with the
-default text at 13.1:1 and 8.1:1; in light it is `#D6D6D6` and `#FFFFFF`, at
-11.1:1 and 14.9:1. Dark focus: the fill is 32 focused against 39 unfocused,
-and the title ink 250 against 180. The first text line's glyph top is 3 pt into
-its cell, so it sits about 45 pt below the pane top with the live measured
-40 pt header (and about 47 pt in the offscreen non-key fixture, whose buttons
-measure 2 pt lower and make a 42 pt header).
+fill is 10 levels lighter than the focused card in dark (`#282828` against
+`#1D1D1D`) and 10 levels darker than it in light (`#E4E4E4` against `#EEEEEE`).
+The live behind-window material measures `#282828` in dark. The raw light
+window background moves 15 levels between macOS 26 and 27, so the gap takes the
+system selected-content grey and lifts it 22% toward the system paper; the
+result stays in the measured 228–236 band on both releases.
+The paper tint over a black and a white test backdrop is `#151515` and
+`#484848` in dark, with the default text at 13.2:1 and 7.1:1; in light it is
+`#C0C0C0` and `#F3F3F3`, at 9.2:1 and 13.8:1. Both backdrops keep 7:1 with the
+0.80 tint. Dark focus: the rendered fill is 29 focused against 34 unfocused,
+a 5-level step, and the title ink 250 against 175. The first text line's glyph
+top is 3 pt into its cell, so it sits about 45 pt below the pane top with the
+live measured 40 pt header (and about 47 pt in the offscreen non-key fixture,
+whose buttons measure 2 pt lower and make a 42 pt header).
 
 ### Fills
 
@@ -221,10 +229,12 @@ the only exception.
 `2, 4, 6, 8, 12, 16, 20, 24, 32`. Standard gap is **8**.
 Pane inset from the window: **6** on the sides and bottom. The top inset is
 derived from the standard window buttons' measured frame, which currently
-resolves to **6**. The gap between panes is **6**, the same as the inset and
-the split divider. Pane inner padding is **12** at the sides and bottom and
-**2** below the header. Full screen keeps the same inset; only the
-window-button logic switches off.
+resolves to **6**. The gap between panes is **6**, the same as the inset, the
+split divider and the outer edges. Every edge of every card is measured within
+one device pixel of the token at rest and at each step of a divider drag, at 1×
+and 2×. Pane inner padding is **12** at the sides and bottom and **2** below
+the header. Full screen keeps the same inset; only the window-button logic
+switches off.
 
 | Token | Value | Use |
 |---|---|---|
@@ -313,6 +323,8 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
+| `Focus.shadeDark` | 0.12 | how far the focused paper moves toward black in dark |
+| `Focus.shadeLight` | 0.075 | how far the focused paper moves toward black in light; the blend rounds to whole sRGB levels |
 | `Focus.inactiveDim` | 0.2 | veil alpha over an unfocused pane |
 | `Focus.veil` | `Surface.window` | the dimming layer over unfocused content and header; the window base tone, matching the gap |
 
@@ -408,10 +420,14 @@ Increase Contrast uses the one separator hairline above, without an accent.
   Nothing → nothing). Pane zoom lives on the header's Zoom control, its
   context menu and View › Zoom Pane.
 - Window base: an `NSVisualEffectView` with material `.windowBackground`,
-  blending `.behindWindow` and state `.followsWindowActiveState` fills the
-  content behind the split tree. Its measured tone is `Surface.window`. The
-  window has `isOpaque = false` and `backgroundColor = .clear`. Reduce
-  Transparency is handled by the system.
+  blending `.behindWindow` and state `.active` fills the content behind the
+  split tree. Its measured tone is `Surface.window`. The window has
+  `isOpaque = false` and `backgroundColor = .clear`. Reduce Transparency is
+  handled by the system.
+- Pane surfaces and the window base are pinned `.active`, so terminal content
+  keeps the same tone when the window resigns key. Only AppKit's own window
+  buttons and title treatment dim. Card body tone stays within 3 levels active
+  or inactive, dark and light; the gap stays within 8.
 - Full screen is the system full screen. The cards keep the pane inset, so the
   gap remains part of the look; only the window-button logic switches off and
   the system reveals the buttons with the menu bar.
@@ -443,14 +459,17 @@ Increase Contrast uses the one separator hairline above, without an accent.
   the `contentView` of an `NSGlassEffectView` with `Radius.pane`, and its
   `tintColor` is `Surface.pane` at `Surface.paneGlassTint`. Below macOS 26 an
   `NSVisualEffectView` with `Glass.paneFallbackMaterial`
-  (`.underWindowBackground`), blending `.behindWindow` and the same tint
-  stands in. The system material supplies the rim and the backdrop shift;
-  never hand-draw a gradient, rim, highlight or shadow. No second paper layer
-  is painted in Glass. In Paper the card paints `Surface.pane` opaque.
-- Both focus states use `Surface.pane`. Unfocused panes carry a `Focus.veil`
-  (the window base tone) at `Focus.inactiveDim` when two or more panes are
-  visible and Dim inactive panes is on. The veil makes them slightly lighter
-  and greyer in dark and greyer in light; the focused pane reads as the
+  (`.underWindowBackground`), blending `.behindWindow`, state `.active`, and
+  the same tint stands in. The system material supplies the rim and the
+  backdrop shift; never hand-draw a gradient, rim, highlight or shadow. No
+  second paper layer is painted in Glass. In Paper the card paints
+  `Surface.pane` opaque.
+- The focused card paints `Surface.paneFocused`, the pane paper shaded toward
+  black by `Focus.shade`; the unfocused cards paint `Surface.pane` and carry
+  `Focus.veil` (the window base tone) at `Focus.inactiveDim` when two or more
+  panes are visible and Dim inactive panes is on. The rendered body is 4–6
+  levels darker in dark and 8–13 in light. The veil makes the other panes
+  slightly lighter in dark and greyer in light; the focused pane reads as the
   slightly darker, crisper one, and its text a little brighter. A single pane
   and the focused pane never dim.
 - Outer inset `Space.paneInset` (6) on the sides and bottom; the top row uses
@@ -565,9 +584,12 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 - `PaneFocusVeil` is a layer-backed `NSView` placed above the pane's header
   and content. Its fill is `Focus.veil`.
-- It draws at `Focus.inactiveDim` only when Dim inactive panes is on, two or
-  more panes are visible and this pane is not the focused one. A focused, a
-  single and a zoomed pane have no veil.
+- The focused card's paper is `Surface.paneFocused`; the same recipe uses
+  `Focus.shadeDark` or `Focus.shadeLight` resolved inside the appearance, so
+  Increase Contrast never makes the step smaller.
+- The veil draws at `Focus.inactiveDim` only when Dim inactive panes is on,
+  two or more panes are visible and this pane is not the focused one. A
+  focused, a single and a zoomed pane have no veil.
 - It animates with `Motion.focus`; Reduce Motion sets it immediately.
 - `hitTest(_:)` returns nil, so the terminal keeps every click, drag and the
   I-beam pointer. It is never an accessibility element.
@@ -576,6 +598,12 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 - One `NSSplitView` per split in the daemon's tree; its divider is the
   `Space.paneGap` between cards. Nothing is drawn in it, at rest or on hover.
+  The divider is the only gap on an internal edge, so the card edges stay one
+  gap apart at every divider position.
+- AppKit owns the drag frames. The dragged split is not repositioned from the
+  model inside the split view's resize callback; the model follows the pointer.
+  Cards follow every frame, the gap stays equal, and the PTY sizes still go
+  through the coalescing path.
 - Every split owns one ratio. A nested split never borrows its parent's or a
   sibling's ratio, so dragging one column's row divider leaves the other
   column's row divider where it was. A parent resize scales the nested divider
@@ -959,9 +987,12 @@ Every UI change is checked in:
   2× and asserts:
   - the gap and the pane differ by at least 6 luminance levels in light and
     dark, with the gap lighter in dark and darker in light;
-  - both focus states draw one paper, the unfocused fill is 2–8 levels lighter
-    in dark and its title ink at least 10 levels dimmer, and the light title has
-    less contrast;
+  - the focused card draws `Surface.paneFocused` and the unfocused card draws
+    `Surface.pane`; the rendered focused fill is 4–6 levels darker in dark and
+    8–13 in light, its dark title ink at least 10 levels brighter, and the
+    light title has less contrast;
+  - every card edge keeps one gap at rest and at three divider positions on
+    each axis;
   - the pane edge is one uniform separator hairline with Increase Contrast and
     absent at rest;
   - every header is 40 pt with a 13 pt medium title and a 13 pt regular path;

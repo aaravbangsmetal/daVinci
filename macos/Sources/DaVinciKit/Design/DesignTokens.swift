@@ -13,47 +13,56 @@ public enum DesignTokens {
 
     /// Semantic system surfaces. The window, pane edges and overlays take
     /// their tone from AppKit, so a theme switch is one appearance change.
-    /// The panes take one `Tone.darkModeScale` step deeper in dark; the
-    /// window base stays the untone system surface so the gap around the cards
-    /// reads as its own, lighter surface in dark and darker one in light.
+    /// The pane paper is the system text background; the window base is the
+    /// system's behind-window tone, so the gap reads as its own, lighter
+    /// surface in dark and darker one in light.
     public enum Surface {
-        /// The window behind the pane cards and the gap between them. The
-        /// behind-window material resolves a little off the raw system
-        /// window background: 5% toward white in dark and black in light.
-        /// The blend is the token so the gap matches the material and the
-        /// pane stays clearly darker in dark and lighter in light.
+        /// The window behind the pane cards and the gap between them. In dark
+        /// the system's under-page background is the measured tone of the
+        /// behind-window material; in light the system window background is
+        /// the darker base the cards sit on. Both are semantic colours, so
+        /// Increase Contrast and the appearance apply without a fixed value.
         public static var window: NSColor {
             NSColor(name: nil) { appearance in
                 var result = NSColor.windowBackgroundColor
                 appearance.performAsCurrentDrawingAppearance {
                     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    guard let base = NSColor(cgColor: NSColor.windowBackgroundColor.cgColor)?
-                        .usingColorSpace(.sRGB) else { return }
-                    result = base.blended(
-                        withFraction: windowToneStep,
-                        of: dark ? .white : .black
-                    ) ?? base
+                    if dark {
+                        result = .underPageBackgroundColor
+                    } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
+                        .usingColorSpace(.sRGB),
+                        let paper = NSColor(cgColor: NSColor.textBackgroundColor.cgColor)?
+                            .usingColorSpace(.sRGB) {
+                        // The raw system window background moves by 15 levels
+                        // between macOS 26 and 27. The selected-content grey
+                        // lifted a little toward the system paper stays in the
+                        // measured 228–236 band on both.
+                        result = selected.blended(withFraction: windowLightLift, of: paper) ?? selected
+                    }
                 }
                 return result
             }
         }
-        /// How far the window base moves from the raw system window
-        /// background to the behind-window material's measured tone.
-        private static let windowToneStep: CGFloat = 0.05
-        /// A pane's paper when it is not focused, and the base of Paper.
-        public static var pane: NSColor { Tone.darkened(.textBackgroundColor) }
-        /// The focused pane's paper is the pane paper. Focus is shown by the
-        /// veil over the other panes, not by lifting this one, so a focused
-        /// pane can never read lighter than its neighbours.
-        public static var paneFocused: NSColor { pane }
+        /// The share of the system paper mixed into the selected-content grey
+        /// for the light gap.
+        private static let windowLightLift: CGFloat = 0.22
+        /// A pane's paper when it is not focused, and the base of Paper. It is
+        /// the system paper itself; the pane no longer takes a dark step
+        /// deeper than the system surface.
+        public static var pane: NSColor { Tone.panePaper }
+        /// The focused pane's paper: the pane paper shaded by `Focus.shade`.
+        /// It is darker than the unfocused paper in both appearances, and the
+        /// unfocused pane still carries the veil, so focus reads as a quiet
+        /// tone step rather than a lifted sheet.
+        public static var paneFocused: NSColor { Focus.shadedPaper }
         /// Panels and popovers.
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
         /// The pane paper's alpha inside the glass card. The system material
         /// supplies the rim and the backdrop shift; this tint keeps the paper
-        /// and text legible. 0.84 is the measured value that keeps the default
+        /// and text legible. 0.80 is the measured value that keeps the default
         /// text at 7:1 over the darkest and the brightest test backdrop; the
         /// measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.84
+        public static let paneGlassTint: CGFloat = 0.80
     }
 
     /// Glass is the functional layer. Below macOS 26 the same surfaces use
@@ -290,10 +299,34 @@ public enum DesignTokens {
     public enum Focus {
         /// How far an unfocused pane's veil dims its content.
         public static let inactiveDim: CGFloat = 0.2
+        /// How far the focused paper moves toward black. The two appearances
+        /// have different paper brightness, so one fraction cannot produce the
+        /// same rendered step in both; each value is measured against the
+        /// design backdrop (4–6 levels in dark, 8–13 in light with the veil).
+        /// The blend rounds to whole sRGB levels, so the light fraction is a
+        /// little larger than the dark one.
+        public static let shadeDark: CGFloat = 0.12
+        public static let shadeLight: CGFloat = 0.075
+        /// The focused paper: the pane paper shaded toward black. It resolves
+        /// inside the appearance so light and dark both keep the measured
+        /// step, and Increase Contrast keeps it at least as strong.
+        public static var shadedPaper: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = Surface.pane
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    result = Surface.pane.blended(
+                        withFraction: dark ? shadeDark : shadeLight,
+                        of: .black
+                    ) ?? Surface.pane
+                }
+                return result
+            }
+        }
         /// The veil is the window base tone, the same dynamic colour as the
         /// gap. Over the pane paper it makes an unfocused pane slightly
-        /// lighter and greyer in dark, and greyer in light, so the focused
-        /// pane is the slightly darker, crisper one.
+        /// lighter in dark, and greyer in light, so the focused pane reads as
+        /// the slightly darker, crisper one.
         public static var veil: NSColor { Surface.window }
     }
 

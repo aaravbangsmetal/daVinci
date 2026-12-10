@@ -64,7 +64,9 @@ public enum GlassSurface {
         let fallback = NSVisualEffectView()
         fallback.material = DesignRules.paneFallbackMaterial
         fallback.blendingMode = .behindWindow
-        fallback.state = .followsWindowActiveState
+        // The pane keeps its tone when the window resigns key. Only AppKit's
+        // own window chrome dims with the inactive window.
+        fallback.state = .active
         fallback.wantsLayer = true
         fallback.layer?.cornerRadius = cornerRadius
         fallback.layer?.cornerCurve = .continuous
