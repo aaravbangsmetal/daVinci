@@ -443,6 +443,17 @@ that is measured rather than chosen. Revisit if the system glass changes how
 much its inactive state shifts the paper, or if a future SDK exposes a glass
 state property.
 
+- **Motion.** A split or close is one structural spring:
+  `CASpringAnimation(perceptualDuration: Motion.structural.duration, bounce: 0)`
+  moves each card layer from its presented frame to the new one; the new card
+  grows from a zero-width or zero-height rect on the shared edge and fades in;
+  the closing card contracts to `Motion.cardCloseScale` and fades while its
+  sibling expands. Cards keep their final layout from the first frame, so the
+  terminal never reflows and the PTY gets one resize. Reduce Motion is a cross
+  fade with no frame motion. This supersedes rule 10's ban on springs for
+  structural changes; the HIG asks for restrained, purposeful motion, and a
+  zero-bounce spring at 0.24 s is the system's own smooth feel.
+
 ## D43 — The program owns the pane header
 
 **Accepted.** The pane header reports the foreground program instead of a
