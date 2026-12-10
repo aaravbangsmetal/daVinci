@@ -727,9 +727,15 @@ enum MachineChecks {
             window.contentView.map { contains(TerminalPaneView.self, in: $0) } == true
         )
         check(
-            "machines: a remote window has a failure overlay ready",
-            window.contentView.map { contains(TerminalStatusOverlay.self, in: $0) } == true
+            "machines: a remote window has no window-level failure page",
+            window.contentView.map { contains(TerminalStatusOverlay.self, in: $0) } == false
         )
+        session.presentFailure(.interrupted(detail: "The test connection ended."))
+        check(
+            "machines: a remote failure is a toast",
+            ConnectionToast.toasts(in: window).count == 1
+        )
+        ConnectionToast.dismiss(cause: .session, in: window)
         window.orderOut(nil)
 
         let controller = MachineWorkspaceController(version: "test", windowMenu: nil)

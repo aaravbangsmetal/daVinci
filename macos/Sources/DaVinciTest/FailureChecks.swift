@@ -11,6 +11,7 @@ enum FailureChecks {
         voiceOverChecks(check)
         overlayChecks(check)
         controllerChecks(check)
+        sessionWindowChecks(check)
     }
 
     private static func stateChecks(_ check: (String, Bool) -> Void) {
@@ -163,6 +164,56 @@ enum FailureChecks {
         check("overlay: running hides again", overlay.isHidden)
         check("overlay: running clears accessibility", !overlay.isAccessibilityElement())
         check("overlay: running clears text", overlay.titleLabel.stringValue.isEmpty && overlay.detailLabel.stringValue.isEmpty)
+    }
+
+    /// Closing the last session closes the window and never shows an empty
+    /// page. The last frames are not replaced by any window-level surface.
+    private static func sessionWindowChecks(_ check: (String, Bool) -> Void) {
+        guard let daemon = try? TemporaryDaemon() else {
+            check("window empty: the protocol peer starts", false)
+            return
+        }
+        defer { daemon.stop() }
+        guard let session = try? TerminalWindowSession(socketPath: daemon.path) else {
+            check("window empty: the session allocates", false)
+            return
+        }
+        let window = AppWindow.make(version: "test")
+        session.attach(to: window)
+        var emptied = false
+        session.onWindowEmpty = { emptied = true }
+        window.makeKeyAndOrderFront(nil)
+        session.start()
+
+        check(
+            "window empty: the session reaches its first tab",
+            waitUntil { session.isReady && session.tabCount == 1 }
+        )
+        session.closeSelectedTab()
+        check("window empty: the last close reports the empty window", waitUntil { emptied })
+        check("window empty: the window closes", !window.isVisible)
+        check(
+            "window empty: no empty-session page appears",
+            !containsLabel("No sessions", in: window.contentView)
+        )
+    }
+
+    private static func containsLabel(_ text: String, in view: NSView?) -> Bool {
+        guard let view else { return false }
+        if let label = view as? NSTextField, label.stringValue == text { return true }
+        return view.subviews.contains { containsLabel(text, in: $0) }
+    }
+
+    private static func waitUntil(
+        timeout: TimeInterval = 5,
+        _ condition: () -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
     }
 
     private static func controllerChecks(_ check: (String, Bool) -> Void) {

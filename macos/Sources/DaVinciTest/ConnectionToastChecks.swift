@@ -8,6 +8,7 @@ import Foundation
 enum ConnectionToastChecks {
     static func run(_ check: (String, Bool) -> Void) {
         appearanceChecks(check)
+        layoutChecks(check)
         stateChecks(check)
         stackingChecks(check)
         failureFlowChecks(check)
@@ -60,6 +61,14 @@ enum ConnectionToastChecks {
                 && failure.visualView.frame.width > 0
         )
         check(
+            "toast: long text reaches the max width token",
+            abs(failure.visualView.frame.width - DesignTokens.Toast.maxWidth) < 0.5
+        )
+        check(
+            "toast: a normal host name is not truncated",
+            failure.titleNaturalWidth <= failure.titleFrameWidth + 0.5
+        )
+        check(
             "toast: the subtitle keeps its full text in the tooltip",
             failure.reason == long
         )
@@ -68,7 +77,74 @@ enum ConnectionToastChecks {
             abs(failure.visualView.frame.height - connectingHeight) < 0.5
                 && connectingHeight > 0
         )
+        if let content = window.contentView {
+            let frame = failure.visualView.frame
+            check(
+                "toast: equal bottom and trailing insets inside the content",
+                abs(frame.maxX - (content.bounds.maxX - DesignTokens.Space.l)) < 0.5
+                    && abs(
+                        frame.minY
+                            - (content.safeAreaInsets.bottom + DesignTokens.Space.l)
+                    ) < 0.5
+            )
+        }
         ConnectionToast.dismiss(host: "build.example", in: window)
+        waitUntil { ConnectionToast.toasts(in: window).isEmpty }
+    }
+
+    /// A short message sits at the minimum width and a long one grows to the
+    /// maximum; a control failure has no action.
+    private static func layoutChecks(_ check: (String, Bool) -> Void) {
+        let window = anchorWindow()
+        defer { window.orderOut(nil) }
+
+        let short = ConnectionToast.showFailure(
+            title: "A short title",
+            reason: "A short reason.",
+            actionTitle: nil,
+            in: window,
+            cause: .control
+        )
+        window.contentView?.layoutSubtreeIfNeeded()
+        check(
+            "toast: a short message uses the minimum width",
+            abs(short.visualView.frame.width - DesignTokens.Toast.minWidth) < 0.5
+        )
+        check(
+            "toast: a control failure has close but no action",
+            short.showsClose && !short.showsRetry
+        )
+
+        let long = ConnectionToast.showFailure(
+            title: String(repeating: "A much longer title. ", count: 20),
+            reason: String(repeating: "A much longer reason. ", count: 30),
+            actionTitle: "Try Again",
+            in: window,
+            cause: .session,
+            retry: {}
+        )
+        window.contentView?.layoutSubtreeIfNeeded()
+        check(
+            "toast: a long message grows to the maximum width",
+            abs(long.visualView.frame.width - DesignTokens.Toast.maxWidth) < 0.5
+        )
+        check(
+            "toast: an action keeps its title",
+            long.showsRetry && long.retryTitle == "Try Again"
+        )
+
+        let connecting = ConnectionToast.showConnecting(
+            title: "Connecting\u{2026}",
+            in: window,
+            cause: .session
+        )
+        check(
+            "toast: a repeat for the same cause updates in place",
+            connecting === long && ConnectionToast.toasts(in: window).count == 2
+        )
+
+        ConnectionToast.dismiss(cause: .control, in: window)
+        ConnectionToast.dismiss(cause: .session, in: window)
         waitUntil { ConnectionToast.toasts(in: window).isEmpty }
     }
 
