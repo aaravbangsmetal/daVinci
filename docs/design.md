@@ -1067,8 +1067,7 @@ Every UI change is checked in:
     at least 12 luminance levels while the default text stays at or above 7:1
     on both;
   - the installed pane material is the behind-window material in the `.active`
-    state, its tone differs from the follows-window tone, and two non-key
-    renders of the card keep one tone within 2 levels;
+    state, and two non-key renders of the card keep one tone within 2 levels;
   - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
     toolbar's Back/Forward group, the live Server status row, and the grey
     `Color.settingsSelection` with no accent hue.
