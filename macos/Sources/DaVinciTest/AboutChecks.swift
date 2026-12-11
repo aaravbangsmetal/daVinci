@@ -2,8 +2,8 @@ import AppKit
 import DaVinciKit
 import Foundation
 
-/// Checks for the About window, its version lines and its copy action. Also
-/// renders the window for the design evidence.
+/// Checks for the About window, its wide two-column layout, its version lines
+/// and its repository actions. Also renders the window for the design evidence.
 @MainActor
 enum AboutChecks {
     static func run(_ check: (String, Bool) -> Void) {
@@ -23,15 +23,25 @@ enum AboutChecks {
             AboutPanel.serverText(version: "1.4.2") == "Server 1.4.2"
         )
         check(
-            "about: the release notes link is the releases page",
-            AppLinks.releaseNotes?.absoluteString
-                == "https://github.com/aaravbangsmetal/daVinci/releases"
-        )
-        check(
-            "about: the repository link is unchanged",
+            "about: the repository link is one constant",
             AppLinks.repository?.absoluteString
                 == "https://github.com/aaravbangsmetal/daVinci"
         )
+
+        if let repository = URL(string: "https://example.invalid/daVinci") {
+            check(
+                "about: the description names the licence and the repository host",
+                AboutPanel.descriptionText(repositoryURL: repository)
+                    == "MIT licensed. Source at example.invalid."
+            )
+            check(
+                "about: copy text is the URL and the clone line",
+                AboutPanel.repositoryCopyText(repositoryURL: repository)
+                    == "https://example.invalid/daVinci\nClone with: git clone https://example.invalid/daVinci"
+            )
+        } else {
+            check("about: the description fixture builds", false)
+        }
 
         guard let versionBundle = makeBundle(shortVersion: "2.3.4", build: "7"),
               let emptyBundle = makeBundle(shortVersion: nil, build: nil),
@@ -100,7 +110,7 @@ enum AboutChecks {
 
     private static func windowChecks(_ check: (String, Bool) -> Void) {
         guard let versionBundle = makeBundle(shortVersion: "2.3.4", build: "7"),
-              let target = URL(string: "https://example.invalid/release-notes")
+              let repository = URL(string: "https://example.invalid/daVinci")
         else {
             check("about: the window fixture builds", false)
             return
@@ -115,16 +125,17 @@ enum AboutChecks {
             clientVersion: "9.8.7",
             daemonVersion: "1.4.2",
             bundle: versionBundle.bundle,
-            releaseNotesURL: target,
+            repositoryURL: repository,
             pasteboard: pasteboard
         ) { url in
             opened.append(url)
         }
-        guard let window = controller.window else {
+        guard let window = controller.window, let content = window.contentView else {
             check("about: the window builds", false)
             return
         }
         defer { window.orderOut(nil) }
+        content.layoutSubtreeIfNeeded()
 
         check(
             "about: the window is titled and closable only",
@@ -134,6 +145,7 @@ enum AboutChecks {
                 && !window.styleMask.contains(.miniaturizable)
         )
         check("about: the title is empty", window.title.isEmpty)
+        check("about: there is no toolbar", window.toolbar == nil)
         check(
             "about: only the close button is enabled",
             window.standardWindowButton(.closeButton)?.isEnabled == true
@@ -141,101 +153,179 @@ enum AboutChecks {
                 && window.standardWindowButton(.zoomButton)?.isEnabled != true
         )
 
-        guard let content = window.contentView else {
-            check("about: the window has content", false)
-            return
-        }
-        content.layoutSubtreeIfNeeded()
+        let size = content.frame.size
         check(
             "about: the window is the token width",
-            abs(content.frame.width - DesignTokens.About.width) < 0.5
+            abs(size.width - DesignTokens.About.width) < 0.5
         )
         check(
             "about: the window height fits its content",
-            abs(content.frame.height - content.fittingSize.height) < 1.0
+            abs(size.height - content.fittingSize.height) < 1.0
+        )
+        check(
+            "about: the window is wider than it is tall",
+            size.width > size.height
         )
 
         check(
-            "about: the window shows the name, bundle version and server version",
-            controller.displayedTexts == ["daVinci", "Version 2.3.4", "Server 1.4.2"]
+            "about: the window shows the name, both versions and the description",
+            controller.displayedTexts
+                == ["daVinci", "Version 2.3.4", "Server 1.4.2",
+                    "MIT licensed. Source at example.invalid."]
         )
         check("about: the server line is present when known", controller.hasServerLine)
         check(
-            "about: Copy Version Info has a document glyph",
-            controller.copyButtonTitle == "Copy Version Info"
-                && controller.copyButtonImage != nil
+            "about: the description line names the licence and the host",
+            controller.descriptionText == "MIT licensed. Source at example.invalid."
+        )
+
+        let icon = controller.iconFrameInContent
+        let name = controller.nameFrameInContent
+        let version = controller.versionFrameInContent
+        let description = controller.descriptionFrameInContent
+        let margin = DesignTokens.Space.xxxl
+        check(
+            "about: the icon is the About token size at the leading edge",
+            abs(icon.width - DesignTokens.About.icon) < 0.5
+                && abs(icon.height - DesignTokens.About.icon) < 0.5
+                && abs(icon.minX - margin) < 0.5
         )
         check(
-            "about: the link is a real link control with the configured target",
-            controller.releaseNotesButtonTitle == "What's new"
-                && controller.releaseNotesButtonRole == .link
-                && controller.linkTarget == target
+            "about: the icon is vertically centred",
+            abs(icon.midY - size.height / 2) < 1.0
         )
-        controller.performReleaseNotesAction()
         check(
-            "about: the link opens the configured release notes URL",
-            opened == [target]
+            "about: the right column starts to the right of the icon",
+            name.minX > icon.maxX
+                && version.minX > icon.maxX
+                && description.minX > icon.maxX
+        )
+        check(
+            "about: the name, version and description stack top to bottom",
+            name.minY > version.maxY
+                && version.minY > description.maxY
+        )
+        check(
+            "about: the text is left-aligned with the right column",
+            abs(name.minX - version.minX) < 0.5
+                && abs(name.minX - description.minX) < 0.5
+        )
+
+        let copy = controller.copyButtonFrameInContent
+        let star = controller.starButtonFrameInContent
+        let copyAligned = controller.copyButtonAlignmentFrameInContent
+        let starAligned = controller.starButtonAlignmentFrameInContent
+        let actions = controller.actionRowFrameInContent
+        check(
+            "about: the actions sit on one row at the bottom trailing edge",
+            abs(copy.midY - star.midY) < 0.5
+                && abs(actions.maxX - (size.width - margin)) < 0.5
+                && abs(actions.minY - margin) < 0.5
+                && copyAligned.maxX <= starAligned.minX
+                && copyAligned.maxY < description.minY
+                && actions.minX >= icon.maxX
+        )
+        check(
+            "about: the buttons are one standard push-button row",
+            controller.copyButtonTitle == "Copy Repository Link"
+                && controller.starButtonTitle == "Star on GitHub"
+                && allButtons(in: content).count == 2
+                && allButtons(in: content).allSatisfy { $0.bezelStyle == .push }
+        )
+        check(
+            "about: both buttons accept keyboard focus",
+            controller.buttonsAcceptKeyboardFocus
         )
 
         controller.performCopyAction()
+        let expectedCopy = "https://example.invalid/daVinci\n"
+            + "Clone with: git clone https://example.invalid/daVinci"
         check(
-            "about: Copy writes exactly the shown version lines",
-            controller.copiedVersionText == "Version 2.3.4\nServer 1.4.2"
-                && pasteboard.string(forType: .string) == "Version 2.3.4\nServer 1.4.2"
+            "about: Copy Repository Link writes the URL and the clone line",
+            pasteboard.string(forType: .string) == expectedCopy
+                && controller.copiedRepositoryText == expectedCopy
         )
 
-        let titles = allButtons(in: content).map(\.title).filter { !$0.isEmpty }
+        controller.performStarAction()
         check(
-            "about: no Star control remains",
-            !titles.contains {
-                $0.localizedCaseInsensitiveContains("star")
-                    || $0.localizedCaseInsensitiveContains("github")
-            }
+            "about: Star on GitHub opens the repository URL",
+            opened == [repository]
         )
+
+        let titles = allButtons(in: content).map(\.title)
         check(
-            "about: the only controls are the release link and Copy Version Info",
-            titles.count == 2
-                && titles.contains("What's new")
-                && titles.contains("Copy Version Info")
+            "about: no What's new, copy-version or acknowledgement control remains",
+            !titles.contains {
+                $0.localizedCaseInsensitiveContains("what's new")
+                    || $0.localizedCaseInsensitiveContains("copy version")
+                    || $0.localizedCaseInsensitiveContains("acknowledg")
+                    || $0.localizedCaseInsensitiveContains("contribute")
+            }
         )
         let allText = textValues(in: content).joined(separator: "\n")
         check(
-            "about: there is no paragraph, licence line or repository button",
-            !allText.localizedCaseInsensitiveContains("multiplexer")
-                && !allText.localizedCaseInsensitiveContains("MIT")
-                && !allText.localizedCaseInsensitiveContains("GitHub")
+            "about: no removed row is present as text",
+            !allText.localizedCaseInsensitiveContains("what's new")
+                && !allText.localizedCaseInsensitiveContains("acknowledg")
+                && !allText.localizedCaseInsensitiveContains("contribute")
         )
 
         let noServer = AboutWindowController(
             clientVersion: "9.8.7",
             daemonVersion: nil,
             bundle: versionBundle.bundle,
-            releaseNotesURL: target,
+            repositoryURL: repository,
             pasteboard: NSPasteboard(
                 name: NSPasteboard.Name("davinci.about.checks.\(UUID().uuidString)")
             )
         )
         defer { noServer.window?.orderOut(nil) }
+        noServer.window?.contentView?.layoutSubtreeIfNeeded()
         check(
-            "about: the server row disappears when the status has no version",
-            noServer.displayedTexts == ["daVinci", "Version 2.3.4"]
+            "about: the server line disappears when the status has no version",
+            noServer.displayedTexts
+                == ["daVinci", "Version 2.3.4",
+                    "MIT licensed. Source at example.invalid."]
                 && !noServer.hasServerLine
-                && noServer.copiedVersionText == "Version 2.3.4"
         )
         check(
-            "about: the window shrinks when the server row is absent",
-            (noServer.window?.contentView?.frame.height ?? 0) < content.frame.height
+            "about: the window keeps at least the icon's height without the server line",
+            (noServer.contentSize?.height ?? 0) >= DesignTokens.About.icon
+                + DesignTokens.Space.xxxl * 2 - 1
         )
         let blankServer = AboutWindowController(
             clientVersion: "9.8.7",
             daemonVersion: "   ",
             bundle: versionBundle.bundle,
-            releaseNotesURL: target
+            repositoryURL: repository
         )
         defer { blankServer.window?.orderOut(nil) }
         check(
             "about: a blank daemon version leaves the row out",
             !blankServer.hasServerLine
+        )
+
+        var openedWithoutRepository: [URL] = []
+        let noRepository = AboutWindowController(
+            clientVersion: "9.8.7",
+            daemonVersion: nil,
+            bundle: versionBundle.bundle,
+            repositoryURL: nil
+        ) { url in
+            openedWithoutRepository.append(url)
+        }
+        defer { noRepository.window?.orderOut(nil) }
+        check(
+            "about: without a repository URL the actions are disabled",
+            !noRepository.buttonsAcceptKeyboardFocus
+                && noRepository.descriptionText == "MIT licensed."
+                && noRepository.copiedRepositoryText.isEmpty
+        )
+        noRepository.performCopyAction()
+        noRepository.performStarAction()
+        check(
+            "about: the disabled actions do nothing",
+            openedWithoutRepository.isEmpty
         )
 
         // Escape closes the window through the About window's key handling.
