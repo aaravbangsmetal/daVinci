@@ -176,16 +176,19 @@ public final class ConnectionToast: NSObject {
         retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         closeButton = NSButton(image: NSImage(size: NSSize(width: 1, height: 1)), target: nil, action: nil)
-        closeButton.isBordered = false
-        closeButton.bezelStyle = .inline
+        // The close control carries the same filled key as Retry, as a circle
+        // of the same height, so the two read as one pair and both take the
+        // pointer and the press.
+        closeButton.bezelStyle = .push
+        closeButton.controlSize = .regular
         closeButton.imagePosition = .imageOnly
         closeButton.contentTintColor = DesignTokens.Text.secondary
         closeButton.isHidden = true
-        closeButton.wantsLayer = true
-        closeButton.layer?.cornerRadius = DesignTokens.Radius.capsule(
-            height: DesignTokens.Height.paneControl
-        )
-        closeButton.layer?.masksToBounds = true
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            closeButton.borderShape = .circle
+        }
+        #endif
         closeButton.setAccessibilityLabel("Close")
         closeButton.toolTip = "Close"
         closeButton.translatesAutoresizingMaskIntoConstraints = false
