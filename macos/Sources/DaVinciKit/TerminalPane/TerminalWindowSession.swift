@@ -243,6 +243,10 @@ public final class TerminalWindowSession: NSObject {
     private var theme: SystemTheme?
     /// The latest `pane.info` per pane ID, for title lines.
     private var paneInfo: [String: PaneProgramInfo] = [:]
+    /// How many `pane.info` answers each pane has produced. The header counts
+    /// answers, not only fact changes, so a new program mark must hold for
+    /// two consecutive polls before it is drawn.
+    private var paneInfoAnswerID: [String: UInt64] = [:]
     /// The exact grid last declared to each pane's daemon stream. The
     /// workspace's coalesced resize requests only trigger a check; the pane
     /// view's measured size is the single authority.
@@ -1546,6 +1550,7 @@ public final class TerminalWindowSession: NSObject {
             fullPath: title.fullPath,
             executable: info?.executable,
             progress: info?.progress,
+            answerID: paneInfoAnswerID[paneID],
             closeEnabled: paneCount > 1,
             shortcuts: headerShortcuts()
         )
@@ -1588,11 +1593,23 @@ public final class TerminalWindowSession: NSObject {
         refreshPaneInfo()
     }
 
+    /// A batch session without a window server cannot make its window visible,
+    /// so an occlusion-gated poll would never run. This debug-only override
+    /// lets the headless live evidence poll the same panes a visible window
+    /// would. Release builds always follow occlusion.
+    #if DEBUG
+    private static let pollsWithoutWindowServer =
+        ProcessInfo.processInfo.environment["DAVINCI_POLL_WHEN_OCCLUDED"] == "1"
+    #else
+    private static let pollsWithoutWindowServer = false
+    #endif
+
     /// `only` limits a fast progress poll to the panes that reported progress.
     /// The base poll skips them, so no pane is asked twice per turn.
     private func refreshPaneInfo(only: Set<String>? = nil) {
         guard paneInfoSupported, !paneInfoInFlight,
-              window?.occlusionState.contains(.visible) != false,
+              Self.pollsWithoutWindowServer
+                || window?.occlusionState.contains(.visible) != false,
               let workspace = selectedWorkspaceView
         else { return }
         checkSessionConnection()
@@ -1665,23 +1682,28 @@ public final class TerminalWindowSession: NSObject {
             paneProgressTimer?.invalidate()
             paneProgressTimer = nil
         }
-        var changed = false
+        var answered = false
         for (paneID, info) in answers {
             // A failed or empty answer keeps the last name and title. Only a
             // real foreground answer replaces them, so the header never drops
             // back to an empty title once it knows one.
             let next = paneInfo[paneID]?.merged(with: info) ?? info
+            // The answer sequence counts every poll, including one that
+            // repeats the same facts: the header needs the next answer to
+            // confirm a new mark kind.
+            paneInfoAnswerID[paneID, default: 0] += 1
+            answered = true
             if paneInfo[paneID] != next {
                 paneInfo[paneID] = next
-                changed = true
             }
         }
         let live = Set(tabs.flatMap(\.paneIDs))
         for paneID in paneInfo.keys where !live.contains(paneID) {
             paneInfo[paneID] = nil
+            paneInfoAnswerID[paneID] = nil
         }
         updateProgressPolling()
-        if changed {
+        if answered {
             selectedWorkspaceView?.refreshHeaders()
         }
     }

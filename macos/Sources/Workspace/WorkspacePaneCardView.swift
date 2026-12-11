@@ -356,6 +356,11 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
     public var executable: String?
     /// The program's own progress report, when it made one.
     public var progress: WorkspacePaneProgress?
+    /// One `pane.info` answer's sequence number, when the host polls the
+    /// pane. The header counts answers rather than only fact changes, so a
+    /// new mark kind can be confirmed by the next poll. A host that draws a
+    /// header without a sequence keeps the immediate behaviour.
+    public var answerID: UInt64?
     /// Close is unavailable on the only pane of a window.
     public var closeEnabled: Bool
     /// The display form of a bound shortcut, per command. A command without
@@ -368,6 +373,7 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         fullPath: String? = nil,
         executable: String? = nil,
         progress: WorkspacePaneProgress? = nil,
+        answerID: UInt64? = nil,
         closeEnabled: Bool = true,
         shortcuts: [WorkspacePaneHeaderCommand: String] = [:]
     ) {
@@ -376,6 +382,7 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         self.fullPath = fullPath
         self.executable = executable
         self.progress = progress
+        self.answerID = answerID
         self.closeEnabled = closeEnabled
         self.shortcuts = shortcuts
     }
@@ -940,6 +947,18 @@ final class WorkspacePaneCardView: NSView {
     var progressSpinnerIsRunningForChecks: Bool {
         header.activityRunningForChecks
     }
+    /// The kind the header's one leading slot draws, for checks.
+    var programMarkKindForChecks: String? {
+        header.programMarkKindForChecks
+    }
+    /// How often the drawn mark changed kind, for checks and live evidence.
+    var programMarkTransitionsForChecks: Int {
+        header.programMarkTransitionsForChecks
+    }
+    /// The last kinds the mark drew, oldest first, for checks.
+    var recentProgramMarkKindsForChecks: [String] {
+        header.recentProgramMarkKindsForChecks
+    }
     /// How often the poll rebuilt the program slot, for checks.
     var programMarkAssignmentsForChecks: Int {
         header.programMarkAssignmentsForChecks
@@ -1384,14 +1403,25 @@ private struct ProgressPresentation: Equatable {
 
 /// The control the header's one leading slot draws. The progress value is
 /// kept apart from the control, so a new percent updates the visible
-/// indicator instead of rebuilding it.
+/// indicator instead of rebuilding it. The icon kind is the program's
+/// executable, whether or not its bundle image has loaded yet: the image
+/// arrives in place, so a cache load is never a reason to change kind.
 private enum ProgramMark: Equatable {
     case none
     case spinner
     case ring
     case browser
     case icon(String)
-    case iconLoading(String)
+
+    var checkName: String {
+        switch self {
+        case .none: return "none"
+        case .spinner: return "spinner"
+        case .ring: return "ring"
+        case .browser: return "browser"
+        case .icon: return "icon"
+        }
+    }
 }
 
 /// The determinate ring's live value. The hosting view is built once with
@@ -1471,6 +1501,12 @@ private final class WorkspacePaneHeaderView: NSView {
     private var zoomed = false
     private var executablePath: String?
     private var progress: WorkspacePaneProgress?
+    /// The `pane.info` answer the drawn mark was built from. A transient
+    /// answer must not move the spinner, the ring value or the icon.
+    private var appliedProgress: WorkspacePaneProgress?
+    /// The `pane.info` answer sequence last seen, so a repeated identical
+    /// answer still counts toward the two-answer rule.
+    private var lastAnswerID: UInt64?
     /// True once an indeterminate answer was seen in the current run of
     /// program progress. The spinner is stopped only when that run ends, so
     /// an alternating state never restarts it.
@@ -1479,9 +1515,13 @@ private final class WorkspacePaneHeaderView: NSView {
     /// The value the determinate ring is showing. A poll that carries the
     /// same value must not touch it.
     private var ringPresentation: ProgressPresentation?
-    /// The control the leading slot currently shows. A poll that keeps the
-    /// program's facts must not rebuild it.
+    /// The control the leading slot currently draws, the candidate that is
+    /// waiting for one more answer, and how many answers it has. A new kind
+    /// is applied only after two consecutive answers agree, so one odd poll
+    /// cannot flip the slot.
     private var appliedMark: ProgramMark?
+    private var pendingMark: ProgramMark?
+    private var pendingMarkAnswers = 0
     /// How often a poll replaced the determinate ring's SwiftUI host, for the
     /// progress checks. The host is built once, so in-place updates leave it
     /// at zero.
@@ -1491,10 +1531,17 @@ private final class WorkspacePaneHeaderView: NSView {
     /// The indeterminate spinner's start and stop counts, for checks.
     private(set) var progressSpinnerStartsForChecks = 0
     private(set) var progressSpinnerStopsForChecks = 0
+    /// How often the drawn mark changed kind, and the last kinds in order,
+    /// for the checks and the live evidence.
+    private(set) var programMarkTransitionsForChecks = 0
+    private(set) var recentProgramMarkKindsForChecks: [String] = []
+    static let markKindRingLimit = 32
     /// How often the header rebuilt the leading slot, for the program checks.
     private(set) var programMarkAssignmentsForChecks = 0
     /// The spinner's real animation state, for checks.
     var activityRunningForChecks: Bool { activityRunning }
+    /// The kind the leading slot draws, for checks.
+    var programMarkKindForChecks: String? { appliedMark?.checkName }
     /// The value the determinate ring is showing, for checks.
     var progressRingPercentForChecks: Int? {
         ringPresentation == nil ? nil : ringModel.percent
@@ -1812,12 +1859,56 @@ private final class WorkspacePaneHeaderView: NSView {
     }
 
     /// One leading slot, in the order the program owns it: its progress, its
-    /// own bundle icon, a browser's globe, or nothing. Only a change of
-    /// control rebuilds the slot. A new progress value updates the control
-    /// that is already there, and a run of indeterminate progress keeps one
-    /// spinner alive until the run ends.
-    private func updateMark() {
+    /// own bundle icon, a browser's globe, or nothing. The slot is counted in
+    /// `pane.info` answers: a kind that differs from the drawn one must hold
+    /// for two consecutive answers before it is applied, so one odd poll
+    /// cannot flip it. A poll that keeps the kind touches no control.
+    private func updateMark(stabilizes: Bool = true) {
         let mark = currentMark()
+        if appliedMark == nil || !stabilizes {
+            applyMark(mark)
+            return
+        }
+        guard let appliedMark else { return }
+        if mark == appliedMark {
+            pendingMark = nil
+            pendingMarkAnswers = 0
+            if appliedProgress != progress {
+                appliedProgress = progress
+                updateProgressPresentation()
+            }
+            refreshProgramIconIfLoaded()
+            syncActivityAnimation()
+            return
+        }
+        if pendingMark == mark {
+            pendingMarkAnswers += 1
+        } else {
+            pendingMark = mark
+            pendingMarkAnswers = 1
+        }
+        guard pendingMarkAnswers >= 2 else { return }
+        applyMark(mark)
+    }
+
+    /// Draws the kind the answers have settled on. The spinner's animation is
+    /// owned by the progress run, not by its visibility, so hiding it behind
+    /// the ring and showing it again later does not restart it.
+    private func applyMark(_ mark: ProgramMark) {
+        let previous = appliedMark
+        let changed = mark != previous
+        appliedMark = mark
+        pendingMark = nil
+        pendingMarkAnswers = 0
+        appliedProgress = progress
+        if changed {
+            programMarkAssignmentsForChecks += 1
+            if previous != nil {
+                programMarkTransitionsForChecks += 1
+            }
+            recordMarkKind(mark)
+            traceMarkChange(from: previous, to: mark)
+        }
         switch mark {
         case .spinner:
             spinnerRunActive = true
@@ -1826,24 +1917,56 @@ private final class WorkspacePaneHeaderView: NSView {
         default:
             spinnerRunActive = false
         }
-        if mark != appliedMark {
-            appliedMark = mark
-            programMarkAssignmentsForChecks += 1
-            applyMarkContent(mark)
-        }
+        applyMarkContent(mark)
         updateProgressPresentation()
         syncActivityAnimation()
     }
 
-    /// Shows the one control the new mark needs. The spinner's animation is
-    /// owned by the progress run, not by its visibility, so hiding it behind
-    /// the ring and showing it again later does not restart it.
+    private func recordMarkKind(_ mark: ProgramMark) {
+        recentProgramMarkKindsForChecks.append(mark.checkName)
+        if recentProgramMarkKindsForChecks.count > Self.markKindRingLimit {
+            recentProgramMarkKindsForChecks.removeFirst(
+                recentProgramMarkKindsForChecks.count - Self.markKindRingLimit
+            )
+        }
+    }
+
+    /// A development aid for measuring a live run. It prints only the mark
+    /// kind and a monotonic time, never terminal contents. A run launched by
+    /// the window server has no usable standard error, so the caller may name
+    /// a file instead.
+    private func traceMarkChange(from previous: ProgramMark?, to mark: ProgramMark) {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["DAVINCI_MARK_TRACE"] == "1" else { return }
+        let elapsed = ProcessInfo.processInfo.systemUptime - Self.markTraceEpoch
+        let old = previous?.checkName ?? "start"
+        let line = String(format: "daVinci mark t=%.3f %@->%@\n", elapsed, old, mark.checkName)
+        let environment = ProcessInfo.processInfo.environment
+        if let path = environment["DAVINCI_MARK_TRACE_FILE"], !path.isEmpty {
+            let url = URL(fileURLWithPath: path)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+            } else {
+                try? line.write(to: url, atomically: true, encoding: .utf8)
+            }
+            return
+        }
+        FileHandle.standardError.write(Data(line.utf8))
+        #endif
+    }
+
+    #if DEBUG
+    private static let markTraceEpoch = ProcessInfo.processInfo.systemUptime
+    #endif
+
+    /// Shows the one control the new mark needs.
     private func applyMarkContent(_ mark: ProgramMark) {
         let chrome = WorkspaceChrome.current
-        let showsSpinner = mark == .spinner
 
-        activity.isHidden = !showsSpinner
-        activity.setAccessibilityElement(showsSpinner)
+        activity.isHidden = mark != .spinner
+        activity.setAccessibilityElement(mark == .spinner)
 
         programIcon.isHidden = true
         programIcon.image = nil
@@ -1875,22 +1998,29 @@ private final class WorkspacePaneHeaderView: NSView {
             )
             browserMarkImage.isHidden = false
             updateSlotWidth(chrome.programIconSize)
-        case .icon:
-            if let icon = ProgramIconCache.iconIfCached(forExecutable: executablePath) {
-                programIcon.image = icon
-                programIcon.isHidden = false
+        case .icon(let executable):
+            // The slot is reserved while the bundle icon loads, so the title
+            // does not move when it arrives. The image is filled in place.
+            _ = ProgramIconCache.icon(forExecutable: executable) { [weak self] in
+                self?.refreshProgramIconIfLoaded()
             }
-            updateSlotWidth(chrome.programIconSize)
-        case .iconLoading:
-            // Reserve the slot while the bundle icon loads, so the title does
-            // not move when it arrives.
-            _ = ProgramIconCache.icon(forExecutable: executablePath) { [weak self] in
-                self?.updateMark()
-            }
+            refreshProgramIconIfLoaded()
             updateSlotWidth(chrome.programIconSize)
         case .none:
             updateSlotWidth(0)
         }
+    }
+
+    /// Fills the reserved icon slot when the bundle image has loaded. This is
+    /// a local cache completion, not a `pane.info` answer, so it never
+    /// advances the two-answer rule or changes the mark kind.
+    private func refreshProgramIconIfLoaded() {
+        guard case let .icon(executable) = appliedMark,
+              programIcon.isHidden,
+              let icon = ProgramIconCache.iconIfCached(forExecutable: executable)
+        else { return }
+        programIcon.image = icon
+        programIcon.isHidden = false
     }
 
     /// The slot's current control, from the program's facts only. A progress
@@ -1904,19 +2034,17 @@ private final class WorkspacePaneHeaderView: NSView {
             }
         }
         if kind == .browser { return .browser }
-        guard let bundle = ProgramIconCache.bundlePath(forExecutable: executablePath) else {
-            return .none
-        }
-        return ProgramIconCache.iconIfCached(forExecutable: executablePath) == nil
-            ? .iconLoading(bundle)
-            : .icon(bundle)
+        guard let executablePath,
+              ProgramIconCache.bundlePath(forExecutable: executablePath) != nil
+        else { return .none }
+        return .icon(executablePath)
     }
 
     /// Applies the current progress value to the control already in the slot.
     /// The spinner keeps running across a state change and the ring's model
     /// is updated in place, so neither is rebuilt by a poll.
     private func updateProgressPresentation() {
-        guard let progress else { return }
+        guard let progress = appliedProgress else { return }
         let presentation = ProgressPresentation(progress)
         guard presentation.showsMark else { return }
         let label = progressAccessibilityLabel(presentation)
@@ -1985,10 +2113,17 @@ private final class WorkspacePaneHeaderView: NSView {
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         subtitleLabel.toolTip = model.fullPath ?? model.subtitle
-        if executablePath != model.executable || progress != model.progress {
+        let factsChanged = executablePath != model.executable || progress != model.progress
+        let firstAnswer = lastAnswerID == nil
+        let answerArrived = model.answerID != lastAnswerID
+        if factsChanged || answerArrived {
             executablePath = model.executable
             progress = model.progress
-            updateMark()
+            lastAnswerID = model.answerID
+            // The first answer of a pane is drawn at once. Later answers use
+            // the two-answer rule; a caller that supplies no answer sequence
+            // keeps the immediate behaviour.
+            updateMark(stabilizes: model.answerID != nil && !firstAnswer)
         } else if previousTitle != model.title, progress != nil {
             updateProgressAccessibilityLabel()
         }
