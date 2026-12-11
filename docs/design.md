@@ -170,6 +170,7 @@ blended toward `labelColor`, not fixed colours.
 | Token | Value | Use |
 |---|---|---|
 | `Fill.hover` | `NSColor.quaternarySystemFill` | pointer hover on chrome |
+| `Fill.field` | `NSColor.quaternarySystemFill` | the quiet fill behind the quick-connect search field |
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
 | `Fill.selected` | `NSColor.tertiarySystemFill` | the selected quick-connect row |
 | `Fill.headerControlHover` | 0.06 | how far the card's live paper moves toward `labelColor` under a hovered pane header control |
@@ -730,10 +731,14 @@ settles in about 0.4 s; the token is the pace people perceive.
   nor darker than the system material.
 - One native `NSSearchField`, `controlSize = .large` and
   `focusRingType = .none`, with the placeholder `user@host or a saved host`.
-  It keeps the system bezel and the magnifier and has no custom fill, layer
-  colour or border. It accepts `user@host`, `user@host:port`, `ssh://user@host`
-  (with an optional port) and a saved host name. The field is the first
-  responder and the only text control.
+  It is borderless, keeps the native magnifier and text inset, and sits on the
+  quiet `Fill.field` fill, so the near-black system bezel does not return. The
+  field fills the panel's content width at the `Space.m` inset; its fill is a
+  half-height capsule that follows the field's own height. The cell's search
+  text rect also places the field editor, so the placeholder and the typed
+  text start after the magnifier. It accepts `user@host`, `user@host:port`,
+  `ssh://user@host` (with an optional port) and a saved host name. The field is
+  the first responder and the only text control.
 - Below the field one row slot of `Height.quickConnectRow` (28) is always
   reserved. With nothing typed the slot holds one centred line in
   `Font.callout` and `secondaryLabelColor` that says

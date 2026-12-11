@@ -47,6 +47,8 @@ public final class QuickConnectPanel: NSWindowController {
 
     private let stack = NSStackView()
     private let searchField = NSSearchField()
+    private let fieldContainer = NSView()
+    private let fieldFill = NSBox()
     private let hintLabel = NSTextField(labelWithString: "")
     private let slotView = NSView()
     private let tableView = NSTableView()
@@ -124,6 +126,10 @@ public final class QuickConnectPanel: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     // MARK: Presentation
 
     /// Anchor below the key window's top so the panel hangs over the pane, or
@@ -138,6 +144,8 @@ public final class QuickConnectPanel: NSWindowController {
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
+        alignFieldEditorText()
+        updateFieldFillGeometry()
     }
 
     static func origin(for size: NSSize, below anchor: NSWindow) -> NSPoint {
@@ -280,16 +288,61 @@ public final class QuickConnectPanel: NSWindowController {
         searchField.focusRingType = .none
         searchField.isBordered = false
         searchField.drawsBackground = false
-        searchField.wantsLayer = true
-        searchField.layer?.cornerCurve = .continuous
-        searchField.layer?.cornerRadius = DesignTokens.Height.quickConnectRow / 2
-        window?.effectiveAppearance.performAsCurrentDrawingAppearance {
-            searchField.layer?.backgroundColor = DesignTokens.Fill.field.cgColor
-        }
         searchField.placeholderString = "user@host or a saved host"
         searchField.delegate = self
         searchField.setAccessibilityLabel("Quick connect destination")
         searchField.setAccessibilityIdentifier("quick-connect.field")
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(searchFieldDidBeginEditing(_:)),
+            name: NSControl.textDidBeginEditingNotification,
+            object: searchField
+        )
+
+        // The background is a system box instead of the search field's layer,
+        // so its dynamic token resolves in the appearance it is drawn in.
+        // A borderless search field draws no bezel; the quiet fill spans the
+        // whole field inside the panel's standard inset.
+        fieldFill.boxType = .custom
+        fieldFill.titlePosition = .noTitle
+        fieldFill.borderWidth = 0
+        fieldFill.fillColor = DesignTokens.Fill.field
+        fieldFill.cornerRadius = searchField.fittingSize.height / 2
+        fieldFill.translatesAutoresizingMaskIntoConstraints = false
+        fieldFill.setAccessibilityElement(false)
+        fieldFill.setAccessibilityIdentifier("quick-connect.field.fill")
+
+        // Auto Layout aligns a view's alignment rect, and a search field's is
+        // inside its visible frame. Offset the constraints by those insets so
+        // the field's visible frame fills the container exactly and its fill
+        // keeps the same width as the panel's other content.
+        fieldContainer.translatesAutoresizingMaskIntoConstraints = false
+        fieldContainer.addSubview(fieldFill)
+        fieldContainer.addSubview(searchField)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        let fieldInsets = searchField.alignmentRectInsets
+        NSLayoutConstraint.activate([
+            fieldFill.leadingAnchor.constraint(equalTo: fieldContainer.leadingAnchor),
+            fieldFill.trailingAnchor.constraint(equalTo: fieldContainer.trailingAnchor),
+            fieldFill.topAnchor.constraint(equalTo: fieldContainer.topAnchor),
+            fieldFill.bottomAnchor.constraint(equalTo: fieldContainer.bottomAnchor),
+            searchField.leadingAnchor.constraint(
+                equalTo: fieldContainer.leadingAnchor,
+                constant: fieldInsets.left
+            ),
+            searchField.trailingAnchor.constraint(
+                equalTo: fieldContainer.trailingAnchor,
+                constant: -fieldInsets.right
+            ),
+            searchField.topAnchor.constraint(
+                equalTo: fieldContainer.topAnchor,
+                constant: fieldInsets.top
+            ),
+            searchField.bottomAnchor.constraint(
+                equalTo: fieldContainer.bottomAnchor,
+                constant: -fieldInsets.bottom
+            ),
+        ])
 
         hintLabel.font = DesignTokens.Font.callout
         hintLabel.textColor = DesignTokens.Text.secondary
@@ -356,7 +409,7 @@ public final class QuickConnectPanel: NSWindowController {
             right: DesignTokens.Space.m
         )
         stack.setAccessibilityIdentifier("quick-connect.panel")
-        stack.addArrangedSubview(searchField)
+        stack.addArrangedSubview(fieldContainer)
         stack.addArrangedSubview(slotView)
         stack.widthAnchor.constraint(
             equalToConstant: DesignTokens.QuickConnect.width
@@ -401,11 +454,43 @@ public final class QuickConnectPanel: NSWindowController {
         hintLabel.stringValue = hint ?? ""
         hintLabel.isHidden = hint == nil
         stack.layoutSubtreeIfNeeded()
+        updateFieldFillGeometry()
         scrollView.tile()
         tableView.tile()
         tableView.reloadData()
         syncSelection()
         updatePanelSize()
+    }
+
+    /// The fill follows the field's own height, so its ends stay a half-height
+    /// capsule at every text metric instead of using a row token.
+    private func updateFieldFillGeometry() {
+        let height = searchField.bounds.height > 0
+            ? searchField.bounds.height
+            : searchField.fittingSize.height
+        let radius = height / 2
+        if abs(fieldFill.cornerRadius - radius) > 0.01 {
+            fieldFill.cornerRadius = radius
+        }
+    }
+
+    /// A borderless search field places its field editor on the whole frame,
+    /// so the editable text and the placeholder lose the cell's search-text
+    /// inset. Apply the text rect AppKit already computes for the cell, which
+    /// starts after the magnifier.
+    private func alignFieldEditorText() {
+        guard let cell = searchField.cell as? NSSearchFieldCell,
+              let editor = searchField.currentEditor() as? NSTextView
+        else { return }
+        let textRect = cell.searchTextRect(forBounds: searchField.bounds)
+        let inset = NSSize(width: textRect.minX, height: textRect.minY)
+        if editor.textContainerInset != inset {
+            editor.textContainerInset = inset
+        }
+    }
+
+    @objc private func searchFieldDidBeginEditing(_ notification: Notification) {
+        alignFieldEditorText()
     }
 
     private func syncSelection() {
