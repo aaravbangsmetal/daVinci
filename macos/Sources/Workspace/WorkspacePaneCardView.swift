@@ -931,6 +931,10 @@ final class WorkspacePaneCardView: NSView {
     var progressSpinnerIsRunningForChecks: Bool {
         header.activityRunningForChecks
     }
+    /// How often the poll rebuilt the program slot, for checks.
+    var programMarkAssignmentsForChecks: Int {
+        header.programMarkAssignmentsForChecks
+    }
     /// The header's right-click menu, for checks.
     var headerContextMenu: NSMenu { header.contextMenuForTesting }
     /// The path label's tooltip, for checks.
@@ -1346,7 +1350,8 @@ enum ProgramIconCache {
 }
 
 /// What a program's progress report becomes in the header. A percent turns
-/// into the small circular indicator; without one, the native spinner runs.
+/// into the small circular indicator; only the `indeterminate` state is a
+/// spinner. A report without either value is not a loading mark.
 private struct ProgressPresentation: Equatable {
     var indeterminate = false
     var percent: Int?
@@ -1360,13 +1365,24 @@ private struct ProgressPresentation: Equatable {
         case .indeterminate:
             indeterminate = true
         case .normal, .error, .paused:
-            if let value = progress.percent {
-                percent = value
-            } else {
-                indeterminate = true
-            }
+            percent = progress.percent
         }
     }
+
+    /// True when the header has a value to draw.
+    var showsMark: Bool { indeterminate || percent != nil }
+}
+
+/// The value in the header's one leading slot. The slot is rebuilt only when
+/// this value changes, so a poll that carries the same program facts leaves
+/// the spinner and the ring host untouched.
+private enum ProgramMark: Equatable {
+    case none
+    case spinner(ProgressPresentation)
+    case ring(ProgressPresentation)
+    case browser
+    case icon(String)
+    case iconLoading(String)
 }
 
 /// The title line: the program's progress or icon, its title, the folder,
@@ -1429,12 +1445,17 @@ private final class WorkspacePaneHeaderView: NSView {
     /// The value the determinate ring's SwiftUI host currently shows. An
     /// unchanged value must not replace the host and restart its animation.
     private var ringPresentation: ProgressPresentation?
+    /// The value the leading slot currently shows. A poll that keeps the
+    /// program's facts must not rebuild it.
+    private var appliedMark: ProgramMark?
     /// How often a poll replaced the determinate ring's SwiftUI host, for the
     /// progress checks. An unchanged value must never raise it.
     private(set) var progressRootViewAssignmentsForChecks = 0
     /// The indeterminate spinner's start and stop counts, for checks.
     private(set) var progressSpinnerStartsForChecks = 0
     private(set) var progressSpinnerStopsForChecks = 0
+    /// How often the header rebuilt the leading slot, for the program checks.
+    private(set) var programMarkAssignmentsForChecks = 0
     /// The spinner's real animation state, for checks.
     var activityRunningForChecks: Bool { activityRunning }
     /// The card's live paper, so a control's fill follows a tone change.
@@ -1570,11 +1591,14 @@ private final class WorkspacePaneHeaderView: NSView {
         NSLayoutConstraint.activate([
             activity.leadingAnchor.constraint(equalTo: markHost.leadingAnchor),
             activity.centerYAnchor.constraint(equalTo: markHost.centerYAnchor),
+            activity.widthAnchor.constraint(equalToConstant: chrome.programIconSize),
+            activity.heightAnchor.constraint(equalToConstant: chrome.programIconSize),
         ])
 
         // A small circular determinate indicator, from the system control.
         progressHost.translatesAutoresizingMaskIntoConstraints = false
         progressHost.setAccessibilityElement(false)
+        progressHost.setAccessibilityHidden(true)
         progressHost.setAccessibilityIdentifier("pane.header.progress")
         markHost.addSubview(progressHost)
         NSLayoutConstraint.activate([
@@ -1745,57 +1769,53 @@ private final class WorkspacePaneHeaderView: NSView {
     }
 
     /// One leading slot, in the order the program owns it: its progress, its
-    /// own bundle icon, a browser's globe, or nothing.
+    /// own bundle icon, a browser's globe, or nothing. It is rebuilt only when
+    /// `currentMark()` changes.
     private func updateMark() {
+        let mark = currentMark()
+        guard mark != appliedMark else { return }
+        appliedMark = mark
+        programMarkAssignmentsForChecks += 1
         let chrome = WorkspaceChrome.current
+
         programIcon.isHidden = true
         programIcon.image = nil
         browserMarkImage.isHidden = true
-
-        if let progress {
-            let presentation = ProgressPresentation(progress)
-            let label = progressAccessibilityLabel(presentation)
-            if let percent = presentation.percent, !presentation.indeterminate {
-                activity.isHidden = true
-                activity.setAccessibilityElement(false)
-                progressIsIndeterminate = false
-                // Replacing the host destroys the SwiftUI ring and restarts
-                // its animation, so it happens once per new value, never for
-                // a poll that carries the value already shown.
-                if ringPresentation != presentation {
-                    progressHost.rootView = AnyView(
-                        progressView(percent: percent, paused: presentation.paused)
-                    )
-                    ringPresentation = presentation
-                    progressRootViewAssignmentsForChecks += 1
-                }
-                progressHost.isHidden = false
-                progressHost.setAccessibilityElement(true)
-                progressHost.setAccessibilityRole(.progressIndicator)
-                progressHost.setAccessibilityLabel(label)
-                progressHost.setAccessibilityValue("\(percent) percent")
-            } else {
-                progressHost.isHidden = true
-                progressHost.setAccessibilityElement(false)
-                ringPresentation = nil
-                progressIsIndeterminate = true
-                activity.isHidden = false
-                activity.setAccessibilityElement(true)
-                activity.setAccessibilityLabel(label)
-            }
-            updateSlotWidth(chrome.programIconSize)
-            syncActivityAnimation()
-            return
-        }
-
         activity.isHidden = true
         activity.setAccessibilityElement(false)
         progressHost.isHidden = true
         progressHost.setAccessibilityElement(false)
+        progressHost.setAccessibilityHidden(true)
         progressIsIndeterminate = false
         ringPresentation = nil
 
-        if kind == .browser {
+        switch mark {
+        case .spinner(let presentation):
+            progressIsIndeterminate = true
+            activity.isHidden = false
+            activity.setAccessibilityElement(true)
+            activity.setAccessibilityLabel(progressAccessibilityLabel(presentation))
+            updateSlotWidth(chrome.programIconSize)
+        case .ring(let presentation):
+            let percent = presentation.percent ?? 0
+            // Replacing the host destroys the SwiftUI ring and restarts its
+            // animation, so it happens once per new value, never for a poll
+            // that carries the value already shown.
+            if ringPresentation != presentation {
+                progressHost.rootView = AnyView(
+                    progressView(percent: percent, paused: presentation.paused)
+                )
+                ringPresentation = presentation
+                progressRootViewAssignmentsForChecks += 1
+            }
+            progressHost.isHidden = false
+            progressHost.setAccessibilityElement(true)
+            progressHost.setAccessibilityHidden(false)
+            progressHost.setAccessibilityRole(.progressIndicator)
+            progressHost.setAccessibilityLabel(progressAccessibilityLabel(presentation))
+            progressHost.setAccessibilityValue("\(percent) percent")
+            updateSlotWidth(chrome.programIconSize)
+        case .browser:
             browserMarkImage.image = NSImage(
                 systemSymbolName: "globe",
                 accessibilityDescription: nil
@@ -1806,28 +1826,44 @@ private final class WorkspacePaneHeaderView: NSView {
             )
             browserMarkImage.isHidden = false
             updateSlotWidth(chrome.programIconSize)
-            syncActivityAnimation()
-            return
-        }
-
-        let bundledProgram = ProgramIconCache.bundlePath(forExecutable: executablePath) != nil
-        guard bundledProgram else {
-            updateSlotWidth(0)
-            syncActivityAnimation()
-            return
-        }
-        // Reserve the slot while the icon loads, so the title does not move
-        // when it arrives. Only an app-bundle executable gets an icon.
-        if let icon = ProgramIconCache.iconIfCached(forExecutable: executablePath) {
-            programIcon.image = icon
-            programIcon.isHidden = false
-        } else {
+        case .icon:
+            if let icon = ProgramIconCache.iconIfCached(forExecutable: executablePath) {
+                programIcon.image = icon
+                programIcon.isHidden = false
+            }
+            updateSlotWidth(chrome.programIconSize)
+        case .iconLoading:
+            // Reserve the slot while the bundle icon loads, so the title does
+            // not move when it arrives.
             _ = ProgramIconCache.icon(forExecutable: executablePath) { [weak self] in
                 self?.updateMark()
             }
+            updateSlotWidth(chrome.programIconSize)
+        case .none:
+            updateSlotWidth(0)
         }
-        updateSlotWidth(chrome.programIconSize)
         syncActivityAnimation()
+    }
+
+    /// The slot's current value, from the program's facts only. A progress
+    /// report without a drawable value falls through to the program's own
+    /// icon, so a bare state is never mistaken for loading.
+    private func currentMark() -> ProgramMark {
+        if let progress {
+            let presentation = ProgressPresentation(progress)
+            if presentation.showsMark {
+                return presentation.indeterminate
+                    ? .spinner(presentation)
+                    : .ring(presentation)
+            }
+        }
+        if kind == .browser { return .browser }
+        guard let bundle = ProgramIconCache.bundlePath(forExecutable: executablePath) else {
+            return .none
+        }
+        return ProgramIconCache.iconIfCached(forExecutable: executablePath) == nil
+            ? .iconLoading(bundle)
+            : .icon(bundle)
     }
 
     private func progressView(percent: Int, paused: Bool) -> some View {
@@ -1846,8 +1882,9 @@ private final class WorkspacePaneHeaderView: NSView {
     private func updateProgressAccessibilityLabel() {
         guard let progress else { return }
         let presentation = ProgressPresentation(progress)
+        guard presentation.showsMark else { return }
         let label = progressAccessibilityLabel(presentation)
-        if presentation.indeterminate || presentation.percent == nil {
+        if presentation.indeterminate {
             activity.setAccessibilityLabel(label)
         } else {
             progressHost.setAccessibilityLabel(label)
