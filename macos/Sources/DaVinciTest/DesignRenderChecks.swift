@@ -59,6 +59,10 @@ enum DesignRenderChecks {
             progressPollProblems()
         )
         report(
+            "pane progress: one control spans a whole progress run",
+            markContinuityProblems()
+        )
+        report(
             "pane program: the mark follows only the program's own state",
             programMarkProblems()
         )
@@ -2595,8 +2599,15 @@ enum DesignRenderChecks {
         ringCard.apply(header: header, zoomed: false)
         ringCard.layoutSubtreeIfNeeded()
         let firstAssignments = ringCard.progressRootViewAssignmentsForChecks
-        if firstAssignments != 1 {
-            problems.append("the first value drew \(firstAssignments) rings, want 1")
+        if firstAssignments != 0 {
+            problems.append("the first value replaced the ring host \(firstAssignments) times")
+        }
+        let firstUpdates = ringCard.progressRingUpdatesForChecks
+        if firstUpdates != 1 || ringCard.progressRingPercentForChecks != 40 {
+            problems.append(
+                "the first value applied \(firstUpdates) updates and shows "
+                    + "\(ringCard.progressRingPercentForChecks.map(String.init) ?? "nil") percent"
+            )
         }
         // Consecutive answers that keep the percent; only the program's title
         // moves, as a program that animates its title does.
@@ -2610,6 +2621,11 @@ enum DesignRenderChecks {
             problems.append(
                 "\(steadyAssignments - firstAssignments) repaints for a value that did not change"
             )
+        }
+        if ringCard.progressRingUpdatesForChecks != firstUpdates
+            || ringCard.progressRingPercentForChecks != 40
+        {
+            problems.append("an unchanged value touched the ring")
         }
         let ringLabel = progressIndicator(in: ringCard)?.accessibilityLabel() ?? "nil"
         if !ringLabel.contains("codex 7") {
@@ -2626,9 +2642,17 @@ enum DesignRenderChecks {
         ringCard.apply(header: header, zoomed: false)
         ringCard.layoutSubtreeIfNeeded()
         let changedAssignments = ringCard.progressRootViewAssignmentsForChecks
-        if changedAssignments != firstAssignments + 1 {
+        if changedAssignments != firstAssignments {
             problems.append(
-                "a new value repainted \(changedAssignments - firstAssignments) times, want 1"
+                "a new value rebuilt the ring \(changedAssignments - firstAssignments) times"
+            )
+        }
+        if ringCard.progressRingUpdatesForChecks != firstUpdates + 1
+            || ringCard.progressRingPercentForChecks != 55
+        {
+            problems.append(
+                "a new value did not update the one ring in place: "
+                    + "\(ringCard.progressRingPercentForChecks.map(String.init) ?? "nil") percent"
             )
         }
 
@@ -2668,6 +2692,163 @@ enum DesignRenderChecks {
         let spinnerLabel = activityIndicator(in: spinnerCard)?.accessibilityLabel() ?? "nil"
         if !spinnerLabel.contains("codex spinner 7") {
             problems.append("the spinner's spoken name did not follow the title: \(spinnerLabel)")
+        }
+        return problems
+    }
+
+    /// A program's progress run keeps one control alive. Twenty answers that
+    /// keep the indeterminate state never start, stop or hide the spinner
+    /// again, an alternating state never restarts it, and a changing percent
+    /// updates one ring in place instead of rebuilding its host.
+    static func markContinuityProblems() -> [String] {
+        var problems: [String] = []
+        let size = NSRect(x: 0, y: 0, width: 600, height: 400)
+
+        func makeCard(_ low: UInt64) -> WorkspacePaneCardView {
+            let card = WorkspacePaneCardView(
+                pane: WorkspaceID(high: 0, low: low),
+                style: WorkspacePaneCardStyle.standard
+            )
+            card.frame = size
+            return card
+        }
+        func spinnerShows(_ card: WorkspacePaneCardView) -> Bool {
+            guard let spinner = activityIndicator(in: card) else { return false }
+            return !spinner.isHidden && spinner.alphaValue > 0
+        }
+        func markShows(_ card: WorkspacePaneCardView) -> Bool {
+            spinnerShows(card) || progressIndicator(in: card)?.isHidden == false
+        }
+
+        // One indeterminate answer repeated 20 times: one start, no stop, and
+        // the spinner stays visible in the leading slot.
+        let steady = makeCard(31)
+        var header = WorkspacePaneHeader(
+            title: "Inspect repository purpose",
+            executable: "/usr/local/bin/codex",
+            progress: WorkspacePaneProgress(state: .indeterminate)
+        )
+        steady.apply(header: header, zoomed: false)
+        steady.layoutSubtreeIfNeeded()
+        if steady.progressSpinnerStartsForChecks != 1
+            || steady.progressSpinnerStopsForChecks != 0
+        {
+            problems.append("the first indeterminate answer did not start one spinner")
+        }
+        for tick in 0..<20 {
+            header.title = "Inspect repository purpose \(tick)"
+            steady.apply(header: header, zoomed: false)
+            steady.layoutSubtreeIfNeeded()
+            if !spinnerShows(steady) {
+                problems.append("the spinner was hidden on answer \(tick)")
+            }
+        }
+        if steady.progressSpinnerStartsForChecks != 1
+            || steady.progressSpinnerStopsForChecks != 0
+        {
+            problems.append(
+                "twenty unchanged answers started the spinner "
+                    + "\(steady.progressSpinnerStartsForChecks) times and stopped it "
+                    + "\(steady.progressSpinnerStopsForChecks) times"
+            )
+        }
+
+        // Alternating indeterminate and determinate answers in one run: the
+        // spinner is started once and never stopped, and every answer still
+        // carries a mark in the leading slot.
+        let alternating = makeCard(32)
+        var alternatingHeader = WorkspacePaneHeader(
+            title: "Inspect repository purpose",
+            executable: "/usr/local/bin/codex",
+            progress: WorkspacePaneProgress(state: .indeterminate)
+        )
+        alternating.apply(header: alternatingHeader, zoomed: false)
+        alternating.layoutSubtreeIfNeeded()
+        for tick in 0..<20 {
+            let determinate = tick.isMultiple(of: 2)
+            alternatingHeader.progress = WorkspacePaneProgress(
+                state: determinate ? .normal : .indeterminate,
+                percent: determinate ? 10 + tick : nil
+            )
+            alternating.apply(header: alternatingHeader, zoomed: false)
+            alternating.layoutSubtreeIfNeeded()
+            if !markShows(alternating) {
+                problems.append("the alternating run left no mark on answer \(tick)")
+            }
+            if determinate {
+                if progressIndicator(in: alternating)?.isHidden != false {
+                    problems.append("the alternating run hid the ring on answer \(tick)")
+                }
+                if alternating.progressRingPercentForChecks != 10 + tick {
+                    problems.append(
+                        "the alternating run's ring shows "
+                            + "\(alternating.progressRingPercentForChecks.map(String.init) ?? "nil")"
+                            + " at \(10 + tick) percent"
+                    )
+                }
+            } else if !spinnerShows(alternating) {
+                problems.append("the alternating run hid the spinner on answer \(tick)")
+            }
+        }
+        if alternating.progressSpinnerStartsForChecks != 1 {
+            problems.append(
+                "the alternating run started the spinner "
+                    + "\(alternating.progressSpinnerStartsForChecks) times"
+            )
+        }
+        if alternating.progressSpinnerStopsForChecks != 0 {
+            problems.append(
+                "the alternating run stopped the spinner "
+                    + "\(alternating.progressSpinnerStopsForChecks) times"
+            )
+        }
+        alternatingHeader.progress = nil
+        alternating.apply(header: alternatingHeader, zoomed: false)
+        alternating.layoutSubtreeIfNeeded()
+        if alternating.progressSpinnerStopsForChecks != 1 {
+            problems.append(
+                "the end of the run stopped the spinner "
+                    + "\(alternating.progressSpinnerStopsForChecks) times, want 1"
+            )
+        }
+        if markShows(alternating) {
+            problems.append("the ended run kept a progress mark")
+        }
+
+        // Twenty distinct percents update one ring; none of them replaces the
+        // SwiftUI host that carries the ring.
+        let ring = makeCard(33)
+        var ringHeader = WorkspacePaneHeader(
+            title: "Inspect repository purpose",
+            executable: "/usr/local/bin/codex",
+            progress: WorkspacePaneProgress(state: .normal, percent: 1)
+        )
+        ring.apply(header: ringHeader, zoomed: false)
+        ring.layoutSubtreeIfNeeded()
+        let ringBuilds = ring.progressRootViewAssignmentsForChecks
+        let ringUpdates = ring.progressRingUpdatesForChecks
+        for percent in 2...21 {
+            ringHeader.progress = WorkspacePaneProgress(state: .normal, percent: percent)
+            ring.apply(header: ringHeader, zoomed: false)
+            ring.layoutSubtreeIfNeeded()
+            if progressIndicator(in: ring)?.isHidden != false {
+                problems.append("the ring was hidden at percent \(percent)")
+            }
+            if ring.progressRingPercentForChecks != percent {
+                problems.append(
+                    "the ring shows "
+                        + "\(ring.progressRingPercentForChecks.map(String.init) ?? "nil")"
+                        + " at \(percent) percent"
+                )
+            }
+        }
+        let ringRebuilds = ring.progressRootViewAssignmentsForChecks - ringBuilds
+        if ringRebuilds != 0 {
+            problems.append("twenty new values rebuilt the ring \(ringRebuilds) times")
+        }
+        let ringValueUpdates = ring.progressRingUpdatesForChecks - ringUpdates
+        if ringValueUpdates != 20 {
+            problems.append("twenty new values applied \(ringValueUpdates) ring updates")
         }
         return problems
     }
