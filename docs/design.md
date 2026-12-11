@@ -209,6 +209,7 @@ connected stays quiet.
 | `textTertiary` | `NSColor.tertiaryLabelColor` |
 | `textQuaternary` | `NSColor.quaternaryLabelColor` |
 | `textDisabled` | `NSColor.disabledControlTextColor` |
+| `textLink` | `NSColor.linkColor` |
 
 ### Type
 
@@ -924,17 +925,20 @@ or the empty pane paper while the first frame arrives.
   time; Command-W and Escape close it.
 - Content, top to bottom and centred: the app icon
   (`NSApp.applicationIconImage`, the generic icon) at `About.icon` (64); the
-  name in `Font.aboutTitle`; `Version <short version> (<build>)` in
-  `Font.callout` and `secondaryLabelColor`; the local daemon's version as
-  `davincid <version>` in `Font.caption1` and `secondaryLabelColor`, only when
-  the connected daemon reports one; and one bordered `Star on GitHub` button
-  with the `star` SF Symbol.
-- The button opens `AppLinks.repository`, the single repository URL constant.
-  It opens the page; starring itself needs a signed-in GitHub session.
-- No paragraph, licence line, marketing copy or copy-version action. The
-  Developer settings pane copies diagnostics.
+  name in `Font.aboutTitle`; `Version <short version>` in `Font.callout` and
+  `secondaryLabelColor`; the local daemon's version as `Server <version>` in
+  `Font.callout` and `secondaryLabelColor`, only when the running daemon
+  reports one; a `What's new` link in `Font.callout` and `Text.link` that
+  opens `AppLinks.releaseNotes`; and one bordered `Copy Version Info` button
+  with the `doc.on.doc` document glyph.
+- The link is a borderless `NSButton` with the link colour, the pointing-hand
+  cursor and the link accessibility role. The copy button writes exactly the
+  version lines shown to the general pasteboard.
+- No paragraph, licence line, marketing copy, repository button or star
+  control.
 - The window content is `About.width` (300) wide with `Space.xxl` padding; it
-  resizes to its fitting height after the optional daemon line resolves.
+  resizes to its fitting height after the optional daemon line resolves and
+  keeps its centre.
 
 ### Menus and shortcuts
 
