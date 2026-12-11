@@ -552,8 +552,10 @@ settles in about 0.4 s; the token is the pace people perceive.
     the program's icon or stays empty, so a bare state never reads as
     loading. Its VoiceOver label is "<program>, <percent>
     percent" or "<program>, in progress". The slot is reserved while the
-    indicator is present. A pane that reports progress is polled at
-    `Poll.paneProgress` until it stops.
+    indicator is present. While a program works, the slot keeps one kind: a
+    kind that differs must hold for two consecutive `pane.info` answers before
+    it is drawn, and a poll that keeps the kind touches no control. A pane
+    that reports progress is polled at `Poll.paneProgress` until it stops.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.

@@ -66,6 +66,10 @@ enum DesignRenderChecks {
             "pane program: the mark follows only the program's own state",
             programMarkProblems()
         )
+        report(
+            "pane program: one kind holds across alternating answers",
+            programMarkStabilityProblems()
+        )
 
         for appearance in Appearance.allCases {
             for panes in 1...5 {
@@ -2515,6 +2519,227 @@ enum DesignRenderChecks {
         return problems
     }
 
+    /// The mark's kind is one thing while the program works. A coding-agent
+    /// CLI and a helper it spawns alternate the reported executable and
+    /// progress on successive polls; the header counts `pane.info` answers,
+    /// so one odd answer never changes the drawn kind. A new kind settles on
+    /// the second consecutive answer, and a plain program never draws one.
+    static func programMarkStabilityProblems() -> [String] {
+        var problems: [String] = []
+        let size = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let cli = "/usr/local/bin/assistant"
+        let helper = "/usr/local/bin/helper"
+
+        func makeCard(_ low: UInt64) -> WorkspacePaneCardView {
+            let card = WorkspacePaneCardView(
+                pane: WorkspaceID(high: 0, low: low),
+                style: WorkspacePaneCardStyle.standard
+            )
+            card.frame = size
+            return card
+        }
+        func apply(
+            _ card: WorkspacePaneCardView,
+            executable: String?,
+            progress: WorkspacePaneProgress?,
+            answer: UInt64
+        ) {
+            card.apply(
+                header: WorkspacePaneHeader(
+                    title: "Inspect repository purpose",
+                    executable: executable,
+                    progress: progress,
+                    answerID: answer
+                ),
+                zoomed: false
+            )
+            card.layoutSubtreeIfNeeded()
+        }
+
+        // The CLI reports indeterminate progress and runs a helper in the
+        // foreground; the daemon then reports the helper and no progress for
+        // one poll before the CLI returns. Every answer is counted, so the
+        // single helper poll is a candidate that is dropped by the next CLI
+        // answer.
+        let alternating = makeCard(41)
+        var answer: UInt64 = 1
+        apply(alternating, executable: cli, progress: .init(state: .indeterminate), answer: answer)
+        answer += 1
+        let alternatingStarts = alternating.progressSpinnerStartsForChecks
+        let alternatingStops = alternating.progressSpinnerStopsForChecks
+        let alternatingAssignments = alternating.programMarkAssignmentsForChecks
+        let alternatingTransitions = alternating.programMarkTransitionsForChecks
+        if alternating.programMarkKindForChecks != "spinner" {
+            problems.append(
+                "the first indeterminate answer drew \(alternating.programMarkKindForChecks ?? "nil")"
+            )
+        }
+        for tick in 0..<24 {
+            let isCLI = tick.isMultiple(of: 2)
+            apply(
+                alternating,
+                executable: isCLI ? cli : helper,
+                progress: isCLI ? .init(state: .indeterminate) : nil,
+                answer: answer
+            )
+            answer += 1
+            if alternating.programMarkKindForChecks != "spinner" {
+                problems.append(
+                    "alternating answer \(tick) changed the kind to "
+                        + "\(alternating.programMarkKindForChecks ?? "nil")"
+                )
+            }
+            if alternating.headerMarkFrame.isEmpty {
+                problems.append("alternating answer \(tick) left no leading slot")
+            }
+            if let spinner = activityIndicator(in: alternating), spinner.isHidden {
+                problems.append("alternating answer \(tick) hid the spinner")
+            }
+        }
+        if alternating.progressSpinnerStartsForChecks != alternatingStarts {
+            problems.append(
+                "the alternating answers started the spinner "
+                    + "\(alternating.progressSpinnerStartsForChecks - alternatingStarts) more times"
+            )
+        }
+        if alternating.progressSpinnerStopsForChecks != alternatingStops {
+            problems.append(
+                "the alternating answers stopped the spinner "
+                    + "\(alternating.progressSpinnerStopsForChecks - alternatingStops) times"
+            )
+        }
+        if alternating.programMarkAssignmentsForChecks != alternatingAssignments {
+            problems.append(
+                "the alternating answers rebuilt the slot "
+                    + "\(alternating.programMarkAssignmentsForChecks - alternatingAssignments) times"
+            )
+        }
+        if alternating.programMarkTransitionsForChecks != alternatingTransitions {
+            problems.append(
+                "the alternating answers changed the mark kind "
+                    + "\(alternating.programMarkTransitionsForChecks - alternatingTransitions) times"
+            )
+        }
+        let alternatingKinds = alternating.recentProgramMarkKindsForChecks
+        if alternatingKinds.last != "spinner"
+            || alternatingKinds.dropFirst().contains(where: { $0 != "spinner" })
+        {
+            problems.append(
+                "the kind ring drew "
+                    + alternatingKinds.joined(separator: ",")
+            )
+        }
+
+        // A program that alternates indeterminate progress with no report at
+        // all is still one working run: the spinner keeps running and is
+        // never hidden by the absent answer.
+        let progressRun = makeCard(42)
+        answer = 1
+        apply(progressRun, executable: cli, progress: .init(state: .indeterminate), answer: answer)
+        answer += 1
+        let runStarts = progressRun.progressSpinnerStartsForChecks
+        let runStops = progressRun.progressSpinnerStopsForChecks
+        for tick in 0..<24 {
+            let present = tick.isMultiple(of: 2)
+            apply(
+                progressRun,
+                executable: cli,
+                progress: present ? .init(state: .indeterminate) : nil,
+                answer: answer
+            )
+            answer += 1
+            if progressRun.programMarkKindForChecks != "spinner" {
+                problems.append(
+                    "progress answer \(tick) changed the kind to "
+                        + "\(progressRun.programMarkKindForChecks ?? "nil")"
+                )
+            }
+            if !progressRun.progressSpinnerIsRunningForChecks {
+                problems.append("progress answer \(tick) stopped the spinner")
+            }
+            if let spinner = activityIndicator(in: progressRun), spinner.isHidden {
+                problems.append("progress answer \(tick) hid the spinner")
+            }
+        }
+        if progressRun.progressSpinnerStartsForChecks != runStarts {
+            problems.append(
+                "the progress run restarted the spinner "
+                    + "\(progressRun.progressSpinnerStartsForChecks - runStarts) times"
+            )
+        }
+        if progressRun.progressSpinnerStopsForChecks != runStops {
+            problems.append(
+                "the progress run stopped the spinner "
+                    + "\(progressRun.progressSpinnerStopsForChecks - runStops) times"
+            )
+        }
+
+        // A new kind settles on the second consecutive answer, never the
+        // first; a third answer with the same facts touches nothing.
+        let settling = makeCard(43)
+        answer = 1
+        apply(settling, executable: "/bin/zsh", progress: nil, answer: answer)
+        answer += 1
+        if settling.programMarkKindForChecks != "none" {
+            problems.append("a plain program drew \(settling.programMarkKindForChecks ?? "nil")")
+        }
+        apply(settling, executable: cli, progress: .init(state: .indeterminate), answer: answer)
+        answer += 1
+        if settling.programMarkKindForChecks != "none" {
+            problems.append(
+                "one odd answer applied a new kind: "
+                    + "\(settling.programMarkKindForChecks ?? "nil")"
+            )
+        }
+        apply(settling, executable: cli, progress: .init(state: .indeterminate), answer: answer)
+        answer += 1
+        if settling.programMarkKindForChecks != "spinner" {
+            problems.append(
+                "the second matching answer did not settle the kind: "
+                    + "\(settling.programMarkKindForChecks ?? "nil")"
+            )
+        }
+        let settledTransitions = settling.programMarkTransitionsForChecks
+        for _ in 0..<3 {
+            apply(settling, executable: cli, progress: .init(state: .indeterminate), answer: answer)
+            answer += 1
+        }
+        if settling.programMarkTransitionsForChecks != settledTransitions {
+            problems.append("a stable answer changed the mark again")
+        }
+        if settling.progressSpinnerStartsForChecks != 1
+            || settling.progressSpinnerStopsForChecks != 0
+            || !settling.progressSpinnerIsRunningForChecks
+        {
+            problems.append("the settled spinner did not start exactly once")
+        }
+
+        // A plain shell reports no progress and no bundle icon: every answer
+        // draws nothing and never invents a kind.
+        let shell = makeCard(44)
+        for index in 1...5 {
+            apply(shell, executable: "/bin/zsh", progress: nil, answer: UInt64(index))
+            if shell.programMarkKindForChecks != "none" {
+                problems.append(
+                    "plain answer \(index) drew \(shell.programMarkKindForChecks ?? "nil")"
+                )
+            }
+            if !shell.headerMarkFrame.isEmpty {
+                problems.append("plain answer \(index) drew a leading slot")
+            }
+        }
+        if shell.programMarkTransitionsForChecks != 0 {
+            problems.append(
+                "a plain shell changed the mark \(shell.programMarkTransitionsForChecks) times"
+            )
+        }
+        if activityIndicator(in: shell)?.isHidden == false {
+            problems.append("a plain shell runs the spinner")
+        }
+
+        return problems
+    }
+
     /// The header draws only the program's own report: an indeterminate
     /// spinner while the program says the state is indeterminate, a circular
     /// determinate ring when it supplied a percent, or nothing.
@@ -2754,13 +2979,15 @@ enum DesignRenderChecks {
         }
 
         // Alternating indeterminate and determinate answers in one run: the
-        // spinner is started once and never stopped, and every answer still
-        // carries a mark in the leading slot.
+        // kind stays the spinner that the run started with, so the spinner is
+        // never hidden, stopped or restarted. The determinate value is one
+        // odd answer and never becomes a second kind.
         let alternating = makeCard(32)
         var alternatingHeader = WorkspacePaneHeader(
             title: "Inspect repository purpose",
             executable: "/usr/local/bin/codex",
-            progress: WorkspacePaneProgress(state: .indeterminate)
+            progress: WorkspacePaneProgress(state: .indeterminate),
+            answerID: 1
         )
         alternating.apply(header: alternatingHeader, zoomed: false)
         alternating.layoutSubtreeIfNeeded()
@@ -2770,24 +2997,17 @@ enum DesignRenderChecks {
                 state: determinate ? .normal : .indeterminate,
                 percent: determinate ? 10 + tick : nil
             )
+            alternatingHeader.answerID = UInt64(tick + 2)
             alternating.apply(header: alternatingHeader, zoomed: false)
             alternating.layoutSubtreeIfNeeded()
-            if !markShows(alternating) {
-                problems.append("the alternating run left no mark on answer \(tick)")
-            }
-            if determinate {
-                if progressIndicator(in: alternating)?.isHidden != false {
-                    problems.append("the alternating run hid the ring on answer \(tick)")
-                }
-                if alternating.progressRingPercentForChecks != 10 + tick {
-                    problems.append(
-                        "the alternating run's ring shows "
-                            + "\(alternating.progressRingPercentForChecks.map(String.init) ?? "nil")"
-                            + " at \(10 + tick) percent"
-                    )
-                }
-            } else if !spinnerShows(alternating) {
+            if !spinnerShows(alternating) {
                 problems.append("the alternating run hid the spinner on answer \(tick)")
+            }
+            if alternating.programMarkKindForChecks != "spinner" {
+                problems.append(
+                    "the alternating run changed the kind to "
+                        + "\(alternating.programMarkKindForChecks ?? "nil") on answer \(tick)"
+                )
             }
         }
         if alternating.progressSpinnerStartsForChecks != 1 {
@@ -2802,9 +3022,14 @@ enum DesignRenderChecks {
                     + "\(alternating.progressSpinnerStopsForChecks) times"
             )
         }
-        alternatingHeader.progress = nil
-        alternating.apply(header: alternatingHeader, zoomed: false)
-        alternating.layoutSubtreeIfNeeded()
+        // Two quiet answers end the run: the first is a candidate, the
+        // second confirms that the program really stopped reporting.
+        for tick in 0..<2 {
+            alternatingHeader.progress = nil
+            alternatingHeader.answerID = UInt64(22 + tick)
+            alternating.apply(header: alternatingHeader, zoomed: false)
+            alternating.layoutSubtreeIfNeeded()
+        }
         if alternating.progressSpinnerStopsForChecks != 1 {
             problems.append(
                 "the end of the run stopped the spinner "
