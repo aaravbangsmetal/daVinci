@@ -279,6 +279,23 @@ public final class DavinciClient: @unchecked Sendable {
         return (TerminalFrame.from(davinciFrame: frame), dirty)
     }
 
+    /// The program title the view's mirror last applied, as raw untrusted
+    /// bytes bounded by the ABI. Empty when none is set; nil when the view
+    /// is gone. Callers display it and never log it.
+    public func programTitleBytes(streamID: UInt64) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: Self.titleCapacity)
+        var length = 0
+        let status = bytes.withUnsafeMutableBufferPointer { buffer in
+            davinci_client_title(handle, streamID, buffer.baseAddress, buffer.count, &length)
+        }
+        guard status == DAVINCI_OK, length <= bytes.count else { return nil }
+        bytes.removeSubrange(length...)
+        return bytes
+    }
+
+    /// The ABI's title bound: the protocol's 1 KiB title limit.
+    private static let titleCapacity = 1024
+
     private static func check(_ status: davinci_status) throws {
         guard status == DAVINCI_OK else {
             throw DavinciClientError.status(status.rawValue)

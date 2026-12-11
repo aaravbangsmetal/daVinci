@@ -268,6 +268,24 @@ export fn davinci_client_hyperlink_uri(
     return .ok;
 }
 
+export fn davinci_client_title(
+    client: ?*Client,
+    stream_id: u64,
+    buffer: ?[*]u8,
+    capacity: usize,
+    out_len: ?*usize,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const length = out_len orelse return .invalid_argument;
+    var scratch: [protocol.limits.title_max]u8 = undefined;
+    const bytes = value.title(stream_id, &scratch) catch |err| return statusFor(err);
+    length.* = bytes.len;
+    if (buffer == null) return .ok;
+    if (capacity < bytes.len) return .limit_exceeded;
+    if (bytes.len != 0) @memcpy(buffer.?[0..bytes.len], bytes);
+    return .ok;
+}
+
 export fn davinci_client_search(
     client: ?*Client,
     stream_id: u64,

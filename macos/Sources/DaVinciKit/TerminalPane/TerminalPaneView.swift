@@ -25,6 +25,12 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     /// Called when the cell geometry changes, so the host can declare the
     /// pane's new exact grid through its one size path.
     public var onMetricsChanged: (() -> Void)?
+    /// Called with the program's title each time the mirror's title changes,
+    /// or nil when it is cleared. It runs on the frame path, so a program that
+    /// retitles itself many times a second costs at most one call per drawn
+    /// frame.
+    public var onProgramTitleChanged: ((String?) -> Void)?
+    private var programTitleBytes: [UInt8] = []
 
     /// Latest frame projected onto the interaction models. Row identities are
     /// the engine's, so a selection survives output arriving above it.
@@ -89,6 +95,8 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     public func begin(streamID: UInt64) {
         self.streamID = streamID
         resetInteraction()
+        // A new view starts with a new mirror, which has no title yet.
+        updateProgramTitle([])
         surface.invalidateFrame()
     }
 
@@ -543,7 +551,16 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         else { return nil }
         dirtyRows = acquired.1
         apply(frame: acquired.0)
+        if let title = client.programTitleBytes(streamID: streamID) {
+            updateProgramTitle(title)
+        }
         return acquired.0
+    }
+
+    private func updateProgramTitle(_ bytes: [UInt8]) {
+        guard bytes != programTitleBytes else { return }
+        programTitleBytes = bytes
+        onProgramTitleChanged?(bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self))
     }
 
     public func releaseFrame() {}

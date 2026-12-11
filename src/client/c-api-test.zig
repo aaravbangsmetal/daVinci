@@ -193,6 +193,85 @@ test "hyperlink queries return the OSC 8 target, not the visible text" {
     try testing.expect(missing == null);
 }
 
+test "every program title change is readable from the mirror in output order" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    var opening: std.ArrayList(u8) = .empty;
+    defer opening.deinit(allocator);
+    try test_support.appendWelcome(&opening, allocator);
+    try test_support.appendAttachResponse(&opening, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(allocator, view, "hello");
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&opening, allocator, view, stream_id, 0, epoch, snapshot);
+    try memory.push(opening.items);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 5,
+        .transport = memory.transport(),
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+
+    var out: [1024]u8 = undefined;
+    try testing.expectEqual(@as(usize, 0), (try client.title(handle, &out)).len);
+
+    // A program animating its title changes it on every tick. Each change,
+    // delivered one output frame at a time, must be readable before the next.
+    const frames = [_][]const u8{ "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
+    var sequence: u64 = 1;
+    for (frames) |frame| {
+        var expected_buf: [64]u8 = undefined;
+        const expected = try std.fmt.bufPrint(&expected_buf, "{s} Working", .{frame});
+        var output_buf: [80]u8 = undefined;
+        const output = try std.fmt.bufPrint(&output_buf, "\x1b]2;{s}\x07", .{expected});
+        var list: std.ArrayList(u8) = .empty;
+        defer list.deinit(allocator);
+        try test_support.appendOutput(&list, allocator, stream_id, sequence, output);
+        sequence += 1;
+        try memory.push(list.items);
+        try expectTitle(client, handle, expected);
+    }
+
+    // A hostile title is bounded and never split inside a character, whether
+    // the engine keeps it or drops the overlong sequence.
+    var long: std.ArrayList(u8) = .empty;
+    defer long.deinit(allocator);
+    try long.appendSlice(allocator, "\x1b]2;");
+    for (0..1000) |_| try long.appendSlice(allocator, "€");
+    try long.appendSlice(allocator, "\x07");
+    var long_frame: std.ArrayList(u8) = .empty;
+    defer long_frame.deinit(allocator);
+    try test_support.appendOutput(&long_frame, allocator, stream_id, sequence, long.items);
+    sequence += 1;
+    try memory.push(long_frame.items);
+    for (0..200) |_| {
+        try client.app.step(0);
+        const bounded = try client.title(handle, &out);
+        try testing.expect(bounded.len <= out.len);
+        try testing.expect(std.unicode.utf8ValidateSlice(bounded));
+    }
+
+    // A full reset clears the title with the rest of the terminal.
+    var reset: std.ArrayList(u8) = .empty;
+    defer reset.deinit(allocator);
+    try test_support.appendOutput(&reset, allocator, stream_id, sequence, "\x1bc");
+    try memory.push(reset.items);
+    try expectTitle(client, handle, "");
+}
+
+fn expectTitle(client: *core.Client, handle: u64, expected: []const u8) !void {
+    var out: [1024]u8 = undefined;
+    for (0..200) |_| {
+        try client.app.step(0);
+        if (std.mem.eql(u8, try client.title(handle, &out), expected)) return;
+    }
+    try testing.expectEqualStrings(expected, try client.title(handle, &out));
+}
+
 test "restoring a snapshot keeps an explicit hyperlink target" {
     const allocator = testing.allocator;
     const memory = try test_support.Memory.init(allocator);

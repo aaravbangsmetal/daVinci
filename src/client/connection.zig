@@ -347,6 +347,16 @@ pub const Connection = struct {
         return try current.hyperlinkUri(allocator, column, row);
     }
 
+    /// Copy the mirror's latest program title into `out`. No mirror reads as
+    /// no title. Reads under the same lock as output, so the title is the one
+    /// applied with the output already drawn.
+    pub fn title(self: *Connection, out: []u8) ![]u8 {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        const current = self.session.mirror orelse return out[0..0];
+        return try current.title(out);
+    }
+
     /// Scroll the current mirror viewport. Returns false when no mirror
     /// exists yet.
     pub fn scroll(self: *Connection, kind: u32, value: i32) !bool {

@@ -617,6 +617,13 @@ public final class SplitWorkspaceView: NSView {
         }
     }
 
+    /// One pane's header, for a change that touches only that pane, such as
+    /// its program retitling itself on every frame.
+    public func refreshHeader(for pane: WorkspaceID) {
+        guard let headerProvider, let card = cards[pane] else { return }
+        card.apply(header: headerProvider(pane), zoomed: splitLayout.zoomed)
+    }
+
     private func isStructuralChange(from previous: SplitLayout) -> Bool {
         previous.paneIDs != splitLayout.paneIDs
             || previous.zoomed != splitLayout.zoomed
