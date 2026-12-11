@@ -1,21 +1,27 @@
 import AppKit
 import Foundation
 
-/// The app's About window: the generic icon, the name, the bundle's short
-/// version, the running daemon's version when it reports one, a release-notes
-/// link and one copy action. There is no paragraph, licence line or repository
-/// button.
+/// The app's About window: the generic app icon in the left column, and the
+/// name, the version lines and one repository description in the right column,
+/// with the copy and star actions at its bottom trailing edge. It has no
+/// release-notes row, acknowledgements or contribute action.
 @MainActor
 public final class AboutWindowController: NSWindowController {
+    private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: AboutPanel.applicationName)
     private let versionLabel = NSTextField(labelWithString: "")
     private let serverLabel = NSTextField(labelWithString: "")
-    private let releaseNotesButton = NSButton()
+    private let versionStack = NSStackView()
+    private let descriptionLabel = NSTextField(wrappingLabelWithString: "")
+    private let textStack = NSStackView()
     private let copyButton = NSButton()
+    private let starButton = NSButton()
+    private let buttonRow = NSStackView()
+    private let rightColumn = NSView()
+    private let spacer = NSView()
     private let pasteboard: NSPasteboard
-    private let releaseNotesURL: URL?
-    private let openReleaseNotes: @MainActor (URL) -> Void
-    private var linkTrackingArea: NSTrackingArea?
+    private let repositoryURL: URL?
+    private let openRepository: @MainActor (URL) -> Void
     private var hasBeenShown = false
     private var daemonVersion: String?
 
@@ -25,14 +31,14 @@ public final class AboutWindowController: NSWindowController {
         clientVersion: String,
         daemonVersion: String? = nil,
         bundle: Bundle = .main,
-        releaseNotesURL: URL? = AppLinks.releaseNotes,
+        repositoryURL: URL? = AppLinks.repository,
         pasteboard: NSPasteboard = .general,
-        openReleaseNotes: (@MainActor (URL) -> Void)? = nil
+        openRepository: (@MainActor (URL) -> Void)? = nil
     ) {
         self.daemonVersion = Self.cleaned(daemonVersion)
-        self.releaseNotesURL = releaseNotesURL
+        self.repositoryURL = repositoryURL
         self.pasteboard = pasteboard
-        self.openReleaseNotes = openReleaseNotes ?? { url in
+        self.openRepository = openRepository ?? { url in
             NSWorkspace.shared.open(url)
         }
         let window = AboutWindow(
@@ -92,10 +98,10 @@ public final class AboutWindowController: NSWindowController {
 
     /// Every line the window shows, top to bottom.
     public var displayedTexts: [String] {
-        [nameLabel.stringValue] + displayedVersionTexts
+        [nameLabel.stringValue] + displayedVersionTexts + [descriptionLabel.stringValue]
     }
 
-    /// The version lines Copy writes, in the order they are shown.
+    /// The version lines, in the order they are shown.
     public var displayedVersionTexts: [String] {
         var lines = [versionLabel.stringValue]
         if !serverLabel.isHidden {
@@ -104,26 +110,52 @@ public final class AboutWindowController: NSWindowController {
         return lines
     }
 
-    public var copiedVersionText: String {
-        displayedVersionTexts.joined(separator: "\n")
+    public var descriptionText: String { descriptionLabel.stringValue }
+    public var hasServerLine: Bool { !serverLabel.isHidden }
+    public var copyButtonTitle: String { copyButton.title }
+    public var starButtonTitle: String { starButton.title }
+    public var copiedRepositoryText: String {
+        guard let repositoryURL else { return "" }
+        return AboutPanel.repositoryCopyText(repositoryURL: repositoryURL)
     }
 
-    public var hasServerLine: Bool { !serverLabel.isHidden }
-    public var releaseNotesButtonTitle: String { releaseNotesButton.title }
-    public var releaseNotesButtonRole: NSAccessibility.Role? {
-        releaseNotesButton.accessibilityRole()
+    /// A standard push button accepts keyboard focus and Space activates it.
+    public var buttonsAcceptKeyboardFocus: Bool {
+        copyButton.isEnabled
+            && starButton.isEnabled
+            && !copyButton.refusesFirstResponder
+            && !starButton.refusesFirstResponder
     }
-    public var linkTarget: URL? { releaseNotesURL }
-    public var copyButtonTitle: String { copyButton.title }
-    public var copyButtonImage: NSImage? { copyButton.image }
+
+    /// The content frames in the window content's coordinates. The checks use
+    /// them to assert the wide two-column layout.
+    public var contentSize: NSSize? { window?.contentView?.frame.size }
+    public var iconFrameInContent: NSRect { frameInContent(iconView) }
+    public var nameFrameInContent: NSRect { frameInContent(nameLabel) }
+    public var versionFrameInContent: NSRect { frameInContent(versionLabel) }
+    public var descriptionFrameInContent: NSRect { frameInContent(descriptionLabel) }
+    public var copyButtonFrameInContent: NSRect { frameInContent(copyButton) }
+    public var starButtonFrameInContent: NSRect { frameInContent(starButton) }
+    /// The buttons' alignment frames. AppKit draws the focus ring inside the
+    /// button's frame, so the alignment rects are the ones that keep the row's
+    /// spacing and margins.
+    public var copyButtonAlignmentFrameInContent: NSRect {
+        alignmentFrameInContent(copyButton)
+    }
+    public var starButtonAlignmentFrameInContent: NSRect {
+        alignmentFrameInContent(starButton)
+    }
+    /// The action row's alignment frame. AppKit's push buttons draw a focus
+    /// ring inside their frames, so the row is what sits on the margin.
+    public var actionRowFrameInContent: NSRect { frameInContent(buttonRow) }
 
     /// Runs the same actions the user's clicks run.
-    public func performReleaseNotesAction() {
-        releaseNotesButton.performClick(nil)
-    }
-
     public func performCopyAction() {
         copyButton.performClick(nil)
+    }
+
+    public func performStarAction() {
+        starButton.performClick(nil)
     }
 
     // MARK: - Content
@@ -131,95 +163,151 @@ public final class AboutWindowController: NSWindowController {
     private func buildContent(clientVersion: String, bundle: Bundle) {
         guard let window else { return }
 
-        let icon = NSImageView(image: NSApp.applicationIconImage)
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: DesignTokens.About.icon),
-            icon.heightAnchor.constraint(equalToConstant: DesignTokens.About.icon),
-        ])
-        icon.setAccessibilityHidden(true)
+        let margin = DesignTokens.Space.xxxl
+        let columnGap = DesignTokens.Space.xxxl
+        let columnWidth = DesignTokens.About.width - margin * 2
+            - DesignTokens.About.icon - columnGap
+
+        iconView.image = NSApp.applicationIconImage
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.setAccessibilityHidden(true)
 
         nameLabel.font = DesignTokens.Font.aboutTitle
         nameLabel.textColor = DesignTokens.Text.primary
-        nameLabel.alignment = .center
+        nameLabel.alignment = .left
+        nameLabel.maximumNumberOfLines = 1
 
         versionLabel.stringValue = AboutPanel.versionText(
             clientVersion: clientVersion,
             bundle: bundle
         )
-        versionLabel.font = DesignTokens.Font.callout
-        versionLabel.textColor = DesignTokens.Text.secondary
-        versionLabel.alignment = .center
+        configureSecondaryLabel(versionLabel)
 
         serverLabel.font = DesignTokens.Font.callout
         serverLabel.textColor = DesignTokens.Text.secondary
-        serverLabel.alignment = .center
+        serverLabel.alignment = .left
+        serverLabel.maximumNumberOfLines = 1
         serverLabel.stringValue = daemonVersion.map(AboutPanel.serverText(version:)) ?? ""
         serverLabel.isHidden = daemonVersion == nil
 
-        releaseNotesButton.title = "What's new"
-        releaseNotesButton.isBordered = false
-        releaseNotesButton.font = DesignTokens.Font.callout
-        releaseNotesButton.contentTintColor = DesignTokens.Text.link
-        releaseNotesButton.target = self
-        releaseNotesButton.action = #selector(openReleaseNotesPage(_:))
-        releaseNotesButton.isHidden = releaseNotesURL == nil
-        releaseNotesButton.setAccessibilityRole(.link)
-        releaseNotesButton.setAccessibilityLabel("What's new")
-        releaseNotesButton.toolTip = "Open the daVinci release notes"
-        let tracking = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        releaseNotesButton.addTrackingArea(tracking)
-        linkTrackingArea = tracking
+        descriptionLabel.stringValue = repositoryURL.map(AboutPanel.descriptionText)
+            ?? "\(AboutPanel.licenceName) licensed."
+        configureSecondaryLabel(descriptionLabel)
+        descriptionLabel.maximumNumberOfLines = 2
+        descriptionLabel.lineBreakMode = .byWordWrapping
+        descriptionLabel.preferredMaxLayoutWidth = columnWidth
+        descriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        copyButton.title = "Copy Version Info"
-        copyButton.bezelStyle = .push
-        copyButton.controlSize = .regular
-        copyButton.image = NSImage(
-            systemSymbolName: "doc.on.doc",
-            accessibilityDescription: nil
-        )
-        copyButton.imagePosition = .imageLeading
-        copyButton.imageHugsTitle = true
-        copyButton.target = self
-        copyButton.action = #selector(copyVersionInfo(_:))
-        copyButton.setAccessibilityLabel("Copy Version Info")
-        copyButton.toolTip = "Copy the app and server versions"
+        copyButton.title = "Copy Repository Link"
+        configure(copyButton, action: #selector(copyRepositoryLink(_:)))
+        copyButton.toolTip = "Copy the repository URL and the clone command"
+        copyButton.isEnabled = repositoryURL != nil
 
-        let stack = NSStackView(views: [
-            icon, nameLabel, versionLabel, serverLabel, releaseNotesButton, copyButton,
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = DesignTokens.Space.xxs
-        stack.setCustomSpacing(DesignTokens.Space.l, after: icon)
-        stack.setCustomSpacing(DesignTokens.Space.xs, after: nameLabel)
-        stack.setCustomSpacing(DesignTokens.Space.m, after: versionLabel)
-        stack.setCustomSpacing(DesignTokens.Space.m, after: serverLabel)
-        stack.setCustomSpacing(DesignTokens.Space.l, after: releaseNotesButton)
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        starButton.title = "Star on GitHub"
+        configure(starButton, action: #selector(starRepository(_:)))
+        starButton.toolTip = "Open the daVinci repository in your browser"
+        starButton.isEnabled = repositoryURL != nil
+
+        versionStack.orientation = .vertical
+        versionStack.alignment = .leading
+        versionStack.spacing = DesignTokens.Space.xxs
+        versionStack.addArrangedSubview(versionLabel)
+        versionStack.addArrangedSubview(serverLabel)
+
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = DesignTokens.Space.xxs
+        textStack.addArrangedSubview(nameLabel)
+        textStack.addArrangedSubview(versionStack)
+        textStack.addArrangedSubview(descriptionLabel)
+        textStack.setCustomSpacing(DesignTokens.Space.xs, after: nameLabel)
+        textStack.setCustomSpacing(DesignTokens.Space.xl, after: versionStack)
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        buttonRow.orientation = .horizontal
+        buttonRow.alignment = .centerY
+        buttonRow.spacing = DesignTokens.Space.m
+        buttonRow.addArrangedSubview(copyButton)
+        buttonRow.addArrangedSubview(starButton)
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+
+        rightColumn.translatesAutoresizingMaskIntoConstraints = false
+        rightColumn.addSubview(textStack)
+        rightColumn.addSubview(buttonRow)
+
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        rightColumn.addSubview(spacer)
 
         let content = NSView()
-        content.addSubview(stack)
-        let padding = DesignTokens.Space.xxl
+        content.addSubview(iconView)
+        content.addSubview(rightColumn)
+
         NSLayoutConstraint.activate([
             content.widthAnchor.constraint(equalToConstant: DesignTokens.About.width),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: padding),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -padding),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: padding),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -padding),
+            iconView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: margin),
+            iconView.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            iconView.topAnchor.constraint(
+                greaterThanOrEqualTo: content.topAnchor,
+                constant: margin
+            ),
+            iconView.bottomAnchor.constraint(
+                lessThanOrEqualTo: content.bottomAnchor,
+                constant: -margin
+            ),
+            iconView.widthAnchor.constraint(equalToConstant: DesignTokens.About.icon),
+            iconView.heightAnchor.constraint(equalToConstant: DesignTokens.About.icon),
+
+            rightColumn.leadingAnchor.constraint(
+                equalTo: iconView.trailingAnchor,
+                constant: columnGap
+            ),
+            rightColumn.trailingAnchor.constraint(
+                equalTo: content.trailingAnchor,
+                constant: -margin
+            ),
+            rightColumn.topAnchor.constraint(equalTo: content.topAnchor, constant: margin),
+            rightColumn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -margin),
+
+            textStack.topAnchor.constraint(equalTo: rightColumn.topAnchor),
+            textStack.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightColumn.trailingAnchor),
+
+            descriptionLabel.widthAnchor.constraint(lessThanOrEqualToConstant: columnWidth),
+
+            buttonRow.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
+            buttonRow.leadingAnchor.constraint(greaterThanOrEqualTo: rightColumn.leadingAnchor),
+            buttonRow.bottomAnchor.constraint(equalTo: rightColumn.bottomAnchor),
+
+            spacer.topAnchor.constraint(equalTo: textStack.bottomAnchor),
+            spacer.bottomAnchor.constraint(equalTo: buttonRow.topAnchor),
+            spacer.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
+            spacer.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
+            spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: DesignTokens.Space.l),
         ])
         window.contentView = content
         resizeToContent()
     }
 
-    /// Size the window to its content while keeping its centre, so the row
-    /// that arrives after the daemon answers never moves the window.
+    private func configureSecondaryLabel(_ label: NSTextField) {
+        label.font = DesignTokens.Font.callout
+        label.textColor = DesignTokens.Text.secondary
+        label.alignment = .left
+    }
+
+    private func configure(_ button: NSButton, action: Selector) {
+        button.bezelStyle = .push
+        button.controlSize = .regular
+        button.target = self
+        button.action = action
+        button.setAccessibilityLabel(button.title)
+    }
+
+    /// Size the window to its content while keeping its centre. The icon sets
+    /// the minimum height; a daemon version line can make the right column a
+    /// little taller.
     private func resizeToContent() {
         guard let window, let content = window.contentView else { return }
         content.layoutSubtreeIfNeeded()
@@ -235,26 +323,34 @@ public final class AboutWindowController: NSWindowController {
         ))
     }
 
+    private func frameInContent(_ view: NSView) -> NSRect {
+        guard let content = window?.contentView else { return .zero }
+        content.layoutSubtreeIfNeeded()
+        return view.convert(view.bounds, to: content)
+    }
+
+    private func alignmentFrameInContent(_ view: NSView) -> NSRect {
+        guard let content = window?.contentView, let superview = view.superview else {
+            return .zero
+        }
+        content.layoutSubtreeIfNeeded()
+        return superview.convert(view.alignmentRect(forFrame: view.frame), to: content)
+    }
+
     // MARK: - Actions
 
-    @objc private func openReleaseNotesPage(_ sender: Any?) {
-        guard let releaseNotesURL else { return }
-        openReleaseNotes(releaseNotesURL)
-    }
-
-    @objc private func copyVersionInfo(_ sender: Any?) {
+    @objc private func copyRepositoryLink(_ sender: Any?) {
+        guard let repositoryURL else { return }
         pasteboard.clearContents()
-        pasteboard.setString(copiedVersionText, forType: .string)
+        pasteboard.setString(
+            AboutPanel.repositoryCopyText(repositoryURL: repositoryURL),
+            forType: .string
+        )
     }
 
-    // MARK: - Pointer
-
-    public override func mouseEntered(with event: NSEvent) {
-        NSCursor.pointingHand.set()
-    }
-
-    public override func mouseExited(with event: NSEvent) {
-        NSCursor.arrow.set()
+    @objc private func starRepository(_ sender: Any?) {
+        guard let repositoryURL else { return }
+        openRepository(repositoryURL)
     }
 
     private static func cleaned(_ version: String?) -> String? {
