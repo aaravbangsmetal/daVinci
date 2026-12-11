@@ -547,7 +547,10 @@ settles in about 0.4 s; the token is the pace people perceive.
     `isDisplayedWhenStopped = false`), `normal` with a percent as a small
     circular determinate indicator, `paused` as the same indicator dimmed with
     `secondaryLabelColor`, and `error` with an accessible "error" description
-    and no separate colour. Its VoiceOver label is "<program>, <percent>
+    and no separate colour. A report that carries neither a percent nor the
+    `indeterminate` state draws no progress mark; the slot falls through to
+    the program's icon or stays empty, so a bare state never reads as
+    loading. Its VoiceOver label is "<program>, <percent>
     percent" or "<program>, in progress". The slot is reserved while the
     indicator is present. A pane that reports progress is polled at
     `Poll.paneProgress` until it stops.

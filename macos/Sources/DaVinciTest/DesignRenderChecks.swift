@@ -58,6 +58,10 @@ enum DesignRenderChecks {
             "pane progress: an unchanged value never repaints the indicator",
             progressPollProblems()
         )
+        report(
+            "pane program: the mark follows only the program's own state",
+            programMarkProblems()
+        )
 
         for appearance in Appearance.allCases {
             for panes in 1...5 {
@@ -115,6 +119,58 @@ enum DesignRenderChecks {
                 focused: true,
                 appearance: appearance,
                 progress: WorkspacePaneProgress(state: .indeterminate)
+            )
+            let programSpinner = renderPane(
+                focused: true,
+                appearance: appearance,
+                title: "Inspect repository purpose",
+                progress: WorkspacePaneProgress(state: .indeterminate)
+            )
+            let programIcon = renderPane(
+                focused: true,
+                appearance: appearance,
+                title: "Calculator",
+                subtitle: nil,
+                executable: Self.programIconExecutable
+            )
+            let programShell = renderPane(
+                focused: true,
+                appearance: appearance,
+                title: "zsh",
+                subtitle: "~/src"
+            )
+            let programBareProgress = renderPane(
+                focused: true,
+                appearance: appearance,
+                title: "Inspect repository purpose",
+                subtitle: nil,
+                progress: WorkspacePaneProgress(state: .normal)
+            )
+            save(programSpinner.shot, "pane-program-progress-\(appearance.name)", in: out)
+            save(programIcon.shot, "pane-program-icon-\(appearance.name)", in: out)
+            save(programShell.shot, "pane-program-shell-\(appearance.name)", in: out)
+            save(programBareProgress.shot, "pane-program-bare-\(appearance.name)", in: out)
+            report(
+                "pane program \(appearance.name) draws only the program's indeterminate spinner",
+                progressProblems(
+                    programSpinner.card,
+                    progress: WorkspacePaneProgress(state: .indeterminate)
+                )
+            )
+            report(
+                "pane program \(appearance.name) draws a bundled program's own icon",
+                programIconProblems(programIcon.card)
+            )
+            report(
+                "pane program \(appearance.name) draws nothing for a plain program",
+                progressProblems(programShell.card, progress: nil)
+            )
+            report(
+                "pane program \(appearance.name) draws nothing without a value",
+                progressProblems(
+                    programBareProgress.card,
+                    progress: WorkspacePaneProgress(state: .normal)
+                )
             )
             let determinate = renderPane(
                 focused: true,
@@ -418,6 +474,9 @@ enum DesignRenderChecks {
         increaseContrast: Bool = false,
         hovered: Bool = false,
         pressed: Bool = false,
+        title: String = "zsh",
+        subtitle: String? = "~/src",
+        executable: String? = nil,
         progress: WorkspacePaneProgress? = nil,
         reduceMotion: Bool = false
     ) -> PaneRender {
@@ -437,7 +496,12 @@ enum DesignRenderChecks {
         card.paneMaterial = .glass
         container.addSubview(card)
         card.apply(
-            header: WorkspacePaneHeader(title: "zsh", subtitle: "~/src", progress: progress),
+            header: WorkspacePaneHeader(
+                title: title,
+                subtitle: subtitle,
+                executable: executable,
+                progress: progress
+            ),
             zoomed: false
         )
         // `showsFocus` is true for the contract's two-or-more-panes case.
@@ -446,7 +510,15 @@ enum DesignRenderChecks {
         card.setHeaderPressedForCheck(pressed)
         card.refreshForAccessibilityDisplay()
         card.layoutSubtreeIfNeeded()
-        let shot = progress != nil
+        if executable != nil {
+            let deadline = Date().addingTimeInterval(1)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                card.layoutSubtreeIfNeeded()
+                if !card.headerMarkFrame.isEmpty { break }
+            }
+        }
+        let shot = progress != nil || executable != nil
             ? snapshotCached(container, appearance: appearance)
             : snapshot(container, appearance: appearance)
         return PaneRender(shot: shot, card: card)
@@ -2240,8 +2312,208 @@ enum DesignRenderChecks {
         }
     }
 
+    static func programIcon(in card: WorkspacePaneCardView) -> NSImageView? {
+        allSubviews(card).first {
+            $0.accessibilityIdentifier() == "pane.header.programIcon"
+        } as? NSImageView
+    }
+
+    /// A real application bundle on every supported release, used only as the
+    /// input to the icon rule. The header never keys on a program name.
+    static let programIconExecutable =
+        "/System/Applications/Calculator.app/Contents/MacOS/Calculator"
+
+    /// A bundled program's real icon occupies the leading slot, with no
+    /// attributed glyph standing in for it.
+    static func programIconProblems(_ card: WorkspacePaneCardView) -> [String] {
+        guard FileManager.default.fileExists(atPath: programIconExecutable) else {
+            return ["the system app used for the icon check is missing"]
+        }
+        guard let icon = programIcon(in: card) else {
+            return ["the header has no program icon view"]
+        }
+        var problems: [String] = []
+        if icon.isHidden || icon.image == nil {
+            problems.append("a bundled program did not show its own icon")
+        }
+        if card.headerMarkFrame.isEmpty {
+            problems.append("the bundled program's icon has no leading slot")
+        }
+        if activityIndicator(in: card)?.isHidden == false {
+            problems.append("a bundled idle program shows progress")
+        }
+        if progressIndicator(in: card)?.isHidden == false {
+            problems.append("a bundled idle program shows a determinate ring")
+        }
+        return problems
+    }
+
+    /// The header's program slot draws what the daemon reports and nothing
+    /// else: the program's bundle icon, an indeterminate spinner only while
+    /// the program says the state is indeterminate, or no mark. Repeated
+    /// answers that keep `executable` and `progress` never rebuild the slot.
+    static func programMarkProblems() -> [String] {
+        var problems: [String] = []
+        let size = NSRect(x: 0, y: 0, width: 600, height: 400)
+
+        func makeCard() -> WorkspacePaneCardView {
+            let card = WorkspacePaneCardView(
+                pane: WorkspaceID(high: 0, low: 21),
+                style: WorkspacePaneCardStyle.standard
+            )
+            card.frame = size
+            return card
+        }
+        func header(_ answer: [String: Any]) -> WorkspacePaneHeader {
+            let info = PaneProgramInfo(result: answer)
+            let title = PaneTitle(
+                explicitName: nil,
+                programTitle: info.title,
+                programName: info.name,
+                cwd: info.cwd,
+                home: "/Users/example"
+            )
+            return WorkspacePaneHeader(
+                title: title.title,
+                subtitle: title.directory,
+                fullPath: title.fullPath,
+                executable: info.executable,
+                progress: info.progress
+            )
+        }
+
+        // A plain shell has no icon and no progress: the slot stays collapsed,
+        // and repeating the same answer does not touch it.
+        let shellCard = makeCard()
+        let shellAnswer = header([
+            "name": "zsh",
+            "executable": "/bin/zsh",
+            "cwd": "/Users/example/src",
+            "title": "zsh",
+        ])
+        shellCard.apply(header: shellAnswer, zoomed: false)
+        shellCard.layoutSubtreeIfNeeded()
+        if !shellCard.headerMarkFrame.isEmpty {
+            problems.append("a plain program drew a mark")
+        }
+        let shellAssignments = shellCard.programMarkAssignmentsForChecks
+        for _ in 0..<3 {
+            shellCard.apply(header: shellAnswer, zoomed: false)
+            shellCard.layoutSubtreeIfNeeded()
+        }
+        if shellCard.programMarkAssignmentsForChecks != shellAssignments {
+            problems.append("a repeated plain answer rebuilt the program mark")
+        }
+        if activityIndicator(in: shellCard)?.isHidden == false {
+            problems.append("a plain program keeps the spinner")
+        }
+        if progressIndicator(in: shellCard)?.isHidden == false {
+            problems.append("a plain program keeps the ring")
+        }
+
+        // The program says it is working without a value: the native spinner
+        // runs once and keeps running across title-only answers.
+        let spinnerCard = makeCard()
+        var spinnerHeader = WorkspacePaneHeader(
+            title: "Inspect repository purpose",
+            progress: WorkspacePaneProgress(state: .indeterminate)
+        )
+        spinnerCard.apply(header: spinnerHeader, zoomed: false)
+        spinnerCard.layoutSubtreeIfNeeded()
+        let spinnerAssignments = spinnerCard.programMarkAssignmentsForChecks
+        if spinnerCard.progressSpinnerStartsForChecks != 1
+            || !spinnerCard.progressSpinnerIsRunningForChecks
+        {
+            problems.append("the indeterminate spinner did not start once")
+        }
+        if spinnerCard.headerMarkFrame.isEmpty {
+            problems.append("the indeterminate spinner has no leading slot")
+        }
+        if let spinner = activityIndicator(in: spinnerCard) {
+            if spinner.isHidden {
+                problems.append("the indeterminate spinner is hidden")
+            }
+            let slot = spinnerCard.headerMarkFrame
+            if spinner.frame.width > slot.width + 0.5 || spinner.frame.height > slot.height + 0.5 {
+                problems.append(
+                    "the spinner \(spinner.frame.size) overflows the \(slot.size) leading slot"
+                )
+            }
+        }
+        for tick in 0..<6 {
+            spinnerHeader.title = "Inspect repository purpose \(tick)"
+            spinnerCard.apply(header: spinnerHeader, zoomed: false)
+            spinnerCard.layoutSubtreeIfNeeded()
+        }
+        if spinnerCard.programMarkAssignmentsForChecks != spinnerAssignments {
+            problems.append(
+                "a repeated indeterminate answer rebuilt the mark "
+                    + "\(spinnerCard.programMarkAssignmentsForChecks - spinnerAssignments) times"
+            )
+        }
+        if spinnerCard.progressSpinnerStartsForChecks != 1
+            || spinnerCard.progressSpinnerStopsForChecks != 0
+            || !spinnerCard.progressSpinnerIsRunningForChecks
+        {
+            problems.append("a repeated indeterminate answer restarted the spinner")
+        }
+        let spinnerLabel = activityIndicator(in: spinnerCard)?.accessibilityLabel() ?? "nil"
+        if !spinnerLabel.contains("Inspect repository purpose 5") {
+            problems.append("the spinner's spoken name did not follow the title: \(spinnerLabel)")
+        }
+
+        // A report without a percent is not a loading state. With no bundle
+        // icon and no value, the slot stays empty instead of showing a spinner
+        // that could be mistaken for progress.
+        for state in [WorkspacePaneProgress.State.normal, .paused, .error] {
+            let card = makeCard()
+            card.apply(
+                header: WorkspacePaneHeader(
+                    title: "Inspect repository purpose",
+                    progress: WorkspacePaneProgress(state: state)
+                ),
+                zoomed: false
+            )
+            card.layoutSubtreeIfNeeded()
+            if !card.headerMarkFrame.isEmpty {
+                problems.append("state \(state.rawValue) without a percent drew a mark")
+            }
+            if activityIndicator(in: card)?.isHidden == false {
+                problems.append("state \(state.rawValue) without a percent drew a spinner")
+            }
+            if progressIndicator(in: card)?.isHidden == false {
+                problems.append("state \(state.rawValue) without a percent drew a ring")
+            }
+        }
+
+        // A bundled program's own icon is the only glyph; the same rule applies
+        // to every executable, with no table of known names.
+        let iconCard = makeCard()
+        iconCard.apply(
+            header: WorkspacePaneHeader(
+                title: "Calculator",
+                executable: programIconExecutable
+            ),
+            zoomed: false
+        )
+        if FileManager.default.fileExists(atPath: programIconExecutable) {
+            let deadline = Date().addingTimeInterval(1)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                iconCard.layoutSubtreeIfNeeded()
+                if let icon = programIcon(in: iconCard), !icon.isHidden, icon.image != nil {
+                    break
+                }
+            }
+            problems += programIconProblems(iconCard)
+        }
+
+        return problems
+    }
+
     /// The header draws only the program's own report: an indeterminate
-    /// overhead spinner, a circular determinate ring, or nothing.
+    /// spinner while the program says the state is indeterminate, a circular
+    /// determinate ring when it supplied a percent, or nothing.
     static func progressProblems(
         _ card: WorkspacePaneCardView,
         progress: WorkspacePaneProgress?
@@ -2250,19 +2522,21 @@ enum DesignRenderChecks {
               let ring = progressIndicator(in: card)
         else { return ["the header has no progress slot"] }
         var problems: [String] = []
-        let determinate = progress.map {
-            $0.state != .indeterminate && $0.percent != nil
-        } ?? false
-        if progress == nil {
+        let spinnerWanted = progress?.state == .indeterminate
+        let ringWanted = !spinnerWanted && progress?.percent != nil
+        if !spinnerWanted && !ringWanted {
             if !spinner.isHidden || !ring.isHidden {
                 problems.append("an idle header still draws progress")
             }
             if spinner.isAccessibilityElement() {
                 problems.append("the idle spinner is exposed to VoiceOver")
             }
+            if ring.isAccessibilityElement() && !ring.isAccessibilityHidden() {
+                problems.append("the idle ring is exposed to VoiceOver")
+            }
             return problems
         }
-        if determinate {
+        if ringWanted {
             if !spinner.isHidden {
                 problems.append("the determinate indicator keeps the spinner")
             }
