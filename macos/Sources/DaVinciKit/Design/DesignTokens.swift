@@ -132,7 +132,7 @@ public enum DesignTokens {
         /// such as Close on the only pane.
         public static var quaternary: NSColor { .quaternaryLabelColor }
         public static var disabled: NSColor { .disabledControlTextColor }
-        /// A link that opens outside the app, such as About's release notes.
+        /// A link that opens outside the app.
         public static var link: NSColor { .linkColor }
     }
 
@@ -154,10 +154,9 @@ public enum DesignTokens {
         public static var settingsTitle: NSFont {
             weighted(NSFont.preferredFont(forTextStyle: .title2), .semibold)
         }
-        /// The About window's app name: 17 pt bold, from the system `title2`
-        /// style.
+        /// The About window's app name: the system's large title style.
         public static var aboutTitle: NSFont {
-            weighted(NSFont.preferredFont(forTextStyle: .title2), .bold)
+            NSFont.preferredFont(forTextStyle: .largeTitle)
         }
         /// A pane header's program name: body size, medium weight.
         public static var paneTitle: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .medium) }
@@ -391,11 +390,11 @@ public enum DesignTokens {
 
     /// The About window's fixed metrics. Its height follows its content.
     public enum About {
-        /// The app icon above the name. The generic icon stays at this size.
-        public static let icon: CGFloat = 64
-        /// The window's content width. It fits the name, version and one
-        /// action in a small macOS About window.
-        public static let width: CGFloat = 300
+        /// The app icon in the left column. The generic icon stays at this size.
+        public static let icon: CGFloat = 128
+        /// The window's content width. It fits the icon and the right column's
+        /// title, version lines, description and two actions on one row.
+        public static let width: CGFloat = 520
     }
 
     // MARK: Command palette

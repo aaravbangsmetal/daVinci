@@ -8,6 +8,10 @@ import Foundation
 public enum AboutPanel {
     public static let applicationName = "daVinci"
 
+    /// The licence the repository ships under. It is a fact about this build,
+    /// not a setting, so it lives here once.
+    public static let licenceName = "MIT"
+
     public static func buildNumber(bundle: Bundle = .main) -> String {
         guard let value = bundle.infoDictionary?["CFBundleVersion"] as? String,
               !value.isEmpty
@@ -35,6 +39,22 @@ public enum AboutPanel {
         "Server \(version)"
     }
 
+    /// The About window's one description line: the licence and the host the
+    /// repository lives on. The host is read from the repository URL, so the
+    /// window has no second copy of it.
+    public static func descriptionText(repositoryURL: URL) -> String {
+        let host = URLComponents(url: repositoryURL, resolvingAgainstBaseURL: false)?
+            .host ?? repositoryURL.absoluteString
+        return "\(licenceName) licensed. Source at \(host)."
+    }
+
+    /// Exactly what Copy Repository Link writes: the repository URL and one
+    /// clone line, separated by a newline.
+    public static func repositoryCopyText(repositoryURL: URL) -> String {
+        let url = repositoryURL.absoluteString
+        return "\(url)\nClone with: git clone \(url)"
+    }
+
     /// The running local daemon's release version, when its status file
     /// reports one. The daemon protocol does not carry a release version, so
     /// the line stays absent for a daemon that does not write it. Reading the
@@ -58,11 +78,9 @@ public enum AboutPanel {
 /// Links the app opens outside itself. They live here once, so the About
 /// window and any future Help action cannot disagree.
 public enum AppLinks {
+    /// The daVinci repository. The About window derives both its copy text and
+    /// its Star action from this one value.
     public static let repository = URL(
         string: "https://github.com/aaravbangsmetal/daVinci"
-    )
-    /// The release notes the About window's `What's new` link opens.
-    public static let releaseNotes = URL(
-        string: "https://github.com/aaravbangsmetal/daVinci/releases"
     )
 }
