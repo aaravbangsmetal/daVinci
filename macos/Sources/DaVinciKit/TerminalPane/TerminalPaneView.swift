@@ -52,6 +52,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         mouseGeometryProvider = { [weak self] in self?.mouseGeometry() }
         selectionSink = self
         scrollSink = self
+        // The surface is the hit-tested view, and AppKit walks up to this
+        // registered pane, so a drop anywhere over the grid lands here.
+        registerForDraggedTypes([.fileURL])
     }
 
     @available(*, unavailable)
@@ -159,10 +162,67 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     /// Edit > Paste. `Paste` chunks on grapheme boundaries; the daemon wraps
     /// the run in bracketed paste when the program enabled it.
     @objc public func paste(_ sender: Any?) {
-        guard streamID != 0, let text = Clipboard.string(), !text.isEmpty else { return }
+        guard let text = Clipboard.string(), !text.isEmpty else { return }
+        insertPasteText(text)
+    }
+
+    /// Chunks the view received through `sendPaste` in the latest run. A
+    /// file-drop check reads it to prove drops take the paste path; the app
+    /// never reads it. A count keeps clipboard bytes out of long-lived state.
+    private(set) var lastPasteChunkCount = 0
+
+    /// Deliver text exactly as Edit > Paste does: one chunked paste run, with
+    /// bracketed paste and the program's own handling left to the daemon.
+    @discardableResult
+    func insertPasteText(_ text: String) -> Int {
+        guard streamID != 0, !text.isEmpty else { return 0 }
         jumpToBottomIfNeeded()
+        lastPasteChunkCount = 0
         let firstID = UInt32.random(in: 1...UInt32.max)
-        Paste.send(text, to: self, startingAt: firstID)
+        return Paste.send(text, to: self, startingAt: firstID)
+    }
+
+    // MARK: - File drops
+
+    /// A file drag over the pane offers a copy. AppKit shows the copy cursor
+    /// while `draggingEntered` returns it, so hovering alone shows a drop.
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        droppedText(from: sender.draggingPasteboard) == nil ? [] : .copy
+    }
+
+    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        droppedText(from: sender.draggingPasteboard) == nil ? [] : .copy
+    }
+
+    public override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        droppedText(from: sender.draggingPasteboard) != nil
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        performFileDrop(DragPasteboard.readFiles(from: sender.draggingPasteboard))
+    }
+
+    private func droppedText(from pasteboard: NSPasteboard) -> String? {
+        droppedPathsText(for: DragPasteboard.readFiles(from: pasteboard))
+    }
+
+    /// The shell-quoted text a drop of `urls` would paste, or nil when the
+    /// pane has no stream or the drop carries no local files.
+    func droppedPathsText(for urls: [URL]) -> String? {
+        guard streamID != 0 else { return nil }
+        return DroppedFiles.quotedText(for: urls)
+    }
+
+    /// Take the paths before focusing, so a file dropped on an unfocused pane
+    /// is typed into that pane rather than the one that had focus. Then use
+    /// the paste path so the program receives one paste, not typed keys.
+    @discardableResult
+    func performFileDrop(_ urls: [URL]) -> Bool {
+        guard let text = droppedPathsText(for: urls) else { return false }
+        if let window {
+            window.makeFirstResponder(self)
+        }
+        return insertPasteText(text) > 0
     }
 
     @objc public override func selectAll(_ sender: Any?) {
@@ -459,6 +519,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func sendPaste(_ chunk: PasteChunk) {
         guard streamID != 0 else { return }
+        lastPasteChunkCount += 1
         surface.noteInputActivity()
         do {
             try client.sendPaste(
@@ -512,6 +573,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         selection.clear()
         scroll = ScrollModel(viewportLines: 0, totalLines: 0)
         lastSentScroll = 0
+        lastPasteChunkCount = 0
         surface.selectionHighlights = []
         surface.findHighlights = []
         surface.scrollsHistory = true
