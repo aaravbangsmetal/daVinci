@@ -181,9 +181,10 @@ public final class QuickConnectPanel: NSWindowController {
 
     public var placeholder: String { searchField.placeholderString ?? "" }
 
-    /// The field's real fitting height. The panel's corner radius is derived
-    /// from it so the outer and inner shapes stay concentric.
-    public var fieldHeight: CGFloat { searchField.fittingSize.height }
+    /// The field row's height, which its fill spans. The panel's corner
+    /// radius is derived from it so the outer and inner shapes stay
+    /// concentric.
+    public var fieldHeight: CGFloat { DesignTokens.Height.quickConnectField }
 
     /// The outer radius: the field's half-height plus the panel padding.
     public var outerCornerRadius: CGFloat {
@@ -301,21 +302,23 @@ public final class QuickConnectPanel: NSWindowController {
 
         // The background is a system box instead of the search field's layer,
         // so its dynamic token resolves in the appearance it is drawn in.
-        // A borderless search field draws no bezel; the quiet fill spans the
-        // whole field inside the panel's standard inset.
+        // A borderless search field draws no bezel and fits only its text
+        // line, so a fill sized to it read as a short second box inside the
+        // panel. The fill is the one field shape: it spans the whole field
+        // row, and the field sits centred on it.
         fieldFill.boxType = .custom
         fieldFill.titlePosition = .noTitle
         fieldFill.borderWidth = 0
         fieldFill.fillColor = DesignTokens.Fill.field
-        fieldFill.cornerRadius = searchField.fittingSize.height / 2
+        fieldFill.cornerRadius = DesignTokens.Height.quickConnectField / 2
         fieldFill.translatesAutoresizingMaskIntoConstraints = false
         fieldFill.setAccessibilityElement(false)
         fieldFill.setAccessibilityIdentifier("quick-connect.field.fill")
 
         // Auto Layout aligns a view's alignment rect, and a search field's is
         // inside its visible frame. Offset the constraints by those insets so
-        // the field's visible frame fills the container exactly and its fill
-        // keeps the same width as the panel's other content.
+        // the field's visible frame spans the row's width and the fill keeps
+        // the same width as the panel's other content.
         fieldContainer.translatesAutoresizingMaskIntoConstraints = false
         fieldContainer.addSubview(fieldFill)
         fieldContainer.addSubview(searchField)
@@ -334,13 +337,9 @@ public final class QuickConnectPanel: NSWindowController {
                 equalTo: fieldContainer.trailingAnchor,
                 constant: -fieldInsets.right
             ),
-            searchField.topAnchor.constraint(
-                equalTo: fieldContainer.topAnchor,
-                constant: fieldInsets.top
-            ),
-            searchField.bottomAnchor.constraint(
-                equalTo: fieldContainer.bottomAnchor,
-                constant: -fieldInsets.bottom
+            searchField.centerYAnchor.constraint(equalTo: fieldContainer.centerYAnchor),
+            fieldContainer.heightAnchor.constraint(
+                equalToConstant: DesignTokens.Height.quickConnectField
             ),
         ])
 
@@ -462,12 +461,12 @@ public final class QuickConnectPanel: NSWindowController {
         updatePanelSize()
     }
 
-    /// The fill follows the field's own height, so its ends stay a half-height
-    /// capsule at every text metric instead of using a row token.
+    /// The fill spans the field row, so its ends stay a half-height capsule
+    /// of the row it fills.
     private func updateFieldFillGeometry() {
-        let height = searchField.bounds.height > 0
-            ? searchField.bounds.height
-            : searchField.fittingSize.height
+        let height = fieldContainer.bounds.height > 0
+            ? fieldContainer.bounds.height
+            : DesignTokens.Height.quickConnectField
         let radius = height / 2
         if abs(fieldFill.cornerRadius - radius) > 0.01 {
             fieldFill.cornerRadius = radius

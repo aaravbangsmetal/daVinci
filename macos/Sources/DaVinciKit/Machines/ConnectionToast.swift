@@ -1,4 +1,5 @@
 import AppKit
+import TerminalView
 
 /// What a toast reports. A window never shows two toasts for one cause: a
 /// repeat updates the toast that is already there.
@@ -15,10 +16,11 @@ public enum ConnectionToastCause: Hashable, Sendable {
 /// connection opens it carries a spinner; a failure names the cause and offers
 /// the one action that can retry it.
 ///
-/// The toast is composed from system views only: `GlassSurface`, `NSStackView`,
-/// `NSImageView`, `NSTextField` and `NSButton`. Its height reserves the title
-/// and two detail lines at `Font`'s measured line heights, so a short host
-/// error never truncates and the capsule stays round at every type size.
+/// The toast is composed from system views: `GlassSurface`, `NSStackView`,
+/// `NSImageView`, `NSTextField` and `NSButton`. Its height is the title and
+/// one detail line at `Font`'s measured line heights, so the capsule stays
+/// round at every type size; a long detail truncates at its tail and stays
+/// whole in the tooltip and the accessibility value.
 @MainActor
 public final class ConnectionToast: NSObject {
     /// At most three toasts stack in one window; a fourth dismisses the oldest.
@@ -41,15 +43,17 @@ public final class ConnectionToast: NSObject {
     }
     private weak var window: NSWindow?
     private let glass: NSView
-    private let stack: NSStackView
+    private let stack: ConnectionToastStack
     private let iconSlot = NSView()
     private let iconView = NSImageView()
     private let spinner = NSProgressIndicator()
     private let titleLabel = NSTextField(labelWithString: "")
     private let reasonLabel = NSTextField(labelWithString: "")
     private let retryButton: NSButton
+    /// The warning symbol's width; the spinner shares its slot.
+    private let iconWidth: CGFloat
     private let closeButton: NSButton
-    /// The title plus two detail lines at their measured heights, with the
+    /// The title plus one detail line at their measured heights, with the
     /// stack's vertical padding. Every state keeps this one height.
     private let reservedHeight: CGFloat
     private var widthConstraint: NSLayoutConstraint?
@@ -73,15 +77,15 @@ public final class ConnectionToast: NSObject {
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        // Two reserved lines keep one height while connecting and after the
-        // reason arrives. A short reason leaves the second line quiet; a long
-        // one truncates at its tail on that line.
-        reasonLabel.stringValue = "\u{00A0}\n\u{00A0}"
+        // One reserved line keeps one height while connecting and after the
+        // reason arrives. A long reason truncates at its tail on that line.
+        reasonLabel.stringValue = "\u{00A0}"
         reasonLabel.font = DesignTokens.Font.callout
         reasonLabel.textColor = DesignTokens.Text.secondary
         reasonLabel.lineBreakMode = .byTruncatingTail
-        reasonLabel.maximumNumberOfLines = 2
-        reasonLabel.cell?.wraps = true
+        reasonLabel.maximumNumberOfLines = 1
+        reasonLabel.usesSingleLineMode = true
+        reasonLabel.cell?.wraps = false
         reasonLabel.cell?.truncatesLastVisibleLine = true
         reasonLabel.preferredMaxLayoutWidth =
             DesignTokens.Toast.maxWidth - DesignTokens.Space.l * 2
@@ -93,8 +97,8 @@ public final class ConnectionToast: NSObject {
             NSSize(width: measureWidth, height: .greatestFiniteMagnitude)
         ).height
 
-        // Pin both labels to one width so the wrapped detail can never draw
-        // over the controls' frames, and give the detail its two lines.
+        // Pin both labels to one width so the detail can never draw over the
+        // controls' frames.
         let text = NSView()
         text.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -116,18 +120,27 @@ public final class ConnectionToast: NSObject {
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        // The system warning symbol at its own size and hierarchical
+        // rendering, as AppKit draws a caution glyph in labels. The view takes
+        // the symbol's intrinsic size, so it is never scaled into a square.
         let configuration = NSImage.SymbolConfiguration(
             pointSize: DesignTokens.Icon.toast,
             weight: .regular
-        )
-        iconView.image = NSImage(
+        ).applying(NSImage.SymbolConfiguration(hierarchicalColor: DesignTokens.Text.primary))
+        let warning = NSImage(
             systemSymbolName: "exclamationmark.triangle.fill",
             accessibilityDescription: nil
         )?.withSymbolConfiguration(configuration)
-        iconView.contentTintColor = DesignTokens.Text.secondary
-        iconView.imageScaling = .scaleProportionallyDown
+        iconView.image = warning
+        iconView.symbolConfiguration = configuration
+        iconView.imageScaling = .scaleNone
         iconView.setAccessibilityHidden(true)
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        let glyphSize = warning?.size ?? NSSize(
+            width: DesignTokens.Icon.toast,
+            height: DesignTokens.Icon.toast
+        )
+        iconWidth = max(DesignTokens.Icon.toast, ceil(glyphSize.width))
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -140,12 +153,12 @@ public final class ConnectionToast: NSObject {
         iconSlot.addSubview(iconView)
         iconSlot.addSubview(spinner)
         NSLayoutConstraint.activate([
-            iconSlot.widthAnchor.constraint(equalToConstant: DesignTokens.Icon.toast),
-            iconSlot.heightAnchor.constraint(equalToConstant: DesignTokens.Icon.toast),
+            iconSlot.widthAnchor.constraint(equalToConstant: iconWidth),
+            iconSlot.heightAnchor.constraint(
+                equalToConstant: max(DesignTokens.Icon.toast, ceil(glyphSize.height))
+            ),
             iconView.centerXAnchor.constraint(equalTo: iconSlot.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconSlot.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: DesignTokens.Icon.toast),
-            iconView.heightAnchor.constraint(equalToConstant: DesignTokens.Icon.toast),
             spinner.centerXAnchor.constraint(equalTo: iconSlot.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: iconSlot.centerYAnchor),
         ])
@@ -179,7 +192,7 @@ public final class ConnectionToast: NSObject {
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        stack = NSStackView(views: [iconSlot, text, retryButton, closeButton])
+        stack = ConnectionToastStack(views: [iconSlot, text, retryButton, closeButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = DesignTokens.Space.m
@@ -223,17 +236,6 @@ public final class ConnectionToast: NSObject {
                 userInfo: nil
             )
         )
-        // The toast sits over a terminal whose I-beam cursor rect covers the
-        // whole pane. A cursor-update area on the glass replaces it with the
-        // arrow over the message and the pointing hand over the controls.
-        glass.addTrackingArea(
-            NSTrackingArea(
-                rect: .zero,
-                options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-        )
         let initialWidth = targetWidth
         widthConstraint = glass.widthAnchor.constraint(equalToConstant: initialWidth)
         widthConstraint?.isActive = true
@@ -270,7 +272,7 @@ public final class ConnectionToast: NSObject {
             itemCount += 1
         }
         return DesignTokens.Space.l * 2
-            + DesignTokens.Icon.toast
+            + iconWidth
             + controls
             + DesignTokens.Space.m * CGFloat(itemCount - 1)
     }
@@ -294,6 +296,10 @@ public final class ConnectionToast: NSObject {
         textWidthConstraint?.constant = textWidth
         titleLabel.preferredMaxLayoutWidth = textWidth
         reasonLabel.preferredMaxLayoutWidth = textWidth
+        if let window, glass.superview != nil {
+            glass.superview?.layoutSubtreeIfNeeded()
+            TerminalCursorCovers.invalidate(in: window)
+        }
     }
 
     // MARK: - Presentation
@@ -438,7 +444,7 @@ public final class ConnectionToast: NSObject {
     public var reasonView: NSTextField { reasonLabel }
     public var retryButtonView: NSButton { retryButton }
     public var closeButtonView: NSButton { closeButton }
-    /// The measured title-plus-two-detail-lines height every state keeps.
+    /// The measured title-plus-one-detail-line height every state keeps.
     public var reservedContentHeight: CGFloat { reservedHeight }
     /// The title's natural width and its laid-out width, for the checks that
     /// prove a normal host name is never truncated.
@@ -457,7 +463,7 @@ public final class ConnectionToast: NSObject {
         retry = nil
         titleLabel.stringValue = title
         titleLabel.toolTip = title
-        reasonLabel.stringValue = "\u{00A0}\n\u{00A0}"
+        reasonLabel.stringValue = "\u{00A0}"
         reasonLabel.toolTip = nil
         reasonLabel.setAccessibilityValue("")
         stack.setAccessibilityLabel(title)
@@ -557,7 +563,15 @@ public final class ConnectionToast: NSObject {
     private func animateIn(final: CGFloat, content: NSView) {
         glass.alphaValue = 0
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        NSAnimationContext.runAnimationGroup { context in
+        // The capsule's final frame is what the terminals underneath cut out
+        // of their I-beam, so rebuild their cursor rects once it settles.
+        let settled: @Sendable () -> Void = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let window = self?.window else { return }
+                TerminalCursorCovers.invalidate(in: window)
+            }
+        }
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = DesignTokens.Motion.focus.duration
             context.timingFunction = DesignTokens.Motion.focus.timingFunction
             context.allowsImplicitAnimation = true
@@ -566,7 +580,7 @@ public final class ConnectionToast: NSObject {
             if !reduce {
                 content.layoutSubtreeIfNeeded()
             }
-        }
+        }, completionHandler: settled)
     }
 
     private static func relayout(
@@ -600,12 +614,14 @@ public final class ConnectionToast: NSObject {
             below = toast
         }
         content.layoutSubtreeIfNeeded()
+        TerminalCursorCovers.invalidate(in: window)
     }
 
     private func removeFromHost() {
         spinner.stopAnimation(nil)
         glass.removeFromSuperview()
         guard let window else { return }
+        TerminalCursorCovers.invalidate(in: window)
         let key = ObjectIdentifier(window)
         guard var hostStack = Self.stacks[key] else { return }
         hostStack.toasts.removeAll { $0 === self }
@@ -631,19 +647,10 @@ public final class ConnectionToast: NSObject {
     }
 
     /// The cursor the toast installs at `point`, in the glass's coordinates.
-    /// The controls take the pointing hand; the message and the rest take the
-    /// arrow, so a terminal's I-beam rect never shows through.
-    public func cursor(at point: NSPoint) -> NSCursor {
-        for button in [retryButton, closeButton] where !button.isHidden {
-            if button.convert(button.bounds, to: glass).contains(point) {
-                return .pointingHand
-            }
-        }
-        return .arrow
-    }
-
-    @objc private func cursorUpdate(with event: NSEvent) {
-        cursor(at: glass.convert(event.locationInWindow, from: nil)).set()
+    /// The whole capsule, controls included, takes the system arrow, as
+    /// AppKit buttons do; terminals leave the capsule out of their I-beam.
+    public func cursor(at point: NSPoint) -> NSCursor? {
+        glass.bounds.contains(point) ? stack.installedCursor : nil
     }
 
     /// True while keyboard focus rests inside the toast, so Escape and Return
@@ -717,4 +724,23 @@ public final class ConnectionToast: NSObject {
             return handled ? nil : event
         }
     }
+}
+
+/// The toast's content. It covers its whole capsule for the pointer: AppKit
+/// gives it the arrow, terminals underneath cut it out of their I-beam, and a
+/// click on its padding stops here instead of reaching the pane below.
+@MainActor
+private final class ConnectionToastStack: NSStackView, TerminalCursorCover {
+    let installedCursor = NSCursor.arrow
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: installedCursor)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func rightMouseDown(with event: NSEvent) {}
 }

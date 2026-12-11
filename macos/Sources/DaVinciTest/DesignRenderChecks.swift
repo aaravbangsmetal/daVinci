@@ -576,9 +576,9 @@ enum DesignRenderChecks {
         return snapshot(container, appearance: appearance)
     }
 
-    /// The quick-connect search field keeps the panel's standard inset, starts
-    /// its text and field editor after the magnifier, and paints the quiet
-    /// fill across its own frame. A borderless search field loses the cell's
+    /// The quick-connect field row keeps the panel's standard inset, its one
+    /// quiet fill spans the whole row with the field centred on it, and the
+    /// text and field editor start after the magnifier. A borderless search field loses the cell's
     /// text inset for its field editor, so this reads the real editor's origin
     /// rather than trusting the cell alone.
     static func quickConnectFieldProblems(appearance: Appearance) -> [String] {
@@ -608,10 +608,18 @@ enum DesignRenderChecks {
 
         var problems: [String] = []
         let fieldFrame = field.convert(field.bounds, to: content)
+        guard let fill = allSubviews(content).first(where: {
+            $0.accessibilityIdentifier() == "quick-connect.field.fill"
+        }) as? NSBox else {
+            return ["the field has no quiet fill behind it"]
+        }
+        // The fill is the field's one visible shape, so the panel inset is
+        // measured on it; the field spans its width and sits on its centre.
+        let fillFrame = fill.convert(fill.bounds, to: content)
         let inset = DesignTokens.Space.m
-        let leading = fieldFrame.minX
-        let trailing = content.bounds.maxX - fieldFrame.maxX
-        let top = content.bounds.maxY - fieldFrame.maxY
+        let leading = fillFrame.minX
+        let trailing = content.bounds.maxX - fillFrame.maxX
+        let top = content.bounds.maxY - fillFrame.maxY
         if abs(leading - inset) > 0.5 {
             problems.append(String(format: "the field starts %.1f pt in, not %.1f", leading, inset))
         }
@@ -646,34 +654,31 @@ enum DesignRenderChecks {
             )
         }
 
-        let fill = allSubviews(content).first {
-            $0.accessibilityIdentifier() == "quick-connect.field.fill"
+        if abs(fillFrame.height - DesignTokens.Height.quickConnectField) > 0.5 {
+            problems.append(
+                String(format: "the fill is %.1f pt tall, not the field row's %.1f",
+                       fillFrame.height, DesignTokens.Height.quickConnectField)
+            )
         }
-        if let fill, let box = fill as? NSBox {
-            let fillFrame = fill.convert(fill.bounds, to: content)
-            if abs(fillFrame.minX - fieldFrame.minX) > 0.5
-                || abs(fillFrame.minY - fieldFrame.minY) > 0.5
-                || abs(fillFrame.width - fieldFrame.width) > 0.5
-                || abs(fillFrame.height - fieldFrame.height) > 0.5 {
-                problems.append(
-                    String(
-                        format: "the fill is %@, the field is %@",
-                        NSStringFromRect(fillFrame), NSStringFromRect(fieldFrame)
-                    )
+        if abs(fillFrame.minX - fieldFrame.minX) > 0.5
+            || abs(fillFrame.width - fieldFrame.width) > 0.5
+            || abs(fillFrame.midY - fieldFrame.midY) > 0.5
+            || fieldFrame.height > fillFrame.height + 0.5 {
+            problems.append(
+                String(
+                    format: "the field %@ does not sit centred across the fill %@",
+                    NSStringFromRect(fieldFrame), NSStringFromRect(fillFrame)
                 )
-            }
-            let radius = box.cornerRadius
-            if abs(radius - fieldFrame.height / 2) > 0.5 {
-                problems.append(
-                    String(format: "the fill radius is %.1f, not half the field height %.1f",
-                           radius, fieldFrame.height / 2)
-                )
-            }
-            if !colorsMatch(box.fillColor, DesignTokens.Fill.field, in: appearance.appearance) {
-                problems.append("the fill is not the Fill.field token")
-            }
-        } else {
-            problems.append("the field has no quiet fill behind it")
+            )
+        }
+        if abs(fill.cornerRadius - fillFrame.height / 2) > 0.5 {
+            problems.append(
+                String(format: "the fill radius is %.1f, not half the field height %.1f",
+                       fill.cornerRadius, fillFrame.height / 2)
+            )
+        }
+        if !colorsMatch(fill.fillColor, DesignTokens.Fill.field, in: appearance.appearance) {
+            problems.append("the fill is not the Fill.field token")
         }
         return problems
     }

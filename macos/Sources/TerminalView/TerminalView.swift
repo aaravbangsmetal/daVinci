@@ -878,8 +878,19 @@ public final class TerminalView: NSView {
 
     public override func resetCursorRects() {
         super.resetCursorRects()
-        for region in cursorRegions() {
+        for region in installedCursorRegions() {
             addCursorRect(region.rect, cursor: region.cursor)
+        }
+    }
+
+    /// `cursorRegions()` with every `TerminalCursorCover` frame cut out, so a
+    /// toast over the grid keeps its own pointer.
+    public func installedCursorRegions() -> [TerminalCursorRegion] {
+        let covers = TerminalCursorCovers.frames(over: self)
+        return cursorRegions().flatMap { region in
+            TerminalCursorCovers.subtract(covers, from: region.rect).map {
+                TerminalCursorRegion(rect: $0, cursor: region.cursor)
+            }
         }
     }
 
