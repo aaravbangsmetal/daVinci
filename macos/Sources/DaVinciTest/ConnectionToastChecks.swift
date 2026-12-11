@@ -1,6 +1,7 @@
 import AppKit
 @testable import DaVinciKit
 import Foundation
+import TerminalView
 
 /// Checks for the in-window connection toast and the connect flow that shows
 /// it. A failed connection must never leave a window behind.
@@ -15,6 +16,7 @@ enum ConnectionToastChecks {
         layoutChecks(check)
         heightChecks(check)
         controlChecks(check)
+        terminalCoverChecks(check)
         keyboardChecks(check)
         stateChecks(check)
         stackingChecks(check)
@@ -155,9 +157,9 @@ enum ConnectionToastChecks {
         _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
     }
 
-    /// The toast reserves the title and two detail lines at their measured
-    /// heights. The standard host error must read in full; a longer message
-    /// may truncate only on its second line.
+    /// The toast is the title over one detail line at their measured
+    /// heights. A detail longer than the line truncates at its tail and keeps
+    /// its full text in the tooltip and the accessibility value.
     private static func heightChecks(_ check: (String, Bool) -> Void) {
         let window = anchorWindow()
         defer { window.orderOut(nil) }
@@ -173,51 +175,44 @@ enum ConnectionToastChecks {
         let title = toast.titleView
         let reason = toast.reasonView
         let textWidth = reason.alignmentRect(forFrame: reason.bounds).width
-        let neededHeight = measuredReasonHeight(standardReason, width: textWidth)
         let lineHeight = measuredReasonHeight("A", width: textWidth)
-        let titleHeight = title.frame.height
         let insets = DesignTokens.Space.m * 2
 
         check(
-            "toast: the message needs two lines at the toast width",
-            neededHeight > lineHeight * 1.5 && neededHeight <= lineHeight * 2.5
+            "toast: the detail is one line that truncates at its tail",
+            reason.maximumNumberOfLines == 1
+                && reason.usesSingleLineMode
+                && reason.lineBreakMode == .byTruncatingTail
+                && reason.frame.height <= lineHeight + 0.5
         )
         check(
-            "toast: the reserved height fits the title and two-line message",
-            toast.visualView.frame.height + 0.5
-                >= insets + titleHeight + DesignTokens.Space.xxs + neededHeight
+            "toast: the title is one line",
+            title.maximumNumberOfLines == 1
+        )
+        check(
+            "toast: the height fits the title and one detail line",
+            abs(
+                toast.visualView.frame.height
+                    - (insets + title.frame.height + DesignTokens.Space.xxs + reason.frame.height)
+            ) < 1
         )
         check(
             "toast: the glass keeps the measured reserved height",
             abs(toast.visualView.frame.height - toast.reservedContentHeight) < 0.5
         )
         check(
-            "toast: the standard host error is not truncated",
-            reason.frame.height + 0.5 >= neededHeight
-        )
-
-        let longer = ConnectionToast.showFailure(
-            host: "long.example",
-            reason: String(repeating: standardReason + " ", count: 8),
-            in: window,
-            retry: {}
-        )
-        window.contentView?.layoutSubtreeIfNeeded()
-        check(
-            "toast: a longer message grows no taller and stops at the second line",
-            abs(longer.visualView.frame.height - toast.visualView.frame.height) < 0.5
-                && longer.reasonView.frame.height <= lineHeight * 2 + 0.5
+            "toast: the full detail stays in the tooltip and accessibility value",
+            reason.toolTip == standardReason
+                && reason.accessibilityValue() == standardReason
         )
 
         ConnectionToast.dismiss(host: "build.example", in: window)
-        ConnectionToast.dismiss(host: "long.example", in: window)
         _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
     }
 
     /// Retry and Close are real buttons: a click at each centre hit-tests to
-    /// the button, invoking that view runs its action, and the cursor over
-    /// both is the pointing hand. The message never covers either frame and
-    /// keeps the arrow instead of the terminal's I-beam.
+    /// the button and invoking that view runs its action. The message never
+    /// covers either frame, and the capsule keeps the arrow.
     private static func controlChecks(_ check: (String, Bool) -> Void) {
         let window = anchorWindow()
         defer { window.orderOut(nil) }
@@ -269,33 +264,18 @@ enum ConnectionToastChecks {
             "toast: the message never covers a control",
             !messageFrame.intersects(retryFrame) && !messageFrame.intersects(closeFrame)
         )
-        check(
-            "toast: the glass installs a cursor-update area",
-            glass.trackingAreas.contains { $0.options.contains(.cursorUpdate) }
+        let messageCentre = toast.reasonView.convert(
+            NSPoint(x: toast.reasonView.bounds.midX, y: toast.reasonView.bounds.midY),
+            to: glass
         )
         let retryCentre = retry.convert(
             NSPoint(x: retry.bounds.midX, y: retry.bounds.midY),
             to: glass
         )
-        let closeCentre = close.convert(
-            NSPoint(x: close.bounds.midX, y: close.bounds.midY),
-            to: glass
-        )
-        let messageCentre = toast.reasonView.convert(
-            NSPoint(x: toast.reasonView.bounds.midX, y: toast.reasonView.bounds.midY),
-            to: glass
-        )
         check(
-            "toast: Retry takes the pointing-hand cursor",
-            toast.cursor(at: retryCentre) === NSCursor.pointingHand
-        )
-        check(
-            "toast: Close takes the pointing-hand cursor",
-            toast.cursor(at: closeCentre) === NSCursor.pointingHand
-        )
-        check(
-            "toast: the message takes the arrow, not an I-beam",
+            "toast: the capsule, controls included, takes the arrow",
             toast.cursor(at: messageCentre) === NSCursor.arrow
+                && toast.cursor(at: retryCentre) === NSCursor.arrow
         )
 
         (retryHit as? NSButton)?.performClick(nil)
@@ -305,6 +285,62 @@ enum ConnectionToastChecks {
         check(
             "toast: invoking the hit Close dismisses the toast",
             waitUntil { ConnectionToast.toasts(in: window).isEmpty }
+        )
+    }
+
+    /// Over a terminal, the toast owns its rect: the window's own hit test
+    /// at each button centre finds the button, and the terminal's I-beam
+    /// cursor rects leave the capsule out so the arrow is never overridden.
+    private static func terminalCoverChecks(_ check: (String, Bool) -> Void) {
+        let window = anchorWindow()
+        defer { window.orderOut(nil) }
+        guard let content = window.contentView else {
+            check("toast cover: the window has a content view", false)
+            return
+        }
+        let terminal = TerminalView(frame: content.bounds)
+        terminal.autoresizingMask = [.width, .height]
+        content.addSubview(terminal)
+        let toast = ConnectionToast.showFailure(
+            host: "build.example",
+            reason: standardReason,
+            in: window,
+            retry: {}
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        content.layoutSubtreeIfNeeded()
+
+        // The frame view is what NSWindow hit-tests for a click; its frame
+        // sits at the window origin, so window coordinates are its own.
+        let root = content.superview ?? content
+        let retry = toast.retryButtonView
+        let close = toast.closeButtonView
+        check(
+            "toast cover: the window's hit test at Retry finds Retry over a terminal",
+            root.hitTest(centre(retry, in: nil)) === retry
+        )
+        check(
+            "toast cover: the window's hit test at Close finds Close over a terminal",
+            root.hitTest(centre(close, in: nil)) === close
+        )
+
+        let capsule = toast.visualView.convert(toast.visualView.bounds, to: terminal)
+        let regions = terminal.installedCursorRegions()
+        check(
+            "toast cover: the terminal's I-beam rects leave the capsule out",
+            !regions.isEmpty
+                && regions.allSatisfy { !$0.rect.intersects(capsule.insetBy(dx: 0.5, dy: 0.5)) }
+        )
+        check(
+            "toast cover: the terminal keeps its I-beam beside the capsule",
+            regions.contains { $0.cursor == .iBeam && $0.rect.contains(NSPoint(x: 1, y: 1)) }
+        )
+
+        ConnectionToast.dismiss(host: "build.example", in: window)
+        _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
+        check(
+            "toast cover: the terminal gets its whole I-beam back once the toast goes",
+            terminal.installedCursorRegions() == terminal.cursorRegions()
         )
     }
 
@@ -474,7 +510,7 @@ enum ConnectionToastChecks {
         return ceil(rect.height)
     }
 
-    private static func centre(_ view: NSView, in ancestor: NSView) -> NSPoint {
+    private static func centre(_ view: NSView, in ancestor: NSView?) -> NSPoint {
         view.convert(
             NSPoint(x: view.bounds.midX, y: view.bounds.midY),
             to: ancestor

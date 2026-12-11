@@ -255,6 +255,9 @@ public enum DesignTokens {
         public static let paletteRow: CGFloat = 28
         /// A quick-connect result row: one line of title text.
         public static let quickConnectRow: CGFloat = 28
+        /// The quick-connect search field's row. Its fill spans the whole
+        /// row; the borderless field's own fitting height is only its text.
+        public static let quickConnectField: CGFloat = 32
         public static let toast: CGFloat = 32
         /// A pane's layout slot must keep this height: header, content gap,
         /// padding and about six terminal rows. The width minimum lives in
@@ -407,8 +410,9 @@ public enum DesignTokens {
     // MARK: Quick connect
 
     public enum QuickConnect {
-        /// The panel's width. It fits a destination and one result row.
-        public static let width: CGFloat = 320
+        /// The panel's width. The palette's width, so the hint and a long
+        /// destination fit on one line.
+        public static let width: CGFloat = 560
         /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
     }

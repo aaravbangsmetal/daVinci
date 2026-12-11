@@ -372,9 +372,10 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `QuickConnect.width` | 320 | panel width |
+| `QuickConnect.width` | 560 | panel width; the hint and a long destination fit on one line |
 | `QuickConnect.topOffset` | 60 | gap below the key window's titlebar |
 | `Height.quickConnectRow` | 28 | a single-line result row |
+| `Height.quickConnectField` | 32 | the search field row; its fill spans the whole row |
 
 ### Find
 
@@ -727,9 +728,9 @@ settles in about 0.4 s; the token is the pace people perceive.
 - File › Add Remote Host… opens a compact quick-connect panel anchored to the
   key window or the focused pane's top. It is not a form sheet and not a
   multi-step wizard.
-- The panel is `QuickConnect.width` (320) wide with `Space.m` padding on every
-  side. Its outer corner radius is concentric with the field: the field's real
-  fitting height divided by two, plus the padding. It uses the system overlay
+- The panel is `QuickConnect.width` (560) wide with `Space.m` padding on every
+  side. Its outer corner radius is concentric with the field: the field row's
+  height divided by two, plus the padding. It uses the system overlay
   material through `GlassSurface`: `NSGlassEffectView` on macOS 26 and later,
   and `Glass.fallbackMaterial` (`.popover`) below. It has continuous corners
   and no custom background colour or alpha, so it is neither more transparent
@@ -738,8 +739,11 @@ settles in about 0.4 s; the token is the pace people perceive.
   `focusRingType = .none`, with the placeholder `user@host or a saved host`.
   It is borderless, keeps the native magnifier and text inset, and sits on the
   quiet `Fill.field` fill, so the near-black system bezel does not return. The
-  field fills the panel's content width at the `Space.m` inset; its fill is a
-  half-height capsule that follows the field's own height. The cell's search
+  fill is the field's one visible shape: a half-height capsule
+  `Height.quickConnectField` (32) tall across the panel's content width at the
+  `Space.m` inset. A borderless search field fits only its text line, so the
+  field is centred on the fill rather than sizing it; the magnifier and the
+  placeholder sit on the fill's centre line. The cell's search
   text rect also places the field editor, so the placeholder and the typed
   text start after the magnifier. It accepts `user@host`, `user@host:port`,
   `ssh://user@host` (with an optional port) and a saved host name. The field is
@@ -792,8 +796,8 @@ or the empty pane paper while the first frame arrives.
     small spinner and a `Connecting…` title in our own words. It dismisses
     itself on success; a fast start shows nothing.
   - The local background service disconnecting or not answering shows the
-    warning glyph, `The background service is unreachable`, the reason in up
-    to two lines, a Reconnect button and a close button. Reconnect runs the
+    warning glyph, `The background service is unreachable`, the reason on
+    one line, a Reconnect button and a close button. Reconnect runs the
     same start path and starts the daemon when it is not running. The last
     frames stay visible underneath.
   - A version mismatch or other `TerminalFailure` uses its title, detail and
@@ -804,26 +808,31 @@ or the empty pane paper while the first frame arrives.
 - **One per cause.** A repeat updates the existing toast; it never stacks a
   duplicate. Up to three stack upward with `Space.m` gaps, the oldest
   dismissed first.
-- Composed from system views only: `GlassSurface` + `NSStackView` +
-  `NSImageView` + `NSTextField` + `NSButton`. No custom `NSView`.
+- Composed from system views: `GlassSurface` + `NSStackView` +
+  `NSImageView` + `NSTextField` + `NSButton`. The stack's only subclassing is
+  the pointer rule below; it draws nothing of its own.
 - **Width.** The capsule grows with its text from `Toast.minWidth` (320) to
   `Toast.maxWidth` (480). The text block takes the width the visible controls
   leave, so the labels never overlap a control. The full title and detail stay
   in the tooltip and the accessibility value.
-- **Layout.** Leading glyph at `Icon.toast` (16), centred on the two lines.
-  Title in `Font.headline` over detail in `Font.callout` and
-  `secondaryLabelColor`, on up to two lines. The capsule reserves the title
-  and both detail lines at their measured heights, so a short host error is
-  never truncated and a longer one truncates at its tail on the second line.
+- **Layout.** Leading glyph: the system `exclamationmark.triangle.fill` at
+  `Icon.toast` (16) with hierarchical rendering in `labelColor`, at the
+  symbol's own size, centred on the two lines. Title in `Font.headline` over
+  detail in `Font.callout` and `secondaryLabelColor`, each on one line. The
+  capsule is the title and one detail line at their measured heights; a
+  longer detail truncates at its tail and stays whole in the tooltip and the
+  accessibility value.
   The action is a bordered `NSButton` (`bezelStyle = .push`,
   `controlSize = .regular`, `borderShape = .capsule`
   on macOS 26 and later). The close button is a borderless circle with
   `xmark`, which fills with `Fill.hover` under the pointer. Padding is
   `Space.l` (12) horizontally and `Space.m` (8) vertically. The capsule
   radius is half the reserved height.
-- **Pointer.** A cursor-update area on the glass replaces the terminal's
-  I-beam underneath: the message takes the arrow and the action and close
-  controls take the pointing hand.
+- **Pointer.** The whole capsule, controls included, takes the system arrow
+  through its own cursor rect, and owns clicks over its rect. The toast is a
+  `TerminalCursorCover`: terminals underneath cut its frame out of their
+  I-beam cursor rects, because AppKit does not clip a view's cursor rects to
+  the views drawn above it.
 - **Placement.** Inside the content safe area, inset `Space.l` from the
   bottom and trailing edges, above the panes and below sheets. Full screen
   keeps the inset. It is never on the rim.
