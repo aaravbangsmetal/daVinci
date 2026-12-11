@@ -254,6 +254,21 @@ davinci_status davinci_client_hyperlink_uri(davinci_client *client,
                                             size_t capacity,
                                             size_t *out_len);
 
+/* Program title. Copies the latest title the view's mirror applied from
+ * OSC 0 or 2, in the same order as the pane's output, so every change is
+ * readable on the next wake without a control request. The copy is bounded
+ * to 1 KiB of UTF-8, cut at a character boundary. A zero length means no
+ * title is set since the mirror was built (attach, resync or full reset).
+ * Reading is a pure state copy: the mirror installs no callback and never
+ * replies. The bytes are untrusted program text, to display and never log.
+ * Whether a title belongs to the foreground program is still `pane.info`'s
+ * answer. Pass NULL buffer to query the byte length in *out_len. */
+davinci_status davinci_client_title(davinci_client *client,
+                                    uint64_t stream_id,
+                                    uint8_t *buffer,
+                                    size_t capacity,
+                                    size_t *out_len);
+
 /* Search. Results are byte offsets into the view's plain text. */
 typedef enum davinci_search_flags {
     DAVINCI_SEARCH_CASE_SENSITIVE = 1u << 0,
