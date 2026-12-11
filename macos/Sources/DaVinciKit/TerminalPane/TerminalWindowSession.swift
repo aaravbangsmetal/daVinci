@@ -243,6 +243,10 @@ public final class TerminalWindowSession: NSObject {
     private var theme: SystemTheme?
     /// The latest `pane.info` per pane ID, for title lines.
     private var paneInfo: [String: PaneProgramInfo] = [:]
+    /// Each pane's title as its mirror applied it, read on the frame path.
+    /// `pane.info` still decides whether the foreground program owns a title;
+    /// this only keeps that title's text current between polls.
+    private var liveTitles: [String: String] = [:]
     /// How many `pane.info` answers each pane has produced. The header counts
     /// answers, not only fact changes, so a new program mark must hold for
     /// two consecutive polls before it is drawn.
@@ -959,6 +963,7 @@ public final class TerminalWindowSession: NSObject {
         client.setWakeHandler { [weak view] in
             view?.refresh()
         }
+        observeProgramTitle(of: view, paneID: newPane)
         applyAppearance(to: view)
         view.begin(streamID: streamID)
         paneViews[newPane] = view
@@ -1371,6 +1376,7 @@ public final class TerminalWindowSession: NSObject {
             view.client.setWakeHandler { [weak view] in
                 view?.refresh()
             }
+            observeProgramTitle(of: view, paneID: paneID)
             applyAppearance(to: view)
             paneViews[paneID] = view
             guard attach(view, paneID: paneID) else {
@@ -1469,6 +1475,8 @@ public final class TerminalWindowSession: NSObject {
     private func detachView(paneID: String) {
         guard let view = paneViews.removeValue(forKey: paneID) else { return }
         lastDeclaredSizes[paneID] = nil
+        liveTitles[paneID] = nil
+        view.onProgramTitleChanged = nil
         if view.streamID != 0 {
             try? view.client.detach(streamID: view.streamID)
         }
@@ -1537,9 +1545,12 @@ public final class TerminalWindowSession: NSObject {
         let tab = tabs.first(where: { $0.daemonTabID == tabID })
         let info = paneInfo[paneID]
         let name = info.flatMap { programNamer.displayName(for: $0, readsFiles: endpoint == .local) }
+        // Only a title `pane.info` says the foreground program owns is shown;
+        // its text then follows the mirror, so every change appears as drawn.
+        let programTitle = info?.title.map { liveTitles[paneID] ?? $0 }
         let title = PaneTitle(
             explicitName: tab?.tab.title.explicitName,
-            programTitle: info?.title,
+            programTitle: programTitle,
             programName: name,
             cwd: info?.cwd ?? tab?.tab.title.directory
         )
@@ -1554,6 +1565,27 @@ public final class TerminalWindowSession: NSObject {
             closeEnabled: paneCount > 1,
             shortcuts: headerShortcuts()
         )
+    }
+
+    /// The pane view reports title changes at most once per drawn frame. Only
+    /// that pane's header is redrawn, and only while `pane.info` reports an
+    /// owned title, so the name and directory line never flickers.
+    private func observeProgramTitle(of view: TerminalPaneView, paneID: String) {
+        view.onProgramTitleChanged = { [weak self] title in
+            self?.programTitleChanged(paneID: paneID, title: title)
+        }
+    }
+
+    private func programTitleChanged(paneID: String, title: String?) {
+        guard liveTitles[paneID] != title else { return }
+        liveTitles[paneID] = title
+        guard paneInfo[paneID]?.title != nil,
+              let pane = WorkspaceID(paneID),
+              let workspace = tabWorkspaces.values.first(where: {
+                  $0.view.splitLayout.contains(pane)
+              })
+        else { return }
+        workspace.view.refreshHeader(for: pane)
     }
 
     /// The header's tooltips show the live bindings, so a rebound chord reads
@@ -1701,6 +1733,7 @@ public final class TerminalWindowSession: NSObject {
         for paneID in paneInfo.keys where !live.contains(paneID) {
             paneInfo[paneID] = nil
             paneInfoAnswerID[paneID] = nil
+            liveTitles[paneID] = nil
         }
         updateProgressPolling()
         if answered {
