@@ -645,6 +645,13 @@ pub const Client = struct {
         return try connection.hyperlinkUri(allocator, column, row);
     }
 
+    /// Copy the attached view's latest program title, bounded by `out`.
+    pub fn title(self: *Client, stream_id: u64, out: []u8) ![]u8 {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        return try connection.title(out);
+    }
+
     pub fn search(
         self: *Client,
         stream_id: u64,

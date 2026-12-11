@@ -353,6 +353,22 @@ pub const Mirror = opaque {
         return hyperlinkUriAt(core.terminal, allocator, column, row);
     }
 
+    /// Copy the latest OSC 0/2 title into `out` and return the copied
+    /// prefix, cut at a UTF-8 boundary when the title is longer. This reads
+    /// state with the engine's public getter; the mirror still installs no
+    /// callback. The borrowed engine string is valid only until the next
+    /// mutation, so the owner serializes this with `write` and `reset`.
+    pub fn title(handle: *Mirror, out: []u8) Error![]u8 {
+        const core = coreFromHandle(handle);
+        try core.checkAccessible();
+        const value = try core.get(c.GhosttyString, c.GHOSTTY_TERMINAL_DATA_TITLE);
+        if (value.len == 0 or value.ptr == null) return out[0..0];
+        const source = value.ptr[0..value.len];
+        const len = utf8Prefix(source, out.len);
+        @memcpy(out[0..len], source[0..len]);
+        return out[0..len];
+    }
+
     const operations = Operations(Mirror);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -538,6 +554,16 @@ pub const Restore = struct {
         self.last_resize_ms = now_ms;
     }
 };
+
+/// The longest prefix of `bytes` within `limit` that does not split a UTF-8
+/// sequence.
+fn utf8Prefix(bytes: []const u8, limit: usize) usize {
+    if (bytes.len <= limit) return bytes.len;
+    var len = limit;
+    var stepped: usize = 0;
+    while (len > 0 and stepped < 3 and bytes[len] & 0xC0 == 0x80) : (stepped += 1) len -= 1;
+    return len;
+}
 
 /// Read one cell's explicit hyperlink without copying the whole frame. URIs
 /// can be long, so size first and allocate once; a cell with no link reports
@@ -1005,6 +1031,12 @@ const RecordedCallbacks = struct {
     }
 };
 
+test "a bounded title never ends inside a UTF-8 sequence" {
+    try testing.expectEqual(@as(usize, 3), utf8Prefix("€€", 4));
+    try testing.expectEqual(@as(usize, 6), utf8Prefix("€€", 6));
+    try testing.expectEqual(@as(usize, 2), utf8Prefix("ab€", 2));
+}
+
 test "mirror constructor cannot accept or install callbacks" {
     comptime {
         const MirrorInit = fn (std.mem.Allocator, Size, Limits) Error!*Mirror;
@@ -1024,7 +1056,7 @@ test "mirror constructor cannot accept or install callbacks" {
                 "cancelRestore",       "formatText",      "memoryUsage",    "compress",
                 "compressionActivity", "scrollbackBytes", "scrollbackRows", "setScrollbackBytes",
                 "scrollBy",            "scrollTo",        "scrollViewport", "scrollTop",
-                "scrollBottom",        "hyperlinkUri",
+                "scrollBottom",        "hyperlinkUri",    "title",
             };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;
