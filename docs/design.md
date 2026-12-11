@@ -787,10 +787,10 @@ or the empty pane paper while the first frame arrives.
     small spinner and a `Connecting…` title in our own words. It dismisses
     itself on success; a fast start shows nothing.
   - The local background service disconnecting or not answering shows the
-    warning glyph, `The background service is unreachable`, the reason in one
-    line, a Reconnect button and a close button. Reconnect runs the same start
-    path and starts the daemon when it is not running. The last frames stay
-    visible underneath.
+    warning glyph, `The background service is unreachable`, the reason in up
+    to two lines, a Reconnect button and a close button. Reconnect runs the
+    same start path and starts the daemon when it is not running. The last
+    frames stay visible underneath.
   - A version mismatch or other `TerminalFailure` uses its title, detail and
     action title.
   - A control failure shows its title and detail with a close button and no
@@ -802,25 +802,31 @@ or the empty pane paper while the first frame arrives.
 - Composed from system views only: `GlassSurface` + `NSStackView` +
   `NSImageView` + `NSTextField` + `NSButton`. No custom `NSView`.
 - **Width.** The capsule grows with its text from `Toast.minWidth` (320) to
-  `Toast.maxWidth` (480). The labels keep content compression resistance at
-  `.defaultHigh` and a preferred maximum layout width, so text truncates only
-  at the maximum. The full title and detail stay in the tooltip and the
-  accessibility value.
+  `Toast.maxWidth` (480). The text block takes the width the visible controls
+  leave, so the labels never overlap a control. The full title and detail stay
+  in the tooltip and the accessibility value.
 - **Layout.** Leading glyph at `Icon.toast` (16), centred on the two lines.
   Title in `Font.headline` over detail in `Font.callout` and
-  `secondaryLabelColor`, one line each. The action is a bordered `NSButton`
-  (`bezelStyle = .push`, `controlSize = .regular`, `borderShape = .capsule`
+  `secondaryLabelColor`, on up to two lines. The capsule reserves the title
+  and both detail lines at their measured heights, so a short host error is
+  never truncated and a longer one truncates at its tail on the second line.
+  The action is a bordered `NSButton` (`bezelStyle = .push`,
+  `controlSize = .regular`, `borderShape = .capsule`
   on macOS 26 and later). The close button is a borderless circle with
   `xmark`, which fills with `Fill.hover` under the pointer. Padding is
   `Space.l` (12) horizontally and `Space.m` (8) vertically. The capsule
-  radius is half the fitting height.
+  radius is half the reserved height.
+- **Pointer.** A cursor-update area on the glass replaces the terminal's
+  I-beam underneath: the message takes the arrow and the action and close
+  controls take the pointing hand.
 - **Placement.** Inside the content safe area, inset `Space.l` from the
   bottom and trailing edges, above the panes and below sheets. Full screen
   keeps the inset. It is never on the rim.
 - Retry and Reconnect run in place and the warning glyph becomes a spinner.
-  Close and Escape dismiss the toast while focus is inside it. The toast is an
-  accessibility group labelled with the title, its buttons are labelled, and a
-  failure posts an announcement with the title and the reason.
+  While focus is inside the toast, Return runs its action and Escape closes
+  it. The toast is an accessibility group labelled with the title, its buttons
+  are labelled, and a failure posts an announcement with the title and the
+  reason.
 - It fades and slides in with `Motion.focus`; Reduce Motion fades only.
 
 ### Command palette
