@@ -226,7 +226,7 @@ the only exception.
 | `title3` | 15 semibold | overlay title |
 | `headline` | 13 semibold | section header |
 | `settingsSection` | 13 semibold, alias of `headline` | a Settings section title outside a card |
-| `aboutTitle` | 17 bold | the app name in the About window |
+| `aboutTitle` | large title (26) | the app name in the About window |
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
@@ -352,13 +352,13 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
 | `Icon.toast` | 16 | the warning or spinner at a toast's leading edge |
-| `About.icon` | 64 | the app icon in the About window |
+| `About.icon` | 128 | the app icon in the About window's left column |
 
 ### About
 
 | Token | Value | Use |
 |---|---|---|
-| `About.width` | 300 | the About window's content width; its height follows the content |
+| `About.width` | 520 | the About window's content width; its height follows the content |
 
 ### Command palette
 
@@ -945,25 +945,30 @@ or the empty pane paper while the first frame arrives.
 
 ### About
 
-- A small titled and closable `NSWindow`, non-resizable, with an empty title
-  and only the close button enabled. It is one instance, centred the first
-  time; Command-W and Escape close it.
-- Content, top to bottom and centred: the app icon
-  (`NSApp.applicationIconImage`, the generic icon) at `About.icon` (64); the
-  name in `Font.aboutTitle`; `Version <short version>` in `Font.callout` and
+- A wide titled and closable `NSWindow`, non-resizable, with an empty title,
+  no toolbar and only the close button enabled. It is one instance, centred
+  the first time; Command-W and Escape close it.
+- Content is two columns with `About.width` (520) content width and
+  `Space.xxxl` (24) margins. The left column is the bundle's generic app icon
+  (`NSApp.applicationIconImage`) at `About.icon` (128), vertically centred.
+  The right column is left-aligned and spans the content height: the name in
+  `Font.aboutTitle`; `Version <short version>` in `Font.callout` and
   `secondaryLabelColor`; the local daemon's version as `Server <version>` in
-  `Font.callout` and `secondaryLabelColor`, only when the running daemon
-  reports one; a `What's new` link in `Font.callout` and `Text.link` that
-  opens `AppLinks.releaseNotes`; and one bordered `Copy Version Info` button
-  with the `doc.on.doc` document glyph.
-- The link is a borderless `NSButton` with the link colour, the pointing-hand
-  cursor and the link accessibility role. The copy button writes exactly the
-  version lines shown to the general pasteboard.
-- No paragraph, licence line, marketing copy, repository button or star
-  control.
-- The window content is `About.width` (300) wide with `Space.xxl` padding; it
-  resizes to its fitting height after the optional daemon line resolves and
-  keeps its centre.
+  the same style, only when the running daemon reports one; then one
+  description line in `Font.callout` and `secondaryLabelColor`, the licence
+  and the repository host (`MIT licensed. Source at <host>.`). Two standard
+  push buttons sit on one row at the trailing edge of the right column's
+  bottom, `Space.m` apart: `Copy Repository Link` and `Star on GitHub`.
+- `Copy Repository Link` writes exactly the repository URL and
+  `Clone with: git clone <url>` as two lines to the general pasteboard.
+  `Star on GitHub` opens the repository URL in the default browser. Both use
+  AppKit's normal push-button focus, keyboard and pointer behaviour.
+- The repository URL comes from `AppLinks.repository`; no second copy of it
+  exists.
+- There is no `What's new` row, copy-version action, acknowledgements or
+  contribute row.
+- The window sizes to its content and keeps its centre when the optional
+  daemon line appears.
 
 ### Menus and shortcuts
 
