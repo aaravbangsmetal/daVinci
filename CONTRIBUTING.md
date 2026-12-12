@@ -4,8 +4,10 @@
 
 1. Read the [architecture](docs/architecture.md).
 2. Look for [`good first issue`](https://github.com/aaravbangsmetal/daVinci/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) or [`help wanted`](https://github.com/aaravbangsmetal/daVinci/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22). For a phase task, check its dependencies and make sure nobody has an open PR for its task ID.
-3. Use the existing issue and comment that you're taking it. If it has no issue, open one using the Task template. Agree on scope with a maintainer before starting a new feature.
+3. Use the existing issue and comment that you're taking it. If someone has already claimed it, pick another issue. If it has no issue, open one using the Task template. Agree on scope with a maintainer before starting a new feature.
 4. Start a fresh branch from `main`. If you lack write access, push the branch to your fork and open the PR against daVinci's `main`. Open a draft PR early to record the claim.
+
+A claim with no draft PR, commit or comment for 7 days lapses, and anyone can take the issue after saying so on it. Keep at most three open PRs at a time unless a maintainer asks for more.
 
 Use the [issue chooser](https://github.com/aaravbangsmetal/daVinci/issues/new/choose) for bugs, feature ideas, and implementation tasks. Search for duplicates first. Use [private reporting](SECURITY.md) for vulnerabilities.
 
@@ -15,6 +17,18 @@ Use the [issue chooser](https://github.com/aaravbangsmetal/daVinci/issues/new/ch
 - Use `Fixes #123` or `Closes #123` in the PR description when merging to `main` should close the issue. Use `Refs #123` for partial work or a related issue that should stay open.
 - Keep blockers and handoff notes on the linked issue or PR. If you stop working on it, say so there so someone else can claim it. Open follow-up issues for work left outside the PR and link them in the PR.
 - Use [phases](docs/phases.md) to track completed phase tasks and open PRs to track work in progress. Follow [coordination](docs/coordination.md) for ownership and shared contracts.
+- A maintainer approves CI for a first-time contributor's PR. Later PRs run CI on their own.
+
+## Working with coding agents
+
+Most changes here are written by coding agents. That is welcome, and the person who opens the PR is still its author.
+
+- Point the agent at [AGENTS.md](AGENTS.md) and the skill for its area before it writes code.
+- One agent, one issue, one branch, one PR. Don't let an agent bundle unrelated fixes, reformat untouched code or rewrite docs it wasn't asked to change.
+- Read the whole diff before you open the PR, and be ready to answer review questions about it yourself.
+- Name the agent and model in the PR template.
+- Agents open and update their own PRs and comment on their own issues. They never merge, approve, enable auto-merge, close or edit other people's issues and PRs, or push to someone else's branch.
+- Changes to `.github/`, `scripts/check`, build files, `include/`, `docs/protocol.md` or dependencies need a maintainer's agreement on the issue first.
 
 ## A change is ready when
 
@@ -26,7 +40,7 @@ Use the [issue chooser](https://github.com/aaravbangsmetal/daVinci/issues/new/ch
 
 Use macOS 14 or later, the exact Zig version in [.zig-version](.zig-version), and Apple's Command Line Tools. Full Xcode is optional for GPU profiling, Instruments and UI tests.
 
-Run `scripts/check` once it is available on your branch. It is the local entry point for CI. Until then, run `zig build fmt-check`, `zig build`, and `zig build test`. Record results and any checks that couldn't run. A maintainer reviews the PR and verifies the applicable checks before squash merging. Once CI is enabled on `main`, the `check` job must pass before merging.
+Run `scripts/check` before marking a PR ready. It runs what CI runs. Record results and any checks that couldn't run. A maintainer reviews the PR and verifies the applicable checks before squash merging. `main` requires the `check` job to pass before anything merges.
 
 UI changes follow [Design and UI changes](#design-and-ui-changes). Performance claims need before/after numbers, hardware and method.
 
@@ -82,7 +96,9 @@ Scopes: `pty`, `terminal`, `protocol`, `model`, `persist`, `daemon`, `client`, `
 
 ## Merging
 
-Commit freely on your branch. Keep PRs small, squash merge into `main`, and never reuse a merged branch.
+Commit freely on your branch. Keep PRs small.
+
+Only maintainers merge. A PR merges into `main` by squash once `check` passes and every review thread is resolved. Merged branches are kept; never reuse one.
 
 ## Review
 

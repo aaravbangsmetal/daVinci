@@ -42,6 +42,8 @@ daVinci is a macOS-only terminal multiplexer. The daemon and CLI are Zig; the ap
 - A comment explains why. Names explain what.
 - Report what you ran and its result. Never claim an unrun test passed.
 - `docs/evidence.md` separates measurements from assumptions. Keep it that way.
+- Claim the issue before starting and stop if someone else holds it. Follow [CONTRIBUTING](CONTRIBUTING.md#working-with-coding-agents).
+- Never merge, approve, enable auto-merge, or close or edit an issue or PR you didn't open. Maintainers merge.
 
 ## Commands
 
