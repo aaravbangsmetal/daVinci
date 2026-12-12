@@ -437,7 +437,7 @@ settles in about 0.4 s; the token is the pace people perceive.
 - An empty `NSToolbar` with `toolbarStyle = .unified` gives AppKit a toolbar
   row in the title bar. It carries no items and draws no toolbar content, so
   the buttons sit inside the first pane's paper. Measured in the isolated app,
-  `.unified` places the close button 13 pt inside the pane's leading edge;
+  `.unified` places the close button 12 pt inside the pane's leading edge;
   `.unifiedCompact` places it 6 pt, so `.unified` is the style.
 - The top row of every card keeps `Space.paneGap` from the window edge. The
   cards also derive their header row from `WindowChrome.buttonsFrame(in:)`
