@@ -47,6 +47,12 @@ enum AboutChecks {
             fixedDate.map { AboutPanel.copyrightText(date: $0, calendar: calendar) }
                 == "Copyright \u{00A9} 2031 daVinci. All rights reserved."
         )
+        check(
+            "about: the paragraph is the description followed by the copyright",
+            fixedDate.map { AboutPanel.paragraphText(date: $0, calendar: calendar) }
+                == "An open-source terminal multiplexer for macOS, written in Zig. "
+                + "Copyright \u{00A9} 2031 daVinci. All rights reserved."
+        )
         let thisYear = Calendar.current.component(.year, from: Date())
         check(
             "about: the copyright line names the current year",
@@ -180,41 +186,41 @@ enum AboutChecks {
             size.width > size.height
         )
 
-        let copyright = AboutPanel.copyrightText()
+        let paragraph = AboutPanel.paragraphText()
         check(
-            "about: the window shows the name, both versions, the description and the copyright",
+            "about: the window shows the name, both versions and the one paragraph",
             controller.displayedTexts
-                == ["daVinci", "Version 2.3.4 (alpha)", "Server 1.4.2",
-                    AboutPanel.descriptionText, copyright]
+                == ["daVinci", "Version 2.3.4 (alpha)", "Server 1.4.2", paragraph]
         )
         check("about: the server line is present when known", controller.hasServerLine)
         check(
-            "about: the name is in the large title style",
+            "about: the name is larger than the system large title",
             controller.nameFont == DesignTokens.Font.aboutTitle
                 && (controller.nameFont?.pointSize ?? 0)
-                    >= NSFont.preferredFont(forTextStyle: .largeTitle).pointSize
+                    > NSFont.preferredFont(forTextStyle: .largeTitle).pointSize
         )
         check(
             "about: the version is in the secondary label colour",
             controller.versionColor == DesignTokens.Text.secondary
         )
         check(
-            "about: the old licence line is gone",
-            controller.copyrightText == copyright
+            "about: the paragraph is one small field that wraps to three lines",
+            controller.paragraphText == paragraph
+                && controller.paragraphFont == DesignTokens.Font.caption1
+                && controller.paragraphLineCount == DesignTokens.About.textLines
                 && !controller.displayedTexts.contains { $0.contains("licensed") }
         )
 
         let icon = controller.iconFrameInContent
         let name = controller.nameFrameInContent
         let version = controller.versionFrameInContent
-        let description = controller.descriptionFrameInContent
-        let copyrightFrame = controller.copyrightFrameInContent
-        let margin = DesignTokens.Space.xxxl
+        let description = controller.paragraphFrameInContent
+        let about = DesignTokens.About.self
         check(
             "about: the icon is the About token size at the leading edge",
             abs(icon.width - DesignTokens.About.icon) < 0.5
                 && abs(icon.height - DesignTokens.About.icon) < 0.5
-                && abs(icon.minX - margin) < 0.5
+                && abs(icon.minX - about.leading) < 0.5
         )
         check(
             "about: the icon is vertically centred",
@@ -227,16 +233,15 @@ enum AboutChecks {
                 && description.minX > icon.maxX
         )
         check(
-            "about: the name, version, description and copyright stack top to bottom",
+            "about: the name, version and paragraph stack top to bottom, with a large gap",
             name.minY > version.maxY - 0.5
-                && version.minY > description.maxY
-                && description.minY > copyrightFrame.maxY
+                && version.minY - description.maxY >= about.versionToText - 0.5
+                && abs(name.maxY - (size.height - about.top)) < 0.5
         )
         check(
             "about: the text is left-aligned with the right column",
             abs(name.minX - version.minX) < 0.5
                 && abs(name.minX - description.minX) < 0.5
-                && abs(name.minX - copyrightFrame.minX) < 0.5
         )
 
         let contributing = controller.contributingButtonFrameInContent
@@ -247,10 +252,10 @@ enum AboutChecks {
         check(
             "about: the actions sit on one row at the bottom trailing edge",
             abs(contributing.midY - star.midY) < 0.5
-                && abs(actions.maxX - (size.width - margin)) < 0.5
-                && abs(actions.minY - margin) < 0.5
+                && abs(actions.maxX - (size.width - about.trailing)) < 0.5
+                && abs(actions.minY - about.bottom) < 0.5
                 && contributingAligned.maxX <= starAligned.minX
-                && contributingAligned.maxY < copyrightFrame.minY
+                && contributingAligned.maxY < description.minY
                 && actions.minX >= icon.maxX
         )
         check(
@@ -308,14 +313,13 @@ enum AboutChecks {
         check(
             "about: the server line disappears when the status has no version",
             noServer.displayedTexts
-                == ["daVinci", "Version 2.3.4 (alpha)",
-                    AboutPanel.descriptionText, copyright]
+                == ["daVinci", "Version 2.3.4 (alpha)", paragraph]
                 && !noServer.hasServerLine
         )
         check(
             "about: the window keeps at least the icon's height without the server line",
             (noServer.contentSize?.height ?? 0) >= DesignTokens.About.icon
-                + DesignTokens.Space.xxxl * 2 - 1
+                + DesignTokens.About.top + DesignTokens.About.bottom - 1
         )
         let blankServer = AboutWindowController(
             clientVersion: "9.8.7",
@@ -342,7 +346,7 @@ enum AboutChecks {
         check(
             "about: without a repository URL the actions are disabled",
             !noRepository.buttonsAcceptKeyboardFocus
-                && noRepository.descriptionText == AboutPanel.descriptionText
+                && noRepository.paragraphText == AboutPanel.paragraphText()
         )
         noRepository.performContributingAction()
         noRepository.performStarAction()
@@ -379,8 +383,8 @@ enum AboutChecks {
     /// itself belongs to WindowServer, so the render shows the content.
     static func renderDesignShot(appearance: DesignRenderChecks.Appearance) -> Shot? {
         let controller = AboutWindowController(
-            clientVersion: "0.1.0",
-            daemonVersion: "0.1.0"
+            clientVersion: "0.0.1",
+            daemonVersion: "0.0.1"
         )
         guard let content = controller.window?.contentView else { return nil }
         content.removeFromSuperview()

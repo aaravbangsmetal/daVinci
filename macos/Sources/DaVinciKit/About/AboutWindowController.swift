@@ -2,8 +2,9 @@ import AppKit
 import Foundation
 
 /// The app's About window in the standard macOS About layout: the generic app
-/// icon in the left column; the large name, the version lines, one description
-/// and the copyright line in the right column; and the contributing-guide and
+/// icon in the left column; the large name, the version lines and one small
+/// paragraph (description and copyright) in the right column; and the
+/// contributing-guide and
 /// star actions at its bottom trailing edge. The content runs under the
 /// transparent title bar, so there is no separate title band.
 @MainActor
@@ -13,14 +14,12 @@ public final class AboutWindowController: NSWindowController {
     private let versionLabel = NSTextField(labelWithString: "")
     private let serverLabel = NSTextField(labelWithString: "")
     private let versionStack = NSStackView()
-    private let descriptionLabel = NSTextField(wrappingLabelWithString: "")
-    private let copyrightLabel = NSTextField(labelWithString: "")
+    private let paragraphLabel = NSTextField(wrappingLabelWithString: "")
     private let textStack = NSStackView()
     private let contributingButton = NSButton()
     private let starButton = NSButton()
     private let buttonRow = NSStackView()
     private let rightColumn = NSView()
-    private let spacer = NSView()
     private let repositoryURL: URL?
     private let openURL: @MainActor (URL) -> Void
     private var hasBeenShown = false
@@ -101,7 +100,7 @@ public final class AboutWindowController: NSWindowController {
     /// Every line the window shows, top to bottom.
     public var displayedTexts: [String] {
         [nameLabel.stringValue] + displayedVersionTexts
-            + [descriptionLabel.stringValue, copyrightLabel.stringValue]
+            + [paragraphLabel.stringValue]
     }
 
     /// The version lines, in the order they are shown.
@@ -113,8 +112,8 @@ public final class AboutWindowController: NSWindowController {
         return lines
     }
 
-    public var descriptionText: String { descriptionLabel.stringValue }
-    public var copyrightText: String { copyrightLabel.stringValue }
+    public var paragraphText: String { paragraphLabel.stringValue }
+    public var paragraphFont: NSFont? { paragraphLabel.font }
     public var hasServerLine: Bool { !serverLabel.isHidden }
     public var contributingButtonTitle: String { contributingButton.title }
     public var starButtonTitle: String { starButton.title }
@@ -135,8 +134,16 @@ public final class AboutWindowController: NSWindowController {
     public var iconFrameInContent: NSRect { frameInContent(iconView) }
     public var nameFrameInContent: NSRect { frameInContent(nameLabel) }
     public var versionFrameInContent: NSRect { frameInContent(versionLabel) }
-    public var descriptionFrameInContent: NSRect { frameInContent(descriptionLabel) }
-    public var copyrightFrameInContent: NSRect { frameInContent(copyrightLabel) }
+    public var paragraphFrameInContent: NSRect { frameInContent(paragraphLabel) }
+
+    /// The number of lines the paragraph wraps to at its layout width.
+    public var paragraphLineCount: Int {
+        frameInContent(paragraphLabel).size == .zero ? 0 : Self.lineCount(
+            of: paragraphLabel.stringValue,
+            font: paragraphLabel.font ?? DesignTokens.Font.caption1,
+            width: DesignTokens.About.textWidth
+        )
+    }
     public var contributingButtonFrameInContent: NSRect { frameInContent(contributingButton) }
     public var starButtonFrameInContent: NSRect { frameInContent(starButton) }
     /// The buttons' alignment frames. AppKit draws the focus ring inside the
@@ -166,11 +173,6 @@ public final class AboutWindowController: NSWindowController {
     private func buildContent(clientVersion: String, bundle: Bundle) {
         guard let window else { return }
 
-        let margin = DesignTokens.Space.xxxl
-        let columnGap = DesignTokens.Space.xxxl
-        let columnWidth = DesignTokens.About.width - margin * 2
-            - DesignTokens.About.icon - columnGap
-
         iconView.image = NSApp.applicationIconImage
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -185,28 +187,22 @@ public final class AboutWindowController: NSWindowController {
             clientVersion: clientVersion,
             bundle: bundle
         )
-        configureSecondaryLabel(versionLabel)
+        configureVersionLabel(versionLabel)
 
-        serverLabel.font = DesignTokens.Font.callout
-        serverLabel.textColor = DesignTokens.Text.secondary
-        serverLabel.alignment = .left
-        serverLabel.maximumNumberOfLines = 1
+        configureVersionLabel(serverLabel)
         serverLabel.stringValue = daemonVersion.map(AboutPanel.serverText(version:)) ?? ""
         serverLabel.isHidden = daemonVersion == nil
 
-        descriptionLabel.stringValue = AboutPanel.descriptionText
-        configureSecondaryLabel(descriptionLabel)
-        descriptionLabel.maximumNumberOfLines = 2
-        descriptionLabel.lineBreakMode = .byWordWrapping
-        descriptionLabel.preferredMaxLayoutWidth = columnWidth
-        descriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        copyrightLabel.stringValue = AboutPanel.copyrightText()
-        copyrightLabel.font = DesignTokens.Font.caption1
-        copyrightLabel.textColor = DesignTokens.Text.secondary
-        copyrightLabel.alignment = .left
-        copyrightLabel.maximumNumberOfLines = 1
-        copyrightLabel.lineBreakMode = .byTruncatingTail
+        // The description and the copyright are one small paragraph, so they
+        // wrap together as one block.
+        paragraphLabel.stringValue = AboutPanel.paragraphText()
+        paragraphLabel.font = DesignTokens.Font.caption1
+        paragraphLabel.textColor = DesignTokens.Text.secondary
+        paragraphLabel.alignment = .left
+        paragraphLabel.lineBreakMode = .byWordWrapping
+        paragraphLabel.maximumNumberOfLines = 0
+        paragraphLabel.preferredMaxLayoutWidth = DesignTokens.About.textWidth
+        paragraphLabel.translatesAutoresizingMaskIntoConstraints = false
 
         contributingButton.title = "Contributing Guide"
         configure(contributingButton, action: #selector(openContributingGuide(_:)))
@@ -224,16 +220,12 @@ public final class AboutWindowController: NSWindowController {
         versionStack.addArrangedSubview(versionLabel)
         versionStack.addArrangedSubview(serverLabel)
 
+        // The version sits directly under the name.
         textStack.orientation = .vertical
         textStack.alignment = .leading
-        textStack.spacing = DesignTokens.Space.xxs
+        textStack.spacing = 0
         textStack.addArrangedSubview(nameLabel)
         textStack.addArrangedSubview(versionStack)
-        textStack.addArrangedSubview(descriptionLabel)
-        textStack.addArrangedSubview(copyrightLabel)
-        textStack.setCustomSpacing(0, after: nameLabel)
-        textStack.setCustomSpacing(DesignTokens.Space.xl, after: versionStack)
-        textStack.setCustomSpacing(DesignTokens.Space.s, after: descriptionLabel)
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
         buttonRow.orientation = .horizontal
@@ -245,67 +237,96 @@ public final class AboutWindowController: NSWindowController {
 
         rightColumn.translatesAutoresizingMaskIntoConstraints = false
         rightColumn.addSubview(textStack)
+        rightColumn.addSubview(paragraphLabel)
         rightColumn.addSubview(buttonRow)
-
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        rightColumn.addSubview(spacer)
 
         let content = NSView()
         content.addSubview(iconView)
         content.addSubview(rightColumn)
 
+        let about = DesignTokens.About.self
         NSLayoutConstraint.activate([
-            content.widthAnchor.constraint(equalToConstant: DesignTokens.About.width),
-            iconView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: margin),
+            content.widthAnchor.constraint(equalToConstant: about.width),
+            iconView.leadingAnchor.constraint(
+                equalTo: content.leadingAnchor,
+                constant: about.leading
+            ),
             iconView.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             iconView.topAnchor.constraint(
                 greaterThanOrEqualTo: content.topAnchor,
-                constant: margin
+                constant: about.top
             ),
             iconView.bottomAnchor.constraint(
                 lessThanOrEqualTo: content.bottomAnchor,
-                constant: -margin
+                constant: -about.bottom
             ),
-            iconView.widthAnchor.constraint(equalToConstant: DesignTokens.About.icon),
-            iconView.heightAnchor.constraint(equalToConstant: DesignTokens.About.icon),
+            iconView.widthAnchor.constraint(equalToConstant: about.icon),
+            iconView.heightAnchor.constraint(equalToConstant: about.icon),
 
             rightColumn.leadingAnchor.constraint(
                 equalTo: iconView.trailingAnchor,
-                constant: columnGap
+                constant: about.columnGap
             ),
             rightColumn.trailingAnchor.constraint(
                 equalTo: content.trailingAnchor,
-                constant: -margin
+                constant: -about.trailing
             ),
-            rightColumn.topAnchor.constraint(equalTo: content.topAnchor, constant: margin),
-            rightColumn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -margin),
+            rightColumn.topAnchor.constraint(equalTo: content.topAnchor, constant: about.top),
+            rightColumn.bottomAnchor.constraint(
+                equalTo: content.bottomAnchor,
+                constant: -about.bottom
+            ),
 
             textStack.topAnchor.constraint(equalTo: rightColumn.topAnchor),
             textStack.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: rightColumn.trailingAnchor),
 
-            descriptionLabel.widthAnchor.constraint(lessThanOrEqualToConstant: columnWidth),
+            paragraphLabel.topAnchor.constraint(
+                equalTo: textStack.bottomAnchor,
+                constant: about.versionToText
+            ),
+            paragraphLabel.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
+            paragraphLabel.widthAnchor.constraint(equalToConstant: about.textWidth),
 
+            buttonRow.topAnchor.constraint(
+                equalTo: paragraphLabel.bottomAnchor,
+                constant: about.textToButtons
+            ),
             buttonRow.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
             buttonRow.leadingAnchor.constraint(greaterThanOrEqualTo: rightColumn.leadingAnchor),
             buttonRow.bottomAnchor.constraint(equalTo: rightColumn.bottomAnchor),
-
-            spacer.topAnchor.constraint(equalTo: textStack.bottomAnchor),
-            spacer.bottomAnchor.constraint(equalTo: buttonRow.topAnchor),
-            spacer.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
-            spacer.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
-            spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: DesignTokens.Space.l),
         ])
         window.contentView = content
         resizeToContent()
     }
 
-    private func configureSecondaryLabel(_ label: NSTextField) {
-        label.font = DesignTokens.Font.callout
+    private func configureVersionLabel(_ label: NSTextField) {
+        label.font = DesignTokens.Font.body
         label.textColor = DesignTokens.Text.secondary
         label.alignment = .left
+        label.maximumNumberOfLines = 1
+    }
+
+    /// Lines `text` wraps to in `font` at `width`, as a wrapping label lays
+    /// it out.
+    private static func lineCount(of text: String, font: NSFont, width: CGFloat) -> Int {
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        let manager = NSLayoutManager()
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        var lines = 0
+        var index = 0
+        let glyphs = manager.numberOfGlyphs
+        while index < glyphs {
+            var range = NSRange()
+            manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+            index = NSMaxRange(range)
+            lines += 1
+        }
+        return lines
     }
 
     private func configure(_ button: NSButton, action: Selector) {

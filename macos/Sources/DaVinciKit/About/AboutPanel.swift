@@ -50,6 +50,12 @@ public enum AboutPanel {
         return "Copyright \u{00A9} \(year) \(applicationName). All rights reserved."
     }
 
+    /// The About window's one small paragraph: the description, then the
+    /// copyright line, wrapping together.
+    public static func paragraphText(date: Date = Date(), calendar: Calendar = .current) -> String {
+        "\(descriptionText) \(copyrightText(date: date, calendar: calendar))"
+    }
+
     /// The running local daemon's release version, when its status file
     /// reports one. The daemon protocol does not carry a release version, so
     /// the line stays absent for a daemon that does not write it. Reading the

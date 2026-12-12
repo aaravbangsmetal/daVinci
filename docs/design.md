@@ -226,7 +226,7 @@ the only exception.
 | `title3` | 15 semibold | overlay title |
 | `headline` | 13 semibold | section header |
 | `settingsSection` | 13 semibold, alias of `headline` | a Settings section title outside a card |
-| `aboutTitle` | large title (26) | the app name in the About window |
+| `aboutTitle` | 36 regular (`aboutTitleSize`) | the app name in the About window; larger than the system large title, as in the standard macOS About layout |
 | `paneTitle` | 13 medium | pane header program name |
 | `body` | 13 regular | labels, rows, pane path, Settings row title |
 | `caption1` | 11 regular | hints, Settings footnote |
@@ -351,14 +351,22 @@ Increase Contrast uses the one separator hairline above, without an accent.
 | `Icon.paneProgress` | 16 | the program progress indicator in the same leading slot |
 | `Icon.appIcon` | 40 | app icon in Settings > General |
 | `Icon.emptyState` | 28 | empty-state symbol |
-| `Icon.toast` | 16 | the warning or spinner at a toast's leading edge |
-| `About.icon` | 128 | the app icon in the About window's left column |
+| `Icon.toast` | 20 | the warning or spinner at a toast's leading edge; the triangle is about as tall as the title plus half the detail line |
+| `About.icon` | 136 | the app icon in the About window's left column |
 
 ### About
 
 | Token | Value | Use |
 |---|---|---|
-| `About.width` | 576 | the About window's content width; it keeps the description on one line and its height follows the content |
+| `About.width` | 528 | the About window's content width; its height follows the content |
+| `About.top` | 20 (`Space.xxl`) | space above the name, from the window's top edge |
+| `About.leading` | 32 (`Space.huge`) | margin before the icon |
+| `About.columnGap` | 32 (`Space.huge`) | gap between the icon and the right column |
+| `About.trailing` | 20 (`Space.xxl`) | margin after the button row |
+| `About.bottom` | 20 (`Space.xxl`) | margin below the button row |
+| `About.versionToText` | 40 | the large gap between the version lines and the paragraph |
+| `About.textToButtons` | 24 (`Space.xxxl`) | gap between the paragraph and the button row |
+| `About.textWidth` | 268 | the paragraph's wrapping width; it wraps to exactly `About.textLines` (3) lines |
 
 ### Command palette
 
@@ -819,8 +827,10 @@ or the empty pane paper while the first frame arrives.
   leave, so the labels never overlap a control. The full title and detail stay
   in the tooltip and the accessibility value.
 - **Layout.** Leading glyph: the system `exclamationmark.triangle.fill` at
-  `Icon.toast` (16) with hierarchical rendering in `labelColor`, at the
-  symbol's own size, centred on the two lines. Title in `Font.headline` over
+  `Icon.toast` (20) with palette rendering: the triangle in `labelColor` and
+  the mark in `Surface.overlay`, so the mark reads as cut out of a solid sign
+  in light and dark. It sits at the symbol's own size, centred vertically on
+  the two lines. Title in `Font.headline` over
   detail in `Font.callout` and `secondaryLabelColor`, each on one line. The
   capsule is the title and one detail line at their measured heights; a
   longer detail truncates at its tail and stays whole in the tooltip and the
@@ -955,22 +965,27 @@ or the empty pane paper while the first frame arrives.
   background runs under the window buttons and there is no separate title
   band. It is one instance, centred the first time; Command-W and Escape
   close it.
-- Content is two columns with `About.width` (576) content width and
-  `Space.xxxl` (24) margins. The left column is the bundle's generic app icon
-  (`NSApp.applicationIconImage`) at `About.icon` (128), vertically centred.
-  The right column is left-aligned and spans the content height: the name in
-  `Font.aboutTitle` (the system large title); directly under it
-  `Version <short version> (alpha)` in `Font.callout` and
+- Content is two columns with `About.width` (528) content width; the metrics
+  are measured from the standard macOS About layout at 2×. The left column is
+  the bundle's generic app icon (`NSApp.applicationIconImage`) at
+  `About.icon` (136), `About.leading` from the edge and vertically centred on
+  the whole content. The right column starts `About.columnGap` after the icon
+  and `About.top` below the window's top edge. It is left-aligned: the name in
+  `Font.aboutTitle` (36 pt regular); directly under it, with no extra
+  spacing, `Version <short version> (alpha)` in `Font.body` and
   `secondaryLabelColor`; the local daemon's version as `Server <version>` in
-  the same style, only when the running daemon reports one; then, after
-  `Space.xl`, one description line in `Font.callout` and
-  `secondaryLabelColor`: `An open-source terminal multiplexer for macOS,
-  written in Zig.`; then, `Space.s` below, `Copyright © <year> daVinci. All
-  rights reserved.` in `Font.caption1` and `secondaryLabelColor`, with the
-  year read from the current calendar. The release stage comes from
-  `AboutPanel.releaseStage`, the one place it is written. Two standard push
-  buttons sit on one row at the trailing edge of the right column's bottom,
-  `Space.m` apart: `Contributing Guide` and `Star on GitHub`.
+  the same style, only when the running daemon reports one. After the large
+  `About.versionToText` gap comes one small paragraph in one wrapping text
+  field, `Font.caption1` (11 pt) and `secondaryLabelColor` at normal line
+  spacing: `An open-source terminal multiplexer for macOS, written in Zig.
+  Copyright © <year> daVinci. All rights reserved.` It wraps at
+  `About.textWidth` to exactly three lines; if a font change breaks that, the
+  width changes, not the text. The year is read from the current calendar,
+  and the release stage comes from `AboutPanel.releaseStage`, the one place
+  it is written. `About.textToButtons` below the paragraph, two standard push
+  buttons sit on one row, `Space.m` apart, right-aligned with the column's
+  trailing edge at `About.trailing` and `About.bottom` from the window edges:
+  `Contributing Guide` and `Star on GitHub`.
 - `Contributing Guide` opens `CONTRIBUTING.md` on the repository's main branch
   and `Star on GitHub` opens the repository page, both in the default browser
   through `NSWorkspace`. Both use AppKit's normal push-button focus, keyboard
