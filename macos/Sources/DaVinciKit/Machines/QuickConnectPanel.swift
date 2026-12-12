@@ -56,7 +56,6 @@ public final class QuickConnectPanel: NSWindowController {
     private var slotHeightConstraint: NSLayoutConstraint?
     private var savedMachines: [SavedMachine]
     private var query = ""
-    private var highlightRadius: CGFloat = 0
 
     private var onConnect: ((SavedMachine) -> Void)?
 
@@ -188,7 +187,38 @@ public final class QuickConnectPanel: NSWindowController {
 
     /// The outer radius: the field's half-height plus the panel padding.
     public var outerCornerRadius: CGFloat {
-        fieldHeight / 2 + DesignTokens.Space.m
+        fieldHeight / 2 + contentInset
+    }
+
+    /// The panel padding: the inset of the field and of every row from the
+    /// panel's edge. Field and rows share it, so their edges line up.
+    public var contentInset: CGFloat { DesignTokens.Space.m }
+
+    /// The selected row's corner radius, concentric with the panel's corner:
+    /// the outer radius minus the row's inset. A row shorter than twice that
+    /// radius is capped at its half-height, so the fill stays a capsule.
+    public var rowCornerRadius: CGFloat {
+        min(outerCornerRadius - contentInset, DesignTokens.Height.quickConnectRow / 2)
+    }
+
+    /// Exposed for tests: the field fill's and a row's frames in the panel
+    /// content's coordinates.
+    public var fieldFrameInPanel: NSRect {
+        stack.layoutSubtreeIfNeeded()
+        return fieldFill.convert(fieldFill.bounds, to: stack)
+    }
+
+    public func rowFrameInPanel(_ index: Int) -> NSRect? {
+        stack.layoutSubtreeIfNeeded()
+        guard let view = tableView.view(atColumn: 0, row: index, makeIfNecessary: true) else {
+            return nil
+        }
+        return view.convert(view.bounds, to: stack)
+    }
+
+    /// Exposed for tests: the corner radius a row's fill is drawn with.
+    public func rowFillRadius(_ index: Int) -> CGFloat? {
+        tableView.view(atColumn: 0, row: index, makeIfNecessary: true)?.layer?.cornerRadius
     }
 
     public var fieldFocusRingType: NSFocusRingType { searchField.focusRingType }
@@ -402,10 +432,10 @@ public final class QuickConnectPanel: NSWindowController {
         stack.distribution = .fill
         stack.spacing = DesignTokens.Space.m
         stack.edgeInsets = NSEdgeInsets(
-            top: DesignTokens.Space.m,
-            left: DesignTokens.Space.m,
-            bottom: DesignTokens.Space.m,
-            right: DesignTokens.Space.m
+            top: contentInset,
+            left: contentInset,
+            bottom: contentInset,
+            right: contentInset
         )
         stack.setAccessibilityIdentifier("quick-connect.panel")
         stack.addArrangedSubview(fieldContainer)
@@ -420,7 +450,6 @@ public final class QuickConnectPanel: NSWindowController {
         slotHeight.isActive = true
         slotHeightConstraint = slotHeight
 
-        highlightRadius = searchField.fittingSize.height / 2
         let surface = GlassSurface.makePanel(
             content: stack,
             cornerRadius: outerCornerRadius,
@@ -565,7 +594,7 @@ extension QuickConnectPanel: NSTableViewDataSource, NSTableViewDelegate {
         view.configure(
             row: rows[row],
             isSelected: row == selection,
-            highlightRadius: highlightRadius
+            highlightRadius: rowCornerRadius
         )
         view.onHover = { [weak self] in self?.hover(row: row) }
         return view
@@ -688,6 +717,7 @@ private final class QuickConnectRowView: NSTableCellView {
         }
         setAccessibilityLabel(row.isSaved ? "\(row.title), saved" : row.title)
         layer?.cornerRadius = highlightRadius
+        layer?.cornerCurve = .continuous
         applySelectionFill(isSelected)
     }
 

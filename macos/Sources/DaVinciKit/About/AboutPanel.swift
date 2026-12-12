@@ -8,9 +8,13 @@ import Foundation
 public enum AboutPanel {
     public static let applicationName = "daVinci"
 
-    /// The licence the repository ships under. It is a fact about this build,
-    /// not a setting, so it lives here once.
-    public static let licenceName = "MIT"
+    /// The release stage shown after the version. It is a fact about this
+    /// build line, not a setting, so it lives here once.
+    public static let releaseStage = "alpha"
+
+    /// The one-line description under the version.
+    public static let descriptionText =
+        "An open-source terminal multiplexer for macOS, written in Zig."
 
     public static func buildNumber(bundle: Bundle = .main) -> String {
         guard let value = bundle.infoDictionary?["CFBundleVersion"] as? String,
@@ -29,9 +33,9 @@ public enum AboutPanel {
         return clientVersion
     }
 
-    /// `Version <short version>`, from the bundle.
+    /// `Version <short version> (<release stage>)`, from the bundle.
     public static func versionText(clientVersion: String, bundle: Bundle = .main) -> String {
-        "Version \(version(clientVersion: clientVersion, bundle: bundle))"
+        "Version \(version(clientVersion: clientVersion, bundle: bundle)) (\(releaseStage))"
     }
 
     /// `Server <version>`, only for a running daemon that reports a version.
@@ -39,20 +43,17 @@ public enum AboutPanel {
         "Server \(version)"
     }
 
-    /// The About window's one description line: the licence and the host the
-    /// repository lives on. The host is read from the repository URL, so the
-    /// window has no second copy of it.
-    public static func descriptionText(repositoryURL: URL) -> String {
-        let host = URLComponents(url: repositoryURL, resolvingAgainstBaseURL: false)?
-            .host ?? repositoryURL.absoluteString
-        return "\(licenceName) licensed. Source at \(host)."
+    /// The copyright line. The year is the current calendar year, so the
+    /// line never goes stale.
+    public static func copyrightText(date: Date = Date(), calendar: Calendar = .current) -> String {
+        let year = calendar.component(.year, from: date)
+        return "Copyright \u{00A9} \(year) \(applicationName). All rights reserved."
     }
 
-    /// Exactly what Copy Repository Link writes: the repository URL and one
-    /// clone line, separated by a newline.
-    public static func repositoryCopyText(repositoryURL: URL) -> String {
-        let url = repositoryURL.absoluteString
-        return "\(url)\nClone with: git clone \(url)"
+    /// The About window's one small paragraph: the description, then the
+    /// copyright line, wrapping together.
+    public static func paragraphText(date: Date = Date(), calendar: Calendar = .current) -> String {
+        "\(descriptionText) \(copyrightText(date: date, calendar: calendar))"
     }
 
     /// The running local daemon's release version, when its status file
@@ -78,9 +79,18 @@ public enum AboutPanel {
 /// Links the app opens outside itself. They live here once, so the About
 /// window and any future Help action cannot disagree.
 public enum AppLinks {
-    /// The daVinci repository. The About window derives both its copy text and
-    /// its Star action from this one value.
+    /// The daVinci repository. The About window's Star action opens it and
+    /// every other repository link is derived from it.
     public static let repository = URL(
         string: "https://github.com/aaravbangsmetal/daVinci"
     )
+
+    /// The contributing guide on the repository's main branch.
+    public static var contributingGuide: URL? {
+        repository.map(contributingGuide(repositoryURL:))
+    }
+
+    public static func contributingGuide(repositoryURL: URL) -> URL {
+        repositoryURL.appending(path: "blob/main/CONTRIBUTING.md")
+    }
 }

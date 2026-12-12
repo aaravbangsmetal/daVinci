@@ -120,13 +120,18 @@ public final class ConnectionToast: NSObject {
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        // The system warning symbol at its own size and hierarchical
-        // rendering, as AppKit draws a caution glyph in labels. The view takes
-        // the symbol's intrinsic size, so it is never scaled into a square.
+        // The system warning symbol with palette rendering: the triangle in
+        // the label colour and the mark cut out in the overlay surface tone,
+        // so it reads as a solid caution sign in both appearances. The view
+        // takes the symbol's intrinsic size, so it is never scaled into a
+        // square.
         let configuration = NSImage.SymbolConfiguration(
             pointSize: DesignTokens.Icon.toast,
             weight: .regular
-        ).applying(NSImage.SymbolConfiguration(hierarchicalColor: DesignTokens.Text.primary))
+        ).applying(NSImage.SymbolConfiguration(paletteColors: [
+            DesignTokens.Surface.overlay,
+            DesignTokens.Text.primary,
+        ]))
         let warning = NSImage(
             systemSymbolName: "exclamationmark.triangle.fill",
             accessibilityDescription: nil

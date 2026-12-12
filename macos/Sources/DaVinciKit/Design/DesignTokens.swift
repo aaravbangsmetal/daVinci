@@ -154,9 +154,11 @@ public enum DesignTokens {
         public static var settingsTitle: NSFont {
             weighted(NSFont.preferredFont(forTextStyle: .title2), .semibold)
         }
-        /// The About window's app name: the system's large title style.
+        /// The About window's app name: larger than the system large title,
+        /// at regular weight, as in the standard macOS About layout.
+        public static let aboutTitleSize: CGFloat = 36
         public static var aboutTitle: NSFont {
-            NSFont.preferredFont(forTextStyle: .largeTitle)
+            NSFont.systemFont(ofSize: aboutTitleSize, weight: .regular)
         }
         /// A pane header's program name: body size, medium weight.
         public static var paneTitle: NSFont { weighted(NSFont.preferredFont(forTextStyle: .body), .medium) }
@@ -252,8 +254,9 @@ public enum DesignTokens {
         /// A Settings sidebar row.
         public static let settingsRow: CGFloat = 32
         public static let paletteRow: CGFloat = 28
-        /// A quick-connect result row: one line of title text.
-        public static let quickConnectRow: CGFloat = 28
+        /// A quick-connect result row: one line of title text. About 8%
+        /// taller than a standard row, rounded to whole points.
+        public static let quickConnectRow: CGFloat = 30
         /// The quick-connect search field's row. Its fill spans the whole
         /// row; the borderless field's own fitting height is only its text.
         public static let quickConnectField: CGFloat = 32
@@ -381,20 +384,41 @@ public enum DesignTokens {
         /// Symbol above an empty-state title.
         public static let emptyState: CGFloat = 28
         /// The warning or spinner at the leading edge of a connection toast.
-        public static let toast: CGFloat = 16
+        /// The warning triangle is about as tall as the title plus half the
+        /// detail line.
+        public static let toast: CGFloat = 20
         /// A symbol button in the find bar.
         public static let findBarControl: CGFloat = 11
     }
 
     // MARK: About
 
-    /// The About window's fixed metrics. Its height follows its content.
+    /// The About window's fixed metrics, measured from the standard macOS
+    /// About layout at 2x. Its height follows its content.
     public enum About {
-        /// The app icon in the left column. The generic icon stays at this size.
-        public static let icon: CGFloat = 128
-        /// The window's content width. It fits the icon and the right column's
-        /// title, version lines, description and two actions on one row.
-        public static let width: CGFloat = 520
+        /// The app icon in the left column, vertically centred on the content.
+        public static let icon: CGFloat = 136
+        /// The window's content width.
+        public static let width: CGFloat = 528
+        /// The space above the name; the content runs under the transparent
+        /// title bar, so this is measured from the window's top edge.
+        public static let top: CGFloat = Space.xxl
+        /// The leading margin before the icon and the gap between the icon
+        /// and the right column.
+        public static let leading: CGFloat = Space.huge
+        public static let columnGap: CGFloat = Space.huge
+        /// The trailing and bottom margins around the button row.
+        public static let trailing: CGFloat = Space.xxl
+        public static let bottom: CGFloat = Space.xxl
+        /// The large gap between the version lines and the paragraph.
+        public static let versionToText: CGFloat = 40
+        /// The gap between the paragraph and the button row.
+        public static let textToButtons: CGFloat = Space.xxxl
+        /// The paragraph's wrapping width. It wraps the description and the
+        /// copyright to exactly three lines.
+        public static let textWidth: CGFloat = 268
+        /// The paragraph's line count at `textWidth`.
+        public static let textLines = 3
     }
 
     // MARK: Command palette
@@ -409,9 +433,9 @@ public enum DesignTokens {
     // MARK: Quick connect
 
     public enum QuickConnect {
-        /// The panel's width. The palette's width, so the hint and a long
-        /// destination fit on one line.
-        public static let width: CGFloat = 560
+        /// The panel's width: 85% of the palette's 560, rounded to the
+        /// 4 pt grid. The hint and a typical destination still fit on one line.
+        public static let width: CGFloat = 476
         /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
     }
