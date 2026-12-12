@@ -1,10 +1,11 @@
 import AppKit
 import Foundation
 
-/// The app's About window: the generic app icon in the left column, and the
-/// name, the version lines and one repository description in the right column,
-/// with the copy and star actions at its bottom trailing edge. It has no
-/// release-notes row, acknowledgements or contribute action.
+/// The app's About window in the standard macOS About layout: the generic app
+/// icon in the left column; the large name, the version lines, one description
+/// and the copyright line in the right column; and the contributing-guide and
+/// star actions at its bottom trailing edge. The content runs under the
+/// transparent title bar, so there is no separate title band.
 @MainActor
 public final class AboutWindowController: NSWindowController {
     private let iconView = NSImageView()
@@ -13,42 +14,43 @@ public final class AboutWindowController: NSWindowController {
     private let serverLabel = NSTextField(labelWithString: "")
     private let versionStack = NSStackView()
     private let descriptionLabel = NSTextField(wrappingLabelWithString: "")
+    private let copyrightLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
-    private let copyButton = NSButton()
+    private let contributingButton = NSButton()
     private let starButton = NSButton()
     private let buttonRow = NSStackView()
     private let rightColumn = NSView()
     private let spacer = NSView()
-    private let pasteboard: NSPasteboard
     private let repositoryURL: URL?
-    private let openRepository: @MainActor (URL) -> Void
+    private let openURL: @MainActor (URL) -> Void
     private var hasBeenShown = false
     private var daemonVersion: String?
 
     /// `daemonVersion` is injected by tests and by the app after it reads the
-    /// running daemon's status file. Nil leaves the row out.
+    /// running daemon's status file. Nil leaves the row out. `openURL` is
+    /// injected by tests; the app opens links in the default browser.
     public init(
         clientVersion: String,
         daemonVersion: String? = nil,
         bundle: Bundle = .main,
         repositoryURL: URL? = AppLinks.repository,
-        pasteboard: NSPasteboard = .general,
-        openRepository: (@MainActor (URL) -> Void)? = nil
+        openURL: (@MainActor (URL) -> Void)? = nil
     ) {
         self.daemonVersion = Self.cleaned(daemonVersion)
         self.repositoryURL = repositoryURL
-        self.pasteboard = pasteboard
-        self.openRepository = openRepository ?? { url in
+        self.openURL = openURL ?? { url in
             NSWorkspace.shared.open(url)
         }
         let window = AboutWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = ""
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.identifier = NSUserInterfaceItemIdentifier("about")
@@ -98,7 +100,8 @@ public final class AboutWindowController: NSWindowController {
 
     /// Every line the window shows, top to bottom.
     public var displayedTexts: [String] {
-        [nameLabel.stringValue] + displayedVersionTexts + [descriptionLabel.stringValue]
+        [nameLabel.stringValue] + displayedVersionTexts
+            + [descriptionLabel.stringValue, copyrightLabel.stringValue]
     }
 
     /// The version lines, in the order they are shown.
@@ -111,19 +114,18 @@ public final class AboutWindowController: NSWindowController {
     }
 
     public var descriptionText: String { descriptionLabel.stringValue }
+    public var copyrightText: String { copyrightLabel.stringValue }
     public var hasServerLine: Bool { !serverLabel.isHidden }
-    public var copyButtonTitle: String { copyButton.title }
+    public var contributingButtonTitle: String { contributingButton.title }
     public var starButtonTitle: String { starButton.title }
-    public var copiedRepositoryText: String {
-        guard let repositoryURL else { return "" }
-        return AboutPanel.repositoryCopyText(repositoryURL: repositoryURL)
-    }
+    public var nameFont: NSFont? { nameLabel.font }
+    public var versionColor: NSColor? { versionLabel.textColor }
 
     /// A standard push button accepts keyboard focus and Space activates it.
     public var buttonsAcceptKeyboardFocus: Bool {
-        copyButton.isEnabled
+        contributingButton.isEnabled
             && starButton.isEnabled
-            && !copyButton.refusesFirstResponder
+            && !contributingButton.refusesFirstResponder
             && !starButton.refusesFirstResponder
     }
 
@@ -134,13 +136,14 @@ public final class AboutWindowController: NSWindowController {
     public var nameFrameInContent: NSRect { frameInContent(nameLabel) }
     public var versionFrameInContent: NSRect { frameInContent(versionLabel) }
     public var descriptionFrameInContent: NSRect { frameInContent(descriptionLabel) }
-    public var copyButtonFrameInContent: NSRect { frameInContent(copyButton) }
+    public var copyrightFrameInContent: NSRect { frameInContent(copyrightLabel) }
+    public var contributingButtonFrameInContent: NSRect { frameInContent(contributingButton) }
     public var starButtonFrameInContent: NSRect { frameInContent(starButton) }
     /// The buttons' alignment frames. AppKit draws the focus ring inside the
     /// button's frame, so the alignment rects are the ones that keep the row's
     /// spacing and margins.
-    public var copyButtonAlignmentFrameInContent: NSRect {
-        alignmentFrameInContent(copyButton)
+    public var contributingButtonAlignmentFrameInContent: NSRect {
+        alignmentFrameInContent(contributingButton)
     }
     public var starButtonAlignmentFrameInContent: NSRect {
         alignmentFrameInContent(starButton)
@@ -150,8 +153,8 @@ public final class AboutWindowController: NSWindowController {
     public var actionRowFrameInContent: NSRect { frameInContent(buttonRow) }
 
     /// Runs the same actions the user's clicks run.
-    public func performCopyAction() {
-        copyButton.performClick(nil)
+    public func performContributingAction() {
+        contributingButton.performClick(nil)
     }
 
     public func performStarAction() {
@@ -191,18 +194,24 @@ public final class AboutWindowController: NSWindowController {
         serverLabel.stringValue = daemonVersion.map(AboutPanel.serverText(version:)) ?? ""
         serverLabel.isHidden = daemonVersion == nil
 
-        descriptionLabel.stringValue = repositoryURL.map(AboutPanel.descriptionText)
-            ?? "\(AboutPanel.licenceName) licensed."
+        descriptionLabel.stringValue = AboutPanel.descriptionText
         configureSecondaryLabel(descriptionLabel)
         descriptionLabel.maximumNumberOfLines = 2
         descriptionLabel.lineBreakMode = .byWordWrapping
         descriptionLabel.preferredMaxLayoutWidth = columnWidth
         descriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        copyButton.title = "Copy Repository Link"
-        configure(copyButton, action: #selector(copyRepositoryLink(_:)))
-        copyButton.toolTip = "Copy the repository URL and the clone command"
-        copyButton.isEnabled = repositoryURL != nil
+        copyrightLabel.stringValue = AboutPanel.copyrightText()
+        copyrightLabel.font = DesignTokens.Font.caption1
+        copyrightLabel.textColor = DesignTokens.Text.secondary
+        copyrightLabel.alignment = .left
+        copyrightLabel.maximumNumberOfLines = 1
+        copyrightLabel.lineBreakMode = .byTruncatingTail
+
+        contributingButton.title = "Contributing Guide"
+        configure(contributingButton, action: #selector(openContributingGuide(_:)))
+        contributingButton.toolTip = "Open the contributing guide in your browser"
+        contributingButton.isEnabled = repositoryURL != nil
 
         starButton.title = "Star on GitHub"
         configure(starButton, action: #selector(starRepository(_:)))
@@ -221,14 +230,16 @@ public final class AboutWindowController: NSWindowController {
         textStack.addArrangedSubview(nameLabel)
         textStack.addArrangedSubview(versionStack)
         textStack.addArrangedSubview(descriptionLabel)
-        textStack.setCustomSpacing(DesignTokens.Space.xs, after: nameLabel)
+        textStack.addArrangedSubview(copyrightLabel)
+        textStack.setCustomSpacing(0, after: nameLabel)
         textStack.setCustomSpacing(DesignTokens.Space.xl, after: versionStack)
+        textStack.setCustomSpacing(DesignTokens.Space.s, after: descriptionLabel)
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
         buttonRow.orientation = .horizontal
         buttonRow.alignment = .centerY
         buttonRow.spacing = DesignTokens.Space.m
-        buttonRow.addArrangedSubview(copyButton)
+        buttonRow.addArrangedSubview(contributingButton)
         buttonRow.addArrangedSubview(starButton)
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -339,18 +350,14 @@ public final class AboutWindowController: NSWindowController {
 
     // MARK: - Actions
 
-    @objc private func copyRepositoryLink(_ sender: Any?) {
+    @objc private func openContributingGuide(_ sender: Any?) {
         guard let repositoryURL else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(
-            AboutPanel.repositoryCopyText(repositoryURL: repositoryURL),
-            forType: .string
-        )
+        openURL(AppLinks.contributingGuide(repositoryURL: repositoryURL))
     }
 
     @objc private func starRepository(_ sender: Any?) {
         guard let repositoryURL else { return }
-        openRepository(repositoryURL)
+        openURL(repositoryURL)
     }
 
     private static func cleaned(_ version: String?) -> String? {

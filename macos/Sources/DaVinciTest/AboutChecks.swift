@@ -2,8 +2,8 @@ import AppKit
 import DaVinciKit
 import Foundation
 
-/// Checks for the About window, its wide two-column layout, its version lines
-/// and its repository actions. Also renders the window for the design evidence.
+/// Checks for the About window, its standard two-column layout under a
+/// transparent title bar, its version lines and its repository actions. Also renders the window for the design evidence.
 @MainActor
 enum AboutChecks {
     static func run(_ check: (String, Bool) -> Void) {
@@ -15,8 +15,9 @@ enum AboutChecks {
     private static func panelChecks(_ check: (String, Bool) -> Void) {
         check("about: the app keeps its name", AboutPanel.applicationName == "daVinci")
         check(
-            "about: the version line is Version <short version>",
-            AboutPanel.versionText(clientVersion: "9.8.7") == "Version 9.8.7"
+            "about: the version line is Version <short version> (alpha)",
+            AboutPanel.versionText(clientVersion: "9.8.7") == "Version 9.8.7 (alpha)"
+                && AboutPanel.releaseStage == "alpha"
         )
         check(
             "about: the server line names the daemon version",
@@ -28,20 +29,29 @@ enum AboutChecks {
                 == "https://github.com/aaravbangsmetal/daVinci"
         )
 
-        if let repository = URL(string: "https://example.invalid/daVinci") {
-            check(
-                "about: the description names the licence and the repository host",
-                AboutPanel.descriptionText(repositoryURL: repository)
-                    == "MIT licensed. Source at example.invalid."
-            )
-            check(
-                "about: copy text is the URL and the clone line",
-                AboutPanel.repositoryCopyText(repositoryURL: repository)
-                    == "https://example.invalid/daVinci\nClone with: git clone https://example.invalid/daVinci"
-            )
-        } else {
-            check("about: the description fixture builds", false)
-        }
+        check(
+            "about: the contributing guide derives from the repository constant",
+            AppLinks.contributingGuide?.absoluteString
+                == "https://github.com/aaravbangsmetal/daVinci/blob/main/CONTRIBUTING.md"
+        )
+        check(
+            "about: the description is one sentence in our words",
+            AboutPanel.descriptionText
+                == "An open-source terminal multiplexer for macOS, written in Zig."
+        )
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+        let fixedDate = calendar.date(from: DateComponents(year: 2031, month: 6, day: 1))
+        check(
+            "about: the copyright year comes from the calendar",
+            fixedDate.map { AboutPanel.copyrightText(date: $0, calendar: calendar) }
+                == "Copyright \u{00A9} 2031 daVinci. All rights reserved."
+        )
+        let thisYear = Calendar.current.component(.year, from: Date())
+        check(
+            "about: the copyright line names the current year",
+            AboutPanel.copyrightText().contains("\(thisYear)")
+        )
 
         guard let versionBundle = makeBundle(shortVersion: "2.3.4", build: "7"),
               let emptyBundle = makeBundle(shortVersion: nil, build: nil),
@@ -62,17 +72,17 @@ enum AboutChecks {
         check(
             "about: the version line carries the bundle short version, not the build",
             AboutPanel.versionText(clientVersion: "9.8.7", bundle: versionBundle.bundle)
-                == "Version 2.3.4"
+                == "Version 2.3.4 (alpha)"
         )
         check(
             "about: a bundle without a short version falls back to the client version",
             AboutPanel.versionText(clientVersion: "9.8.7", bundle: emptyBundle.bundle)
-                == "Version 9.8.7"
+                == "Version 9.8.7 (alpha)"
         )
         check(
             "about: a placeholder 0.0.0 version falls back to the client version",
             AboutPanel.versionText(clientVersion: "9.8.7", bundle: zeroVersionBundle.bundle)
-                == "Version 9.8.7"
+                == "Version 9.8.7 (alpha)"
         )
 
         let directory = FileManager.default.temporaryDirectory
@@ -118,15 +128,11 @@ enum AboutChecks {
         defer { try? FileManager.default.removeItem(at: versionBundle.directory) }
 
         var opened: [URL] = []
-        let pasteboard = NSPasteboard(
-            name: NSPasteboard.Name("davinci.about.checks.\(UUID().uuidString)")
-        )
         let controller = AboutWindowController(
             clientVersion: "9.8.7",
             daemonVersion: "1.4.2",
             bundle: versionBundle.bundle,
-            repositoryURL: repository,
-            pasteboard: pasteboard
+            repositoryURL: repository
         ) { url in
             opened.append(url)
         }
@@ -145,6 +151,13 @@ enum AboutChecks {
                 && !window.styleMask.contains(.miniaturizable)
         )
         check("about: the title is empty", window.title.isEmpty)
+        check(
+            "about: the content runs under a transparent title bar with no band",
+            window.styleMask.contains(.fullSizeContentView)
+                && window.titlebarAppearsTransparent
+                && window.titleVisibility == .hidden
+                && window.titlebarSeparatorStyle == .none
+        )
         check("about: there is no toolbar", window.toolbar == nil)
         check(
             "about: only the close button is enabled",
@@ -167,22 +180,35 @@ enum AboutChecks {
             size.width > size.height
         )
 
+        let copyright = AboutPanel.copyrightText()
         check(
-            "about: the window shows the name, both versions and the description",
+            "about: the window shows the name, both versions, the description and the copyright",
             controller.displayedTexts
-                == ["daVinci", "Version 2.3.4", "Server 1.4.2",
-                    "MIT licensed. Source at example.invalid."]
+                == ["daVinci", "Version 2.3.4 (alpha)", "Server 1.4.2",
+                    AboutPanel.descriptionText, copyright]
         )
         check("about: the server line is present when known", controller.hasServerLine)
         check(
-            "about: the description line names the licence and the host",
-            controller.descriptionText == "MIT licensed. Source at example.invalid."
+            "about: the name is in the large title style",
+            controller.nameFont == DesignTokens.Font.aboutTitle
+                && (controller.nameFont?.pointSize ?? 0)
+                    >= NSFont.preferredFont(forTextStyle: .largeTitle).pointSize
+        )
+        check(
+            "about: the version is in the secondary label colour",
+            controller.versionColor == DesignTokens.Text.secondary
+        )
+        check(
+            "about: the old licence line is gone",
+            controller.copyrightText == copyright
+                && !controller.displayedTexts.contains { $0.contains("licensed") }
         )
 
         let icon = controller.iconFrameInContent
         let name = controller.nameFrameInContent
         let version = controller.versionFrameInContent
         let description = controller.descriptionFrameInContent
+        let copyrightFrame = controller.copyrightFrameInContent
         let margin = DesignTokens.Space.xxxl
         check(
             "about: the icon is the About token size at the leading edge",
@@ -201,33 +227,35 @@ enum AboutChecks {
                 && description.minX > icon.maxX
         )
         check(
-            "about: the name, version and description stack top to bottom",
-            name.minY > version.maxY
+            "about: the name, version, description and copyright stack top to bottom",
+            name.minY > version.maxY - 0.5
                 && version.minY > description.maxY
+                && description.minY > copyrightFrame.maxY
         )
         check(
             "about: the text is left-aligned with the right column",
             abs(name.minX - version.minX) < 0.5
                 && abs(name.minX - description.minX) < 0.5
+                && abs(name.minX - copyrightFrame.minX) < 0.5
         )
 
-        let copy = controller.copyButtonFrameInContent
+        let contributing = controller.contributingButtonFrameInContent
         let star = controller.starButtonFrameInContent
-        let copyAligned = controller.copyButtonAlignmentFrameInContent
+        let contributingAligned = controller.contributingButtonAlignmentFrameInContent
         let starAligned = controller.starButtonAlignmentFrameInContent
         let actions = controller.actionRowFrameInContent
         check(
             "about: the actions sit on one row at the bottom trailing edge",
-            abs(copy.midY - star.midY) < 0.5
+            abs(contributing.midY - star.midY) < 0.5
                 && abs(actions.maxX - (size.width - margin)) < 0.5
                 && abs(actions.minY - margin) < 0.5
-                && copyAligned.maxX <= starAligned.minX
-                && copyAligned.maxY < description.minY
+                && contributingAligned.maxX <= starAligned.minX
+                && contributingAligned.maxY < copyrightFrame.minY
                 && actions.minX >= icon.maxX
         )
         check(
-            "about: the buttons are one standard push-button row",
-            controller.copyButtonTitle == "Copy Repository Link"
+            "about: the buttons are Contributing Guide then Star on GitHub, standard push buttons",
+            controller.contributingButtonTitle == "Contributing Guide"
                 && controller.starButtonTitle == "Star on GitHub"
                 && allButtons(in: content).count == 2
                 && allButtons(in: content).allSatisfy { $0.bezelStyle == .push }
@@ -237,15 +265,14 @@ enum AboutChecks {
             controller.buttonsAcceptKeyboardFocus
         )
 
-        controller.performCopyAction()
-        let expectedCopy = "https://example.invalid/daVinci\n"
-            + "Clone with: git clone https://example.invalid/daVinci"
+        controller.performContributingAction()
         check(
-            "about: Copy Repository Link writes the URL and the clone line",
-            pasteboard.string(forType: .string) == expectedCopy
-                && controller.copiedRepositoryText == expectedCopy
+            "about: Contributing Guide opens the guide on the main branch",
+            opened.map(\.absoluteString)
+                == ["https://example.invalid/daVinci/blob/main/CONTRIBUTING.md"]
         )
 
+        opened.removeAll()
         controller.performStarAction()
         check(
             "about: Star on GitHub opens the repository URL",
@@ -259,7 +286,7 @@ enum AboutChecks {
                 $0.localizedCaseInsensitiveContains("what's new")
                     || $0.localizedCaseInsensitiveContains("copy version")
                     || $0.localizedCaseInsensitiveContains("acknowledg")
-                    || $0.localizedCaseInsensitiveContains("contribute")
+                    || $0.localizedCaseInsensitiveContains("copy repository")
             }
         )
         let allText = textValues(in: content).joined(separator: "\n")
@@ -267,25 +294,22 @@ enum AboutChecks {
             "about: no removed row is present as text",
             !allText.localizedCaseInsensitiveContains("what's new")
                 && !allText.localizedCaseInsensitiveContains("acknowledg")
-                && !allText.localizedCaseInsensitiveContains("contribute")
+                && !allText.localizedCaseInsensitiveContains("source at")
         )
 
         let noServer = AboutWindowController(
             clientVersion: "9.8.7",
             daemonVersion: nil,
             bundle: versionBundle.bundle,
-            repositoryURL: repository,
-            pasteboard: NSPasteboard(
-                name: NSPasteboard.Name("davinci.about.checks.\(UUID().uuidString)")
-            )
+            repositoryURL: repository
         )
         defer { noServer.window?.orderOut(nil) }
         noServer.window?.contentView?.layoutSubtreeIfNeeded()
         check(
             "about: the server line disappears when the status has no version",
             noServer.displayedTexts
-                == ["daVinci", "Version 2.3.4",
-                    "MIT licensed. Source at example.invalid."]
+                == ["daVinci", "Version 2.3.4 (alpha)",
+                    AboutPanel.descriptionText, copyright]
                 && !noServer.hasServerLine
         )
         check(
@@ -318,10 +342,9 @@ enum AboutChecks {
         check(
             "about: without a repository URL the actions are disabled",
             !noRepository.buttonsAcceptKeyboardFocus
-                && noRepository.descriptionText == "MIT licensed."
-                && noRepository.copiedRepositoryText.isEmpty
+                && noRepository.descriptionText == AboutPanel.descriptionText
         )
-        noRepository.performCopyAction()
+        noRepository.performContributingAction()
         noRepository.performStarAction()
         check(
             "about: the disabled actions do nothing",
@@ -387,6 +410,32 @@ enum AboutChecks {
         )
         panel.enter("a.example")
         let resultHeight = panel.contentSize.height
+        let field = panel.fieldFrameInPanel
+        if let row = panel.rowFrameInPanel(0) {
+            check(
+                "quick connect: the row's horizontal edges line up with the field's",
+                abs(row.minX - field.minX) < 0.5
+                    && abs(row.maxX - field.maxX) < 0.5
+                    && abs(field.minX - panel.contentInset) < 0.5
+            )
+            check(
+                "quick connect: the row is the token height",
+                abs(row.height - DesignTokens.Height.quickConnectRow) < 0.5
+            )
+        } else {
+            check("quick connect: the first row exists", false)
+        }
+        check(
+            "quick connect: the row corner is concentric with the panel, capped at half-height",
+            abs(
+                panel.rowCornerRadius
+                    - min(
+                        panel.outerCornerRadius - panel.contentInset,
+                        DesignTokens.Height.quickConnectRow / 2
+                    )
+            ) < 0.01
+                && abs((panel.rowFillRadius(0) ?? -1) - panel.rowCornerRadius) < 0.01
+        )
         check(
             "quick connect: one result has the same height as the empty state",
             abs(resultHeight - emptyHeight) < 0.5

@@ -252,8 +252,9 @@ public enum DesignTokens {
         /// A Settings sidebar row.
         public static let settingsRow: CGFloat = 32
         public static let paletteRow: CGFloat = 28
-        /// A quick-connect result row: one line of title text.
-        public static let quickConnectRow: CGFloat = 28
+        /// A quick-connect result row: one line of title text. About 8%
+        /// taller than a standard row, rounded to whole points.
+        public static let quickConnectRow: CGFloat = 30
         /// The quick-connect search field's row. Its fill spans the whole
         /// row; the borderless field's own fitting height is only its text.
         public static let quickConnectField: CGFloat = 32
@@ -392,9 +393,9 @@ public enum DesignTokens {
     public enum About {
         /// The app icon in the left column. The generic icon stays at this size.
         public static let icon: CGFloat = 128
-        /// The window's content width. It fits the icon and the right column's
-        /// title, version lines, description and two actions on one row.
-        public static let width: CGFloat = 520
+        /// The window's content width. It fits the icon and keeps the right
+        /// column's one-sentence description on one line.
+        public static let width: CGFloat = 576
     }
 
     // MARK: Command palette
@@ -409,9 +410,9 @@ public enum DesignTokens {
     // MARK: Quick connect
 
     public enum QuickConnect {
-        /// The panel's width. The palette's width, so the hint and a long
-        /// destination fit on one line.
-        public static let width: CGFloat = 560
+        /// The panel's width: 85% of the palette's 560, rounded to the
+        /// 4 pt grid. The hint and a typical destination still fit on one line.
+        public static let width: CGFloat = 476
         /// Gap between the key window's top and the anchored panel.
         public static let topOffset: CGFloat = 60
     }

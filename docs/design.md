@@ -358,7 +358,7 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `About.width` | 520 | the About window's content width; its height follows the content |
+| `About.width` | 576 | the About window's content width; it keeps the description on one line and its height follows the content |
 
 ### Command palette
 
@@ -372,9 +372,9 @@ Increase Contrast uses the one separator hairline above, without an accent.
 
 | Token | Value | Use |
 |---|---|---|
-| `QuickConnect.width` | 560 | panel width; the hint and a long destination fit on one line |
+| `QuickConnect.width` | 476 | panel width: 85% of the palette's 560 on the 4 pt grid; the hint and a typical destination fit on one line |
 | `QuickConnect.topOffset` | 60 | gap below the key window's titlebar |
-| `Height.quickConnectRow` | 28 | a single-line result row |
+| `Height.quickConnectRow` | 30 | a single-line result row, about 8% taller than `Height.row` |
 | `Height.quickConnectField` | 32 | the search field row; its fill spans the whole row |
 
 ### Find
@@ -728,7 +728,7 @@ settles in about 0.4 s; the token is the pace people perceive.
 - File › Add Remote Host… opens a compact quick-connect panel anchored to the
   key window or the focused pane's top. It is not a form sheet and not a
   multi-step wizard.
-- The panel is `QuickConnect.width` (560) wide with `Space.m` padding on every
+- The panel is `QuickConnect.width` (476) wide with `Space.m` padding on every
   side. Its outer corner radius is concentric with the field: the field row's
   height divided by two, plus the padding. It uses the system overlay
   material through `GlassSurface`: `NSGlassEffectView` on macOS 26 and later,
@@ -748,7 +748,7 @@ settles in about 0.4 s; the token is the pace people perceive.
   text start after the magnifier. It accepts `user@host`, `user@host:port`,
   `ssh://user@host` (with an optional port) and a saved host name. The field is
   the first responder and the only text control.
-- Below the field one row slot of `Height.quickConnectRow` (28) is always
+- Below the field one row slot of `Height.quickConnectRow` (30) is always
   reserved. With nothing typed the slot holds one centred line in
   `Font.callout` and `secondaryLabelColor` that says
   `Type an SSH destination, like user@host:22`. Results replace the hint, one
@@ -760,9 +760,12 @@ settles in about 0.4 s; the token is the pace people perceive.
   secondary text on the same line, `saved`. When the text does not parse, one
   quiet line replaces every row: `Not an SSH destination. Use user@host or
   ssh://user@host:port`.
-- Rows are one line, `Height.quickConnectRow` (28), with `Space.l` text inset.
-  The highlight radius is concentric with the field: the field height divided
-  by two. The selected row shows the `return` symbol in `secondaryLabelColor`
+- Rows are one line, `Height.quickConnectRow` (30), with `Space.l` text inset.
+  A row spans the same `Space.m` inset from the panel edge as the field, so the
+  row fill's left and right edges line up with the field fill's. The row fill
+  is concentric with the panel's corner: the outer radius minus the `Space.m`
+  inset, with continuous corners, capped at the row's half-height (15) because
+  a 30 pt row cannot hold the 16 pt concentric corner. The selected row shows the `return` symbol in `secondaryLabelColor`
   at the row font's size. It fills with `Fill.selected`; the accent colour is
   never used. Each row has a tracking area, and hovering moves the selection
   under the pointer as a macOS menu does. Click activates; Up and Down move;
@@ -946,27 +949,36 @@ or the empty pane paper while the first frame arrives.
 ### About
 
 - A wide titled and closable `NSWindow`, non-resizable, with an empty title,
-  no toolbar and only the close button enabled. It is one instance, centred
-  the first time; Command-W and Escape close it.
-- Content is two columns with `About.width` (520) content width and
+  no toolbar and only the close button enabled. It uses the standard macOS
+  About layout: `.fullSizeContentView`, `titlebarAppearsTransparent`, hidden
+  title visibility and `titlebarSeparatorStyle = .none`, so the window
+  background runs under the window buttons and there is no separate title
+  band. It is one instance, centred the first time; Command-W and Escape
+  close it.
+- Content is two columns with `About.width` (576) content width and
   `Space.xxxl` (24) margins. The left column is the bundle's generic app icon
   (`NSApp.applicationIconImage`) at `About.icon` (128), vertically centred.
   The right column is left-aligned and spans the content height: the name in
-  `Font.aboutTitle`; `Version <short version>` in `Font.callout` and
+  `Font.aboutTitle` (the system large title); directly under it
+  `Version <short version> (alpha)` in `Font.callout` and
   `secondaryLabelColor`; the local daemon's version as `Server <version>` in
-  the same style, only when the running daemon reports one; then one
-  description line in `Font.callout` and `secondaryLabelColor`, the licence
-  and the repository host (`MIT licensed. Source at <host>.`). Two standard
-  push buttons sit on one row at the trailing edge of the right column's
-  bottom, `Space.m` apart: `Copy Repository Link` and `Star on GitHub`.
-- `Copy Repository Link` writes exactly the repository URL and
-  `Clone with: git clone <url>` as two lines to the general pasteboard.
-  `Star on GitHub` opens the repository URL in the default browser. Both use
-  AppKit's normal push-button focus, keyboard and pointer behaviour.
-- The repository URL comes from `AppLinks.repository`; no second copy of it
-  exists.
-- There is no `What's new` row, copy-version action, acknowledgements or
-  contribute row.
+  the same style, only when the running daemon reports one; then, after
+  `Space.xl`, one description line in `Font.callout` and
+  `secondaryLabelColor`: `An open-source terminal multiplexer for macOS,
+  written in Zig.`; then, `Space.s` below, `Copyright © <year> daVinci. All
+  rights reserved.` in `Font.caption1` and `secondaryLabelColor`, with the
+  year read from the current calendar. The release stage comes from
+  `AboutPanel.releaseStage`, the one place it is written. Two standard push
+  buttons sit on one row at the trailing edge of the right column's bottom,
+  `Space.m` apart: `Contributing Guide` and `Star on GitHub`.
+- `Contributing Guide` opens `CONTRIBUTING.md` on the repository's main branch
+  and `Star on GitHub` opens the repository page, both in the default browser
+  through `NSWorkspace`. Both use AppKit's normal push-button focus, keyboard
+  and pointer behaviour.
+- The repository URL comes from `AppLinks.repository`; the contributing-guide
+  URL is derived from it, so no second copy of it exists.
+- There is no `What's new` row, copy-version or copy-link action,
+  acknowledgements or licence line.
 - The window sizes to its content and keeps its centre when the optional
   daemon line appears.
 
