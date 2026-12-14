@@ -136,6 +136,7 @@ public struct AppConfig: Equatable, Sendable {
     public var cursorForceStyle: Bool
     public var minimumTextContrast: Bool
     public var displayP3: Bool
+    public var extendedPaletteMode: ExtendedPaletteMode
     public var hideMouseWhileTyping: Bool
     public var sshAgent: SSHAgentChoice
     public var sshAgentSocket: String
@@ -186,6 +187,7 @@ public struct AppConfig: Equatable, Sendable {
         cursorForceStyle: false,
         minimumTextContrast: false,
         displayP3: false,
+        extendedPaletteMode: .standard,
         hideMouseWhileTyping: true,
         sshAgent: .system,
         sshAgentSocket: "",
@@ -220,6 +222,7 @@ public struct AppConfig: Equatable, Sendable {
         cursorForceStyle: Bool = false,
         minimumTextContrast: Bool = false,
         displayP3: Bool = false,
+        extendedPaletteMode: ExtendedPaletteMode = .standard,
         hideMouseWhileTyping: Bool = true,
         sshAgent: SSHAgentChoice = .system,
         sshAgentSocket: String = "",
@@ -252,6 +255,7 @@ public struct AppConfig: Equatable, Sendable {
         self.cursorForceStyle = cursorForceStyle
         self.minimumTextContrast = minimumTextContrast
         self.displayP3 = displayP3
+        self.extendedPaletteMode = extendedPaletteMode
         self.hideMouseWhileTyping = hideMouseWhileTyping
         self.sshAgent = sshAgent
         self.sshAgentSocket = sshAgentSocket

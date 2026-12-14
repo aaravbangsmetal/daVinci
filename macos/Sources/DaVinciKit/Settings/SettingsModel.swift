@@ -52,6 +52,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var cursorForceStyle: Bool
     @Published public var minimumContrast: Bool
     @Published public var displayP3: Bool
+    @Published public var extendedPaletteMode: ExtendedPaletteMode
     @Published public var hideMouseWhileTyping: Bool
     @Published public var sshAgent: SSHAgentChoice
     @Published public var sshAgentSocket: String
@@ -119,6 +120,7 @@ public final class SettingsModel: ObservableObject {
         self.cursorForceStyle = config.cursorForceStyle
         self.minimumContrast = config.minimumTextContrast
         self.displayP3 = config.displayP3
+        self.extendedPaletteMode = config.extendedPaletteMode
         self.hideMouseWhileTyping = config.hideMouseWhileTyping
         self.sshAgent = config.sshAgent
         self.sshAgentSocket = config.sshAgentSocket
@@ -164,6 +166,9 @@ public final class SettingsModel: ObservableObject {
         }
         if cursorBlinkSpeed == previous.cursorBlinkSpeed {
             cursorBlinkSpeed = next.cursorBlinkSpeed
+        }
+        if extendedPaletteMode == previous.extendedPaletteMode {
+            extendedPaletteMode = next.extendedPaletteMode
         }
         if sshAgent == previous.sshAgent { sshAgent = next.sshAgent }
         if sshAgentSocket == previous.sshAgentSocket { sshAgentSocket = next.sshAgentSocket }
@@ -392,6 +397,14 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.cursorBlinkSpeed = speed
         save([.string("terminal.cursor.blink", speed.rawValue)], updated: updated)
+    }
+
+    public func commitExtendedPaletteMode() {
+        let mode = extendedPaletteMode
+        guard mode != lastSaved.extendedPaletteMode else { return }
+        var updated = lastSaved
+        updated.extendedPaletteMode = mode
+        save([.string("terminal.colors.extendedPalette", mode.rawValue)], updated: updated)
     }
 
     /// Saves the SSH agent choice and, when it is custom, its socket. The

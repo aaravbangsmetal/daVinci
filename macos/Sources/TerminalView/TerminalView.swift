@@ -230,6 +230,17 @@ public final class TerminalView: NSView {
         }
     }
 
+    /// `terminal.colors.extendedPalette`: resolve 256-colour entries 16...255
+    /// with the standard xterm cube or harmonized with the active theme.
+    public var extendedPaletteMode: ExtendedPaletteMode {
+        get { renderer.extendedPaletteMode }
+        set {
+            guard renderer.extendedPaletteMode != newValue else { return }
+            renderer.extendedPaletteMode = newValue
+            invalidateFrame()
+        }
+    }
+
     /// `terminal.cursor.color`: fill the cursor with the accent instead of
     /// the text colour.
     public var cursorUsesAccentColor: Bool {

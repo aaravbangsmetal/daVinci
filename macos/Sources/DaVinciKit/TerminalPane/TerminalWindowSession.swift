@@ -545,6 +545,7 @@ public final class TerminalWindowSession: NSObject {
             view.surface.cursorUsesAccentColor = config.cursorColor == .accent
             view.surface.minimumContrastEnabled = config.minimumTextContrast
             view.surface.displayP3Enabled = config.displayP3
+            view.surface.extendedPaletteMode = config.extendedPaletteMode
             // The pane card paints the paper; the terminal stays clear so the
             // header and the grid cannot composite it twice.
             view.hidesPointerWhileTyping = config.hideMouseWhileTyping

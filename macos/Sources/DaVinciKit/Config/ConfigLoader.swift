@@ -125,6 +125,11 @@ public enum ConfigLoader {
     # (default false). Only a wide-gamut display shows the difference.
     # terminal.colors.displayP3 = false
 
+    # How 256-colour palette entries 16 through 255 resolve: "standard"
+    # uses the conventional colour cube and grey ramp (default); "theme"
+    # harmonizes them with the active theme's colours.
+    # terminal.colors.extendedPalette = "standard"
+
     # Hide the pointer while typing until the mouse moves (default true).
     # terminal.mouse.hideWhileTyping = true
 
@@ -494,6 +499,16 @@ public enum ConfigLoader {
 
             case "terminal.colors.displayP3":
                 config.displayP3 = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.colors.extendedPalette":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let mode = ExtendedPaletteMode(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.colors.extendedPalette must be \"standard\" or \"theme\""
+                    )
+                }
+                config.extendedPaletteMode = mode
 
             case "terminal.mouse.hideWhileTyping":
                 config.hideMouseWhileTyping = try boolean(value, key: key, line: lineNumber)
