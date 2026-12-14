@@ -1998,12 +1998,17 @@ enum SettingsChecks {
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             var alphas: [CGFloat] = []
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                // `usingColorSpace` on a dynamic colour does not resolve the
+                // appearance reliably; the CGColor does.
                 alphas = [
                     Tokens.recorderFill,
                     NSColor.systemFill,
                     Tokens.recorderUnboundFill,
                     Tokens.recorderRecordingFill,
-                ].compactMap { $0.usingColorSpace(.sRGB)?.alphaComponent }
+                ].compactMap {
+                    NSColor(cgColor: $0.cgColor)?.usingColorSpace(.sRGB)?.alphaComponent
+                        ?? $0.usingColorSpace(.sRGB)?.alphaComponent
+                }
             }
             guard alphas.count == 4 else {
                 check("shortcut recorder: the fills resolve in \(name.rawValue)", false)

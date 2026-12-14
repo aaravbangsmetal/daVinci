@@ -441,8 +441,12 @@ public enum DesignTokens {
                 var result = NSColor.systemFill
                 appearance.performAsCurrentDrawingAppearance {
                     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    guard let fill = NSColor.systemFill.usingColorSpace(.sRGB),
-                          let label = NSColor.labelColor.usingColorSpace(.sRGB)
+                    // `usingColorSpace` on a dynamic colour does not resolve
+                    // the appearance reliably; the CGColor does.
+                    guard let fill = NSColor(cgColor: NSColor.systemFill.cgColor)?
+                            .usingColorSpace(.sRGB),
+                          let label = NSColor(cgColor: NSColor.labelColor.cgColor)?
+                            .usingColorSpace(.sRGB)
                     else { return }
                     // Components and alpha are interpolated by hand, as for
                     // the shell tones, so the step is exact in sRGB.
