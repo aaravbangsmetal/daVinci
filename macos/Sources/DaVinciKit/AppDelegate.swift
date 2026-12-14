@@ -41,6 +41,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         super.init()
     }
 
+    /// Construct the menu router around an existing window/session without
+    /// starting app-wide services, as the menu integration checks do.
+    convenience init(window: NSWindow, terminalSession: TerminalWindowSession) {
+        self.init()
+        self.window = window
+        self.terminalSession = terminalSession
+    }
+
     public func applicationWillFinishLaunching(_ notification: Notification) {
         MainMenuBuilder.install(into: NSApplication.shared, delegate: self)
     }
@@ -273,15 +281,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private var activeTerminalSession: TerminalWindowSession? {
-        if let key = NSApp.keyWindow {
-            if let remote = machines?.session(for: key) {
-                return remote
-            }
-            if let local = extraSessions[ObjectIdentifier(key)] {
-                return local
-            }
-        }
-        return terminalSession
+        // Settings, sheets and other non-terminal windows must not borrow
+        // the primary session. The same lookup drives validation and actions.
+        guard let key = NSApp.keyWindow, key.attachedSheet == nil else { return nil }
+        return sessionShown(in: key)
     }
 
     private var allSessions: [TerminalWindowSession] {
@@ -411,11 +414,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
              .focusLeft, .focusRight, .focusUp, .focusDown,
              .focusNextPane, .focusPreviousPane,
              .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
+            guard activeTerminalSession != nil else { return }
             NotificationCenter.default.post(
                 name: .davinciShortcutAction,
                 object: workspaceAction(for: command)
             )
         case .zoomPane, .equalizePanes:
+            guard activeTerminalSession != nil else { return }
             NotificationCenter.default.post(
                 name: .davinciMenuCommand, object: command.rawValue
             )
@@ -507,12 +512,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func newSession() {
-        if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-            firstRun.start()
-        } else if let session = activeTerminalSession {
-            session.newTab()
+        guard let session = activeTerminalSession else { return }
+        if session.firstRunView.isShowing {
+            session.firstRunView.start()
         } else {
-            openWindow()
+            session.newTab()
         }
     }
 
@@ -613,16 +617,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func goToDirectory() {
+        // The open panel becomes key itself; remember the initiating session
+        // instead of consulting the key window when the user confirms.
+        let targetWindow = NSApp.keyWindow
+        let targetSession = activeTerminalSession
+        let hadTarget = targetSession != nil
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Open"
-        panel.begin { [weak self] response in
+        panel.begin { [weak self, weak targetWindow, weak targetSession] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            if let session = self.activeTerminalSession {
+            if let session = targetSession, let window = targetWindow,
+               self.sessionShown(in: window) === session
+            {
                 session.newTab(directory: url.path)
-            } else {
+            } else if !hadTarget {
                 self.openWindow()
             }
         }
