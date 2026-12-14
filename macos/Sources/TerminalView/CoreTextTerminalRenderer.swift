@@ -735,11 +735,13 @@ public final class CoreTextTerminalRenderer {
         let attributes: [NSAttributedString.Key: Any] = [
             kCTFontAttributeName as NSAttributedString.Key: face,
             kCTForegroundColorAttributeName as NSAttributedString.Key: cgColor(run.foreground),
+            kCTLigatureAttributeName as NSAttributedString.Key: font.ligaturesEnabled ? 1 : 0,
         ]
         let attributed = NSMutableAttributedString(string: text, attributes: attributes)
         let line = TerminalFallbackFonts.resolvingLastResort(
             in: attributed,
-            line: CTLineCreateWithAttributedString(attributed)
+            line: CTLineCreateWithAttributedString(attributed),
+            preferredFamily: font.fallbackFamily
         )
 
         // The engine cell each UTF-16 offset belongs to, relative to the

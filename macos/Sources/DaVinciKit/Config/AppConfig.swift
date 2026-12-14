@@ -112,6 +112,13 @@ public struct AppConfig: Equatable, Sendable {
     public var terminalFontStyle: String
     /// A percentage adjustment to the face's own line, −20 through +100.
     public var terminalFontLineHeight: Double
+    /// A percentage adjustment to the face's own advance, −10 through +30.
+    public var terminalFontCellWidth: Double
+    /// Whether CoreText shapes programming ligatures in the terminal grid.
+    public var terminalFontLigatures: Bool
+    /// Preferred fixed-pitch fallback family for clusters missing from the
+    /// primary face. Empty uses the automatic fallback order.
+    public var terminalFontFallback: String
     /// The theme that paints the light appearance. A custom theme name is
     /// resolved against the themes directory; a missing name falls back to
     /// the shipped Daylight palette.
@@ -170,6 +177,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: .automatic,
         terminalFontStyle: "",
         terminalFontLineHeight: 0,
+        terminalFontCellWidth: 0,
+        terminalFontLigatures: true,
+        terminalFontFallback: "",
         themeLight: BuiltInThemes.defaultLightName,
         themeDark: BuiltInThemes.defaultDarkName,
         historySave: true,
@@ -205,6 +215,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: TerminalFontWeight = .automatic,
         terminalFontStyle: String = "",
         terminalFontLineHeight: Double = 0,
+        terminalFontCellWidth: Double = 0,
+        terminalFontLigatures: Bool = true,
+        terminalFontFallback: String = "",
         themeLight: String = BuiltInThemes.defaultLightName,
         themeDark: String = BuiltInThemes.defaultDarkName,
         historySave: Bool = true,
@@ -238,6 +251,9 @@ public struct AppConfig: Equatable, Sendable {
         self.terminalFontWeight = terminalFontWeight
         self.terminalFontStyle = terminalFontStyle
         self.terminalFontLineHeight = terminalFontLineHeight
+        self.terminalFontCellWidth = terminalFontCellWidth
+        self.terminalFontLigatures = terminalFontLigatures
+        self.terminalFontFallback = terminalFontFallback
         self.themeLight = themeLight
         self.themeDark = themeDark
         self.historySave = historySave

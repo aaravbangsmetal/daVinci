@@ -555,6 +555,9 @@ public final class TerminalWindowSession: NSObject {
                 weight: config.terminalFontWeight,
                 face: config.terminalFontStyle,
                 lineHeightPercent: config.terminalFontLineHeight,
+                cellWidthPercent: config.terminalFontCellWidth,
+                ligaturesEnabled: config.terminalFontLigatures,
+                fallbackFamily: config.terminalFontFallback,
                 theme: dark ? .dark : .light
             )
         } else {

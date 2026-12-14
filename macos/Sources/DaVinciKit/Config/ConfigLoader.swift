@@ -55,6 +55,18 @@ public enum ConfigLoader {
     # A percentage adjustment to the face's own line, from -20 through 100
     # (default 0). Positive opens each row; the program is told the new rows.
     # terminal.font.lineHeight = 0
+
+    # A percentage adjustment to the face's own cell advance, from -10
+    # through 30 (default 0). The program is told the new columns.
+    # terminal.font.cellWidth = 0
+
+    # Combine multi-character operators such as -> and != when the font
+    # supports ligatures (default true).
+    # terminal.font.ligatures = true
+
+    # Preferred fixed-pitch fallback family for glyphs missing from the
+    # primary font (default "" uses automatic fallback selection).
+    # terminal.font.fallback = ""
     # The terminal theme that paints each appearance, by its theme name. A
     # custom theme file in the themes folder joins the appearance its
     # background matches. Absent values use Daylight and Midnight.
@@ -329,21 +341,7 @@ public enum ConfigLoader {
                 config.restoreWindowFrames = try boolean(value, key: key, line: lineNumber)
 
             case "terminal.font.family":
-                let family = try string(value, key: key, line: lineNumber)
-                guard family.utf8.count <= maxFontFamilyBytes else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.family is longer than \(maxFontFamilyBytes) bytes"
-                    )
-                }
-                guard !family.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.family contains a control character"
-                    )
-                }
-                config.terminalFontFamily = family
+                config.terminalFontFamily = try fontName(value, key: key, line: lineNumber)
 
             case "terminal.font.size":
                 guard let size = Double(value), size.isFinite, (8.0...72.0).contains(size) else {
@@ -358,21 +356,7 @@ public enum ConfigLoader {
                 config.terminalFontWeight = try fontWeight(value, key: key, line: lineNumber)
 
             case "terminal.font.style":
-                let style = try string(value, key: key, line: lineNumber)
-                guard style.utf8.count <= maxFontFamilyBytes else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.style is longer than \(maxFontFamilyBytes) bytes"
-                    )
-                }
-                guard !style.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.style contains a control character"
-                    )
-                }
-                config.terminalFontStyle = style
+                config.terminalFontStyle = try fontName(value, key: key, line: lineNumber)
 
             case "terminal.font.lineHeight":
                 guard let percent = Double(value), percent.isFinite,
@@ -384,6 +368,23 @@ public enum ConfigLoader {
                     )
                 }
                 config.terminalFontLineHeight = percent
+
+            case "terminal.font.cellWidth":
+                guard let percent = Double(value), percent.isFinite,
+                      (Double(TerminalCellWidth.minimumPercent)...Double(TerminalCellWidth.maximumPercent)).contains(percent)
+                else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.cellWidth must be a number from -10 through 30"
+                    )
+                }
+                config.terminalFontCellWidth = percent
+
+            case "terminal.font.ligatures":
+                config.terminalFontLigatures = try boolean(value, key: key, line: lineNumber)
+
+            case "terminal.font.fallback":
+                config.terminalFontFallback = try fontName(value, key: key, line: lineNumber)
 
             case "theme.light":
                 config.themeLight = try themeName(value, key: key, line: lineNumber)
@@ -619,6 +620,23 @@ public enum ConfigLoader {
 
         config.shortcuts = shortcuts
         return config
+    }
+
+    private static func fontName(_ raw: String, key: String, line: Int) throws -> String {
+        let name = try string(raw, key: key, line: line)
+        guard name.utf8.count <= maxFontFamilyBytes else {
+            throw ConfigError(
+                line: line,
+                reason: "\(key) is longer than \(maxFontFamilyBytes) bytes"
+            )
+        }
+        guard !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            throw ConfigError(
+                line: line,
+                reason: "\(key) contains a control character"
+            )
+        }
+        return name
     }
 
     /// `notifications.<state>.<channel>` keeps one table per state, as the
