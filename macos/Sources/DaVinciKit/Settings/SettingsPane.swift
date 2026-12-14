@@ -128,9 +128,10 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         ]
         case .terminal: [
             .fontFamily, .fontStyle, .fontSize, .fontLineHeight,
-            .copyOnSelect, .saveHistory, .cursorColor, .cursorStyle,
-            .cursorBlink, .cursorForceStyle, .minimumContrast, .displayP3,
-            .extendedPalette, .hidePointerWhileTyping,
+            .advancedFont, .copyOnSelect, .saveHistory, .cursorColor,
+            .cursorStyle, .cursorBlink, .cursorForceStyle,
+            .minimumContrast, .displayP3, .extendedPalette,
+            .hidePointerWhileTyping,
         ]
         case .machines: [.sshAgent]
         case .notifications: [
@@ -205,6 +206,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case fontStyle
     case fontSize
     case fontLineHeight
+    case advancedFont
     case copyOnSelect
     case saveHistory
     case cursorColor
@@ -239,6 +241,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .fontStyle: ["font", "style", "face", "weight", "regular", "bold"]
         case .fontSize: ["font", "size", "points", "text"]
         case .fontLineHeight: ["line", "height", "spacing", "leading", "rows"]
+        case .advancedFont: ["advanced", "font", "ligatures", "cell", "width", "fallback", "shaping"]
         case .copyOnSelect: ["copy", "selection", "clipboard"]
         case .saveHistory: ["save", "history", "scrollback", "restore"]
         case .cursorColor: ["cursor", "colour", "color", "accent", "text"]
