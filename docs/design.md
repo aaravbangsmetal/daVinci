@@ -1077,6 +1077,13 @@ settles in about 0.4 s; the token is the pace people perceive.
   it; a weight alone picks a face by CSS font matching. Bold is the family's
   face at the CSS "bolder" weight, italic its italic nearest the regular
   weight, and CoreText's own trait only when the family has no such face.
+- `terminal.font.ligatures` (default `true`) lets CoreText shape ligatures
+  when the face provides them (`kCTLigatureAttributeName`); turning it off
+  keeps every character separate. `terminal.font.cellWidth` (−10 through
+  +30, default `0`) scales the horizontal advance before snapping to the
+  backing grid and updates the PTY column count through the one size path.
+  `terminal.font.fallback` names an installed fixed-pitch family consulted
+  before the automatic fallback scan for missing clusters.
 - The installed font set is followed live. `TerminalFontSet` observes
   CoreText's registered-fonts change, which any process's install or removal
   posts. It drops the cached per-cluster fallback answers, then posts one
@@ -1120,6 +1127,10 @@ settles in about 0.4 s; the token is the pace people perceive.
   Display P3 space instead of sRGB, so a wide-gamut display shows the wider
   gamut. The renderer converts every draw colour with the same space; it is
   off by default and changes no palette value.
+- `terminal.colors.extendedPalette` (`"standard"` default, or `"theme"`)
+  chooses whether indexed 256-colour entries 16–255 use the conventional
+  6×6×6 cube and grey ramp or harmonize across the active theme's
+  background, ANSI hues and foreground.
 - Glyphs rasterize with antialiasing and font smoothing off, so strokes are
   never thickened; bold uses the family's real Bold face, never a synthetic
   stroke.
@@ -1497,13 +1508,14 @@ or the empty pane paper while the first frame arrives.
     `SettingsGeneral.appIcon` (32) app icon with a state badge (green check when
     up to date, blue download arrow when a release is available, an orange
     warning on failure), the live title from the update controller, a
-    `Font.caption1` last-checked line from the persisted check date, and one
-    trailing Check Now or Install Update… capsule. The launch card holds Show
+    `Font.caption1` last-checked line from the persisted check date, one
+    trailing Check Now or Install Update… capsule, and the Update channel
+    picker (`updates.channel`: Stable or opt-in Beta, backed by the signed
+    feed). The launch card holds Show
     window on launch and Open at login through `SMAppService.mainApp`; its
     description is the live system state, and a login item that needs approval
     adds an Open Login Items Settings… button. There is no App Icon section and
-    no client label because the app has no such setting. No update channel:
-    this build has one signed feed and no beta feed.
+    no client label because the app has no such setting.
   - Interface: one Appearance card with two tile groups, Color scheme (Auto,
     Light, Dark) and Pane style (Paper, Glass), separated by the measured
     divider; Color scheme writes `appearance` and Pane style writes
@@ -1525,8 +1537,13 @@ or the empty pane paper while the first frame arrives.
     with labels above and one 23 pt box height,
     split by hairline dividers; and a three-line preview inset in the same
     card, three levels below the card tone in dark, in the effective palette,
-    face, size and line height, updating live. Colors carries Improve text
-    contrast, Use Display P3 colour space and Cursor colour. Cursor shows a
+    face, size and line height, updating live, plus an Advanced font settings
+    sub-page for Code ligatures (`terminal.font.ligatures`), Cell width
+    (`terminal.font.cellWidth`) and Fallback font (`terminal.font.fallback`).
+    Colors carries Improve text
+    contrast, Use Display P3 colour space, Extended palette
+    (`terminal.colors.extendedPalette`: Standard or Theme) and Cursor colour.
+    Cursor shows a
     live prompt preview, Cursor style, Blink speed and Force style. Behaviour
     keeps Hide pointer while typing, Copy on selection and Save terminal
     history.

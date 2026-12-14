@@ -63,12 +63,17 @@ an older file without them still loads:
 | `terminal.font.weight` | 1 through 1000, or `""` | `""` | CSS weight of regular text; empty keeps the face's own; bold is the family's "bolder" face; the old names still read as 300, 400 and 500 |
 | `terminal.font.style` | a face's PostScript or style name | `""` | the face inside the family; empty lets the weight choose, else the family's normal face |
 | `terminal.font.lineHeight` | −20 through 100 | `0` | percentage adjustment to the face's own line; the PTY gets the new rows |
+| `terminal.font.cellWidth` | −10 through 30 | `0` | percentage adjustment to the face's own advance; the PTY gets the new columns |
+| `terminal.font.ligatures` | `true` / `false` | `true` | shape programming ligatures when the font provides them |
+| `terminal.font.fallback` | a fixed-pitch family name, or `""` | `""` | preferred fallback family before the automatic scan |
 | `terminal.cursor.style` | `"block"` / `"bar"` / `"underline"` | `"block"` | cursor shape, unless a program chooses one |
 | `terminal.cursor.forceStyle` | `true` / `false` | `false` | keep the chosen shape when a program asks for another; drawing only |
 | `terminal.colors.minimumContrast` | `true` / `false` | `false` | lift a cell foreground that fails the readable-contrast floor |
 | `terminal.colors.displayP3` | `true` / `false` | `false` | interpret theme and program colours in Display P3 instead of sRGB |
+| `terminal.colors.extendedPalette` | `"standard"` / `"theme"` | `"standard"` | resolve 256-colour entries 16–255 from the standard cube or the active theme |
 | `ssh.agent` | `"system"` / `"none"` / `"custom"` | `"system"` | where ssh finds keys: the launchd agent, none, or the custom socket |
 | `ssh.agentSocket` | an absolute socket path | `""` | the socket used when `ssh.agent = "custom"` |
+| `updates.channel` | `"stable"` / `"beta"` | `"stable"` | release channel requested from the signed update feed |
 
 Settings › Notifications adds seventeen more additive keys: one toast
 position, four master switches, and a system, badge, sound and sound-name row

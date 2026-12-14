@@ -1580,3 +1580,32 @@ pane builds. The font menu was a curated list of ten families.
 - The system monospaced family has no public name. Its menu label stays
   "SF Mono"; the setting stores the empty family, and its faces are read the
   same way as any other.
+
+## D76 — Update channel, advanced font settings and extended theme palette
+
+**Accepted.** Issue #554 closes the three controls that D49, D52 and D61 left
+out because no real implementation backed them yet. Each control writes an
+additive `config.toml` key, is searchable in Settings and applies live without
+changing `ConfigLoader.schemaVersion` (1):
+
+- **Update channel (`updates.channel`).** `GeneralPane` adds an Update channel
+  menu (`stable` default, `beta` opt-in). `UpdateConfiguration.current(for:)`
+  resolves optional `DVUpdateBetaFeedURL` / `DAVINCI_UPDATE_BETA_FEED` (and
+  optional beta public key) when `beta` is selected, and `UpdateController`
+  enforces `UpdateChannel.accepts(_:)` on the verified signed manifest so a
+  beta release cannot install on the stable channel. `UpdateStatusModel` and
+  `UpdateMenuController` both update live.
+- **Advanced font settings (`terminal.font.ligatures`,
+  `terminal.font.cellWidth`, `terminal.font.fallback`).** `TerminalPane`'s
+  Typography card pushes `AdvancedFontSettingsPage` via `SettingsNavigationRow`.
+  `CoreTextTerminalRenderer` passes `kCTLigatureAttributeName` per
+  `ligaturesEnabled`, `TerminalMetrics` scales `cellWidth` by `cellWidthPercent`
+  (−10% through +30%) on the backing pixel grid and notifies the PTY of the
+  new column count, and `TerminalFallbackFonts` checks `fallbackFamily` before
+  the general registry scan.
+- **Extended theme palette (`terminal.colors.extendedPalette`).** `TerminalPane`'s
+  Colors card adds Extended palette (`standard` default, `theme` harmonized).
+  In `.theme`, `TerminalPalette` trilinearly interpolates 256-colour cube
+  entries 16–231 across the active theme's background, ANSI 1–6 hues and
+  foreground, and interpolates grayscale entries 232–255 between the theme's
+  background and foreground.
