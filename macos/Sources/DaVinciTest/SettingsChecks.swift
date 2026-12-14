@@ -2708,6 +2708,152 @@ enum SettingsChecks {
     /// header and one row chrome, so the same element measures the same on
     /// every page. The measured row is the target's 38 pt one-line and 45 pt
     /// two-line row; the system grouped row starts ten points taller.
+    /// Exercise the actual native menus and their config bindings.
+    private static func terminalTypographyControls(_ check: (String, Bool) -> Void) {
+        withTemporaryConfig { url in
+            write("terminal.font.family = \"Menlo\"\nterminal.font.size = 12\nterminal.font.lineHeight = 0\n", to: url)
+            guard let data = try? Data(contentsOf: url),
+                  let config = try? ConfigLoader.parse(data)
+            else {
+                check("settings terminal: typography test config loads", false)
+                return
+            }
+            let model = SettingsModel(url: url, config: config)
+            let font = TerminalFont(
+                family: config.terminalFontFamily,
+                size: CGFloat(config.terminalFontSize),
+                weight: config.terminalFontWeight,
+                face: config.terminalFontStyle
+            )
+            let sizes = Array(9...32)
+            let heights = Array(stride(from: -20, through: 100, by: 5))
+            var weights = TerminalFontFaces.weights(in: font.faces, italic: font.regularFace?.italic ?? false)
+            if !weights.contains(font.cssWeight) {
+                weights.append(font.cssWeight)
+                weights.sort()
+            }
+            let menus = [
+                font.faces.map(\.postScriptName),
+                sizes.map(String.init),
+                weights.map(String.init),
+                heights.map(String.init),
+            ]
+
+            func descendants(_ view: NSView) -> [NSView] {
+                [view] + view.subviews.flatMap { descendants($0) }
+            }
+            func values(_ button: NSPopUpButton) -> [String] {
+                button.itemArray.compactMap { $0.representedObject as? String }
+            }
+
+            let appearance = NSAppearance(named: .darkAqua)
+            let previous = NSApp.appearance
+            NSApp.appearance = appearance
+            defer { NSApp.appearance = previous }
+            let view = NSHostingView(
+                rootView: TerminalPane(model: model)
+                    .environment(\.settingsSurface, SettingsSurface(dark: true))
+            )
+            view.frame = NSRect(x: 0, y: 0, width: 680, height: 900)
+            view.appearance = appearance
+            let window = NSWindow(
+                contentRect: view.bounds,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = view
+            window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+            defer {
+                window.contentView = nil
+                window.close()
+            }
+
+            func typography() -> [NSPopUpButton] {
+                let buttons = descendants(view).compactMap { $0 as? NSPopUpButton }
+                return menus.compactMap { expected in
+                    guard !expected.isEmpty else { return nil }
+                    let matches = buttons.filter { values($0) == expected }
+                    return matches.count == 1 ? matches.first : nil
+                }
+            }
+            let ready = waitUntil(2) {
+                view.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                return typography().count == menus.count
+            }
+            let controls = typography()
+            let distinct = Set(controls.map { ObjectIdentifier($0) }).count == menus.count
+            check("settings parity: four distinct live typography pop-ups", ready && distinct)
+            guard ready, distinct else { return }
+            let style = controls[0]
+            let size = controls[1]
+            let weight = controls[2]
+            let height = controls[3]
+            check(
+                "settings terminal: live menus expose their labels and selected values",
+                style.itemTitles == font.faces.map(\.styleName)
+                    && size.itemTitles == sizes.map { "\($0) pt" }
+                    && weight.itemTitles == weights.map(String.init)
+                    && height.itemTitles == heights.map { "\($0)%" }
+                    && (style.selectedItem?.representedObject as? String) == font.regularFace?.postScriptName
+                    && (size.selectedItem?.representedObject as? String) == String(Int(model.fontSize))
+                    && (weight.selectedItem?.representedObject as? String) == String(font.cssWeight)
+                    && (height.selectedItem?.representedObject as? String) == String(Int(model.fontLineHeight))
+            )
+            let frames = controls.map { $0.convert($0.bounds, to: view) }
+            check(
+                "settings terminal: native pop-ups are borderless, regular and aligned",
+                controls.allSatisfy { !$0.isBordered && !$0.pullsDown && $0.controlSize == .regular }
+                    && frames.allSatisfy { $0.width > 0 && $0.height > 0 }
+                    && zip(frames, frames.dropFirst()).allSatisfy { pair in
+                        pair.0.maxX < pair.1.minX && abs(pair.0.midY - pair.1.midY) <= 1
+                    }
+                    && !descendants(view).contains { $0 is NSStepper }
+            )
+
+            // Reacquire the control after each model update: SwiftUI may
+            // replace the native view when the settings change.
+            func choose(_ value: String, menu: [String]) -> Bool {
+                guard let button = descendants(view).compactMap({ $0 as? NSPopUpButton })
+                    .first(where: { values($0) == menu }),
+                    let index = button.itemArray.firstIndex(where: {
+                        ($0.representedObject as? String) == value
+                    }),
+                    let action = button.action
+                else { return false }
+                button.selectItem(at: index)
+                return NSApp.sendAction(action, to: button.target, from: button)
+            }
+            for value in [9, 32] {
+                let sent = choose(String(value), menu: menus[1])
+                let saved = waitUntil(2) { !model.isSaving }
+                let config = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
+                check(
+                    "settings terminal: font-size pop-up persists \(value) pt",
+                    sent && saved && model.fontSize == Double(value)
+                        && config?.terminalFontSize == Double(value)
+                )
+                view.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+            }
+            for value in [-20, 100] {
+                let sent = choose(String(value), menu: menus[3])
+                let saved = waitUntil(2) { !model.isSaving }
+                let config = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
+                check(
+                    "settings terminal: line-height pop-up persists \(value)%",
+                    sent && saved && model.fontLineHeight == Double(value)
+                        && config?.terminalFontLineHeight == Double(value)
+                )
+                view.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+            }
+        }
+    }
+
     /// The batch19 parity tokens: the Interface tile rhythm, the native
     /// segmented control, the Terminal value fields, the toast mini window and
     /// the activity squircles. Values are the ones measured for D60.
@@ -2753,12 +2899,7 @@ enum SettingsChecks {
                     .contains("soundPickerWidth")
                 && source("SettingsTerminalPane.swift").contains(".fixedSize()")
         )
-        check(
-            "settings parity: every typography column is a native pop-up",
-            source("SettingsTerminalPane.swift").contains("TerminalStylePopUp(")
-                && source("SettingsTerminalPane.swift").contains("NSPopUpButton(")
-                && !source("SettingsTerminalPane.swift").contains("NSStepper")
-        )
+        terminalTypographyControls(check)
         check(
             "settings parity: the preview edge is quiet and monochrome",
             DesignTokens.SettingsTerminal.previewBorderAlpha < 0.6
