@@ -120,7 +120,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     var controls: Set<SettingsControl> {
         switch self {
         case .server: []
-        case .general: [.showWindowOnLaunch]
+        case .general: [.showWindowOnLaunch, .updateChannel]
         case .interface: [
             .appearance, .tintWithTheme, .paneMaterial, .paneSpacing,
             .dimInactivePanes, .paneDimAmount, .paneHeaderControls,
@@ -216,6 +216,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case hidePointerWhileTyping
     case sshAgent
     case showWindowOnLaunch
+    case updateChannel
     case developerMode
     case notificationPosition
     case notificationSystem
@@ -248,6 +249,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .hidePointerWhileTyping: ["pointer", "mouse", "cursor", "typing", "hide"]
         case .sshAgent: ["ssh", "agent", "socket", "keys", "identity", "authentication"]
         case .showWindowOnLaunch: ["launch", "startup", "window", "show"]
+        case .updateChannel: ["update", "channel", "stable", "beta", "release", "feed"]
         case .developerMode: ["developer", "debug", "diagnostics"]
         case .notificationPosition: ["toast", "position", "corner", "placement", "alert"]
         case .notificationSystem: ["system", "notification", "alert", "permission"]

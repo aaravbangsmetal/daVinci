@@ -20,16 +20,49 @@ struct GeneralPane: View {
         filter.showsRow(["version", "update", "check", "summary", "about", "install"])
     }
 
+    private var showsChannel: Bool {
+        filter.shows(.updateChannel)
+    }
+
     private var showsLaunch: Bool {
         filter.shows(.showWindowOnLaunch)
             || filter.showsRow(["login", "startup", "launch", "open at login"])
     }
 
+    private var updateChannelBinding: Binding<UpdateChannel> {
+        Binding(
+            get: { model.updateChannel },
+            set: {
+                model.updateChannel = $0
+                model.commitUpdateChannel()
+                updates.setChannel($0)
+            }
+        )
+    }
+
     var body: some View {
         SettingsForm(model: model) {
-            if showsSummary {
+            if showsSummary || showsChannel {
                 Section {
-                    GeneralUpdateStatusRow(updates: updates)
+                    if showsSummary {
+                        GeneralUpdateStatusRow(updates: updates)
+                    }
+                    if showsChannel {
+                        SettingsControlRow(
+                            title: "Update channel",
+                            detail: "Choose stable releases or opt-in beta builds from the signed feed."
+                        ) {
+                            Picker("Update channel", selection: updateChannelBinding) {
+                                ForEach(UpdateChannel.allCases, id: \.self) { channel in
+                                    Text(channel.settingsTitle).tag(channel)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .fixedSize()
+                        }
+                        .disabled(updates.isBusy)
+                    }
                 }
             }
 
@@ -55,13 +88,17 @@ struct GeneralPane: View {
                 }
             }
 
-            if filter.filtersControls, !showsSummary, !showsLaunch {
+            if filter.filtersControls, !showsSummary, !showsChannel, !showsLaunch {
                 SettingsNoMatches(query: query)
             }
         }
         .task {
+            updates.setChannel(model.updateChannel)
             updates.refreshLastChecked()
             login.refresh()
+        }
+        .onChange(of: model.updateChannel) { _, next in
+            updates.setChannel(next)
         }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
