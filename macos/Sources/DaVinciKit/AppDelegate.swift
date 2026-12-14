@@ -304,7 +304,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             paneMaterial: config.paneMaterial,
             paneHeaderControls: config.paneHeaderControls,
             fontSize: config.terminalFontSize,
-            hasUpdates: UpdateConfiguration.current() != nil
+            hasUpdates: UpdateConfiguration.current(for: config.updateChannel) != nil
         )
     }
 
@@ -1137,6 +1137,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// hand edit both arrive here, so a theme or font change takes effect
     /// without reopening the app.
     private func applyChromeConfig(_ config: AppConfig) {
+        UpdateMenuController.shared.channel = config.updateChannel
         ActivityNotificationCenter.shared.apply(config.notifications)
         restoration?.isEnabled = config.restoreWindowFrames
         for session in allSessions {

@@ -71,6 +71,7 @@ public enum UpdateFeed {
         case missingField(String)
         case invalidField(String)
         case unsupportedURL
+        case channelMismatch(expected: String, actual: String)
 
         public var description: String {
             switch self {
@@ -86,6 +87,8 @@ public enum UpdateFeed {
             case .missingField(let name): "the update feed is missing \"\(name)\""
             case .invalidField(let name): "the update feed field \"\(name)\" is not valid"
             case .unsupportedURL: "the update artifact must use an https URL"
+            case .channelMismatch(let expected, let actual):
+                "the update feed is for the \(actual) channel, expected \(expected)"
             }
         }
     }

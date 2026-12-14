@@ -19,29 +19,52 @@ public final class UpdateStatusModel: ObservableObject {
 
     @Published public private(set) var state: UpdateController.State = .idle
     @Published public private(set) var lastCheckedAt: Date?
+    @Published public private(set) var channel: UpdateChannel
+    @Published public private(set) var isConfigured = false
 
-    public let isConfigured: Bool
     public let currentVersion: String
 
     private let defaults: UserDefaults
+    private let bundle: Bundle
     private var controller: UpdateController?
 
-    public init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+    public init(
+        defaults: UserDefaults = .standard,
+        bundle: Bundle = .main,
+        channel: UpdateChannel = .stable
+    ) {
         self.defaults = defaults
+        self.bundle = bundle
+        self.channel = channel
         self.lastCheckedAt = defaults.object(forKey: Self.lastCheckedKey) as? Date
         self.currentVersion = Self.version(in: bundle)
+        configureController()
+    }
 
-        guard let configuration = UpdateConfiguration.current(bundle: bundle),
+    /// Apply a live `updates.channel` change without waiting for a relaunch.
+    /// Any previous check result belongs to the old channel, so it resets to
+    /// idle and re-resolves the signed feed for the new channel.
+    public func setChannel(_ next: UpdateChannel) {
+        guard next != channel, !isBusy else { return }
+        channel = next
+        state = .idle
+        configureController()
+    }
+
+    private func configureController() {
+        guard let configuration = UpdateConfiguration.current(for: channel, bundle: bundle),
               let identity = try? UpdateBundleIdentity.read(from: bundle.bundleURL)
         else {
             isConfigured = false
+            controller = nil
             return
         }
         isConfigured = true
         let controller = UpdateController(
             configuration: configuration,
             currentBundleURL: bundle.bundleURL,
-            current: identity
+            current: identity,
+            channel: channel
         )
         controller.onStateChange = { [weak self] state in
             guard let self else { return }

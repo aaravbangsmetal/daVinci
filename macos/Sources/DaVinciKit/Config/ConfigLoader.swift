@@ -136,6 +136,10 @@ public enum ConfigLoader {
     # An absolute socket path, used when ssh.agent = "custom".
     # ssh.agentSocket = ""
 
+    # Release channel for Check for Updates: "stable" (default) or "beta".
+    # Beta builds are opt-in; nothing switches channel on its own.
+    # updates.channel = "stable"
+
     # Show diagnostics in Settings > Developer (default false).
     developer.mode = false
 
@@ -513,6 +517,16 @@ public enum ConfigLoader {
                     )
                 }
                 config.sshAgentSocket = path
+
+            case "updates.channel":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let channel = UpdateChannel(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "updates.channel must be \"stable\" or \"beta\""
+                    )
+                }
+                config.updateChannel = channel
 
             case "developer.mode":
                 config.developerMode = try boolean(value, key: key, line: lineNumber)

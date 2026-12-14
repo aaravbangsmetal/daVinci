@@ -74,6 +74,31 @@ public enum PaneSpacing: String, CaseIterable, Sendable {
     }
 }
 
+/// Which signed release feed Check for Updates reads. `stable` accepts only
+/// stable releases; `beta` opts in to pre-release beta builds when a beta feed
+/// or beta manifest is present.
+public enum UpdateChannel: String, CaseIterable, Sendable {
+    case stable
+    case beta
+
+    public var settingsTitle: String {
+        switch self {
+        case .stable: "Stable"
+        case .beta: "Beta"
+        }
+    }
+
+    /// Whether a signed manifest for `feedChannel` satisfies this choice.
+    /// Stable never installs a beta release; beta accepts both beta and newer
+    /// stable releases.
+    public func accepts(_ feedChannel: String) -> Bool {
+        switch self {
+        case .stable: feedChannel == "stable"
+        case .beta: feedChannel == "beta" || feedChannel == "stable"
+        }
+    }
+}
+
 /// The app-owned preferences in `config.toml`. Every property is optional on
 /// disk; `default` is what an absent file means.
 public struct AppConfig: Equatable, Sendable {
@@ -114,6 +139,7 @@ public struct AppConfig: Equatable, Sendable {
     public var hideMouseWhileTyping: Bool
     public var sshAgent: SSHAgentChoice
     public var sshAgentSocket: String
+    public var updateChannel: UpdateChannel
     public var developerMode: Bool
     /// Toast position, the activity channel switches and their sound volume.
     public var notifications: NotificationPreferences
@@ -163,6 +189,7 @@ public struct AppConfig: Equatable, Sendable {
         hideMouseWhileTyping: true,
         sshAgent: .system,
         sshAgentSocket: "",
+        updateChannel: .stable,
         developerMode: false,
         notifications: .default,
         shortcuts: .defaults
@@ -196,6 +223,7 @@ public struct AppConfig: Equatable, Sendable {
         hideMouseWhileTyping: Bool = true,
         sshAgent: SSHAgentChoice = .system,
         sshAgentSocket: String = "",
+        updateChannel: UpdateChannel = .stable,
         developerMode: Bool = false,
         notifications: NotificationPreferences = .default,
         shortcuts: ShortcutRegistry = .defaults
@@ -227,6 +255,7 @@ public struct AppConfig: Equatable, Sendable {
         self.hideMouseWhileTyping = hideMouseWhileTyping
         self.sshAgent = sshAgent
         self.sshAgentSocket = sshAgentSocket
+        self.updateChannel = updateChannel
         self.developerMode = developerMode
         self.notifications = notifications
         self.shortcuts = shortcuts

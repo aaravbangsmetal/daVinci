@@ -55,6 +55,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var hideMouseWhileTyping: Bool
     @Published public var sshAgent: SSHAgentChoice
     @Published public var sshAgentSocket: String
+    @Published public var updateChannel: UpdateChannel
     @Published public var developerMode: Bool
     @Published public var notifications: NotificationPreferences
     @Published public var shortcutText: [ShortcutAction: String]
@@ -121,6 +122,7 @@ public final class SettingsModel: ObservableObject {
         self.hideMouseWhileTyping = config.hideMouseWhileTyping
         self.sshAgent = config.sshAgent
         self.sshAgentSocket = config.sshAgentSocket
+        self.updateChannel = config.updateChannel
         self.developerMode = config.developerMode
         self.notifications = config.notifications
         self.shortcutText = Self.texts(for: config.shortcuts)
@@ -165,6 +167,7 @@ public final class SettingsModel: ObservableObject {
         }
         if sshAgent == previous.sshAgent { sshAgent = next.sshAgent }
         if sshAgentSocket == previous.sshAgentSocket { sshAgentSocket = next.sshAgentSocket }
+        if updateChannel == previous.updateChannel { updateChannel = next.updateChannel }
         if notifications == previous.notifications {
             notifications = next.notifications
         }
@@ -415,6 +418,14 @@ public final class SettingsModel: ObservableObject {
         }
         SSHAgentEnvironment.apply(choice, socket: socket)
         save(edits, updated: updated)
+    }
+
+    public func commitUpdateChannel() {
+        let channel = updateChannel
+        guard channel != lastSaved.updateChannel else { return }
+        var updated = lastSaved
+        updated.updateChannel = channel
+        save([.string("updates.channel", channel.rawValue)], updated: updated)
     }
 
     /// Saves one of the plain on/off settings that need no validation.

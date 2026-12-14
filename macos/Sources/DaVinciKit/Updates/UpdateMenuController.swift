@@ -7,6 +7,13 @@ import AppKit
 public final class UpdateMenuController: NSObject, NSMenuItemValidation {
     public static let shared = UpdateMenuController()
 
+    public var channel: UpdateChannel = .stable {
+        didSet {
+            guard oldValue != channel, controller?.isBusy != true else { return }
+            controller = nil
+        }
+    }
+
     private var controller: UpdateController?
 
     private override init() {
@@ -14,7 +21,7 @@ public final class UpdateMenuController: NSObject, NSMenuItemValidation {
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard UpdateConfiguration.current() != nil else { return false }
+        guard UpdateConfiguration.current(for: channel) != nil else { return false }
         guard (try? UpdateBundleIdentity.read(from: Bundle.main.bundleURL)) != nil else {
             return false
         }
@@ -35,7 +42,7 @@ public final class UpdateMenuController: NSObject, NSMenuItemValidation {
     private func makeController() -> UpdateController? {
         if let controller { return controller }
         let bundleURL = Bundle.main.bundleURL
-        guard let configuration = UpdateConfiguration.current(),
+        guard let configuration = UpdateConfiguration.current(for: channel),
               let current = try? UpdateBundleIdentity.read(from: bundleURL)
         else {
             return nil
@@ -43,7 +50,8 @@ public final class UpdateMenuController: NSObject, NSMenuItemValidation {
         let controller = UpdateController(
             configuration: configuration,
             currentBundleURL: bundleURL,
-            current: current
+            current: current,
+            channel: channel
         )
         controller.onStateChange = { [weak self] state in
             self?.render(state)
