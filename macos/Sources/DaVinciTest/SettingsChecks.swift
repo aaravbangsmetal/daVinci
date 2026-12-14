@@ -909,6 +909,15 @@ enum SettingsChecks {
                 && source("SettingsShell.swift").contains("DesignTokens.Settings.controlTint")
                 && !source("SettingsShell.swift").contains(".accentColor")
         )
+        let shell = source("SettingsShell.swift")
+        check(
+            "settings search: the bezel height is the native large control's own",
+            shell.contains("bezelStyle = .roundedBezel")
+                && shell.contains("field.controlSize = .large")
+                && shell.contains("field.cell?.controlSize = .large")
+                && shell.contains(".controlSize(.large)")
+                && !shell.contains("bezelHeight")
+        )
     }
 
     private static func terminalCatalogChecks(_ check: (String, Bool) -> Void) {

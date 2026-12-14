@@ -1580,3 +1580,25 @@ pane builds. The font menu was a curated list of ten families.
 - The system monospaced family has no public name. Its menu label stays
   "SF Mono"; the setting stores the empty family, and its faces are read the
   same way as any other.
+
+## D76 — The Settings search bezel height is the native control's own
+
+**Accepted.** Issue #566 measured the bound Shortcuts recorder fill and the
+search capsule against the target captures. The recorder fill is a token
+question that needs the measured tones; the bezel is settled here: AppKit
+exposes no public search-field height. `NSSearchField` and `NSTextField`
+offer `bezelStyle` and `NSControl.controlSize` (mini, small, regular, large)
+and nothing that sets the bezel's height, so no token or layout change can
+make the capsule match the target's 27.5 pt fill without drawing the control,
+which the design rules forbid.
+
+- **The contract.** Both Settings search fields stay one native
+  `NSSearchField` at `.roundedBezel` and `.large`. `Settings.searchFieldHeight`
+  (29) is the layout frame around the field; the visible capsule is whatever
+  height the large bezel draws — about 19 pt in the issue's 2× measurement,
+  centred in the frame. The magnifier already measures the target's 15–16 pt.
+- **What this gives up.** The capsule stays shorter than the target fill.
+  Revisit if a future SDK exposes a public bezel or control height, or if the
+  system large search field grows to the measured capsule on its own.
+
+The recorder fill half of #566 is decided by measurement, not here.
