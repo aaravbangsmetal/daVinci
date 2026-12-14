@@ -763,6 +763,37 @@ struct TerminalViewTestsMain {
             renderer.plan(defaultCursor, in: bounds).cursor?.color == renderer.palette.cursor
         )
         renderer.cursorUsesAccentColor = false
+
+        let standard232 = renderer.palette.resolve(
+            .indexed(232),
+            frameForeground: .defaultForeground,
+            frameBackground: .defaultBackground,
+            extendedPaletteMode: .standard
+        )
+        let theme232 = renderer.palette.resolve(
+            .indexed(232),
+            frameForeground: .defaultForeground,
+            frameBackground: .defaultBackground,
+            extendedPaletteMode: .theme
+        )
+        let standard196 = renderer.palette.resolve(
+            .indexed(196),
+            frameForeground: .defaultForeground,
+            frameBackground: .defaultBackground,
+            extendedPaletteMode: .standard
+        )
+        let theme196 = renderer.palette.resolve(
+            .indexed(196),
+            frameForeground: .defaultForeground,
+            frameBackground: .defaultBackground,
+            extendedPaletteMode: .theme
+        )
+        reporter.check(
+            "extended palette theme mode harmonizes cube corners and grayscale ramp",
+            theme232 != standard232
+                && theme196 == renderer.palette.ansi[1]
+                && theme196 != standard196
+        )
     }
 
     @MainActor

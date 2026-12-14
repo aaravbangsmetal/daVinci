@@ -264,6 +264,11 @@ enum ConfigChecks {
                 && ConfigLoader.defaultFile.contains("# terminal.cursor.color =")
                 && ConfigLoader.defaultFile.contains("# terminal.cursor.blink =")
                 && ConfigLoader.defaultFile.contains("# terminal.mouse.hideWhileTyping =")
+                && ConfigLoader.defaultFile.contains("# updates.channel =")
+                && ConfigLoader.defaultFile.contains("# terminal.colors.extendedPalette =")
+                && ConfigLoader.defaultFile.contains("# terminal.font.cellWidth =")
+                && ConfigLoader.defaultFile.contains("# terminal.font.ligatures =")
+                && ConfigLoader.defaultFile.contains("# terminal.font.fallback =")
                 && ConfigLoader.defaultFile.contains("#")
         )
     }
@@ -330,6 +335,32 @@ enum ConfigChecks {
         check(
             "config: an invalid pointer switch is rejected on its line",
             parseError("terminal.mouse.hideWhileTyping = perhaps\n")?.line == 1
+        )
+        check(
+            "config: updates.channel, extendedPalette and advanced font keys round-trip",
+            {
+                let text = """
+                updates.channel = "beta"
+                terminal.colors.extendedPalette = "theme"
+                terminal.font.ligatures = false
+                terminal.font.cellWidth = 15
+                terminal.font.fallback = "Menlo"
+
+                """
+                guard let parsed = try? ConfigLoader.parse(Data(text.utf8)) else { return false }
+                return parsed.updateChannel == .beta
+                    && parsed.extendedPaletteMode == .theme
+                    && !parsed.terminalFontLigatures
+                    && parsed.terminalFontCellWidth == 15
+                    && parsed.terminalFontFallback == "Menlo"
+            }()
+        )
+        check(
+            "config: invalid updates.channel, extendedPalette and cellWidth are rejected",
+            parseError("updates.channel = \"nightly\"\n")?.line == 1
+                && parseError("terminal.colors.extendedPalette = \"vivid\"\n")?.line == 1
+                && parseError("terminal.font.cellWidth = 35\n")?.line == 1
+                && parseError("terminal.font.ligatures = \"yes\"\n")?.line == 1
         )
 
         let directory = FileManager.default.temporaryDirectory

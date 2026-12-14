@@ -85,6 +85,35 @@ enum GeneralServerDeveloperChecks {
         } else {
             check("settings general: the last check date persists", false)
         }
+
+        check(
+            "settings general: update channels filter signed feed manifests",
+            UpdateChannel.stable.accepts("stable")
+                && !UpdateChannel.stable.accepts("beta")
+                && UpdateChannel.beta.accepts("beta")
+                && UpdateChannel.beta.accepts("stable")
+        )
+        let betaConfig = UpdateConfiguration.current(
+            for: .beta,
+            environment: [
+                UpdateConfiguration.feedEnvironment: "https://example.com/stable.json",
+                UpdateConfiguration.betaFeedEnvironment: "https://example.com/beta.json",
+                UpdateConfiguration.publicKeyEnvironment: Data(repeating: 1, count: 32).base64EncodedString(),
+            ]
+        )
+        let stableConfig = UpdateConfiguration.current(
+            for: .stable,
+            environment: [
+                UpdateConfiguration.feedEnvironment: "https://example.com/stable.json",
+                UpdateConfiguration.betaFeedEnvironment: "https://example.com/beta.json",
+                UpdateConfiguration.publicKeyEnvironment: Data(repeating: 1, count: 32).base64EncodedString(),
+            ]
+        )
+        check(
+            "settings general: beta channel resolves its signed feed URL",
+            betaConfig?.feedURL.absoluteString == "https://example.com/beta.json"
+                && stableConfig?.feedURL.absoluteString == "https://example.com/stable.json"
+        )
     }
 
     private static func loginItemChecks(_ check: (String, Bool) -> Void) {

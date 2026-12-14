@@ -116,6 +116,12 @@ enum SettingsChecks {
                 && SettingsView.matches("appearance", section: "interface")
                 && SettingsView.matches("theme", section: "interface")
                 && !SettingsView.matches("import", section: "interface")
+                && SettingsView.matches("channel", section: "general")
+                && SettingsView.matches("beta", section: "general")
+                && SettingsView.matches("ligatures", section: "terminal")
+                && SettingsView.matches("cell width", section: "terminal")
+                && SettingsView.matches("fallback", section: "terminal")
+                && SettingsView.matches("extended palette", section: "terminal")
                 && SettingsView.matches("socket", section: "server")
                 && SettingsView.matches("ssh", section: "machines")
         )
@@ -1073,6 +1079,21 @@ enum SettingsChecks {
             model.displayP3 = true
             model.commit(.displayP3)
             _ = waitUntil(2) { !model.isSaving }
+            model.updateChannel = .beta
+            model.commitUpdateChannel()
+            _ = waitUntil(2) { !model.isSaving }
+            model.extendedPaletteMode = .theme
+            model.commitExtendedPaletteMode()
+            _ = waitUntil(2) { !model.isSaving }
+            model.fontLigatures = false
+            model.commit(.fontLigatures)
+            _ = waitUntil(2) { !model.isSaving }
+            model.fontCellWidth = 10
+            model.commitFontCellWidth()
+            _ = waitUntil(2) { !model.isSaving }
+            model.fontFallback = "Menlo"
+            model.commitFontFallback()
+            _ = waitUntil(2) { !model.isSaving }
 
             if let data = try? Data(contentsOf: url),
                let final = try? ConfigLoader.parse(data) {
@@ -1085,6 +1106,11 @@ enum SettingsChecks {
                         && final.cursorForceStyle
                         && final.minimumTextContrast
                         && final.displayP3
+                        && final.updateChannel == .beta
+                        && final.extendedPaletteMode == .theme
+                        && !final.terminalFontLigatures
+                        && final.terminalFontCellWidth == 10
+                        && final.terminalFontFallback == "Menlo"
                 )
             } else {
                 check("settings terminal: the controls write their keys", false)
@@ -1095,6 +1121,12 @@ enum SettingsChecks {
             check(
                 "settings terminal: an out-of-range line height is reverted",
                 model.saveError != nil && model.fontLineHeight == 20
+            )
+            model.fontCellWidth = 90
+            model.commitFontCellWidth()
+            check(
+                "settings terminal: an out-of-range cell width is reverted",
+                model.saveError != nil && model.fontCellWidth == 10
             )
         }
         cursorPreviewChecks(check)
