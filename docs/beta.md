@@ -57,7 +57,7 @@ an older file without them still loads:
 | `pane.spacing` | `"comfortable"` / `"compact"` | `"comfortable"` | the one gap around and between pane cards |
 | `window.tintWithTheme` | `true` / `false` | `true` | tint the chrome with the terminal palette background, or use neutral system tones |
 | `pane.translucent` | `true` / `false` | `false` | the pre-v2 spelling; read as `pane.material` (true is glass) |
-| `terminal.cursor.color` | `"text"` / `"accent"` | `"text"` | fill the cursor with the text colour or the accent |
+| `terminal.cursor.color` | `"text"` / `"accent"` | `"text"` | fill the cursor with the text colour or the theme's cursor colour (system accent in the default theme) |
 | `terminal.cursor.blink` | `"off"` / `"slow"` / `"normal"` / `"fast"`, or the old `true` / `false` | `"normal"` | blink speed, unless a program changes it; true is normal, false is off |
 | `terminal.mouse.hideWhileTyping` | `true` / `false` | `true` | hide the pointer while typing until it moves |
 | `terminal.font.weight` | 1 through 1000, or `""` | `""` | CSS weight of regular text; empty keeps the face's own; bold is the family's "bolder" face; the old names still read as 300, 400 and 500 |

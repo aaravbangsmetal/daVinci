@@ -230,8 +230,9 @@ public final class TerminalView: NSView {
         }
     }
 
-    /// `terminal.cursor.color`: fill the cursor with the accent instead of
-    /// the text colour.
+    /// `terminal.cursor.color`: fill the cursor with the theme's cursor
+    /// colour (the system accent in the default theme) instead of the text
+    /// colour.
     public var cursorUsesAccentColor: Bool {
         get { renderer.cursorUsesAccentColor }
         set {
