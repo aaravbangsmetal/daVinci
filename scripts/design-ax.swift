@@ -808,10 +808,9 @@ func checkSettingsWindowState(
     application: AXUIElement,
     label: String
 ) -> String? {
-    var selectedPane: String?
     let settingsWindows = allWindows(application).filter { identifier($0) == "settings" }
-    guard settingsWindows.count == 1, let identifiedWindow = settingsWindows.first,
-          CFEqual(window, identifiedWindow)
+    guard settingsWindows.count == 1,
+          settingsWindows.first.map({ CFEqual(window, $0) }) == true
     else {
         report.fail("settings.lifecycle.window", "\(label): expected exactly one window with AXIdentifier settings")
         return nil
@@ -825,33 +824,19 @@ func checkSettingsWindowState(
         report.fail("settings.lifecycle.toolbar", "\(label): found \(toolbars.count) toolbar rows; expected exactly one")
     }
 
-    let buttons = windowButtons(window)
-    if let minimize = buttons.minimize, let zoom = buttons.fullScreen {
-        let minimizeEnabled = boolAttribute(minimize, kAXEnabledAttribute).map(String.init) ?? "unavailable"
-        let zoomEnabled = boolAttribute(zoom, kAXEnabledAttribute).map(String.init) ?? "unavailable"
-        if minimizeEnabled == "false", zoomEnabled == "false" {
-            report.pass("settings.lifecycle.buttons")
-        } else {
-            report.fail(
-                "settings.lifecycle.buttons",
-                "\(label): minimize AXEnabled=\(minimizeEnabled), zoom AXEnabled=\(zoomEnabled); both must be false"
-            )
-        }
-    } else {
-        report.fail("settings.lifecycle.buttons", "\(label): missing minimize or zoom button")
-    }
-
-    selectedPane = selectedSettingsPane(window)
-    guard let pane = selectedPane else {
+    guard let pane = selectedSettingsPane(window) else {
         report.fail("settings.lifecycle.title", "\(label): the AX tree exposes no selected Settings pane")
         return nil
     }
     if title(window) == pane {
         report.pass("settings.lifecycle.title")
     } else {
-        report.fail("settings.lifecycle.title", "\(label): window title \"\(title(window))\" does not match selected pane \"\(pane)\"")
+        report.fail(
+            "settings.lifecycle.title",
+            "\(label): window title \"\(title(window))\" does not match selected pane \"\(pane)\""
+        )
     }
-    return selectedPane
+    return pane
 }
 
 func checkSettingsLifecycle(_ report: inout Report, application: AXUIElement) {
@@ -870,30 +855,82 @@ func checkSettingsLifecycle(_ report: inout Report, application: AXUIElement) {
         report.fail("settings.lifecycle", openError ?? "could not open Settings")
         return
     }
+    guard waitFor({ selectedSettingsPane(window) != nil }, seconds: 5) else {
+        report.fail("settings.lifecycle", "no selected Settings pane after opening within 5 s")
+        return
+    }
     let pane = checkSettingsWindowState(
         &report, window, application: application, label: "before close"
     )
+    guard let pane else {
+        report.fail("settings.lifecycle", "before-close: could not read the selected pane")
+        return
+    }
+    let initialPane = pane
+    let sidebarRight = frame(window).map { $0.minX + 250 } ?? .greatestFiniteMagnitude
+    let paneNames = [
+        "Server", "General", "Remote Hosts", "Interface", "Themes", "Terminal",
+        "Shortcuts", "Notifications", "Developer",
+    ]
+    let labels = descendants(window).filter { element in
+        paneNames.contains(elementText(element)) && elementText(element) != initialPane
+            && (frame(element).map { $0.minX < sidebarRight && $0.width > 0 } ?? false)
+    }
+    var attemptedRows = Set<String>()
+    var paneToRestore: String?
+    for label in labels {
+        let candidatePane = elementText(label)
+        guard attemptedRows.insert(candidatePane).inserted else { continue }
+        var pressable: AXUIElement? = label
+        for _ in 0..<4 {
+            guard let current = pressable else { break }
+            let currentRole = role(current)
+            if currentRole == kAXRowRole || currentRole == kAXCellRole
+                || currentRole == kAXButtonRole { break }
+            pressable = elementAttribute(current, kAXParentAttribute)
+        }
+        guard let pressable,
+              AXUIElementPerformAction(pressable, kAXPressAction as CFString) == .success
+        else { continue }
+        if waitFor({
+            selectedSettingsPane(window) == candidatePane && title(window) == candidatePane
+        }, seconds: 5) {
+            paneToRestore = candidatePane
+            break
+        }
+    }
+    guard let paneToRestore else {
+        report.fail(
+            "settings.lifecycle",
+            "could not find and AXPress a non-default sidebar row that changes pane and title"
+        )
+        return
+    }
     guard let close = windowButtons(window).close else {
-        report.fail("settings.lifecycle.reopen", "missing close button")
+        report.fail("settings.lifecycle", "before-close: missing close button")
         return
     }
     guard AXUIElementPerformAction(close, kAXPressAction as CFString) == .success,
           waitFor({ settingsWindow(application) == nil }, seconds: 5)
     else {
-        report.fail("settings.lifecycle.reopen", "Settings did not close through its AX close button")
+        report.fail("settings.lifecycle", "before-close: Settings did not close through its AX close button")
         return
     }
     let (reopened, reopenError) = openSettingsFromMenu(application)
     guard let reopened else {
-        report.fail("settings.lifecycle.reopen", reopenError ?? "could not reopen Settings")
+        report.fail("settings.lifecycle", "after-reopen: \(reopenError ?? "could not reopen Settings")")
         return
     }
-    if let pane, let restoredPane = selectedSettingsPane(reopened), restoredPane == pane {
+    guard waitFor({ selectedSettingsPane(reopened) != nil }, seconds: 5) else {
+        report.fail("settings.lifecycle", "after-reopen: no selected Settings pane within 5 s")
+        return
+    }
+    if selectedSettingsPane(reopened) == paneToRestore, title(reopened) == paneToRestore {
         report.pass("settings.lifecycle.reopen")
     } else {
         report.fail(
-            "settings.lifecycle.reopen",
-            "selected pane was \(pane ?? "missing") before close and \(selectedSettingsPane(reopened) ?? "missing") after reopen"
+            "settings.lifecycle",
+            "selected pane was \(paneToRestore) before close and \(selectedSettingsPane(reopened) ?? "missing") after reopen; title is \(title(reopened))"
         )
     }
     _ = checkSettingsWindowState(
@@ -903,6 +940,30 @@ func checkSettingsLifecycle(_ report: inout Report, application: AXUIElement) {
         report.pass("settings.lifecycle")
     } else {
         report.fail("settings.lifecycle", "one or more lifecycle checks failed; see details above")
+    }
+}
+
+func checkSettingsButtons(_ report: inout Report, application: AXUIElement) {
+    let (window, error) = openSettingsFromMenu(application)
+    guard let window else {
+        report.fail("settings.buttons", error ?? "could not open Settings")
+        return
+    }
+    let buttons = windowButtons(window)
+    if let minimize = buttons.minimize, let zoom = buttons.fullScreen {
+        let minimizeEnabled = boolAttribute(minimize, kAXEnabledAttribute).map(String.init) ?? "unavailable"
+        // The zoom state is read from the green window button.
+        let zoomEnabled = boolAttribute(zoom, kAXEnabledAttribute).map(String.init) ?? "unavailable"
+        if minimizeEnabled == "false", zoomEnabled == "false" {
+            report.pass("settings.buttons")
+        } else {
+            report.fail(
+                "settings.buttons",
+                "minimize AXEnabled=\(minimizeEnabled), zoom AXEnabled=\(zoomEnabled); both must be false"
+            )
+        }
+    } else {
+        report.fail("settings.buttons", "missing minimize or zoom button")
     }
 }
 
@@ -1769,6 +1830,7 @@ let allChecks: Set<String> = [
     "quick.connect.focus", "quick.connect.row", "quick.connect.dismiss", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar", "settings.lifecycle",
+    "settings.buttons",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
     "sessions.noTitlebarControl", "sessions.menu", "sessions.savedHost",
     "sessions.addHost", "live.connect",
@@ -1875,6 +1937,9 @@ if options.click {
 if wants("settings.window") || wants("settings.size") || wants("settings.search")
     || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection") {
     checkSettingsWindow(&report, application: application)
+}
+if wants("settings.buttons") {
+    checkSettingsButtons(&report, application: application)
 }
 if wants("settings.lifecycle") {
     checkSettingsLifecycle(&report, application: application)
