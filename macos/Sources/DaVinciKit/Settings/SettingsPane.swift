@@ -130,7 +130,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             .fontFamily, .fontStyle, .fontSize, .fontLineHeight,
             .copyOnSelect, .saveHistory, .cursorColor, .cursorStyle,
             .cursorBlink, .cursorForceStyle, .minimumContrast, .displayP3,
-            .hidePointerWhileTyping,
+            .extendedPalette, .hidePointerWhileTyping,
         ]
         case .machines: [.sshAgent]
         case .notifications: [
@@ -213,6 +213,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case cursorForceStyle
     case minimumContrast
     case displayP3
+    case extendedPalette
     case hidePointerWhileTyping
     case sshAgent
     case showWindowOnLaunch
@@ -246,6 +247,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .cursorForceStyle: ["cursor", "force", "style", "shape", "program"]
         case .minimumContrast: ["contrast", "readability", "text", "colours", "colors"]
         case .displayP3: ["display", "p3", "colour", "color", "gamut", "wide"]
+        case .extendedPalette: ["extended", "palette", "256", "colors", "colours", "theme", "cube"]
         case .hidePointerWhileTyping: ["pointer", "mouse", "cursor", "typing", "hide"]
         case .sshAgent: ["ssh", "agent", "socket", "keys", "identity", "authentication"]
         case .showWindowOnLaunch: ["launch", "startup", "window", "show"]

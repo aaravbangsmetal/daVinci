@@ -27,7 +27,10 @@ struct TerminalPane: View {
     private var showsColor: Bool { filter.shows(.cursorColor) }
     private var showsContrast: Bool { filter.shows(.minimumContrast) }
     private var showsP3: Bool { filter.shows(.displayP3) }
-    private var showsColors: Bool { showsColor || showsContrast || showsP3 }
+    private var showsExtendedPalette: Bool { filter.shows(.extendedPalette) }
+    private var showsColors: Bool {
+        showsColor || showsContrast || showsP3 || showsExtendedPalette
+    }
     private var showsCursorStyle: Bool { filter.shows(.cursorStyle) }
     private var showsBlink: Bool { filter.shows(.cursorBlink) }
     private var showsForce: Bool { filter.shows(.cursorForceStyle) }
@@ -87,6 +90,20 @@ struct TerminalPane: View {
                             title: "Use Display P3 colour space",
                             detail: "Read theme and program colours as wide-gamut Display P3."
                         )
+                    }
+                    if showsExtendedPalette {
+                        SettingsControlRow(
+                            title: "Extended palette",
+                            detail: "Use the standard 256-colour cube or harmonize it with the active theme."
+                        ) {
+                            Picker("Extended palette", selection: extendedPaletteBinding) {
+                                ForEach(ExtendedPaletteMode.allCases, id: \.self) { mode in
+                                    Text(mode.settingsTitle).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
                     }
                     if showsColor {
                         SettingsControlRow(title: "Cursor colour") {
@@ -356,6 +373,13 @@ struct TerminalPane: View {
 
     private var cursorColorBinding: Binding<CursorColorMode> {
         Binding(get: { model.cursorColor }, set: { model.cursorColor = $0; model.commitCursorColor() })
+    }
+
+    private var extendedPaletteBinding: Binding<ExtendedPaletteMode> {
+        Binding(
+            get: { model.extendedPaletteMode },
+            set: { model.extendedPaletteMode = $0; model.commitExtendedPaletteMode() }
+        )
     }
 
     private var cursorStyleBinding: Binding<TerminalCursorStyle> {
