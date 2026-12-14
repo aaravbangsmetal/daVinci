@@ -770,6 +770,142 @@ func allWindows(_ application: AXUIElement) -> [AXUIElement] {
     attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
 }
 
+func settingsWindow(_ application: AXUIElement) -> AXUIElement? {
+    allWindows(application).first { identifier($0) == "settings" }
+}
+
+func openSettingsFromMenu(_ application: AXUIElement) -> (AXUIElement?, String?) {
+    let (parent, items) = settingsItems(in: application)
+    guard let item = items.first(where: { title($0).hasPrefix("Settings") }) else {
+        return (nil, "missing Settings item in the app menu")
+    }
+    if let parent {
+        guard AXUIElementPerformAction(parent, kAXPressAction as CFString) == .success else {
+            return (nil, "AXPress failed on the app menu")
+        }
+        usleep(200_000)
+    }
+    guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+        return (nil, "AXPress failed on the Settings menu item")
+    }
+    guard waitFor({ settingsWindow(application) != nil }, seconds: 5),
+          let window = settingsWindow(application)
+    else {
+        return (nil, "the settings window did not appear within 5 s")
+    }
+    return (window, nil)
+}
+
+func selectedSettingsPane(_ window: AXUIElement) -> String? {
+    descendants(window).first(where: { boolAttribute($0, kAXSelectedAttribute) == true })
+        .map(elementText)
+        .flatMap { $0.isEmpty ? nil : $0 }
+}
+
+func checkSettingsWindowState(
+    _ report: inout Report,
+    _ window: AXUIElement,
+    application: AXUIElement,
+    label: String
+) -> String? {
+    var selectedPane: String?
+    let settingsWindows = allWindows(application).filter { identifier($0) == "settings" }
+    guard settingsWindows.count == 1, let identifiedWindow = settingsWindows.first,
+          CFEqual(window, identifiedWindow)
+    else {
+        report.fail("settings.lifecycle.window", "\(label): expected exactly one window with AXIdentifier settings")
+        return nil
+    }
+    report.pass("settings.lifecycle.window")
+
+    let toolbars = descendants(window).filter { role($0) == kAXToolbarRole }
+    if toolbars.count == 1 {
+        report.pass("settings.lifecycle.toolbar")
+    } else {
+        report.fail("settings.lifecycle.toolbar", "\(label): found \(toolbars.count) toolbar rows; expected exactly one")
+    }
+
+    let buttons = windowButtons(window)
+    if let minimize = buttons.minimize, let zoom = buttons.fullScreen {
+        let minimizeEnabled = boolAttribute(minimize, kAXEnabledAttribute).map(String.init) ?? "unavailable"
+        let zoomEnabled = boolAttribute(zoom, kAXEnabledAttribute).map(String.init) ?? "unavailable"
+        if minimizeEnabled == "false", zoomEnabled == "false" {
+            report.pass("settings.lifecycle.buttons")
+        } else {
+            report.fail(
+                "settings.lifecycle.buttons",
+                "\(label): minimize AXEnabled=\(minimizeEnabled), zoom AXEnabled=\(zoomEnabled); both must be false"
+            )
+        }
+    } else {
+        report.fail("settings.lifecycle.buttons", "\(label): missing minimize or zoom button")
+    }
+
+    selectedPane = selectedSettingsPane(window)
+    guard let pane = selectedPane else {
+        report.fail("settings.lifecycle.title", "\(label): the AX tree exposes no selected Settings pane")
+        return nil
+    }
+    if title(window) == pane {
+        report.pass("settings.lifecycle.title")
+    } else {
+        report.fail("settings.lifecycle.title", "\(label): window title \"\(title(window))\" does not match selected pane \"\(pane)\"")
+    }
+    return selectedPane
+}
+
+func checkSettingsLifecycle(_ report: inout Report, application: AXUIElement) {
+    let failuresBefore = report.failures
+    if let existing = settingsWindow(application) {
+        guard let close = windowButtons(existing).close,
+              AXUIElementPerformAction(close, kAXPressAction as CFString) == .success,
+              waitFor({ settingsWindow(application) == nil }, seconds: 5)
+        else {
+            report.fail("settings.lifecycle", "could not close the pre-existing Settings window")
+            return
+        }
+    }
+    let (window, openError) = openSettingsFromMenu(application)
+    guard let window else {
+        report.fail("settings.lifecycle", openError ?? "could not open Settings")
+        return
+    }
+    let pane = checkSettingsWindowState(
+        &report, window, application: application, label: "before close"
+    )
+    guard let close = windowButtons(window).close else {
+        report.fail("settings.lifecycle.reopen", "missing close button")
+        return
+    }
+    guard AXUIElementPerformAction(close, kAXPressAction as CFString) == .success,
+          waitFor({ settingsWindow(application) == nil }, seconds: 5)
+    else {
+        report.fail("settings.lifecycle.reopen", "Settings did not close through its AX close button")
+        return
+    }
+    let (reopened, reopenError) = openSettingsFromMenu(application)
+    guard let reopened else {
+        report.fail("settings.lifecycle.reopen", reopenError ?? "could not reopen Settings")
+        return
+    }
+    if let pane, let restoredPane = selectedSettingsPane(reopened), restoredPane == pane {
+        report.pass("settings.lifecycle.reopen")
+    } else {
+        report.fail(
+            "settings.lifecycle.reopen",
+            "selected pane was \(pane ?? "missing") before close and \(selectedSettingsPane(reopened) ?? "missing") after reopen"
+        )
+    }
+    _ = checkSettingsWindowState(
+        &report, reopened, application: application, label: "after reopen"
+    )
+    if report.failures == failuresBefore {
+        report.pass("settings.lifecycle")
+    } else {
+        report.fail("settings.lifecycle", "one or more lifecycle checks failed; see details above")
+    }
+}
+
 /// Opens Settings from the app menu and checks the live window through the
 /// Accessibility tree: one title row, the search field at the top of the
 /// sidebar, no sidebar toggle, and Back/Forward disabled on a fresh window.
@@ -846,12 +982,12 @@ func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
             && (title($0) + " " + (stringAttribute($0, kAXDescriptionAttribute) ?? ""))
                 .lowercased().contains("sidebar")
     }
-    if toolbars.count <= 1 && sidebarToggles.isEmpty {
+    if toolbars.count == 1 && sidebarToggles.isEmpty {
         report.pass("settings.toolbar")
     } else {
         report.fail(
             "settings.toolbar",
-            "\(toolbars.count) toolbar row(s) and \(sidebarToggles.count) sidebar toggle(s)"
+            "\(toolbars.count) toolbar row(s) and \(sidebarToggles.count) sidebar toggle(s); expected exactly one toolbar row and no sidebar toggle"
         )
     }
 
@@ -1632,7 +1768,7 @@ let allChecks: Set<String> = [
     "menu.view.noAppearance", "menu.settings", "quick.connect.open",
     "quick.connect.focus", "quick.connect.row", "quick.connect.dismiss", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
-    "settings.window", "settings.size", "settings.search", "settings.toolbar",
+    "settings.window", "settings.size", "settings.search", "settings.toolbar", "settings.lifecycle",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
     "sessions.noTitlebarControl", "sessions.menu", "sessions.savedHost",
     "sessions.addHost", "live.connect",
@@ -1739,6 +1875,9 @@ if options.click {
 if wants("settings.window") || wants("settings.size") || wants("settings.search")
     || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection") {
     checkSettingsWindow(&report, application: application)
+}
+if wants("settings.lifecycle") {
+    checkSettingsLifecycle(&report, application: application)
 }
 if wants("settings.remoteHosts") {
     checkSettingsRemoteHosts(&report, application: application, allowClick: options.click)
