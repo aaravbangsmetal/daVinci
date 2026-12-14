@@ -686,9 +686,10 @@ a vertical system-colour gradient and a white SF Symbol.
 | `SettingsShortcuts.recorderWidth` | 160 | the recorder's width on a shortcut row |
 | `SettingsShortcuts.recorderHeight` | 24 | the recorder's height |
 | `SettingsShortcuts.recorderRadius` | 6 | the recorder's continuous corner; a rounded rectangle, not a capsule |
-| `SettingsShortcuts.recorderFill` | `secondarySystemFill` | a bound chord's fill, one step above the card |
-| `SettingsShortcuts.recorderUnboundFill` | `tertiarySystemFill` | an unbound row's quieter fill |
-| `SettingsShortcuts.recorderRecordingFill` | `quaternarySystemFill` | the recording field, one step below an unbound row |
+| `SettingsShortcuts.recorderFill` | `systemFill`, stepped toward `labelColor` | a bound chord's fill; translucent over the card (D77) |
+| `SettingsShortcuts.recorderFillLiftDark` / `Light` | 0.07 / 0 | that step. Dark aims at the target's `#393939`, calculated and not yet measured; light has no measured target |
+| `SettingsShortcuts.recorderUnboundFill` | `secondarySystemFill` | an unbound row's quieter fill |
+| `SettingsShortcuts.recorderRecordingFill` | `tertiarySystemFill` | the recording field, one step below an unbound row |
 | `SettingsShortcuts.recorderRing` / `recorderRingInner` | 1.5 / 0.5 | the graphite two-tone ring while recording; never the accent |
 | `SettingsShortcuts.recorderRingInnerColor` | `quaternaryLabelColor` | the inner hairline of the graphite ring |
 | `SettingsShortcuts.recorderClearHit` | 18 | the clear button's circular hit area inside the field |

@@ -432,12 +432,41 @@ public enum DesignTokens {
         /// 12 px, and a rounded rectangle, not the capsule a bordered button
         /// takes elsewhere in Settings.
         public static let recorderRadius: CGFloat = 6
-        /// A bound chord on the grouped card.
-        public static var recorderFill: NSColor { .secondarySystemFill }
+        /// A bound chord on the grouped card: the strongest system fill, in
+        /// dark moved a step further toward the label colour. No system fill
+        /// alone is expected to reach the target's #393939 (D77). The result
+        /// stays translucent, so it composites over the card AppKit draws.
+        public static var recorderFill: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = NSColor.systemFill
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    guard let fill = NSColor.systemFill.usingColorSpace(.sRGB),
+                          let label = NSColor.labelColor.usingColorSpace(.sRGB)
+                    else { return }
+                    // Components and alpha are interpolated by hand, as for
+                    // the shell tones, so the step is exact in sRGB.
+                    let f = dark ? recorderFillLiftDark : recorderFillLiftLight
+                    result = NSColor(
+                        srgbRed: fill.redComponent * (1 - f) + label.redComponent * f,
+                        green: fill.greenComponent * (1 - f) + label.greenComponent * f,
+                        blue: fill.blueComponent * (1 - f) + label.blueComponent * f,
+                        alpha: fill.alphaComponent * (1 - f) + label.alphaComponent * f
+                    )
+                }
+                return result
+            }
+        }
+        /// How far `recorderFill` moves from `systemFill` toward the label
+        /// colour. The dark value is calculated from the target tone and still
+        /// needs an on-device measurement. Light has no measured target, so it
+        /// stays the plain system fill.
+        public static let recorderFillLiftDark: CGFloat = 0.07
+        public static let recorderFillLiftLight: CGFloat = 0
         /// An unbound row stays one step quieter than a bound one.
-        public static var recorderUnboundFill: NSColor { .tertiarySystemFill }
+        public static var recorderUnboundFill: NSColor { .secondarySystemFill }
         /// The field tone while recording, one step below an unbound row.
-        public static var recorderRecordingFill: NSColor { .quaternarySystemFill }
+        public static var recorderRecordingFill: NSColor { .tertiarySystemFill }
         /// The graphite focus ring while a chord is being recorded. The
         /// outer ring is the separator tone and the inner hairline the quiet
         /// label tone, so the ring reads as two tones without using blue.

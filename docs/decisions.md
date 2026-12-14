@@ -1602,3 +1602,26 @@ which the design rules forbid.
   system large search field grows to the measured capsule on its own.
 
 The recorder fill half of #566 is decided by measurement, not here.
+
+## D77 — The bound shortcut recorder takes a step past the system fill
+
+**Accepted, pending measurement.** Issue #566 measured the bound recorder fill
+at `#262626` over the dark card (`#161616`), against `#393939` in the target.
+The token was `secondarySystemFill`. `systemFill` is one step stronger, but by
+its expected alpha it still ends short of the target.
+
+| Fill | Before | After |
+|---|---|---|
+| Bound, dark | `secondarySystemFill` (`#262626` measured) | `systemFill` moved 0.07 toward `labelColor` (`#393939` calculated) |
+| Bound, light | `secondarySystemFill` | `systemFill` |
+| Unbound | `tertiarySystemFill` | `secondarySystemFill` |
+| Recording | `quaternarySystemFill` | `tertiarySystemFill` |
+
+- **The step.** It follows `Fill.headerControlHover`: a named fraction toward
+  the label colour, not a new colour. Alpha is interpolated with the components,
+  so the fill still composites over whatever card AppKit draws.
+- **Light.** The issue records no light target, so light takes no extra step
+  until one is measured.
+- **Unmeasured.** The dark fraction assumes a `systemFill` alpha near 0.10 and
+  a `labelColor` alpha near 0.85. Captures in both appearances decide the final
+  values.
