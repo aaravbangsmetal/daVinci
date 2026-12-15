@@ -1,3 +1,4 @@
+import CryptoKit
 @testable import DaVinciKit
 import Foundation
 
@@ -114,6 +115,137 @@ enum GeneralServerDeveloperChecks {
             betaConfig?.feedURL.absoluteString == "https://example.com/beta.json"
                 && stableConfig?.feedURL.absoluteString == "https://example.com/stable.json"
         )
+        let betaKeyOnly = UpdateConfiguration.current(
+            for: .beta,
+            environment: [
+                UpdateConfiguration.feedEnvironment: "https://example.com/stable.json",
+                UpdateConfiguration.publicKeyEnvironment: Data(repeating: 1, count: 32).base64EncodedString(),
+                UpdateConfiguration.betaPublicKeyEnvironment: Data(repeating: 2, count: 32).base64EncodedString(),
+            ]
+        )
+        check(
+            "settings general: beta public key without beta feed URL is rejected",
+            betaKeyOnly == nil
+        )
+
+        channelControllerChecks(check)
+    }
+
+    private static func channelControllerChecks(_ check: (String, Bool) -> Void) {
+        let key = Curve25519.Signing.PrivateKey()
+        let sha = String(repeating: "a", count: 64)
+        let payloadObject: [String: Any] = [
+            "bundle": "com.davinci.app",
+            "channel": "beta",
+            "version": "2.0.0",
+            "build": 200,
+            "artifact": [
+                "url": "https://example.com/daVinci-2.0.0.zip",
+                "sha256": sha,
+                "size": 1234,
+            ],
+            "notes": "",
+        ]
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: payloadObject),
+              let signature = try? key.signature(for: payloadData),
+              let feedData = try? JSONSerialization.data(withJSONObject: [
+                  "format": 1,
+                  "payload": payloadData.base64EncodedString(),
+                  "signature": signature.base64EncodedString(),
+              ]),
+              let feedURL = URL(string: "https://example.com/feed.json")
+        else {
+            check("settings general: signed beta feed fixture encodes", false)
+            return
+        }
+
+        let config = UpdateConfiguration(
+            feedURL: feedURL,
+            publicKey: key.publicKey.rawRepresentation
+        )
+        let identity = UpdateBundleIdentity(
+            bundleIdentifier: "com.davinci.app",
+            teamIdentifier: "TESTTEAM",
+            version: UpdateVersion("1.0.0")!,
+            build: 1
+        )
+        let bundleURL = URL(fileURLWithPath: "/Applications/daVinci.app")
+
+        let stableController = UpdateController(
+            configuration: config,
+            currentBundleURL: bundleURL,
+            current: identity,
+            channel: .stable,
+            transport: StaticChannelTransport(feedData: feedData)
+        )
+        stableController.checkForUpdates()
+        waitUntil { !stableController.isBusy }
+        let expectedError = UpdateFeed.VerifyError.channelMismatch(
+            expected: "stable",
+            actual: "beta"
+        ).description
+        check(
+            "settings general: stable controller rejects signed beta manifest",
+            stableController.state == .failed(expectedError)
+        )
+
+        let betaController = UpdateController(
+            configuration: config,
+            currentBundleURL: bundleURL,
+            current: identity,
+            channel: .beta,
+            transport: StaticChannelTransport(feedData: feedData)
+        )
+        betaController.checkForUpdates()
+        waitUntil { !betaController.isBusy }
+        if case let .available(manifest) = betaController.state {
+            check(
+                "settings general: beta controller accepts signed beta manifest",
+                manifest.channel == "beta" && manifest.build == 200
+            )
+        } else {
+            check("settings general: beta controller accepts signed beta manifest", false)
+        }
+
+        let suite = "davinci.tests.channel-busy.\(UUID().uuidString)"
+        if let defaults = UserDefaults(suiteName: suite) {
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let delayedTransport = DelayedChannelTransport(feedData: feedData)
+            var builtChannels: [UpdateChannel] = []
+            let makeController: (UpdateChannel) -> UpdateController = { next in
+                builtChannels.append(next)
+                return UpdateController(
+                    configuration: config,
+                    currentBundleURL: bundleURL,
+                    current: identity,
+                    channel: next,
+                    transport: delayedTransport
+                )
+            }
+            let model = UpdateStatusModel(
+                defaults: defaults,
+                currentVersion: "1.0.0",
+                channel: .stable,
+                controller: makeController(.stable),
+                controllerFactory: makeController
+            )
+            model.check()
+            waitUntil { model.isBusy }
+            model.setChannel(.beta)
+            check(
+                "settings general: channel change while busy stays queued until check finishes",
+                model.isBusy && model.channel == .stable
+            )
+            waitUntil { !model.isBusy }
+            check(
+                "settings general: queued channel reconfigures controller on completion",
+                model.channel == .beta
+                    && model.state == .idle
+                    && builtChannels == [.stable, .beta]
+            )
+        } else {
+            check("settings general: channel change while busy stays queued until check finishes", false)
+        }
     }
 
     private static func loginItemChecks(_ check: (String, Bool) -> Void) {
@@ -306,5 +438,30 @@ private final class ScriptedLoginItemService: GeneralLoginItemService, @unchecke
 
     private enum ScriptedError: Error {
         case failed
+    }
+}
+
+private struct StaticChannelTransport: UpdateTransport {
+    let feedData: Data
+
+    func fetchFeed(from url: URL) async throws -> Data {
+        feedData
+    }
+
+    func downloadArtifact(from url: URL, expectedSize: Int, into directory: URL) async throws -> URL {
+        throw UpdateTransportError.badResponse
+    }
+}
+
+private struct DelayedChannelTransport: UpdateTransport {
+    let feedData: Data
+
+    func fetchFeed(from url: URL) async throws -> Data {
+        try await Task.sleep(for: .milliseconds(80))
+        return feedData
+    }
+
+    func downloadArtifact(from url: URL, expectedSize: Int, into directory: URL) async throws -> URL {
+        throw UpdateTransportError.badResponse
     }
 }
