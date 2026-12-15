@@ -2668,7 +2668,15 @@ enum SettingsChecks {
             }
             for value in [9, 32] {
                 let sent = choose(String(value), menu: menus[1])
-                let saved = waitUntil(2) { !model.isSaving }
+                // The save may not have started when the action returns.
+                // Wait for this selection to reach disk and the save to finish.
+                let saved = sent && waitUntil(2) {
+                    guard !model.isSaving, model.saveError == nil,
+                          let data = try? Data(contentsOf: url),
+                          let config = try? ConfigLoader.parse(data)
+                    else { return false }
+                    return config.terminalFontSize == Double(value)
+                }
                 let config = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
                 check(
                     "settings terminal: font-size pop-up persists \(value) pt",
@@ -2680,7 +2688,15 @@ enum SettingsChecks {
             }
             for value in [-20, 100] {
                 let sent = choose(String(value), menu: menus[3])
-                let saved = waitUntil(2) { !model.isSaving }
+                // The save may not have started when the action returns.
+                // Wait for this selection to reach disk and the save to finish.
+                let saved = sent && waitUntil(2) {
+                    guard !model.isSaving, model.saveError == nil,
+                          let data = try? Data(contentsOf: url),
+                          let config = try? ConfigLoader.parse(data)
+                    else { return false }
+                    return config.terminalFontLineHeight == Double(value)
+                }
                 let config = (try? Data(contentsOf: url)).flatMap { try? ConfigLoader.parse($0) }
                 check(
                     "settings terminal: line-height pop-up persists \(value)%",
