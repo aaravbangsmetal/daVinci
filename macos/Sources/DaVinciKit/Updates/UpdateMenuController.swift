@@ -5,59 +5,40 @@ import AppKit
 /// user chooses the command.
 @MainActor
 public final class UpdateMenuController: NSObject, NSMenuItemValidation {
-    public static let shared = UpdateMenuController()
+    public static let shared = UpdateMenuController(model: .shared)
 
-    public var channel: UpdateChannel = .stable {
-        didSet {
-            guard oldValue != channel, controller?.isBusy != true else { return }
-            controller = nil
-        }
-    }
+    private let model: UpdateStatusModel
+    private let resultHandler: ((UpdateController.State) -> Void)?
 
-    private var controller: UpdateController?
-
-    private override init() {
+    init(model: UpdateStatusModel, resultHandler: ((UpdateController.State) -> Void)? = nil) {
+        self.model = model
+        self.resultHandler = resultHandler
         super.init()
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard UpdateConfiguration.current(for: channel) != nil else { return false }
-        guard (try? UpdateBundleIdentity.read(from: Bundle.main.bundleURL)) != nil else {
-            return false
-        }
-        return controller?.isBusy != true
+        model.isConfigured && !model.isBusy
     }
 
     @objc public func checkForUpdates(_ sender: Any?) {
-        guard let controller = makeController() else {
+        guard model.isConfigured else {
             present(
                 message: "Updates are not configured",
                 details: "This build has no signed update feed."
             )
             return
         }
-        controller.checkForUpdates()
+        model.check { [weak self] state in
+            self?.finish(state)
+        }
     }
 
-    private func makeController() -> UpdateController? {
-        if let controller { return controller }
-        let bundleURL = Bundle.main.bundleURL
-        guard let configuration = UpdateConfiguration.current(for: channel),
-              let current = try? UpdateBundleIdentity.read(from: bundleURL)
-        else {
-            return nil
+    private func finish(_ state: UpdateController.State) {
+        if let resultHandler {
+            resultHandler(state)
+        } else {
+            render(state)
         }
-        let controller = UpdateController(
-            configuration: configuration,
-            currentBundleURL: bundleURL,
-            current: current,
-            channel: channel
-        )
-        controller.onStateChange = { [weak self] state in
-            self?.render(state)
-        }
-        self.controller = controller
-        return controller
     }
 
     private func render(_ state: UpdateController.State) {
@@ -81,7 +62,9 @@ public final class UpdateMenuController: NSObject, NSMenuItemValidation {
             alert.addButton(withTitle: "Download and Install")
             alert.addButton(withTitle: "Later")
             if alert.runModal() == .alertFirstButtonReturn {
-                controller?.downloadAndInstall(manifest)
+                model.install(manifest) { [weak self] state in
+                    self?.finish(state)
+                }
             }
 
         case let .ready(bundleURL):
