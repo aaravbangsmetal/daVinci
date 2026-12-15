@@ -349,7 +349,7 @@ enum MenuChecks {
             delegate.performMenuCommand(item(command))
         }
         let scoped: [MenuCommand] = [
-            .newSession, .newTab, .closeSession, .closeTab, .renameSession,
+            .newSession, .newTab, .closeSession, .closeTab, .renameSession, .goToDirectory,
             .nextTab, .previousTab, .firstSession, .lastSession, .reopen,
             .splitRight, .splitDown, .splitLeft, .splitUp, .closePane,
             .focusLeft, .focusRight, .focusUp, .focusDown,
@@ -417,6 +417,20 @@ enum MenuChecks {
         perform(.lastSession)
         check("menu: direct Last Session cannot change background selection",
               session.selectedTabIndex == selectedBefore)
+        let windowsBeforeDirectory = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
+        perform(.goToDirectory)
+        let directoryPanelOpened = waitUntil(timeout: 0.5) {
+            Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) }) != windowsBeforeDirectory
+                || NSApp.keyWindow !== settings.window
+        }
+        check("menu: direct Go to Directory cannot open a panel without a terminal", !directoryPanelOpened)
+        if directoryPanelOpened {
+            // Avoid leaving a modal panel behind if the regression returns.
+            for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) where panel.isVisible {
+                panel.cancel(nil)
+            }
+            return
+        }
         perform(.newSession)
         perform(.closeSession)
         perform(.splitRight)
