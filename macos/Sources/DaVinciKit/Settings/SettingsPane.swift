@@ -120,7 +120,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     var controls: Set<SettingsControl> {
         switch self {
         case .server: []
-        case .general: [.showWindowOnLaunch]
+        case .general: [.showWindowOnLaunch, .updateChannel]
         case .interface: [
             .appearance, .tintWithTheme, .paneMaterial, .paneSpacing,
             .dimInactivePanes, .paneDimAmount, .paneHeaderControls,
@@ -128,8 +128,9 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         ]
         case .terminal: [
             .fontFamily, .fontStyle, .fontSize, .fontLineHeight,
-            .copyOnSelect, .saveHistory, .cursorColor, .cursorStyle,
-            .cursorBlink, .cursorForceStyle, .minimumContrast, .displayP3,
+            .advancedFont, .copyOnSelect, .saveHistory, .cursorColor,
+            .cursorStyle, .cursorBlink, .cursorForceStyle,
+            .minimumContrast, .displayP3, .extendedPalette,
             .hidePointerWhileTyping,
         ]
         case .machines: [.sshAgent]
@@ -205,6 +206,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case fontStyle
     case fontSize
     case fontLineHeight
+    case advancedFont
     case copyOnSelect
     case saveHistory
     case cursorColor
@@ -213,9 +215,11 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case cursorForceStyle
     case minimumContrast
     case displayP3
+    case extendedPalette
     case hidePointerWhileTyping
     case sshAgent
     case showWindowOnLaunch
+    case updateChannel
     case developerMode
     case notificationPosition
     case notificationSystem
@@ -237,6 +241,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .fontStyle: ["font", "style", "face", "weight", "regular", "bold"]
         case .fontSize: ["font", "size", "points", "text"]
         case .fontLineHeight: ["line", "height", "spacing", "leading", "rows"]
+        case .advancedFont: ["advanced", "font", "ligatures", "cell", "width", "fallback", "shaping"]
         case .copyOnSelect: ["copy", "selection", "clipboard"]
         case .saveHistory: ["save", "history", "scrollback", "restore"]
         case .cursorColor: ["cursor", "colour", "color", "accent", "text"]
@@ -245,9 +250,11 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .cursorForceStyle: ["cursor", "force", "style", "shape", "program"]
         case .minimumContrast: ["contrast", "readability", "text", "colours", "colors"]
         case .displayP3: ["display", "p3", "colour", "color", "gamut", "wide"]
+        case .extendedPalette: ["extended", "palette", "256", "colors", "colours", "theme", "cube"]
         case .hidePointerWhileTyping: ["pointer", "mouse", "cursor", "typing", "hide"]
         case .sshAgent: ["ssh", "agent", "socket", "keys", "identity", "authentication"]
         case .showWindowOnLaunch: ["launch", "startup", "window", "show"]
+        case .updateChannel: ["update", "channel", "stable", "beta", "release", "feed"]
         case .developerMode: ["developer", "debug", "diagnostics"]
         case .notificationPosition: ["toast", "position", "corner", "placement", "alert"]
         case .notificationSystem: ["system", "notification", "alert", "permission"]

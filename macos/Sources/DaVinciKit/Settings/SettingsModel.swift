@@ -33,6 +33,9 @@ public final class SettingsModel: ObservableObject {
     @Published public var fontWeight: TerminalFontWeight
     @Published public var fontStyle: String
     @Published public var fontLineHeight: Double
+    @Published public var fontCellWidth: Double
+    @Published public var fontLigatures: Bool
+    @Published public var fontFallback: String
     @Published public var themeLight: String
     @Published public var themeDark: String
     @Published public var appearance: AppearanceMode
@@ -52,9 +55,11 @@ public final class SettingsModel: ObservableObject {
     @Published public var cursorForceStyle: Bool
     @Published public var minimumContrast: Bool
     @Published public var displayP3: Bool
+    @Published public var extendedPaletteMode: ExtendedPaletteMode
     @Published public var hideMouseWhileTyping: Bool
     @Published public var sshAgent: SSHAgentChoice
     @Published public var sshAgentSocket: String
+    @Published public var updateChannel: UpdateChannel
     @Published public var developerMode: Bool
     @Published public var notifications: NotificationPreferences
     @Published public var shortcutText: [ShortcutAction: String]
@@ -99,6 +104,9 @@ public final class SettingsModel: ObservableObject {
         self.fontWeight = config.terminalFontWeight
         self.fontStyle = config.terminalFontStyle
         self.fontLineHeight = config.terminalFontLineHeight
+        self.fontCellWidth = config.terminalFontCellWidth
+        self.fontLigatures = config.terminalFontLigatures
+        self.fontFallback = config.terminalFontFallback
         self.themeLight = config.themeLight
         self.themeDark = config.themeDark
         self.appearance = config.appearance
@@ -118,9 +126,11 @@ public final class SettingsModel: ObservableObject {
         self.cursorForceStyle = config.cursorForceStyle
         self.minimumContrast = config.minimumTextContrast
         self.displayP3 = config.displayP3
+        self.extendedPaletteMode = config.extendedPaletteMode
         self.hideMouseWhileTyping = config.hideMouseWhileTyping
         self.sshAgent = config.sshAgent
         self.sshAgentSocket = config.sshAgentSocket
+        self.updateChannel = config.updateChannel
         self.developerMode = config.developerMode
         self.notifications = config.notifications
         self.shortcutText = Self.texts(for: config.shortcuts)
@@ -140,6 +150,12 @@ public final class SettingsModel: ObservableObject {
         if fontStyle == previous.terminalFontStyle { fontStyle = next.terminalFontStyle }
         if fontLineHeight == previous.terminalFontLineHeight {
             fontLineHeight = next.terminalFontLineHeight
+        }
+        if fontCellWidth == previous.terminalFontCellWidth {
+            fontCellWidth = next.terminalFontCellWidth
+        }
+        if fontFallback == previous.terminalFontFallback {
+            fontFallback = next.terminalFontFallback
         }
         if themeLight == previous.themeLight { themeLight = next.themeLight }
         if themeDark == previous.themeDark { themeDark = next.themeDark }
@@ -163,8 +179,12 @@ public final class SettingsModel: ObservableObject {
         if cursorBlinkSpeed == previous.cursorBlinkSpeed {
             cursorBlinkSpeed = next.cursorBlinkSpeed
         }
+        if extendedPaletteMode == previous.extendedPaletteMode {
+            extendedPaletteMode = next.extendedPaletteMode
+        }
         if sshAgent == previous.sshAgent { sshAgent = next.sshAgent }
         if sshAgentSocket == previous.sshAgentSocket { sshAgentSocket = next.sshAgentSocket }
+        if updateChannel == previous.updateChannel { updateChannel = next.updateChannel }
         if notifications == previous.notifications {
             notifications = next.notifications
         }
@@ -275,6 +295,38 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.terminalFontLineHeight = percent
         save([.number("terminal.font.lineHeight", percent)], updated: updated)
+    }
+
+    public func commitFontCellWidth() {
+        let percent = fontCellWidth
+        guard percent.isFinite,
+              (Double(TerminalCellWidth.minimumPercent)...Double(TerminalCellWidth.maximumPercent)).contains(percent)
+        else {
+            saveError = "terminal.font.cellWidth must be a number from -10 through 30"
+            fontCellWidth = lastSaved.terminalFontCellWidth
+            return
+        }
+        guard percent != lastSaved.terminalFontCellWidth else { return }
+        var updated = lastSaved
+        updated.terminalFontCellWidth = percent
+        save([.number("terminal.font.cellWidth", percent)], updated: updated)
+    }
+
+    public func commitFontFallback() {
+        let fallback = fontFallback
+        guard fallback.utf8.count <= ConfigLoader.maxFontFamilyBytes,
+              !fallback.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else {
+            saveError =
+                "terminal.font.fallback must be at most "
+                + "\(ConfigLoader.maxFontFamilyBytes) bytes with no control characters"
+            fontFallback = lastSaved.terminalFontFallback
+            return
+        }
+        guard fallback != lastSaved.terminalFontFallback else { return }
+        var updated = lastSaved
+        updated.terminalFontFallback = fallback
+        save([.string("terminal.font.fallback", fallback)], updated: updated)
     }
 
     public func commitThemeLight() {
@@ -391,6 +443,14 @@ public final class SettingsModel: ObservableObject {
         save([.string("terminal.cursor.blink", speed.rawValue)], updated: updated)
     }
 
+    public func commitExtendedPaletteMode() {
+        let mode = extendedPaletteMode
+        guard mode != lastSaved.extendedPaletteMode else { return }
+        var updated = lastSaved
+        updated.extendedPaletteMode = mode
+        save([.string("terminal.colors.extendedPalette", mode.rawValue)], updated: updated)
+    }
+
     /// Saves the SSH agent choice and, when it is custom, its socket. The
     /// environment changes at once so the next ssh process uses it.
     public func commitSSHAgent() {
@@ -415,6 +475,14 @@ public final class SettingsModel: ObservableObject {
         }
         SSHAgentEnvironment.apply(choice, socket: socket)
         save(edits, updated: updated)
+    }
+
+    public func commitUpdateChannel() {
+        let channel = updateChannel
+        guard channel != lastSaved.updateChannel else { return }
+        var updated = lastSaved
+        updated.updateChannel = channel
+        save([.string("updates.channel", channel.rawValue)], updated: updated)
     }
 
     /// Saves one of the plain on/off settings that need no validation.
@@ -631,6 +699,8 @@ public final class SettingsModel: ObservableObject {
                     self.fontWeight = previous.terminalFontWeight
                     self.fontStyle = previous.terminalFontStyle
                     self.fontLineHeight = previous.terminalFontLineHeight
+                    self.fontCellWidth = previous.terminalFontCellWidth
+                    self.fontFallback = previous.terminalFontFallback
                     self.themeLight = previous.themeLight
                     self.themeDark = previous.themeDark
                     self.appearance = previous.appearance
@@ -646,8 +716,10 @@ public final class SettingsModel: ObservableObject {
                         self[keyPath: flag.model] = previous[keyPath: flag.config]
                     }
                     self.cursorBlinkSpeed = previous.cursorBlinkSpeed
+                    self.extendedPaletteMode = previous.extendedPaletteMode
                     self.sshAgent = previous.sshAgent
                     self.sshAgentSocket = previous.sshAgentSocket
+                    self.updateChannel = previous.updateChannel
                     SSHAgentEnvironment.apply(
                         previous.sshAgent,
                         socket: previous.sshAgentSocket
@@ -685,6 +757,7 @@ public final class SettingsModel: ObservableObject {
 /// the model field the form edits and the config field it saves to.
 public enum BoolSetting: CaseIterable, Sendable {
     case showWindowOnLaunch
+    case fontLigatures
     case copyOnSelect
     case paneDimInactive
     case tintWithTheme
@@ -698,6 +771,7 @@ public enum BoolSetting: CaseIterable, Sendable {
     public var key: String {
         switch self {
         case .showWindowOnLaunch: "window.showOnLaunch"
+        case .fontLigatures: "terminal.font.ligatures"
         case .copyOnSelect: "terminal.copyOnSelect"
         case .paneDimInactive: "pane.dimInactive"
         case .tintWithTheme: "window.tintWithTheme"
@@ -714,6 +788,7 @@ public enum BoolSetting: CaseIterable, Sendable {
     var model: ReferenceWritableKeyPath<SettingsModel, Bool> {
         switch self {
         case .showWindowOnLaunch: \.showWindowOnLaunch
+        case .fontLigatures: \.fontLigatures
         case .copyOnSelect: \.copyOnSelect
         case .paneDimInactive: \.paneDimInactive
         case .tintWithTheme: \.tintWithTheme
@@ -729,6 +804,7 @@ public enum BoolSetting: CaseIterable, Sendable {
     var config: WritableKeyPath<AppConfig, Bool> {
         switch self {
         case .showWindowOnLaunch: \.showWindowOnLaunch
+        case .fontLigatures: \.terminalFontLigatures
         case .copyOnSelect: \.copyOnSelect
         case .paneDimInactive: \.paneDimInactive
         case .tintWithTheme: \.tintWithTheme

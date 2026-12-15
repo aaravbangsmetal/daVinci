@@ -91,6 +91,19 @@ enum SettingsShots {
             ) {
                 written += 1
             }
+            expected += 1
+            if render(
+                section: "terminal",
+                appearance: appearance,
+                name: "settings-terminal-advanced-font-\(appearanceName)",
+                directory: directory,
+                scratch: scratch,
+                interact: { window in
+                    pressButton(in: window, label: "Open Advanced font settings")
+                }
+            ) {
+                written += 1
+            }
         }
 
         // Developer mode adds the daemon, log and diagnostics cards. A scratch

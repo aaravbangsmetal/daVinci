@@ -74,6 +74,31 @@ public enum PaneSpacing: String, CaseIterable, Sendable {
     }
 }
 
+/// Which signed release feed Check for Updates reads. `stable` accepts only
+/// stable releases; `beta` opts in to pre-release beta builds when a beta feed
+/// or beta manifest is present.
+public enum UpdateChannel: String, CaseIterable, Sendable {
+    case stable
+    case beta
+
+    public var settingsTitle: String {
+        switch self {
+        case .stable: "Stable"
+        case .beta: "Beta"
+        }
+    }
+
+    /// Whether a signed manifest for `feedChannel` satisfies this choice.
+    /// Stable never installs a beta release; beta accepts both beta and newer
+    /// stable releases.
+    public func accepts(_ feedChannel: String) -> Bool {
+        switch self {
+        case .stable: feedChannel == "stable"
+        case .beta: feedChannel == "beta" || feedChannel == "stable"
+        }
+    }
+}
+
 /// The app-owned preferences in `config.toml`. Every property is optional on
 /// disk; `default` is what an absent file means.
 public struct AppConfig: Equatable, Sendable {
@@ -87,6 +112,13 @@ public struct AppConfig: Equatable, Sendable {
     public var terminalFontStyle: String
     /// A percentage adjustment to the face's own line, −20 through +100.
     public var terminalFontLineHeight: Double
+    /// A percentage adjustment to the face's own advance, −10 through +30.
+    public var terminalFontCellWidth: Double
+    /// Whether CoreText shapes programming ligatures in the terminal grid.
+    public var terminalFontLigatures: Bool
+    /// Preferred fixed-pitch fallback family for clusters missing from the
+    /// primary face. Empty uses the automatic fallback order.
+    public var terminalFontFallback: String
     /// The theme that paints the light appearance. A custom theme name is
     /// resolved against the themes directory; a missing name falls back to
     /// the shipped Daylight palette.
@@ -111,9 +143,11 @@ public struct AppConfig: Equatable, Sendable {
     public var cursorForceStyle: Bool
     public var minimumTextContrast: Bool
     public var displayP3: Bool
+    public var extendedPaletteMode: ExtendedPaletteMode
     public var hideMouseWhileTyping: Bool
     public var sshAgent: SSHAgentChoice
     public var sshAgentSocket: String
+    public var updateChannel: UpdateChannel
     public var developerMode: Bool
     /// Toast position, the activity channel switches and their sound volume.
     public var notifications: NotificationPreferences
@@ -143,6 +177,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: .automatic,
         terminalFontStyle: "",
         terminalFontLineHeight: 0,
+        terminalFontCellWidth: 0,
+        terminalFontLigatures: true,
+        terminalFontFallback: "",
         themeLight: BuiltInThemes.defaultLightName,
         themeDark: BuiltInThemes.defaultDarkName,
         historySave: true,
@@ -160,9 +197,11 @@ public struct AppConfig: Equatable, Sendable {
         cursorForceStyle: false,
         minimumTextContrast: false,
         displayP3: false,
+        extendedPaletteMode: .standard,
         hideMouseWhileTyping: true,
         sshAgent: .system,
         sshAgentSocket: "",
+        updateChannel: .stable,
         developerMode: false,
         notifications: .default,
         shortcuts: .defaults
@@ -176,6 +215,9 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: TerminalFontWeight = .automatic,
         terminalFontStyle: String = "",
         terminalFontLineHeight: Double = 0,
+        terminalFontCellWidth: Double = 0,
+        terminalFontLigatures: Bool = true,
+        terminalFontFallback: String = "",
         themeLight: String = BuiltInThemes.defaultLightName,
         themeDark: String = BuiltInThemes.defaultDarkName,
         historySave: Bool = true,
@@ -193,9 +235,11 @@ public struct AppConfig: Equatable, Sendable {
         cursorForceStyle: Bool = false,
         minimumTextContrast: Bool = false,
         displayP3: Bool = false,
+        extendedPaletteMode: ExtendedPaletteMode = .standard,
         hideMouseWhileTyping: Bool = true,
         sshAgent: SSHAgentChoice = .system,
         sshAgentSocket: String = "",
+        updateChannel: UpdateChannel = .stable,
         developerMode: Bool = false,
         notifications: NotificationPreferences = .default,
         shortcuts: ShortcutRegistry = .defaults
@@ -207,6 +251,9 @@ public struct AppConfig: Equatable, Sendable {
         self.terminalFontWeight = terminalFontWeight
         self.terminalFontStyle = terminalFontStyle
         self.terminalFontLineHeight = terminalFontLineHeight
+        self.terminalFontCellWidth = terminalFontCellWidth
+        self.terminalFontLigatures = terminalFontLigatures
+        self.terminalFontFallback = terminalFontFallback
         self.themeLight = themeLight
         self.themeDark = themeDark
         self.historySave = historySave
@@ -224,9 +271,11 @@ public struct AppConfig: Equatable, Sendable {
         self.cursorForceStyle = cursorForceStyle
         self.minimumTextContrast = minimumTextContrast
         self.displayP3 = displayP3
+        self.extendedPaletteMode = extendedPaletteMode
         self.hideMouseWhileTyping = hideMouseWhileTyping
         self.sshAgent = sshAgent
         self.sshAgentSocket = sshAgentSocket
+        self.updateChannel = updateChannel
         self.developerMode = developerMode
         self.notifications = notifications
         self.shortcuts = shortcuts

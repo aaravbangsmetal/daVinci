@@ -21,13 +21,17 @@ struct TerminalPane: View {
     private var showsStyle: Bool { filter.shows(.fontStyle) }
     private var showsSize: Bool { filter.shows(.fontSize) }
     private var showsLineHeight: Bool { filter.shows(.fontLineHeight) }
+    private var showsAdvancedFont: Bool { filter.shows(.advancedFont) }
     private var showsTypography: Bool {
-        showsFamily || showsStyle || showsSize || showsLineHeight
+        showsFamily || showsStyle || showsSize || showsLineHeight || showsAdvancedFont
     }
     private var showsColor: Bool { filter.shows(.cursorColor) }
     private var showsContrast: Bool { filter.shows(.minimumContrast) }
     private var showsP3: Bool { filter.shows(.displayP3) }
-    private var showsColors: Bool { showsColor || showsContrast || showsP3 }
+    private var showsExtendedPalette: Bool { filter.shows(.extendedPalette) }
+    private var showsColors: Bool {
+        showsColor || showsContrast || showsP3 || showsExtendedPalette
+    }
     private var showsCursorStyle: Bool { filter.shows(.cursorStyle) }
     private var showsBlink: Bool { filter.shows(.cursorBlink) }
     private var showsForce: Bool { filter.shows(.cursorForceStyle) }
@@ -64,9 +68,22 @@ struct TerminalPane: View {
                         style: model.fontStyle,
                         size: model.fontSize,
                         weight: model.fontWeight,
-                        lineHeight: model.fontLineHeight
+                        lineHeight: model.fontLineHeight,
+                        cellWidth: model.fontCellWidth,
+                        ligatures: model.fontLigatures
                     )
                     .settingsRowChrome()
+                    if showsAdvancedFont {
+                        SettingsNavigationRow(
+                            "Advanced font settings",
+                            detail: "Ligatures, cell width and fallback font."
+                        ) {
+                            AdvancedFontSettingsPage(
+                                model: model,
+                                installedFamilies: installedFamilies
+                            )
+                        }
+                    }
                 }
             }
 
@@ -87,6 +104,20 @@ struct TerminalPane: View {
                             title: "Use Display P3 colour space",
                             detail: "Read theme and program colours as wide-gamut Display P3."
                         )
+                    }
+                    if showsExtendedPalette {
+                        SettingsControlRow(
+                            title: "Extended palette",
+                            detail: "Use the standard 256-colour cube or harmonize it with the active theme."
+                        ) {
+                            Picker("Extended palette", selection: extendedPaletteBinding) {
+                                ForEach(ExtendedPaletteMode.allCases, id: \.self) { mode in
+                                    Text(mode.settingsTitle).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                        }
                     }
                     if showsColor {
                         SettingsControlRow(title: "Cursor colour") {
@@ -109,6 +140,8 @@ struct TerminalPane: View {
                         size: model.fontSize,
                         weight: model.fontWeight,
                         lineHeight: model.fontLineHeight,
+                        cellWidth: model.fontCellWidth,
+                        ligatures: model.fontLigatures,
                         cursorColor: model.cursorColor,
                         style: model.cursorStyle,
                         speed: model.cursorBlinkSpeed
@@ -358,6 +391,13 @@ struct TerminalPane: View {
         Binding(get: { model.cursorColor }, set: { model.cursorColor = $0; model.commitCursorColor() })
     }
 
+    private var extendedPaletteBinding: Binding<ExtendedPaletteMode> {
+        Binding(
+            get: { model.extendedPaletteMode },
+            set: { model.extendedPaletteMode = $0; model.commitExtendedPaletteMode() }
+        )
+    }
+
     private var cursorStyleBinding: Binding<TerminalCursorStyle> {
         Binding(
             get: { model.cursorStyle },
@@ -448,6 +488,104 @@ public enum TerminalFontCatalog {
         }
         return choices
     }
+
+    /// Choices for `terminal.font.fallback`: "Automatic" (`""`) first, then
+    /// every installed fixed-pitch family (including any configured extra).
+    public static func fallbackChoices(
+        installed: [String],
+        current: String = ""
+    ) -> [TerminalFontChoice] {
+        var choices = Set(installed)
+            .filter { !$0.isEmpty }
+            .map { TerminalFontChoice(name: $0, family: $0) }
+        choices.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if !current.isEmpty, !choices.contains(where: { $0.family == current }) {
+            choices.append(TerminalFontChoice(name: current, family: current, isExtra: true))
+        }
+        return [TerminalFontChoice(name: "Automatic", family: "")] + choices
+    }
+}
+
+/// Pushed sub-page for advanced terminal font options: code ligatures,
+/// horizontal cell width adjustment and preferred fallback font.
+private struct AdvancedFontSettingsPage: View {
+    @ObservedObject var model: SettingsModel
+    var installedFamilies: [String]
+
+    private var cellWidthChoices: [Int] {
+        let low = Int(TerminalCellWidth.minimumPercent.rounded())
+        let high = Int(TerminalCellWidth.maximumPercent.rounded())
+        return Array(stride(from: low, through: high, by: 5))
+    }
+
+    private var cellWidthBinding: Binding<String> {
+        Binding(
+            get: { String(Int(model.fontCellWidth.rounded())) },
+            set: {
+                if let value = Double($0) {
+                    model.fontCellWidth = value
+                    model.commitFontCellWidth()
+                }
+            }
+        )
+    }
+
+    private var fallbackChoices: [TerminalFontChoice] {
+        TerminalFontCatalog.fallbackChoices(
+            installed: installedFamilies,
+            current: model.fontFallback
+        )
+    }
+
+    private var fallbackBinding: Binding<String> {
+        Binding(
+            get: { model.fontFallback },
+            set: {
+                model.fontFallback = $0
+                model.commitFontFallback()
+            }
+        )
+    }
+
+    var body: some View {
+        SettingsForm(model: model) {
+            SettingsSection("Shaping & Fallback") {
+                SettingsToggle(
+                    model: model,
+                    flag: .fontLigatures,
+                    title: "Code ligatures",
+                    detail: "Combine multi-character operators such as -> and != when the font provides them."
+                )
+                SettingsControlRow(
+                    title: "Cell width",
+                    detail: "Adjust horizontal character spacing relative to the font's advance."
+                ) {
+                    Picker("Cell width", selection: cellWidthBinding) {
+                        ForEach(cellWidthChoices, id: \.self) { percent in
+                            Text("\(percent)%").tag(String(percent))
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                SettingsControlRow(
+                    title: "Fallback font",
+                    detail: "Preferred fixed-pitch family for glyphs missing from the terminal font."
+                ) {
+                    Picker("Fallback font", selection: fallbackBinding) {
+                        ForEach(fallbackChoices) { choice in
+                            if choice.isExtra {
+                                Divider()
+                            }
+                            Text(choice.name).tag(choice.family)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
+    }
 }
 
 /// The preview paper uses the effective palette, the configured face, size
@@ -458,6 +596,8 @@ private struct TerminalPreview: View {
     let size: Double
     let weight: TerminalFontWeight
     let lineHeight: Double
+    var cellWidth: Double = 0
+    var ligatures: Bool = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.settingsSurface) private var surface
     @State private var themeRevision = 0
@@ -486,6 +626,10 @@ private struct TerminalPreview: View {
         max(0, size * DesignTokens.SettingsTerminal.previewLineHeightShare * lineHeight / 100)
     }
 
+    private var cellTracking: CGFloat {
+        CGFloat(size) * 0.6 * CGFloat(cellWidth) / 100
+    }
+
     var body: some View {
         let faces = terminalFont
         VStack(alignment: .leading, spacing: DesignTokens.Space.xxs + lineSpacing) {
@@ -498,6 +642,7 @@ private struct TerminalPreview: View {
         }
         .foregroundStyle(palette.foreground.swiftUIColor)
         .font(Font(faces.regular))
+        .tracking(cellTracking)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .padding(DesignTokens.SettingsTerminal.previewPadding)
@@ -540,6 +685,8 @@ struct CursorPreview: View {
     let size: Double
     let weight: TerminalFontWeight
     let lineHeight: Double
+    var cellWidth: Double = 0
+    var ligatures: Bool = true
     let cursorColor: CursorColorMode
     let style: TerminalCursorStyle
     let speed: TerminalCursorBlinkSpeed
@@ -577,7 +724,9 @@ struct CursorPreview: View {
             size: CGFloat(min(72, max(8, size))),
             weight: weight,
             face: fontStyle,
-            lineHeightPercent: CGFloat(lineHeight)
+            lineHeightPercent: CGFloat(lineHeight),
+            cellWidthPercent: CGFloat(cellWidth),
+            ligaturesEnabled: ligatures
         )
     }
 

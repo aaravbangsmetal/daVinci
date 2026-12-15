@@ -29,17 +29,32 @@ public struct TerminalFont: @unchecked Sendable {
     /// `terminal.font.lineHeight`: a percentage of the face's own line added
     /// below and above the glyph. Zero keeps the measured line.
     public let lineHeightPercent: CGFloat
+    /// `terminal.font.cellWidth`: a percentage of the face's own advance added
+    /// to each cell's width. Zero keeps the measured advance.
+    public let cellWidthPercent: CGFloat
+    /// `terminal.font.ligatures`: whether CoreText shapes ligatures when the
+    /// chosen face provides them.
+    public let ligaturesEnabled: Bool
+    /// `terminal.font.fallback`: an installed fixed-pitch family consulted
+    /// before the automatic fallback scan for clusters missing from the face.
+    public let fallbackFamily: String
 
     public init(
         family: String = "",
         size: CGFloat = TerminalFont.defaultSize,
         weight: TerminalFontWeight = .automatic,
         face: String = "",
-        lineHeightPercent: CGFloat = TerminalLineHeight.defaultPercent
+        lineHeightPercent: CGFloat = TerminalLineHeight.defaultPercent,
+        cellWidthPercent: CGFloat = TerminalCellWidth.defaultPercent,
+        ligaturesEnabled: Bool = true,
+        fallbackFamily: String = ""
     ) {
         self.weight = weight
         self.face = face
         self.lineHeightPercent = TerminalLineHeight.clamped(lineHeightPercent)
+        self.cellWidthPercent = TerminalCellWidth.clamped(cellWidthPercent)
+        self.ligaturesEnabled = ligaturesEnabled
+        self.fallbackFamily = fallbackFamily
         // Every face comes from the family's own fixed-pitch faces and the
         // weights they publish. A missing or proportional family would spread
         // glyphs across cells sized for its widest letter, so it falls back
@@ -215,7 +230,8 @@ public struct TerminalMetrics: Equatable, Sendable {
         // to a whole device pixel so cell edges land on the backing grid; the
         // glyph can overhang by up to half a pixel, which is invisible. The
         // floor keeps an unexpected fallback from producing zero cells.
-        self.cellWidth = max(1 / scale, (advance.width * scale).rounded() / scale)
+        let adjustedAdvance = advance.width * (1 + font.cellWidthPercent / 100)
+        self.cellWidth = max(1 / scale, (adjustedAdvance * scale).rounded() / scale)
         self.ascent = CTFontGetAscent(face)
         self.descent = CTFontGetDescent(face)
         // Line height is the face's own: ascent + descent + leading, with

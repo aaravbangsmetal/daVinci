@@ -127,6 +127,21 @@ public enum TerminalLineHeight {
     }
 }
 
+/// The bounds of `terminal.font.cellWidth`, a percentage adjustment to the
+/// face's own horizontal advance. Zero keeps the measured advance; negative
+/// tightens and positive widens each column. The PTY is told the resulting
+/// columns.
+public enum TerminalCellWidth {
+    public static let minimumPercent: CGFloat = -10
+    public static let maximumPercent: CGFloat = 30
+    public static let defaultPercent: CGFloat = 0
+
+    public static func clamped(_ percent: CGFloat) -> CGFloat {
+        guard percent.isFinite else { return defaultPercent }
+        return min(maximumPercent, max(minimumPercent, percent))
+    }
+}
+
 /// The two themes daVinci ships. They are original palettes: a warm daylight
 /// paper and a cool midnight ink, both checked for readable contrast.
 public enum TerminalThemeVariant: String, CaseIterable, Sendable {

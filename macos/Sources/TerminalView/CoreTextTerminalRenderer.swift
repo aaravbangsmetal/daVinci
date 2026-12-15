@@ -246,6 +246,9 @@ public final class CoreTextTerminalRenderer {
     /// in Display P3. Every CGColor the renderer makes and the view's paper
     /// use the same space, so a wide-gamut display shows the wider gamut.
     public var displayP3Enabled = false
+    /// `terminal.colors.extendedPalette`: resolve 256-colour entries 16...255
+    /// with the standard cube/ramp or harmonized with the active theme.
+    public var extendedPaletteMode: ExtendedPaletteMode = .standard
 
     /// The colour space every drawn colour is tagged in.
     public var colorSpace: CGColorSpace {
@@ -306,7 +309,8 @@ public final class CoreTextTerminalRenderer {
         let background = palette.resolve(
             frame.defaultBackground,
             frameForeground: frame.defaultForeground,
-            frameBackground: frame.defaultBackground
+            frameBackground: frame.defaultBackground,
+            extendedPaletteMode: extendedPaletteMode
         )
 
         var plan = TerminalRenderPlan(
@@ -549,12 +553,14 @@ public final class CoreTextTerminalRenderer {
         var foreground = palette.resolve(
             cell.foreground,
             frameForeground: frame.defaultForeground,
-            frameBackground: frame.defaultBackground
+            frameBackground: frame.defaultBackground,
+            extendedPaletteMode: extendedPaletteMode
         )
         var background = palette.resolve(
             cell.background,
             frameForeground: frame.defaultForeground,
-            frameBackground: frame.defaultBackground
+            frameBackground: frame.defaultBackground,
+            extendedPaletteMode: extendedPaletteMode
         )
         var attributes = cell.attributes
         if attributes.contains(.inverse) {
@@ -603,7 +609,8 @@ public final class CoreTextTerminalRenderer {
             palette.resolve(
                 $0,
                 frameForeground: frame.defaultForeground,
-                frameBackground: frame.defaultBackground
+                frameBackground: frame.defaultBackground,
+                extendedPaletteMode: extendedPaletteMode
             )
         } ?? (cursorUsesAccentColor ? palette.cursor : palette.foreground)
 
@@ -728,11 +735,13 @@ public final class CoreTextTerminalRenderer {
         let attributes: [NSAttributedString.Key: Any] = [
             kCTFontAttributeName as NSAttributedString.Key: face,
             kCTForegroundColorAttributeName as NSAttributedString.Key: cgColor(run.foreground),
+            kCTLigatureAttributeName as NSAttributedString.Key: font.ligaturesEnabled ? 1 : 0,
         ]
         let attributed = NSMutableAttributedString(string: text, attributes: attributes)
         let line = TerminalFallbackFonts.resolvingLastResort(
             in: attributed,
-            line: CTLineCreateWithAttributedString(attributed)
+            line: CTLineCreateWithAttributedString(attributed),
+            preferredFamily: font.fallbackFamily
         )
 
         // The engine cell each UTF-16 offset belongs to, relative to the

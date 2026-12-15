@@ -20,6 +20,8 @@ public final class UpdateController {
     }
     public var onStateChange: ((State) -> Void)?
 
+    public let channel: UpdateChannel
+
     private let configuration: UpdateConfiguration
     private let currentBundleURL: URL
     private let current: UpdateBundleIdentity
@@ -31,12 +33,14 @@ public final class UpdateController {
         configuration: UpdateConfiguration,
         currentBundleURL: URL,
         current: UpdateBundleIdentity,
+        channel: UpdateChannel = .stable,
         transport: any UpdateTransport = URLSessionUpdateTransport(),
         installer: UpdateInstaller = UpdateInstaller()
     ) {
         self.configuration = configuration
         self.currentBundleURL = currentBundleURL
         self.current = current
+        self.channel = channel
         self.transport = transport
         self.installer = installer
     }
@@ -54,6 +58,7 @@ public final class UpdateController {
 
         let configuration = configuration
         let current = current
+        let channel = channel
         let transport = transport
         task = Task { [weak self] in
             do {
@@ -65,6 +70,12 @@ public final class UpdateController {
                 }
                 guard manifest.bundleIdentifier == current.bundleIdentifier else {
                     throw UpdateInstallError.wrongBundleIdentifier
+                }
+                guard channel.accepts(manifest.channel) else {
+                    throw UpdateFeed.VerifyError.channelMismatch(
+                        expected: channel.rawValue,
+                        actual: manifest.channel
+                    )
                 }
                 guard manifest.isNewer(thanVersion: current.version, build: current.build) else {
                     self?.state = .upToDate
@@ -91,6 +102,15 @@ public final class UpdateController {
               manifest.isNewer(thanVersion: current.version, build: current.build)
         else {
             state = .failed(UpdateInstallError.wrongBundleIdentifier.description)
+            return
+        }
+        guard channel.accepts(manifest.channel) else {
+            state = .failed(
+                UpdateFeed.VerifyError.channelMismatch(
+                    expected: channel.rawValue,
+                    actual: manifest.channel
+                ).description
+            )
             return
         }
 

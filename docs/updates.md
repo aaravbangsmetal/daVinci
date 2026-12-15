@@ -13,6 +13,16 @@ override for a development build:
 |---|---|---|
 | Signed feed URL (HTTPS only) | `DVUpdateFeedURL` | `DAVINCI_UPDATE_FEED` |
 | Ed25519 public key, base64 of 32 raw bytes | `DVUpdatePublicKey` | `DAVINCI_UPDATE_PUBLIC_KEY` |
+| Optional beta feed URL (HTTPS only) | `DVUpdateBetaFeedURL` | `DAVINCI_UPDATE_BETA_FEED` |
+| Optional beta Ed25519 public key | `DVUpdateBetaPublicKey` | `DAVINCI_UPDATE_BETA_PUBLIC_KEY` |
+
+The user chooses `updates.channel` (`"stable"`, default, or `"beta"`) in
+Settings › General. When `"stable"` is selected, `UpdateController` rejects any
+signed manifest whose `channel` is not `"stable"`; when `"beta"` is selected, it
+reads `DVUpdateBetaFeedURL` / `DAVINCI_UPDATE_BETA_FEED` (falling back to the
+primary feed only when neither beta feed URL nor beta public key is set, and
+never pairing a beta public key with the stable feed URL) and accepts `"beta"`
+or `"stable"` manifests.
 
 Release packaging supplies both in the release `Info.plist`; a build without
 them has neither, so it cannot update and makes no update network request.

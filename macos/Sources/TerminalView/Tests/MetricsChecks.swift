@@ -97,6 +97,27 @@ enum MetricsChecks {
                 && TerminalLineHeight.clamped(.nan) == 0,
             "clamp"
         )
+        let narrow = TerminalFont(family: "Menlo", size: 13, cellWidthPercent: -10)
+        let wide = TerminalFont(family: "Menlo", size: 13, cellWidthPercent: 25)
+        let narrowWidth = TerminalMetrics(font: narrow, displayScale: 2).cellWidth
+        let normalWidth = TerminalMetrics(font: normal, displayScale: 2).cellWidth
+        let wideWidth = TerminalMetrics(font: wide, displayScale: 2).cellWidth
+        check(
+            "metrics: cell width scales the column and leaves the row",
+            narrowWidth < normalWidth && normalWidth < wideWidth
+                && TerminalMetrics(font: wide, displayScale: 2).cellHeight
+                    == TerminalMetrics(font: normal, displayScale: 2).cellHeight,
+            "\(narrowWidth) \(normalWidth) \(wideWidth)"
+        )
+        check(
+            "metrics: cell width clamps to its documented bounds",
+            TerminalFont(cellWidthPercent: -50).cellWidthPercent
+                == TerminalCellWidth.minimumPercent
+                && TerminalFont(cellWidthPercent: 100).cellWidthPercent
+                    == TerminalCellWidth.maximumPercent
+                && TerminalCellWidth.clamped(.nan) == 0,
+            "clamp"
+        )
 
         let proportional = TerminalFont(family: "Helvetica", size: 13)
         check(

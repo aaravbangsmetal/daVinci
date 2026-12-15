@@ -45,6 +45,21 @@ public struct RGBAColor: Equatable, Hashable, Sendable {
     }
 }
 
+/// How indexed 256-colour entries (16...255) are resolved. `standard` uses
+/// the conventional xterm 6×6×6 cube and grayscale ramp; `theme` harmonizes the
+/// cube and grayscale ramp with the active theme's paper, ink and ANSI hues.
+public enum ExtendedPaletteMode: String, CaseIterable, Codable, Sendable {
+    case standard
+    case theme
+
+    public var settingsTitle: String {
+        switch self {
+        case .standard: "Standard"
+        case .theme: "Theme"
+        }
+    }
+}
+
 /// The view's declared colours. The daemon's terminal never sees this; it
 /// only reports symbolic defaults, so each client can draw its own theme.
 public struct TerminalPalette: Equatable, Sendable {
@@ -114,7 +129,8 @@ public struct TerminalPalette: Equatable, Sendable {
     public func resolve(
         _ color: TerminalColor,
         frameForeground: TerminalColor,
-        frameBackground: TerminalColor
+        frameBackground: TerminalColor,
+        extendedPaletteMode: ExtendedPaletteMode = .standard
     ) -> RGBAColor {
         switch color {
         case .defaultForeground:
@@ -122,17 +138,19 @@ public struct TerminalPalette: Equatable, Sendable {
             return resolve(
                 frameForeground,
                 frameForeground: frameForeground,
-                frameBackground: frameBackground
+                frameBackground: frameBackground,
+                extendedPaletteMode: extendedPaletteMode
             )
         case .defaultBackground:
             if case .defaultBackground = frameBackground { return self.background }
             return resolve(
                 frameBackground,
                 frameForeground: frameForeground,
-                frameBackground: frameBackground
+                frameBackground: frameBackground,
+                extendedPaletteMode: extendedPaletteMode
             )
         case .indexed(let index):
-            return extendedColor(index)
+            return extendedColor(index, mode: extendedPaletteMode)
         case .rgb(let red, let green, let blue):
             return RGBAColor(
                 red: CGFloat(red) / 255,
@@ -142,24 +160,54 @@ public struct TerminalPalette: Equatable, Sendable {
         }
     }
 
-    /// Standard 256-colour indexing. Indices 0...15 come from the palette; the
-    /// rest use the conventional cube and grey ramp so an application's
-    /// explicit palette does not disappear.
-    private func extendedColor(_ index: UInt8) -> RGBAColor {
+    /// 256-colour indexing. Indices 0...15 come from the palette; 16...255
+    /// either use the conventional cube and grey ramp (`standard`) or
+    /// interpolate across the theme's background, ANSI hues and foreground
+    /// (`theme`).
+    private func extendedColor(_ index: UInt8, mode: ExtendedPaletteMode) -> RGBAColor {
         switch index {
         case 0...15:
             return ansi[Int(index)]
         case 16...231:
             let value = Int(index) - 16
             let steps: [CGFloat] = [0, 0.373, 0.529, 0.686, 0.843, 1]
-            return RGBAColor(
-                red: steps[(value / 36) % 6],
-                green: steps[(value / 6) % 6],
-                blue: steps[value % 6]
-            )
+            let r = steps[(value / 36) % 6]
+            let g = steps[(value / 6) % 6]
+            let b = steps[value % 6]
+            switch mode {
+            case .standard:
+                return RGBAColor(red: r, green: g, blue: b)
+            case .theme:
+                return harmonizedCubeColor(r: r, g: g, b: b)
+            }
         default:
-            let level = CGFloat(Int(index) - 232) / 23
-            return RGBAColor(gray: 0.05 + level * 0.9)
+            switch mode {
+            case .standard:
+                let level = CGFloat(Int(index) - 232) / 23
+                return RGBAColor(gray: 0.05 + level * 0.9)
+            case .theme:
+                let level = CGFloat(Int(index) - 231) / 25
+                return Self.lerp(background, foreground, t: level)
+            }
         }
+    }
+
+    private func harmonizedCubeColor(r: CGFloat, g: CGFloat, b: CGFloat) -> RGBAColor {
+        let x00 = Self.lerp(background, ansi[1], t: r)
+        let x10 = Self.lerp(ansi[2], ansi[3], t: r)
+        let x01 = Self.lerp(ansi[4], ansi[5], t: r)
+        let x11 = Self.lerp(ansi[6], foreground, t: r)
+        let y0 = Self.lerp(x00, x10, t: g)
+        let y1 = Self.lerp(x01, x11, t: g)
+        return Self.lerp(y0, y1, t: b)
+    }
+
+    private static func lerp(_ a: RGBAColor, _ b: RGBAColor, t: CGFloat) -> RGBAColor {
+        RGBAColor(
+            red: a.red + (b.red - a.red) * t,
+            green: a.green + (b.green - a.green) * t,
+            blue: a.blue + (b.blue - a.blue) * t,
+            alpha: a.alpha + (b.alpha - a.alpha) * t
+        )
     }
 }

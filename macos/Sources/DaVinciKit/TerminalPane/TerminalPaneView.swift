@@ -78,6 +78,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         weight: TerminalFontWeight,
         face: String = "",
         lineHeightPercent: Double = 0,
+        cellWidthPercent: Double = 0,
+        ligaturesEnabled: Bool = true,
+        fallbackFamily: String = "",
         theme: TerminalThemeVariant
     ) {
         let family = fontFamily
@@ -88,7 +91,10 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
                 size: size,
                 weight: weight,
                 face: face,
-                lineHeightPercent: CGFloat(lineHeightPercent)
+                lineHeightPercent: CGFloat(lineHeightPercent),
+                cellWidthPercent: CGFloat(cellWidthPercent),
+                ligaturesEnabled: ligaturesEnabled,
+                fallbackFamily: fallbackFamily
             )
         )
         surface.apply(theme: theme)

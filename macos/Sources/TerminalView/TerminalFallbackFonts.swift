@@ -19,7 +19,8 @@ public enum TerminalFallbackFonts {
     /// same line without touching the string.
     public static func resolvingLastResort(
         in attributed: NSMutableAttributedString,
-        line: CTLine
+        line: CTLine,
+        preferredFamily: String = ""
     ) -> CTLine {
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { return line }
         let text = attributed.string as NSString
@@ -40,7 +41,8 @@ public enum TerminalFallbackFonts {
                         NSAttributedString.Key(kCTFontAttributeName as String),
                         at: cluster.location,
                         effectiveRange: nil
-                    ).flatMap(asFont)
+                    ).flatMap(asFont),
+                    preferredFamily: preferredFamily
                 ) else { continue }
                 attributed.addAttributes(
                     [
@@ -62,9 +64,12 @@ public enum TerminalFallbackFonts {
     public static func face(
         covering cluster: String,
         size: CGFloat,
-        like primary: CTFont? = nil
+        like primary: CTFont? = nil,
+        preferredFamily: String = ""
     ) -> CTFont? {
-        guard let name = postScriptName(covering: cluster) else { return nil }
+        guard let name = postScriptName(covering: cluster, preferredFamily: preferredFamily) else {
+            return nil
+        }
         let plain = CTFontCreateWithName(name as CFString, size, nil)
         guard let primary else { return plain }
         let wanted = CTFontGetSymbolicTraits(primary)
@@ -73,10 +78,18 @@ public enum TerminalFallbackFonts {
         return CTFontCreateCopyWithSymbolicTraits(plain, size, nil, wanted, wanted) ?? plain
     }
 
-    /// The PostScript name of the installed face that covers `cluster`.
+    /// The PostScript name of the installed face that covers `cluster`,
+    /// preferring `preferredFamily` when set and covering the cluster.
     /// Answers, including "none", are cached per cluster until the font set
     /// changes, so a cluster costs one lookup per process.
-    public static func postScriptName(covering cluster: String) -> String? {
+    public static func postScriptName(
+        covering cluster: String,
+        preferredFamily: String = ""
+    ) -> String? {
+        if !preferredFamily.isEmpty,
+           let preferred = preferredPostScriptName(covering: cluster, family: preferredFamily) {
+            return preferred
+        }
         lock.lock()
         if let answer = answers[cluster] {
             lock.unlock()
@@ -154,6 +167,29 @@ public enum TerminalFallbackFonts {
         let rhsPlain = !rhs.bold && !rhs.italic
         if lhsPlain != rhsPlain { return lhsPlain }
         return lhs.postScriptName < rhs.postScriptName
+    }
+
+    private static func preferredPostScriptName(
+        covering cluster: String,
+        family: String
+    ) -> String? {
+        let scalars = requiredScalars(of: cluster)
+        guard !scalars.isEmpty else { return nil }
+        let units = Array(String(String.UnicodeScalarView(scalars)).utf16)
+        let faces = TerminalFontFaces.faces(family: family)
+        for face in faces where !face.italic {
+            let font = CTFontCreateWithName(face.postScriptName as CFString, referenceSize, nil)
+            if covers(font, units) {
+                return face.postScriptName
+            }
+        }
+        for face in faces where face.italic {
+            let font = CTFontCreateWithName(face.postScriptName as CFString, referenceSize, nil)
+            if covers(font, units) {
+                return face.postScriptName
+            }
+        }
+        return nil
     }
 
     private static func resolve(
