@@ -258,6 +258,12 @@ struct SettingsSidebar: View {
 /// AppKit field, because SwiftUI propagates its environment size to a hosted
 /// AppKit control and would otherwise shrink the large bezel back to the
 /// regular 24 pt height.
+///
+/// AppKit exposes no public search-field height: `controlSize` is the only
+/// size knob, so the large bezel's own height is the contract. The measured
+/// capsule runs shorter than the target's 27.5 pt fill, and
+/// `Settings.searchFieldHeight` is the layout frame around the native
+/// bezel, not the bezel itself.
 struct SettingsSearchField: View {
     @Binding var text: String
     var focusRequests: Int

@@ -314,7 +314,7 @@ The row, search and toolbar values are in `DesignTokens.Settings`.
 | Token | Value | Use |
 |---|---|---|
 | `Settings.searchTop` | 64 | search field top from the window top |
-| `Settings.searchWidth` × `searchFieldHeight` | 194 × 29 | search capsule frame; both the sidebar search and the Shortcuts filter share the one native large height |
+| `Settings.searchWidth` × `searchFieldHeight` | 194 × 29 | the search field's layout frame; both the sidebar search and the Shortcuts filter share the one native large control. The visible capsule is the bezel AppKit draws, whose height no public API sets — the native bezel is the contract |
 | `Settings.searchInset` | 10 | search field inset from each sidebar edge |
 | `Settings.searchToStatus` | 13.5 | search field to Server status row |
 | `Settings.statusRowHeight` | 40 | Server status row, centred at 124 pt |
@@ -404,7 +404,10 @@ selected row carries the continuous 8 pt fill, and the column's focus ring is
 disabled for every focus state. The search is one native `NSSearchField` with
 its rounded bezel at the large control size, so its magnifier measures about
 15–16 pt; it owns its fill, centred placeholder and caret, and no shape or
-glyph is drawn behind it. Every tile is a 20 pt continuous squircle with a
+glyph is drawn behind it. AppKit exposes no public search-field height —
+`controlSize` is the only size knob — so the bezel's own height is the
+contract: the large bezel's visible capsule measures about 19 pt against the
+target's 27.5 pt fill, centred in the 29 pt `searchFieldHeight` frame. Every tile is a 20 pt continuous squircle with a
 visible fill and a real vertical gradient: a white top highlight fades into a
 black bottom shade over the system tint, with a faint hairline edge. The
 glyphs are one monochrome SF Symbol per pane, sized per symbol to a whole
@@ -683,9 +686,10 @@ a vertical system-colour gradient and a white SF Symbol.
 | `SettingsShortcuts.recorderWidth` | 160 | the recorder's width on a shortcut row |
 | `SettingsShortcuts.recorderHeight` | 24 | the recorder's height |
 | `SettingsShortcuts.recorderRadius` | 6 | the recorder's continuous corner; a rounded rectangle, not a capsule |
-| `SettingsShortcuts.recorderFill` | `secondarySystemFill` | a bound chord's fill, one step above the card |
-| `SettingsShortcuts.recorderUnboundFill` | `tertiarySystemFill` | an unbound row's quieter fill |
-| `SettingsShortcuts.recorderRecordingFill` | `quaternarySystemFill` | the recording field, one step below an unbound row |
+| `SettingsShortcuts.recorderFill` | `systemFill`, stepped toward `labelColor` | a bound chord's fill; translucent over the card (D77) |
+| `SettingsShortcuts.recorderFillLiftDark` / `Light` | 0.07 / 0 | that step. Dark aims at the target's `#393939`, calculated and not yet measured; light has no measured target |
+| `SettingsShortcuts.recorderUnboundFill` | `secondarySystemFill` | an unbound row's quieter fill |
+| `SettingsShortcuts.recorderRecordingFill` | `tertiarySystemFill` | the recording field, one step below an unbound row |
 | `SettingsShortcuts.recorderRing` / `recorderRingInner` | 1.5 / 0.5 | the graphite two-tone ring while recording; never the accent |
 | `SettingsShortcuts.recorderRingInnerColor` | `quaternaryLabelColor` | the inner hairline of the graphite ring |
 | `SettingsShortcuts.recorderClearHit` | 18 | the clear button's circular hit area inside the field |
@@ -705,7 +709,8 @@ opens a window-modal `NSAlert` that names the other action and where it came
 from; accepting moves the chord and unbinds the other action, Cancel keeps
 both. The filter field is a native `NSSearchField` with its rounded bezel
 sitting on the content background outside any card, spanning the card width
-at 29 pt. The page has no custom-shortcut section; old files that still
+inside the same 29 pt frame; its capsule is the same native large bezel as the
+sidebar search. The page has no custom-shortcut section; old files that still
 contain `[[custom]]` rows load, and their rows are ignored.
 
 ### About

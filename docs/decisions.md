@@ -1580,3 +1580,48 @@ pane builds. The font menu was a curated list of ten families.
 - The system monospaced family has no public name. Its menu label stays
   "SF Mono"; the setting stores the empty family, and its faces are read the
   same way as any other.
+
+## D76 — The Settings search bezel height is the native control's own
+
+**Accepted.** Issue #566 measured the bound Shortcuts recorder fill and the
+search capsule against the target captures. The recorder fill is a token
+question that needs the measured tones; the bezel is settled here: AppKit
+exposes no public search-field height. `NSSearchField` and `NSTextField`
+offer `bezelStyle` and `NSControl.controlSize` (mini, small, regular, large)
+and nothing that sets the bezel's height, so no token or layout change can
+make the capsule match the target's 27.5 pt fill without drawing the control,
+which the design rules forbid.
+
+- **The contract.** Both Settings search fields stay one native
+  `NSSearchField` at `.roundedBezel` and `.large`. `Settings.searchFieldHeight`
+  (29) is the layout frame around the field; the visible capsule is whatever
+  height the large bezel draws — about 19 pt in the issue's 2× measurement,
+  centred in the frame. The magnifier already measures the target's 15–16 pt.
+- **What this gives up.** The capsule stays shorter than the target fill.
+  Revisit if a future SDK exposes a public bezel or control height, or if the
+  system large search field grows to the measured capsule on its own.
+
+The recorder fill half of #566 is decided by measurement, not here.
+
+## D77 — The bound shortcut recorder takes a step past the system fill
+
+**Accepted, pending measurement.** Issue #566 measured the bound recorder fill
+at `#262626` over the dark card (`#161616`), against `#393939` in the target.
+The token was `secondarySystemFill`. `systemFill` is one step stronger, but by
+its expected alpha it still ends short of the target.
+
+| Fill | Before | After |
+|---|---|---|
+| Bound, dark | `secondarySystemFill` (`#262626` measured) | `systemFill` moved 0.07 toward `labelColor` (`#393939` calculated) |
+| Bound, light | `secondarySystemFill` | `systemFill` |
+| Unbound | `tertiarySystemFill` | `secondarySystemFill` |
+| Recording | `quaternarySystemFill` | `tertiarySystemFill` |
+
+- **The step.** It follows `Fill.headerControlHover`: a named fraction toward
+  the label colour, not a new colour. Alpha is interpolated with the components,
+  so the fill still composites over whatever card AppKit draws.
+- **Light.** The issue records no light target, so light takes no extra step
+  until one is measured.
+- **Unmeasured.** The dark fraction assumes a `systemFill` alpha near 0.10 and
+  a `labelColor` alpha near 0.85. Captures in both appearances decide the final
+  values.

@@ -909,6 +909,15 @@ enum SettingsChecks {
                 && source("SettingsShell.swift").contains("DesignTokens.Settings.controlTint")
                 && !source("SettingsShell.swift").contains(".accentColor")
         )
+        let shell = source("SettingsShell.swift")
+        check(
+            "settings search: the bezel height is the native large control's own",
+            shell.contains("bezelStyle = .roundedBezel")
+                && shell.contains("field.controlSize = .large")
+                && shell.contains("field.cell?.controlSize = .large")
+                && shell.contains(".controlSize(.large)")
+                && !shell.contains("bezelHeight")
+        )
     }
 
     private static func terminalCatalogChecks(_ check: (String, Bool) -> Void) {
@@ -1977,6 +1986,46 @@ enum SettingsChecks {
         }
     }
 
+    /// The ladder's shape in both appearances. The rendered tone depends on
+    /// the card AppKit draws, so it is measured from captures, not here.
+    private static func recorderFillChecks(_ check: (String, Bool) -> Void) {
+        typealias Tokens = DesignTokens.SettingsShortcuts
+        check(
+            "shortcut recorder: the quieter fills are the next system steps",
+            Tokens.recorderUnboundFill.isEqual(NSColor.secondarySystemFill)
+                && Tokens.recorderRecordingFill.isEqual(NSColor.tertiarySystemFill)
+        )
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            var alphas: [CGFloat] = []
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                // `usingColorSpace` on a dynamic colour does not resolve the
+                // appearance reliably; the CGColor does.
+                alphas = [
+                    Tokens.recorderFill,
+                    NSColor.systemFill,
+                    Tokens.recorderUnboundFill,
+                    Tokens.recorderRecordingFill,
+                ].compactMap {
+                    NSColor(cgColor: $0.cgColor)?.usingColorSpace(.sRGB)?.alphaComponent
+                        ?? $0.usingColorSpace(.sRGB)?.alphaComponent
+                }
+            }
+            guard alphas.count == 4 else {
+                check("shortcut recorder: the fills resolve in \(name.rawValue)", false)
+                continue
+            }
+            let bound = alphas[0]
+            let system = alphas[1]
+            let stepped = name == .darkAqua
+                ? bound > system
+                : abs(bound - system) < 0.005
+            check(
+                "shortcut recorder: the fill ladder in \(name.rawValue)",
+                stepped && bound < 1 && bound > alphas[2] && alphas[2] > alphas[3]
+            )
+        }
+    }
+
     private static func recorderChecks(_ check: (String, Bool) -> Void) {
         func shortcutSource() -> String {
             let directory = URL(fileURLWithPath: #filePath)
@@ -2003,6 +2052,7 @@ enum SettingsChecks {
                     ".padding(.trailing, DesignTokens.SettingsShortcuts.recorderClearHit)"
                 )
         )
+        recorderFillChecks(check)
         let cmdShiftD = ShortcutBinding([.command, .shift], .d)
         check(
             "shortcut recorder: Escape cancels",
