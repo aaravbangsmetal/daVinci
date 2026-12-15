@@ -1581,7 +1581,7 @@ pane builds. The font menu was a curated list of ten families.
   "SF Mono"; the setting stores the empty family, and its faces are read the
   same way as any other.
 
-## D76 — Update channel, advanced font settings and extended theme palette
+## D78 — Update channel, advanced font settings and extended theme palette
 
 **Accepted.** Issue #554 closes the three controls that D49, D52 and D61 left
 out because no real implementation backed them yet. Each control writes an

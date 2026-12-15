@@ -19,8 +19,10 @@ override for a development build:
 The user chooses `updates.channel` (`"stable"`, default, or `"beta"`) in
 Settings › General. When `"stable"` is selected, `UpdateController` rejects any
 signed manifest whose `channel` is not `"stable"`; when `"beta"` is selected, it
-reads the beta feed inputs when set (falling back to the default feed) and
-accepts `"beta"` or `"stable"` manifests.
+reads `DVUpdateBetaFeedURL` / `DAVINCI_UPDATE_BETA_FEED` (falling back to the
+primary feed only when neither beta feed URL nor beta public key is set, and
+never pairing a beta public key with the stable feed URL) and accepts `"beta"`
+or `"stable"` manifests.
 
 Release packaging supplies both in the release `Info.plist`; a build without
 them has neither, so it cannot update and makes no update network request.
