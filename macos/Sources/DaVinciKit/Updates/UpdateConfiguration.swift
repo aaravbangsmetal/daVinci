@@ -35,14 +35,26 @@ public struct UpdateConfiguration: Equatable, Sendable {
             keyText = environment[publicKeyEnvironment]
                 ?? (bundle.object(forInfoDictionaryKey: publicKeyKey) as? String)
         case .beta:
-            feedText = environment[betaFeedEnvironment]
+            let betaFeed = environment[betaFeedEnvironment]
                 ?? (bundle.object(forInfoDictionaryKey: betaFeedKey) as? String)
-                ?? environment[feedEnvironment]
-                ?? (bundle.object(forInfoDictionaryKey: feedKey) as? String)
-            keyText = environment[betaPublicKeyEnvironment]
+            let betaKey = environment[betaPublicKeyEnvironment]
                 ?? (bundle.object(forInfoDictionaryKey: betaPublicKeyKey) as? String)
-                ?? environment[publicKeyEnvironment]
-                ?? (bundle.object(forInfoDictionaryKey: publicKeyKey) as? String)
+            if let betaFeed {
+                feedText = betaFeed
+                // A separate beta feed may supply its own Ed25519 key or share
+                // the primary signing key when only one key is shipped.
+                keyText = betaKey
+                    ?? environment[publicKeyEnvironment]
+                    ?? (bundle.object(forInfoDictionaryKey: publicKeyKey) as? String)
+            } else if betaKey != nil {
+                // Never pair a beta signing key with the stable feed URL.
+                return nil
+            } else {
+                feedText = environment[feedEnvironment]
+                    ?? (bundle.object(forInfoDictionaryKey: feedKey) as? String)
+                keyText = environment[publicKeyEnvironment]
+                    ?? (bundle.object(forInfoDictionaryKey: publicKeyKey) as? String)
+            }
         }
 
         guard let feedText,
