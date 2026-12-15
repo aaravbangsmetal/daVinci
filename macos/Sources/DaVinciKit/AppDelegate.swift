@@ -270,6 +270,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         let context = menuContext
         menuItem.state = MenuValidation.isChecked(command, in: context) ? .on : .off
+        if command == .goToDirectory && activeTerminalSession == nil { return false }
         return MenuValidation.isEnabled(command, in: context)
     }
 
@@ -619,9 +620,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func goToDirectory() {
         // The open panel becomes key itself; remember the initiating session
         // instead of consulting the key window when the user confirms.
-        let targetWindow = NSApp.keyWindow
-        let targetSession = activeTerminalSession
-        let hadTarget = targetSession != nil
+        guard let targetWindow = NSApp.keyWindow,
+              let targetSession = activeTerminalSession
+        else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -633,8 +634,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                self.sessionShown(in: window) === session
             {
                 session.newTab(directory: url.path)
-            } else if !hadTarget {
-                self.openWindow()
             }
         }
     }
