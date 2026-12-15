@@ -193,11 +193,8 @@ enum ChromeChecks {
         )
 
         check(
-            "chrome: appearance and full screen items reflect their state",
-            MenuValidation.isChecked(.appearanceDark, in: MenuContext(appearance: .dark))
-                && !MenuValidation.isChecked(.appearanceLight, in: MenuContext(appearance: .dark))
-                && MenuValidation.isChecked(.appearanceSystem, in: MenuContext(appearance: .system))
-                && MenuValidation.isChecked(.toggleFullScreen, in: MenuContext(isFullScreen: true))
+            "chrome: full screen and zoom items reflect their state",
+            MenuValidation.isChecked(.toggleFullScreen, in: MenuContext(isFullScreen: true))
                 && !MenuValidation.isChecked(.zoomPane, in: MenuContext(isZoomed: false))
         )
 

@@ -78,9 +78,6 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case keyboardShortcuts
     case diagnostics
     case finder
-    case appearanceSystem
-    case appearanceLight
-    case appearanceDark
 }
 
 /// Everything menu validation needs. It is a value, so a menu update cannot
@@ -93,7 +90,6 @@ public struct MenuContext: Equatable, Sendable {
     public var canReopen: Bool
     public var isZoomed: Bool
     public var isFullScreen: Bool
-    public var appearance: AppearanceMode
     public var paneDimInactive: Bool
     public var paneMaterial: PaneMaterial
     public var paneHeaderControls: PaneHeaderControls
@@ -108,7 +104,6 @@ public struct MenuContext: Equatable, Sendable {
         canReopen: Bool = false,
         isZoomed: Bool = false,
         isFullScreen: Bool = false,
-        appearance: AppearanceMode = .system,
         paneDimInactive: Bool = true,
         paneMaterial: PaneMaterial = .glass,
         paneHeaderControls: PaneHeaderControls = .focused,
@@ -122,7 +117,6 @@ public struct MenuContext: Equatable, Sendable {
         self.canReopen = canReopen
         self.isZoomed = isZoomed
         self.isFullScreen = isFullScreen
-        self.appearance = appearance
         self.paneDimInactive = paneDimInactive
         self.paneMaterial = paneMaterial
         self.paneHeaderControls = paneHeaderControls
@@ -148,8 +142,8 @@ public enum MenuValidation {
              .goToDirectory, .addRemoteHost,
              .toggleDimInactivePanes, .toggleGlassPanes, .togglePaneHeaderControls,
              .settingsGeneral, .settingsInterface, .settingsTerminal,
-             .settingsShortcuts, .settingsNotifications, .settingsRemoteHosts,
-             .settingsDeveloper, .appearanceSystem, .appearanceLight, .appearanceDark:
+            .settingsShortcuts, .settingsNotifications, .settingsRemoteHosts,
+            .settingsDeveloper:
             return true
 
         case .checkForUpdates:
@@ -194,12 +188,6 @@ public enum MenuValidation {
 
     public static func isChecked(_ command: MenuCommand, in context: MenuContext) -> Bool {
         switch command {
-        case .appearanceSystem:
-            return context.appearance == .system
-        case .appearanceLight:
-            return context.appearance == .light
-        case .appearanceDark:
-            return context.appearance == .dark
         case .zoomPane:
             return context.isZoomed
         case .toggleFullScreen:
