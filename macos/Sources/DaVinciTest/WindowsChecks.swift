@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
 @testable import Workspace
 
@@ -15,6 +15,7 @@ enum WindowsChecks {
         workspaceChecks(check)
         appKitChecks(check)
         windowChromeChecks(check)
+        extraWindowBaseChecks(check)
         errorChecks(check)
     }
 
@@ -455,6 +456,26 @@ enum WindowsChecks {
             fullScreen?.keyEquivalent == "f"
                 && fullScreen?.keyEquivalentModifierMask == [.command, .control]
         )
+    }
+
+    private static func extraWindowBaseChecks(_ check: (String, Bool) -> Void) {
+        enum SessionError: Error { case allocationFailed }
+        let delegate = AppDelegate()
+        let first = AppWindow.make(version: "9.9.9")
+        defer { first.close() }
+        // A successful attach resets the base, so exercise the failure path
+        // as well: the extra window must retain the factory's clear base.
+        let second = delegate.openWindow {
+            throw SessionError.allocationFailed
+        }
+        defer {
+            second.orderOut(nil)
+            second.delegate = nil
+            second.close()
+        }
+        check("windows: an extra window is distinct", first !== second)
+        check("windows: an extra window is not opaque", !second.isOpaque)
+        check("windows: an extra window background stays clear", second.backgroundColor == .clear)
     }
 
     /// The live-window checks that do not need Accessibility: AppKit keeps the

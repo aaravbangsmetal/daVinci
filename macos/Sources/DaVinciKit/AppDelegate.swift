@@ -631,9 +631,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// A second window starts its own daemon window instead of adopting the
     /// first one, so each window shows one session.
     @discardableResult
-    private func openWindow() -> NSWindow {
+    func openWindow(
+        makeSession: @MainActor () throws -> TerminalWindowSession = {
+            try TerminalWindowSession(forceNewWindow: true)
+        }
+    ) -> NSWindow {
         let newWindow = AppWindow.make(version: version)
-        newWindow.backgroundColor = DesignTokens.Surface.window
         let hide = WindowHideDelegate()
         hide.onHide = { [weak self] _ in
             self?.windowMenuController?.refresh()
@@ -646,7 +649,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         machines?.adopt(newWindow)
 
         do {
-            let session = try TerminalWindowSession(forceNewWindow: true)
+            let session = try makeSession()
             session.attach(to: newWindow)
             session.onWindowEmpty = { [weak self, weak newWindow] in
                 guard let self, let newWindow else { return }
