@@ -56,6 +56,29 @@ assert_no_runtime_dirs() {
   found=$(find "$dir" -maxdepth 1 -name 'davinci-zsh.*' -print -quit 2>/dev/null)
   assert_eq "$found" "" "$2"
 }
+# Preserve inherited integration and avoid duplicate hooks.
+for inherited in bash fish zsh; do
+  result=$(
+    _DAVINCI_SHELL_INTEGRATION="$inherited" zsh -fic '
+      source "$1" || exit 1
+      print -r -- "$_DAVINCI_SHELL_INTEGRATION ${+functions[_davinci_precmd]}"
+    ' zsh "$root/davinci.zsh"
+  )
+
+  assert_eq "$result" "$inherited 0" \
+    "zsh preserves inherited $inherited integration without adding hooks"
+done
+
+# An empty guard should allow normal initialization.
+result=$(
+  _DAVINCI_SHELL_INTEGRATION="" zsh -fic '
+    source "$1"
+    print -r -- "$_DAVINCI_SHELL_INTEGRATION ${+functions[_davinci_precmd]}"
+  ' zsh "$root/davinci.zsh"
+)
+
+assert_eq "$result" "zsh 1" \
+  "zsh initializes when the integration guard is empty"
 
 esc=$'\e'
 st="$esc\\"

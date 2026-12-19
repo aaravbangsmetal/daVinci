@@ -7,6 +7,7 @@
 # add-zle-hook-widget.
 
 [[ -o interactive ]] || return 0
+[[ -z "${_DAVINCI_SHELL_INTEGRATION:-}" ]] || return 0
 
 _DAVINCI_SHELL_INTEGRATION=zsh
 export _DAVINCI_SHELL_INTEGRATION
