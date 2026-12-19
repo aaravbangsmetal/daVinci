@@ -501,6 +501,40 @@ test "compression requires an opted-in window" {
     try testing.expectEqual(@as(usize, 0), table.count);
 }
 
+test "clipboard write opt-in requires a windowed attach and stays off by default" {
+    var pane: FakePane = .{ .allocator = testing.allocator };
+    defer pane.deinit();
+    _ = try pane.writeEvent("history");
+
+    var table: subscriptions.Table = .{};
+    defer table.deinit(testing.allocator);
+    const view: attach.ViewSize = .{ .cols = 80, .rows = 24, .cell_w = 8, .cell_h = 16 };
+    try testing.expectError(error.ClipboardRequiresWindow, attach.begin(
+        testing.allocator,
+        pane.pane(),
+        view,
+        .{ .clipboard_write = true },
+        &table,
+        max_snapshot,
+    ));
+    try testing.expectEqual(@as(usize, 0), table.count);
+
+    var default_attach = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+    }, &table, max_snapshot);
+    defer default_attach.deinit();
+    try testing.expect(!default_attach.clipboard_write);
+
+    var opted_in = try attach.begin(testing.allocator, pane.pane(), view, .{
+        .opted_in = true,
+        .window = subscriptions.min_window,
+        .clipboard_write = true,
+    }, &table, max_snapshot);
+    defer opted_in.deinit();
+    try testing.expect(opted_in.clipboard_write);
+}
+
 test "begin releases its snapshot at every allocation failure site" {
     try testing.checkAllAllocationFailures(testing.allocator, exerciseBeginAllocations, .{});
 }

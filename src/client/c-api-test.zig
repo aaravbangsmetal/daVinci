@@ -379,3 +379,118 @@ fn stressReader(client: *core.Client, handle: u64, failed: *std.atomic.Value(boo
         }
     }
 }
+
+fn releaseClipboard(write: *core.ClipboardWrite, allocator: std.mem.Allocator) void {
+    write.deinit(allocator);
+    allocator.destroy(write);
+}
+
+test "the C ABI delivers clipboard writes only for opted-in local views and rejects malformed frames" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(allocator);
+    try test_support.appendWelcome(&script, allocator);
+    try test_support.appendAttachResponse(&script, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(allocator, view, "hello");
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&script, allocator, view, stream_id, 0, epoch, snapshot);
+    try test_support.appendClipboard(&script, allocator, stream_id, .standard, &.{
+        .{ .mime = "text/plain", .data = "copied text" },
+        .{ .mime = "text/html", .data = "<b>copied</b>" },
+    });
+    try memory.push(script.items);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 11,
+        .transport = memory.transport(),
+        .clipboard_write = true,
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+
+    var write: ?*core.ClipboardWrite = null;
+    for (0..200) |_| {
+        try client.app.step(0);
+        write = client.takeClipboard(handle, allocator) catch |err| switch (err) {
+            error.NotFound => continue,
+            else => return err,
+        };
+        break;
+    }
+    try testing.expect(write != null);
+    defer releaseClipboard(write.?, allocator);
+    try testing.expectEqual(@as(usize, @sizeOf(abi.ClipboardWrite)), write.?.abi.size);
+    try testing.expectEqual(@as(u32, 0), write.?.abi.location);
+    try testing.expectEqual(@as(u32, 2), write.?.abi.part_count);
+    try testing.expectEqual(@as(usize, @sizeOf(abi.ClipboardPart)), write.?.abi.parts[0].size);
+    try testing.expectEqualStrings("text/plain", write.?.abi.parts[0].mime[0..write.?.abi.parts[0].mime_len]);
+    try testing.expectEqualStrings("copied text", write.?.abi.parts[0].data[0..write.?.abi.parts[0].data_len]);
+    try testing.expectEqualStrings("text/html", write.?.abi.parts[1].mime[0..write.?.abi.parts[1].mime_len]);
+    try testing.expectEqualStrings("<b>copied</b>", write.?.abi.parts[1].data[0..write.?.abi.parts[1].data_len]);
+
+    // Consuming a write leaves nothing pending until another frame arrives.
+    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
+    try testing.expectError(error.NotFound, client.takeClipboard(handle + 1, allocator));
+
+    // A clear write (0 parts) arrives with null parts pointer.
+    var clear_frame: std.ArrayList(u8) = .empty;
+    defer clear_frame.deinit(allocator);
+    try test_support.appendClipboard(&clear_frame, allocator, stream_id, .standard, &.{});
+    try memory.push(clear_frame.items);
+    var cleared: ?*core.ClipboardWrite = null;
+    for (0..200) |_| {
+        try client.app.step(0);
+        cleared = client.takeClipboard(handle, allocator) catch |err| switch (err) {
+            error.NotFound => continue,
+            else => return err,
+        };
+        break;
+    }
+    try testing.expect(cleared != null);
+    defer releaseClipboard(cleared.?, allocator);
+    try testing.expectEqual(@as(u32, 0), cleared.?.abi.part_count);
+    try testing.expect(cleared.?.abi.parts == null);
+
+    // A malformed CLIPBOARD frame is refused and closes the connection.
+    var bad_frame: std.ArrayList(u8) = .empty;
+    defer bad_frame.deinit(allocator);
+    try test_support.appendFrame(&bad_frame, allocator, .clipboard, stream_id, 0, "\x09\x00\x00\x00");
+    try memory.push(bad_frame.items);
+    for (0..20) |_| try client.app.step(0);
+    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
+    try testing.expectEqual(@import("connection.zig").State.closed, client.connection.?.state);
+}
+
+test "a non-opted-in client never stages clipboard writes" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(allocator);
+    try test_support.appendWelcome(&script, allocator);
+    try test_support.appendAttachResponse(&script, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(allocator, view, "mirror");
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&script, allocator, view, stream_id, 0, epoch, snapshot);
+    try test_support.appendClipboard(&script, allocator, stream_id, .standard, &.{
+        .{ .mime = "text/plain", .data = "blocked" },
+    });
+    try memory.push(script.items);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 12,
+        .transport = memory.transport(),
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+    for (0..20) |_| try client.app.step(0);
+    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
+}

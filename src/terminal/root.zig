@@ -1514,6 +1514,45 @@ test "clipboard write is dropped when the view changes before drain" {
     try testing.expectEqual(@as(usize, 1), drain.dropped_effects);
 }
 
+test "clipboard write is denied when no view is attached" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+
+    try queued.authority.write("\x1b]52;c;SGVsbG8=\x07");
+    const drain = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+    try testing.expectEqual(@as(usize, 0), drain.dropped_effects);
+}
+
+test "oversized and malformed OSC 52 clipboard writes are refused" {
+    var queued = try Queued.init(testing.allocator);
+    defer queued.deinit(testing.allocator);
+    var recorder: EffectRecorder = .{};
+    queued.queue.setActiveView(7);
+
+    // Malformed base64 never produces a clipboard write.
+    try queued.authority.write("\x1b]52;c;!!!not-base64!!!\x07");
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+
+    // Payload decoded above the 64 KiB clipboard bound is refused.
+    // "QUFB" is valid base64 for "AAA" (3 bytes).
+    const blocks = (Effects.Queue.clipboard_limit / 3) + 2;
+    const prefix = "\x1b]52;c;";
+    const seq = try testing.allocator.alloc(u8, prefix.len + blocks * 4 + 1);
+    defer testing.allocator.free(seq);
+    @memcpy(seq[0..prefix.len], prefix);
+    for (0..blocks) |block| {
+        @memcpy(seq[prefix.len + block * 4 ..][0..4], "QUFB");
+    }
+    seq[seq.len - 1] = 0x07;
+
+    try queued.authority.write(seq);
+    _ = try queued.authority.drain(recorder.sinks());
+    try testing.expectEqual(@as(usize, 0), recorder.count);
+}
+
 test "render hold fires once per transition" {
     var queued = try Queued.init(testing.allocator);
     defer queued.deinit(testing.allocator);

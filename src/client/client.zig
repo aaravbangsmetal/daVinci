@@ -42,6 +42,17 @@ pub const Frame = struct {
     }
 };
 
+pub const ClipboardWrite = struct {
+    abi: abi.ClipboardWrite,
+    parts: [protocol.binary.Clipboard.parts_max]abi.ClipboardPart,
+    storage: []u8,
+
+    pub fn deinit(self: *ClipboardWrite, allocator: std.mem.Allocator) void {
+        allocator.free(self.storage);
+        self.* = undefined;
+    }
+};
+
 const PathContext = struct {
     path: []const u8,
 };
@@ -175,6 +186,7 @@ pub const Client = struct {
         const connection = self.app.add(.{
             .machine = machine,
             .connector = .{ .context = context, .connect = connectUnix },
+            .clipboard_write = true,
         }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.InvalidArgument,
@@ -221,6 +233,7 @@ pub const Client = struct {
         const connection = self.app.add(.{
             .machine = machine,
             .connector = context.connector.connection(),
+            .clipboard_write = false,
         }) catch |err| {
             context.deinit();
             return switch (err) {
@@ -650,6 +663,51 @@ pub const Client = struct {
         if (!self.attached or stream_id != self.handle) return error.NotFound;
         const connection = self.connection orelse return error.NotConnected;
         return try connection.title(out);
+    }
+
+    /// Take the latest pending clipboard write for an attached local view.
+    /// Remote connections and mirrors never stage clipboard writes and return
+    /// `error.NotFound`.
+    pub fn takeClipboard(self: *Client, stream_id: u64, allocator: std.mem.Allocator) !*ClipboardWrite {
+        if (!self.attached or stream_id != self.handle) return error.NotFound;
+        if (self.remote_context != null) return error.NotFound;
+        const connection = self.connection orelse return error.NotConnected;
+        var taken = (try connection.takeClipboard(allocator)) orelse return error.NotFound;
+        errdefer taken.deinit(allocator);
+
+        const write = try allocator.create(ClipboardWrite);
+        write.storage = taken.storage;
+        write.parts = @splat(.{
+            .size = @sizeOf(abi.ClipboardPart),
+            .mime = null,
+            .mime_len = 0,
+            .data = null,
+            .data_len = 0,
+        });
+
+        var offset: usize = 0;
+        for (0..taken.count) |i| {
+            const mime_len: usize = taken.mime_lens[i];
+            const data_len: usize = taken.data_lens[i];
+            const mime = write.storage[offset..][0..mime_len];
+            offset += mime_len;
+            const data = write.storage[offset..][0..data_len];
+            offset += data_len;
+            write.parts[i] = .{
+                .size = @sizeOf(abi.ClipboardPart),
+                .mime = slicePtr(u8, mime),
+                .mime_len = mime.len,
+                .data = slicePtr(u8, data),
+                .data_len = data.len,
+            };
+        }
+        write.abi = .{
+            .size = @sizeOf(abi.ClipboardWrite),
+            .location = @backingInt(taken.location),
+            .part_count = taken.count,
+            .parts = if (taken.count == 0) null else &write.parts[0],
+        };
+        return write;
     }
 
     pub fn search(

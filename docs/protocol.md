@@ -34,6 +34,7 @@ Default maximum payload is 1 MiB. Decode field by field; never cast a packed str
 | 21 | `RESET` | D→C | reset reason |
 | 22 | `EXIT` | D→C | normalized exit code or signal |
 | 23 | `RESYNC` | D→C | reason; current subscription ends |
+| 24 | `CLIPBOARD` | D→C | location, count, MIME/data parts (bounded to 64 KiB total) |
 | 25 | `INPUT_ACK` | D→C | last accepted input number |
 | 32 | `INPUT` | C→D | committed text or raw bytes |
 | 33–37 | `KEY`, `MOUSE`, `PASTE`, `FOCUS`, `VIEW_SIZE` | C→D | see P3.2 in [phases](phases.md) |
@@ -68,6 +69,30 @@ Every successful attach consumes a new connection-local stream ID, even if the p
 `OUTPUT_ACK` uses the subscription's nonzero stream ID and a zero header sequence. Its first payload field is the highest contiguous pane sequence applied, starting at the snapshot sequence after the renderable prefix is applied. Its second field counts only live `OUTPUT` payload bytes applied through that sequence, starting at zero. Snapshot bytes, frame headers, and other events consume no output credit. An acknowledgment can advance the sequence without advancing the byte count. The daemon keeps unacknowledged output payload bytes within the granted window. Split authoritative output into events of at most 64 KiB before sequencing so every event fits the minimum grant. Queue limits still apply independently. Bound acknowledgment bookkeeping per subscription and connection even when events consume zero output credit. If the bookkeeping cap prevents sending the next event, apply the existing bounded queue and resynchronization rules without delaying PTY draining.
 
 The receiver treats an exact duplicate of the latest acknowledgment as a no-op. While the stream is active, regression, an unsent sequence, or a byte total inconsistent with the sent prefix is a protocol violation and closes the connection. Ignore an acknowledgment for an ended opted-in stream because it may have crossed `RESYNC` in flight. An acknowledgment for a never-assigned or legacy stream is invalid. A new subscription starts with fresh credit and counters. Do not retry acknowledgments across connections. Credit uses checked accounting and ends with resynchronization before a counter can wrap.
+
+### Clipboard writes
+
+`clipboard_write` is an optional boolean in `subscription` that defaults to `false`. A client opts in only for an interactive local view. Older clients, CLI mirrors and remote connections omit it or leave it `false`, so the daemon never sends `CLIPBOARD` (type 24) to a peer that did not ask for it; an older daemon ignores the unknown field and never sends `CLIPBOARD`. A client that did not opt in ignores any unsolicited `CLIPBOARD` frame. Clipboard reads remain denied by design.
+
+The daemon addresses a program's clipboard write (OSC 52 or the Kitty clipboard protocol) only to the pane's active view (the view that last attached or sent a key, click, paste or committed text; focus alone does not claim it). When no view is attached, or when the active view did not opt in, the daemon's terminal denies the write before staging any bytes.
+
+`CLIPBOARD` uses the targeted subscription's nonzero stream ID, zero flags and a zero header sequence. It does not advance the pane output sequence, consumes no output window credit, and is never retried across resyncs or reconnects. The daemon sends it only after `SNAPSHOT_END` and drops it if the connection queue is full so PTY draining and live output never wait.
+
+Wire payload (little-endian):
+
+```text
+u8 location (0 standard, 1 selection, 2 primary)
+u8 count    (0..8; 0 clears the clipboard)
+u16 zero
+repeat count times:
+  u16 mime_len (1..128)
+  u16 zero
+  u32 data_len
+  u8[mime_len] mime  (printable ASCII 0x20..0x7e)
+  u8[data_len] data
+```
+
+The sum of `mime_len + data_len` across all parts is at most 64 KiB (maximum wire payload 65,604 bytes). Nonzero padding, unknown locations, invalid MIME bytes, lengths past those bounds, or trailing bytes are protocol errors and close the connection. All MIME types and payload bytes are untrusted program data; clients validate representations against an allowlist and never log them.
 
 ## Compatibility
 

@@ -547,7 +547,7 @@ test "every v0 protocol frame passes through unchanged" {
     inline for (comptime protocol.MessageType.all) |message_type| {
         var buffer: [protocol.header_len + payload.len]u8 = undefined;
         const control = @backingInt(message_type) < @backingInt(protocol.MessageType.snapshot_begin);
-        const zero_sequence = (control and message_type != .event) or message_type == .output_ack;
+        const zero_sequence = (control and message_type != .event) or message_type == .output_ack or message_type == .clipboard;
         const frame = try protocol.encode(&buffer, .{
             .message_type = message_type,
             .stream_id = if (control) 0 else 0x0102030405060708,

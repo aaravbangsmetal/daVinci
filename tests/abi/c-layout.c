@@ -24,6 +24,18 @@ _Static_assert(sizeof(davinci_key) == 40, "key event");
 _Static_assert(sizeof(davinci_mouse) == 24, "mouse event");
 _Static_assert(sizeof(davinci_selection) == 32, "selection");
 _Static_assert(sizeof(davinci_search_result) == 24, "search result");
+_Static_assert(sizeof(davinci_clipboard_part) == 40, "clipboard part");
+_Static_assert(offsetof(davinci_clipboard_part, size) == 0, "clipboard part size");
+_Static_assert(offsetof(davinci_clipboard_part, mime) == 8, "clipboard part mime");
+_Static_assert(offsetof(davinci_clipboard_part, mime_len) == 16, "clipboard part mime_len");
+_Static_assert(offsetof(davinci_clipboard_part, data) == 24, "clipboard part data");
+_Static_assert(offsetof(davinci_clipboard_part, data_len) == 32, "clipboard part data_len");
+_Static_assert(sizeof(davinci_clipboard_write) == 24, "clipboard write");
+_Static_assert(offsetof(davinci_clipboard_write, size) == 0, "clipboard write size");
+_Static_assert(offsetof(davinci_clipboard_write, location) == 8, "clipboard write location");
+_Static_assert(offsetof(davinci_clipboard_write, part_count) == 12, "clipboard write part_count");
+_Static_assert(offsetof(davinci_clipboard_write, parts) == 16, "clipboard write parts");
+_Static_assert(DAVINCI_CLIPBOARD_STANDARD == 0, "standard clipboard location");
 
 _Static_assert(offsetof(davinci_frame, size) == 0, "size is first");
 _Static_assert(offsetof(davinci_frame, abi_version) == 8, "abi version");

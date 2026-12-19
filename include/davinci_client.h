@@ -269,6 +269,41 @@ davinci_status davinci_client_title(davinci_client *client,
                                     size_t capacity,
                                     size_t *out_len);
 
+/* Program clipboard writes (OSC 52 and the Kitty clipboard protocol).
+ * Delivered only on local connections that opted in at attach time, for the
+ * active view, within the engine's bounds (at most 8 representations, 128-byte
+ * printable ASCII MIME types and 64 KiB of combined MIME and payload bytes).
+ * Zero representations means clear the clipboard. Remote connections and
+ * mirrors never stage clipboard writes and return DAVINCI_NOT_FOUND. Returned
+ * bytes are untrusted program data: validate against an allowlist and never
+ * log them. Release every acquired write with davinci_client_release_clipboard. */
+typedef enum davinci_clipboard_location {
+    DAVINCI_CLIPBOARD_STANDARD = 0,
+    DAVINCI_CLIPBOARD_SELECTION = 1,
+    DAVINCI_CLIPBOARD_PRIMARY = 2
+} davinci_clipboard_location;
+
+typedef struct davinci_clipboard_part {
+    size_t size;
+    const uint8_t *mime;
+    size_t mime_len;
+    const uint8_t *data;
+    size_t data_len;
+} davinci_clipboard_part;
+
+typedef struct davinci_clipboard_write {
+    size_t size;
+    uint32_t location;
+    uint32_t part_count;
+    const davinci_clipboard_part *parts;
+} davinci_clipboard_write;
+
+davinci_status davinci_client_take_clipboard(davinci_client *client,
+                                             uint64_t stream_id,
+                                             const davinci_clipboard_write **out_write);
+void davinci_client_release_clipboard(davinci_client *client,
+                                      davinci_clipboard_write *write);
+
 /* Search. Results are byte offsets into the view's plain text. */
 typedef enum davinci_search_flags {
     DAVINCI_SEARCH_CASE_SENSITIVE = 1u << 0,
