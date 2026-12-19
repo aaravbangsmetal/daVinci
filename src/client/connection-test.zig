@@ -854,7 +854,7 @@ fn appendResizeFrame(
     sequence: u64,
     size: attach.ViewSize,
 ) !void {
-    var payload: [protocol.binary.Size.wire_len]u8 = undefined;
+    var payload: [8]u8 = undefined;
     const encoded = try protocol.binary.encode(&payload, .{ .resize = size.wire() });
     try appendFrame(list, allocator, .resize, stream_id, sequence, encoded);
 }

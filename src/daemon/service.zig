@@ -1992,7 +1992,7 @@ fn paneEncodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, ma
 fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
     const attachment: *Attachment = @ptrCast(@alignCast(context));
     if (attachment.dead) return false;
-    var resize_buffer: [protocol.binary.Size.wire_len]u8 = undefined;
+    var resize_buffer: [8]u8 = undefined;
     const kind: slow_clients.Kind = switch (event) {
         .output => .output,
         .resize => .resize,
