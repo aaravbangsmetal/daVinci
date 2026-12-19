@@ -95,6 +95,7 @@ allowlisted vector into the shell.
 | Source | Variables |
 |---|---|
 | daVinci sets | `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET` |
+| daVinci sets for a bundled zsh pane | `ZDOTDIR` points to `Contents/Resources/shell/zsh`; its wrappers source the user's startup files and restore the user's `ZDOTDIR` |
 | the account record (`getpwuid`), never the environment | `HOME`, `USER`, `LOGNAME`, `SHELL` |
 | a fixed value | `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, launchd's default user path. The login shell's own startup (`/etc/zprofile` runs `path_helper`, then the user's rc files) builds the rest, as it does for every login shell on macOS |
 | the daemon's environment, only when present and well-formed | `LANG`, `LC_ALL`, every `LC_*`, `TZ`; `TMPDIR` and `SSH_AUTH_SOCK` only when absolute |

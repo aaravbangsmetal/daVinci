@@ -16,6 +16,9 @@ pub const Options = struct {
     socket: []const u8,
     /// Null starts in the account's home directory.
     cwd: ?[:0]const u8 = null,
+    /// App-resource override for tests; production discovers the bundled
+    /// scripts beside davincid.
+    zsh_integration_root: ?[:0]const u8 = null,
     size: pty.Size,
 };
 
@@ -173,6 +176,16 @@ fn prepareBase(
         "PATH=" ++ default_path,
     });
 
+    if (std.mem.eql(u8, shell_name, "zsh")) {
+        const integration_root = options.zsh_integration_root orelse
+            try bundledZshIntegrationRoot(allocator);
+        if (integration_root) |root| {
+            if (root.len == 0 or root[0] != '/' or std.mem.indexOfScalar(u8, root, 0) != null)
+                return error.InvalidArgument;
+            try env.append(allocator, try envEntry(allocator, "ZDOTDIR", root));
+        }
+    }
+
     // The user's locale, time zone, temporary directory and SSH agent socket
     // are the only facts a pane takes from the daemon's environment. Anything
     // else, including agent configuration, session ids, secrets and
@@ -200,6 +213,44 @@ fn prepareBase(
         .cwd = options.cwd orelse account.home,
         .size = options.size,
     };
+}
+
+fn bundledZshIntegrationRoot(allocator: Allocator) Allocator.Error!?[:0]const u8 {
+    var executable_buffer: [c.PATH_MAX]u8 = undefined;
+    var executable_length: u32 = executable_buffer.len;
+    if (c._NSGetExecutablePath(&executable_buffer, &executable_length) != 0) return null;
+
+    var resolved_executable: [c.PATH_MAX]u8 = undefined;
+    const executable = c.realpath(@ptrCast(&executable_buffer), &resolved_executable) orelse return null;
+    return zshIntegrationRootFromExecutable(allocator, std.mem.span(executable));
+}
+
+fn zshIntegrationRootFromExecutable(
+    allocator: Allocator,
+    executable_path: []const u8,
+) Allocator.Error!?[:0]const u8 {
+    const executable_directory = std.fs.path.dirname(executable_path) orelse return null;
+    const candidate = try allocator.printSentinel(
+        "{s}/../Resources/shell/zsh",
+        .{executable_directory},
+        0,
+    );
+    var root_buffer: [c.PATH_MAX]u8 = undefined;
+    const root = c.realpath(candidate.ptr, &root_buffer) orelse return null;
+    const root_path = std.mem.span(root);
+
+    for ([_][]const u8{
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".zlogin",
+        "zdotdir.zsh",
+        "davinci.zsh",
+    }) |name| {
+        const path = try allocator.printSentinel("{s}/{s}", .{ root_path, name }, 0);
+        if (c.access(path.ptr, c.R_OK) != 0) return null;
+    }
+    return try allocator.dupeSentinel(u8, root_path, 0);
 }
 
 /// launchd's default user path. The login shell's own startup (/etc/zprofile
@@ -295,6 +346,8 @@ test "login shell: pass only the allowlisted environment to a pane" {
         "DAVINCI_PROFILE=dev",
         "DAVINCI_PANE=stale",
         "DAVINCI_SOCKET=stale",
+        "ZDOTDIR=/tmp/daemon-config",
+        "DAVINCI_ZSH_ROOT=/tmp/daemon-config",
         "XPC_SERVICE_NAME=daemon",
         "__CF_USER_TEXT_ENCODING=internal",
         "LAUNCHD_SOCKET=internal",
@@ -321,6 +374,64 @@ test "login shell: pass only the allowlisted environment to a pane" {
     };
     try testing.expectEqual(expected.len, launch.env.len);
     for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
+
+test "login shell: only a bundled zsh receives the integration ZDOTDIR" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.zsh_integration_root = "/Applications/daVinci.app/Contents/Resources/shell/zsh";
+
+    const zsh = try prepare(arena.allocator(), test_account, options);
+    try testing.expect(hasEnv(
+        zsh.env,
+        "ZDOTDIR=/Applications/daVinci.app/Contents/Resources/shell/zsh",
+    ));
+    try testing.expect(!hasEnv(zsh.env, "DAVINCI_ZSH_ROOT=/tmp/daemon-config"));
+    try testing.expect(!hasEnv(zsh.env, "ZDOTDIR=/tmp/daemon-config"));
+
+    var bash_account = test_account;
+    bash_account.shell = "/bin/bash";
+    const bash = try prepare(arena.allocator(), bash_account, options);
+    try testing.expect(!hasEnv(bash.env, "ZDOTDIR=/Applications/daVinci.app/Contents/Resources/shell/zsh"));
+}
+
+test "login shell: finds bundled zsh resources beside the daemon" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "Contents/MacOS");
+    try tmp.dir.createDirPath(testing.io, "Contents/Resources/shell/zsh");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Contents/MacOS/davincid", .data = "" });
+    for ([_][]const u8{
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".zlogin",
+        "zdotdir.zsh",
+        "davinci.zsh",
+    }) |name| {
+        const path = try std.fmt.allocPrint(testing.allocator, "Contents/Resources/shell/zsh/{s}", .{name});
+        defer testing.allocator.free(path);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = "" });
+    }
+
+    var tmp_buffer: [c.PATH_MAX]u8 = undefined;
+    const tmp_len = try tmp.dir.realPath(testing.io, &tmp_buffer);
+    const tmp_path = tmp_buffer[0..tmp_len];
+    const executable = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/MacOS/davincid", .{tmp_path});
+    defer testing.allocator.free(executable);
+    const expected = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/Resources/shell/zsh", .{tmp_path});
+    defer testing.allocator.free(expected);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    const root = try zshIntegrationRootFromExecutable(arena.allocator(), executable);
+    try testing.expect(root != null);
+    try testing.expectEqualStrings(expected, root.?);
+
+    try tmp.dir.deleteFile(testing.io, "Contents/Resources/shell/zsh/davinci.zsh");
+    const incomplete = try zshIntegrationRootFromExecutable(arena.allocator(), executable);
+    try testing.expect(incomplete == null);
 }
 
 test "login shell: pass an absolute TMPDIR and drop a relative SSH agent socket" {

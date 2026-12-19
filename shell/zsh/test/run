@@ -11,6 +11,7 @@ set -u
 
 root=$(CDPATH= cd -- "${0:A:h}/.." && pwd -P) || exit 1
 launch=$root/launch
+shell=${DAVINCI_ZSH_SHELL:-/bin/zsh}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-zsh-test.XXXXXX") || exit 1
 trap 'rm -rf -- "$tmp"' EXIT INT TERM
 
@@ -217,7 +218,35 @@ else
 fi
 assert_no_runtime_dirs "$work/runtime" "marks shell removes its temporary ZDOTDIR"
 
-# 4b. OSC 7 encodes every byte of a multi-byte path.
+# 4b. A pane points ZDOTDIR at the packaged wrappers without running launch.
+work=$tmp/bundled-pane
+mkdir -p "$work/home" "$work/runtime" "$work/dir with space" "$work/zsh"
+for file in .zshenv .zprofile .zshrc .zlogin; do
+  cp "$root/wrappers/$file" "$work/zsh/$file"
+done
+cp "$root/zdotdir.zsh" "$root/davinci.zsh" "$work/zsh/"
+print -r -- "PROMPT='bundled> '" > "$work/home/.zshrc"
+printf '%s\n' \
+  'cd "$TEST_DIR"' \
+  'echo BUNDLED-PANE-COMMAND' \
+  'print -r -- "GUARD=$_DAVINCI_SHELL_INTEGRATION"' \
+  'print -r -- "POST-ZDOTDIR=${ZDOTDIR-<unset>}"' \
+  'exit 0' |
+  HOME="$work/home" ZDOTDIR="$work/zsh" TEST_DIR="$work/dir with space" TMPDIR="$work/runtime" \
+    "$shell" -l -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "bundled pane shell exits cleanly"
+assert_contains "$out" "GUARD=zsh" "bundled pane loads the zsh integration"
+assert_contains "$out" "$mark_a" "bundled pane marks the prompt"
+assert_contains "$out" "$mark_b" "bundled pane marks command input"
+assert_contains "$out" "$mark_c" "bundled pane marks command output"
+assert_contains "$out" "$osc7" "bundled pane reports its working directory"
+assert_contains "$out" "dir%20with%20space" "bundled pane encodes directory spaces"
+assert_contains "$out" "POST-ZDOTDIR=<unset>" "bundled pane restores the default ZDOTDIR"
+assert_no_runtime_dirs "$work/runtime" "bundled pane creates no temporary ZDOTDIR"
+
+# 4c. OSC 7 encodes every byte of a multi-byte path.
 work=$tmp/utf8
 mkdir -p "$work/home" "$work/runtime" "$work/dir é"
 print -r -- "PROMPT='utf8> '" > "$work/home/.zshrc"
