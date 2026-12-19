@@ -115,6 +115,13 @@ davinci_status davinci_client_send_text(davinci_client *client,
                                         uint64_t stream_id,
                                         const uint8_t *bytes,
                                         size_t len);
+/*
+ * Report that the view gained (nonzero) or lost (zero) focus. The daemon
+ * encodes it, and only while the program has asked for focus reports.
+ */
+davinci_status davinci_client_send_focus(davinci_client *client,
+                                         uint64_t stream_id,
+                                         uint8_t focused);
 
 /*
  * Frames. The fixed cell layout is part of the ABI:

@@ -1,4 +1,5 @@
 const std = @import("std");
+const protocol = @import("protocol");
 const core = @import("client.zig");
 const abi = @import("abi.zig");
 const attach = @import("attach.zig");
@@ -125,6 +126,64 @@ test "the C ABI attaches through P6.1 and copies a frame" {
     try client.setViewSize(handle, requested());
     try client.detach(handle);
     try testing.expectError(error.NotFound, client.acquireFrame(handle, allocator));
+}
+
+test "focus changes keep their order with typed input" {
+    const allocator = testing.allocator;
+    const memory = try test_support.Memory.init(allocator);
+    defer memory.deinit();
+    const script = try buildScript(allocator);
+    defer allocator.free(script);
+    try memory.push(script);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 1,
+        .transport = memory.transport(),
+    });
+
+    // No view is attached yet, so there is nothing to report focus for.
+    try testing.expectError(error.NotFound, client.sendFocus(1, true));
+
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    // The attach has no reply yet, so the connection has no stream.
+    try testing.expect(std.meta.isError(client.sendFocus(handle, true)));
+    try waitForMirror(client);
+    memory.clearWritten();
+
+    try client.sendFocus(handle, true);
+    try client.sendText(handle, "x");
+    try client.sendFocus(handle, false);
+    try client.app.step(0);
+
+    var decoder: protocol.Decoder = .init(protocol.limits.frame_payload_max);
+    defer decoder.deinit(allocator);
+    var rest: []const u8 = memory.written();
+    const types = [_]protocol.MessageType{ .focus, .input, .focus };
+    const payloads = [_][]const u8{ &.{ 1, 0, 0, 0 }, "x", &.{ 0, 0, 0, 0 } };
+    var seen: usize = 0;
+    var last_sequence: u64 = 0;
+    while (try decoder.next(allocator, &rest)) |frame| {
+        defer frame.deinit(allocator);
+        // Flow-control acknowledgments may share the socket with input.
+        switch (frame.header.message_type) {
+            .focus, .input => {},
+            else => continue,
+        }
+        try testing.expect(seen < types.len);
+        try testing.expectEqual(types[seen], frame.header.message_type);
+        try testing.expectEqual(stream_id, frame.header.stream_id);
+        try testing.expect(frame.header.sequence > last_sequence);
+        try testing.expectEqualSlices(u8, payloads[seen], frame.payload);
+        last_sequence = frame.header.sequence;
+        seen += 1;
+    }
+    try testing.expectEqual(types.len, seen);
+
+    try client.detach(handle);
+    try testing.expectError(error.NotFound, client.sendFocus(handle, true));
 }
 
 test "a changed view size reattaches so the daemon sees it" {

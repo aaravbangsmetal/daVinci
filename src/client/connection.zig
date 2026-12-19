@@ -493,14 +493,18 @@ pub const Connection = struct {
     }
 
     /// Queues one already-encoded client input event with the next client
-    /// counter. KEY, PASTE and INPUT share the counter so their order is the
-    /// order the daemon applies them.
+    /// counter. KEY, PASTE, FOCUS and INPUT share the counter so their order is
+    /// the order the daemon applies them.
     pub fn sendInputPayload(self: *Connection, message_type: protocol.MessageType, bytes: []const u8) !void {
         if (self.state != .ready) return error.NotConnected;
         switch (message_type) {
             .input, .key, .mouse, .paste, .focus => {},
             else => return error.InvalidInput,
         }
+        // Focus can change with no user input, including while a reconnected
+        // client waits for its attach reply. The daemon closes a connection
+        // that sends input for stream 0, so refuse the report here.
+        if (message_type == .focus and self.session.stream_id == 0) return error.NotAttached;
         if (bytes.len == 0 and message_type == .input) return;
         if (bytes.len > protocol.limits.frame_payload_max) return error.PayloadTooLarge;
         const sequence = self.next_input_sequence;

@@ -140,6 +140,14 @@ fn pasteFrame(sequence: u64, value: protocol.binary.Paste) !FrameHolder {
     return result;
 }
 
+fn focusFrame(sequence: u64, focused: bool) !FrameHolder {
+    var result: FrameHolder = .{};
+    const bytes = try protocol.binary.encode(&result.storage, .{ .focus = focused });
+    result.len = bytes.len;
+    result.header = .{ .message_type = .focus, .payload_len = @intCast(bytes.len), .stream_id = 9, .sequence = sequence };
+    return result;
+}
+
 const FrameHolder = struct {
     storage: [4096]u8 = undefined,
     len: usize = 0,
@@ -189,6 +197,36 @@ test "key, mouse and focus are encoded with the authoritative mode in arrival or
     try fixture.flush();
     var buffer: [64]u8 = undefined;
     try testing.expectEqualStrings("\x1bOA\x1b[A", try fixture.read(&buffer));
+}
+
+test "focus reports reach the program in order, and only under mode 1004" {
+    var fixture = try Fixture.init(testing.allocator);
+    defer fixture.deinit();
+    var router = input.Input.init(testing.allocator, .{});
+    defer router.deinit();
+    var streams = Streams{ .target = fixture.target() };
+
+    // The program has not asked for reports. The event is acknowledged but
+    // writes nothing.
+    const silent = try focusFrame(1, true);
+    const ack = (try router.onFrame(7, silent.frame(), streams.lookup())).?;
+    try testing.expectEqual(@as(u64, 1), ack.last_accepted);
+
+    try fixture.authority.write("\x1b[?1004h");
+    const gained = try focusFrame(2, true);
+    _ = try router.onFrame(7, gained.frame(), streams.lookup());
+    const key = try keyFrame(3, pressA("a"));
+    _ = try router.onFrame(7, key.frame(), streams.lookup());
+    const lost = try focusFrame(4, false);
+    _ = try router.onFrame(7, lost.frame(), streams.lookup());
+
+    try fixture.authority.write("\x1b[?1004l");
+    const ignored = try focusFrame(5, true);
+    _ = try router.onFrame(7, ignored.frame(), streams.lookup());
+
+    try fixture.flush();
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("\x1b[Ia\x1b[O", try fixture.read(&buffer));
 }
 
 test "duplicate and older client input numbers are never replayed" {

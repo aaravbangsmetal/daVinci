@@ -198,6 +198,12 @@ export fn davinci_client_send_text(
     return .ok;
 }
 
+export fn davinci_client_send_focus(client: ?*Client, stream_id: u64, focused: u8) abi.Status {
+    const value = client orelse return .invalid_argument;
+    value.sendFocus(stream_id, focused != 0) catch |err| return statusFor(err);
+    return .ok;
+}
+
 export fn davinci_client_acquire_frame(
     client: ?*Client,
     stream_id: u64,
@@ -364,6 +370,14 @@ test "the remote entry point validates its arguments" {
         abi.Status.invalid_argument,
         davinci_client_connect_remote(client, "", 0),
     );
+}
+
+test "the focus entry point validates its client and stream" {
+    try std.testing.expectEqual(abi.Status.invalid_argument, davinci_client_send_focus(null, 1, 1));
+
+    const client = try Client.init(std.testing.allocator, null);
+    defer client.deinit();
+    try std.testing.expectEqual(abi.Status.not_found, davinci_client_send_focus(client, 1, 1));
 }
 
 test "client sees terminal and protocol" {

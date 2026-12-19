@@ -183,6 +183,12 @@ public final class DavinciClient: @unchecked Sendable {
         }
     }
 
+    /// Report a focus change. The daemon passes it on only while the program
+    /// has asked for focus reports (mode 1004).
+    public func sendFocus(streamID: UInt64, focused: Bool) throws {
+        try Self.check(davinci_client_send_focus(handle, streamID, focused ? 1 : 0))
+    }
+
     public func sendKey(streamID: UInt64, event: TerminalKeyEvent) throws {
         let text = Array(event.text.utf8)
         var key = davinci_key()
