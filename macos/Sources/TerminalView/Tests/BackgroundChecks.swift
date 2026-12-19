@@ -223,6 +223,9 @@ enum BackgroundChecks {
         let view = TerminalView(frame: bounds, renderer: renderer)
         view.frameSource = source
         view.windowIsKeyOverride = true
+        // Reduce Transparency makes the paper opaque, so pin it off: the
+        // translucency checks must not depend on the machine's setting.
+        view.reduceTransparencyOverride = false
 
         check("surface: the default paper is the theme background",
               view.resolvedSurfaceColor == renderer.palette.background, "")
@@ -270,7 +273,7 @@ enum BackgroundChecks {
             view.isOpaque && (view.layer?.backgroundColor?.alpha ?? 0) >= 1,
             "opaque \(view.isOpaque), layer alpha \(String(describing: view.layer?.backgroundColor?.alpha))"
         )
-        view.reduceTransparencyOverride = nil
+        view.reduceTransparencyOverride = false
 
         view.surfaceColor = nil
         check("surface: clearing the tint restores the theme paper",

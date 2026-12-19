@@ -946,6 +946,9 @@ struct TerminalViewTestsMain {
         )
         view.frameSource = source
         view.windowIsKeyOverride = true
+        // Pinned off so the blink animation doesn't depend on the machine's
+        // Reduce Motion setting.
+        view.reduceMotionOverride = false
         guard let rep = makeRep(for: view) else {
             reporter.check("hidden animation bitmap exists", false)
             return

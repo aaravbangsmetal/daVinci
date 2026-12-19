@@ -56,7 +56,7 @@ Requires Zig 0.17.1 (`.zig-version`) and Command Line Tools. Targets macOS 14 or
 - `zig build -Dtarget=x86_64-macos`: Intel cross-build.
 - `scripts/design-lint`: fail on a UI pattern banned by [design](docs/design.md) that is not in `scripts/design-lint.baseline`; `--update-baseline` rewrites the baseline after a fix.
 - `scripts/design-shot`: light/dark captures of the dev build. Not yet added; the work that adds it updates this line.
-- `scripts/check`: everything CI runs (`.github/workflows/check.yml`): format, build, test, design lint, then fail if `davincid` links AppKit, WebKit, Cocoa, the Swift runtime, or any library outside `/usr/lib`. Run it before handing work off.
+- `scripts/check`: everything CI runs (`.github/workflows/check.yml`): format, build, test, design lint, the standalone Renderer and TerminalView suites, then fail if `davincid` links AppKit, WebKit, Cocoa, the Swift runtime, or any library outside `/usr/lib`. Run it before handing work off.
 
 The module graph in `build.zig` enforces the dependency rules in [architecture](docs/architecture.md); a forbidden `@import` fails with "no module named". P0.4 adds `scripts/dev` and must update this section. Do not invent commands.
 
