@@ -342,6 +342,8 @@ public enum DesignTokens {
         /// The default window content size and the smallest it can be dragged.
         public static let windowDefault = NSSize(width: 1440, height: 860)
         public static let windowMinimum = NSSize(width: 640, height: 420)
+        /// Maximum text width of the startup status overlay.
+        public static let statusOverlayMaxWidth: CGFloat = 560
     }
 
     /// The first-run empty state. Its empty-state recipe is larger than the
