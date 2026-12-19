@@ -179,6 +179,18 @@ typedef struct davinci_image {
     uint32_t data_length;
 } davinci_image;
 
+typedef enum davinci_mouse_mode {
+    DAVINCI_MOUSE_MODE_TRACKING_1000 = 1u << 0,
+    DAVINCI_MOUSE_MODE_TRACKING_1002 = 1u << 1,
+    DAVINCI_MOUSE_MODE_TRACKING_1003 = 1u << 2,
+    DAVINCI_MOUSE_MODE_SGR_1006 = 1u << 3,
+    DAVINCI_MOUSE_MODES_VALID = 1u << 4
+} davinci_mouse_mode;
+
+/* The tracking bits describe DECSET 1000, 1002 and 1003 independently.
+ * SGR 1006 is an encoding mode and does not enable tracking by itself.
+ * When DAVINCI_MOUSE_MODES_VALID is clear, the state is unavailable and no
+ * other bit may be interpreted. Unknown bits are ignored. */
 struct davinci_frame {
     size_t size;
     uint32_t abi_version;
@@ -207,6 +219,7 @@ struct davinci_frame {
     const davinci_image *images;
     size_t image_bytes;
     const uint8_t *image_data;
+    uint32_t mouse_modes;
 };
 
 davinci_status davinci_client_acquire_frame(davinci_client *client,

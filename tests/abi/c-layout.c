@@ -36,7 +36,14 @@ _Static_assert(offsetof(davinci_frame, graphemes) == 104, "graphemes");
 _Static_assert(offsetof(davinci_frame, codepoints) == 120, "codepoints");
 _Static_assert(offsetof(davinci_frame, images) == 136, "images");
 _Static_assert(offsetof(davinci_frame, image_data) == 152, "image data");
-_Static_assert(sizeof(davinci_frame) == 160, "frame size");
+_Static_assert(offsetof(davinci_frame, mouse_modes) == 160, "mouse modes");
+_Static_assert(sizeof(davinci_frame) == 168, "frame size");
+
+_Static_assert(DAVINCI_MOUSE_MODE_TRACKING_1000 == 1u << 0, "DECSET 1000 bit");
+_Static_assert(DAVINCI_MOUSE_MODE_TRACKING_1002 == 1u << 1, "DECSET 1002 bit");
+_Static_assert(DAVINCI_MOUSE_MODE_TRACKING_1003 == 1u << 2, "DECSET 1003 bit");
+_Static_assert(DAVINCI_MOUSE_MODE_SGR_1006 == 1u << 3, "DECSET 1006 bit");
+_Static_assert(DAVINCI_MOUSE_MODES_VALID == 1u << 4, "mouse mode validity bit");
 
 _Static_assert(DAVINCI_CLIENT_ABI_VERSION == 1, "ABI version");
 _Static_assert(DAVINCI_OK == 0, "status starts at zero");
