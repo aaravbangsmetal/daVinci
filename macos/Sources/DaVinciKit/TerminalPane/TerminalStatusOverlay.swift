@@ -6,12 +6,13 @@ import AppKit
 @MainActor
 public final class TerminalStatusOverlay: NSView {
     public let titleLabel = NSTextField(labelWithString: "")
-    public let detailLabel = NSTextField(labelWithString: "")
+    public let detailLabel = NSTextField(wrappingLabelWithString: "")
     public let actionButton = NSButton(title: "", target: nil, action: nil)
     public var onAction: (() -> Void)?
 
     private let glass: NSView
     private let glassContent: NSView
+    private let stack = NSStackView()
 
     public init() {
         let content = NSView()
@@ -22,23 +23,75 @@ public final class TerminalStatusOverlay: NSView {
             interactive: true
         )
         super.init(frame: .zero)
+
+        glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
+
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.topAnchor.constraint(equalTo: topAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
 
         titleLabel.font = NSFont.preferredFont(forTextStyle: .title3)
         titleLabel.alignment = .center
+
         detailLabel.font = NSFont.preferredFont(forTextStyle: .callout)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.alignment = .center
-        detailLabel.lineBreakMode = .byWordWrapping
-        detailLabel.cell?.wraps = true
+        detailLabel.preferredMaxLayoutWidth =
+            DesignTokens.Size.statusOverlayMaxWidth
+
         actionButton.bezelStyle = .rounded
         actionButton.target = self
         actionButton.action = #selector(performAction(_:))
+
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = DesignTokens.Space.l
+        stack.detachesHiddenViews = true
+
+        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(detailLabel)
+        stack.addArrangedSubview(actionButton)
+
         actionButton.isHidden = true
 
-        glassContent.addSubview(titleLabel)
-        glassContent.addSubview(detailLabel)
-        glassContent.addSubview(actionButton)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        glassContent.addSubview(stack)
+
+        let inset = DesignTokens.Space.xxxl
+
+        let preferredWidth = stack.widthAnchor.constraint(
+            equalToConstant: DesignTokens.Size.statusOverlayMaxWidth
+        )
+        preferredWidth.priority = .defaultLow
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(
+                equalTo: glassContent.centerXAnchor
+            ),
+            stack.centerYAnchor.constraint(
+                equalTo: glassContent.centerYAnchor
+            ),
+            stack.widthAnchor.constraint(
+                lessThanOrEqualTo: glassContent.widthAnchor,
+                constant: -inset * 2
+            ),
+            stack.widthAnchor.constraint(
+                lessThanOrEqualToConstant:
+                    DesignTokens.Size.statusOverlayMaxWidth
+            ),
+            detailLabel.widthAnchor.constraint(
+                equalTo: stack.widthAnchor
+            ),
+            titleLabel.widthAnchor.constraint(
+                equalTo: stack.widthAnchor
+            ),
+            preferredWidth,
+        ])
+
         isHidden = true
     }
 
@@ -47,7 +100,11 @@ public final class TerminalStatusOverlay: NSView {
         nil
     }
 
-    public func show(title: String, detail: String, actionTitle: String? = nil) {
+    public func show(
+        title: String,
+        detail: String,
+        actionTitle: String? = nil
+    ) {
         titleLabel.stringValue = title
         detailLabel.stringValue = detail
         actionButton.title = actionTitle ?? ""
@@ -70,26 +127,10 @@ public final class TerminalStatusOverlay: NSView {
         setAccessibilityElement(false)
     }
 
-    public override func layout() {
-        super.layout()
-        glass.frame = bounds
-        let area = NSRect(origin: .zero, size: bounds.size)
-        let inset = DesignTokens.Space.xxxl
-        let width = min(max(0, area.width - inset * 2), 560)
-        let x = (area.width - width) / 2
-        titleLabel.frame = NSRect(x: x, y: area.midY + 24, width: width, height: 22)
-        detailLabel.frame = NSRect(x: x, y: area.midY - 40, width: width, height: 52)
-        let button = actionButton.fittingSize
-        actionButton.frame = NSRect(
-            x: (area.width - button.width) / 2,
-            y: area.midY - 78,
-            width: button.width,
-            height: max(22, button.height)
-        )
-    }
-
     /// The content the glass wraps, for the hierarchy checks.
-    var glassContentView: NSView { glassContent }
+    var glassContentView: NSView {
+        glassContent
+    }
 
     @objc private func performAction(_ sender: Any?) {
         onAction?()
