@@ -40,9 +40,16 @@ pub const Error = error{
     NotResyncing,
 } || Allocator.Error;
 
+/// The frame kind carried by one queued live event.
+pub const Kind = enum {
+    output,
+    resize,
+};
+
 /// One sequenced live event waiting for its subscription's socket turn.
 pub const Chunk = struct {
     sequence: u64,
+    kind: Kind = .output,
     bytes: []u8,
 };
 
@@ -160,6 +167,21 @@ pub const Table = struct {
         bytes: []const u8,
         now_ms: u64,
     ) Error!Append {
+        return self.appendKind(gpa, id, sequence, .output, bytes, now_ms);
+    }
+
+    /// Copies one sequenced live event of `kind` into the subscription's queue.
+    /// Resize events share the same byte and record bounds as output so a
+    /// client resize flood cannot bypass slow-client resynchronization.
+    pub fn appendKind(
+        self: *Table,
+        gpa: Allocator,
+        id: u64,
+        sequence: u64,
+        kind: Kind,
+        bytes: []const u8,
+        now_ms: u64,
+    ) Error!Append {
         const stream = self.get(id) orelse return error.InvalidStream;
         if (stream.state != .live) return .dropped;
 
@@ -172,7 +194,7 @@ pub const Table = struct {
         // and the existing queue exactly as they were.
         const copy = try gpa.dupe(u8, bytes);
         errdefer gpa.free(copy);
-        try stream.records.append(gpa, .{ .sequence = sequence, .bytes = copy });
+        try stream.records.append(gpa, .{ .sequence = sequence, .kind = kind, .bytes = copy });
 
         stream.queued_bytes += bytes.len;
         self.queued_bytes += bytes.len;
