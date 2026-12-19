@@ -697,12 +697,20 @@ pub const Service = struct {
                     attachment.dead = true;
                     return;
                 };
-                // Credit is consumed only when the owner actually queues the
-                // live bytes. A full window leaves the chunk in place until
-                // an acknowledgment arrives.
-                if (!live_stream.canSend(chunk.bytes.len)) return;
+                // Credit is consumed only when the owner actually queues live
+                // OUTPUT bytes. Resize frames advance the sequence and share
+                // the bookkeeping bound, but consume zero output credit.
+                const message_type: protocol.MessageType = switch (chunk.kind) {
+                    .output => .output,
+                    .resize => .resize,
+                };
+                const credited: u64 = switch (chunk.kind) {
+                    .output => chunk.bytes.len,
+                    .resize => 0,
+                };
+                if (!live_stream.canSend(credited)) return;
                 entry.connection.queue(self.allocator, .{
-                    .message_type = .output,
+                    .message_type = message_type,
                     .stream_id = attachment.attachment.stream_id,
                     .sequence = chunk.sequence,
                     .payload = chunk.bytes,
@@ -714,10 +722,9 @@ pub const Service = struct {
                     },
                 };
                 const sequence = chunk.sequence;
-                const length = chunk.bytes.len;
                 entry.live.pop(self.allocator, attachment.attachment.stream_id);
                 if (live_stream.opted_in) {
-                    live_stream.recordSendAt(self.allocator, sequence, length, peer.monotonicMs()) catch {
+                    live_stream.recordSendAt(self.allocator, sequence, credited, peer.monotonicMs()) catch {
                         attachment.dead = true;
                         return;
                     };
@@ -791,6 +798,7 @@ pub const Service = struct {
                 .@"pane.close" => try self.closePane(entry, request.request_id, call.params),
                 .@"pane.focus" => try self.focusPane(entry, request.request_id, call.params),
                 .@"pane.undo" => try self.undoClose(entry, request.request_id, call.params),
+                .@"pane.resize" => try self.resizePane(entry, request.request_id, call.params),
                 .@"pane.read" => try self.readPane(entry, request.request_id, call.params),
                 .@"pane.info" => try self.infoPane(entry, request.request_id, call.params),
                 .@"pane.send" => try self.sendPane(entry, request.request_id, call.params),
@@ -1332,6 +1340,40 @@ pub const Service = struct {
                 }
             },
         }
+    }
+
+    fn resizePane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const pane_id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const view_size = jsonViewSize(params) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The view size is invalid.");
+        view_size.validate() catch
+            return self.replyError(entry, request_id, "invalid_params", "The view size is invalid.");
+        const node = self.state.findPane(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes can resize.");
+        const pane = self.findPaneById(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (pane.closed)
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        const size = view_size.terminalSize();
+        if (!std.meta.eql(pane.size, size)) {
+            if (pane.sequence() == std.math.maxInt(u64))
+                return self.replyError(entry, request_id, "limit_exceeded", "The pane sequence is exhausted.");
+            paneApplyViewSize(pane, size) catch |err| switch (err) {
+                error.InvalidSize => return self.replyError(entry, request_id, "invalid_params", "The view size is invalid."),
+                else => return self.replyError(entry, request_id, "internal", "The pane could not be resized."),
+            };
+            pane.publishResize(size) catch |err| switch (err) {
+                error.PaneClosed => return self.replyError(entry, request_id, "not_found", "Pane not found."),
+                error.SequenceExhausted => return self.replyError(entry, request_id, "limit_exceeded", "The pane sequence is exhausted."),
+                else => return self.replyError(entry, request_id, "internal", "The pane could not publish the resize."),
+            };
+        }
+        const Empty = struct {};
+        try self.replyResult(entry, request_id, Empty{});
     }
 
     fn attachPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
@@ -1950,13 +1992,40 @@ fn paneEncodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, ma
 fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
     const attachment: *Attachment = @ptrCast(@alignCast(context));
     if (attachment.dead) return false;
-    const bytes = switch (event) {
-        .output => |value| value,
+    var resize_buffer: [8]u8 = undefined;
+    const kind: slow_clients.Kind = switch (event) {
+        .output => .output,
+        .resize => .resize,
     };
-    const result = attachment.live.append(
+    const bytes: []const u8 = switch (event) {
+        .output => |value| value,
+        .resize => |size| blk: {
+            const cell_w = std.math.cast(u16, size.cell_width_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            const cell_h = std.math.cast(u16, size.cell_height_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            break :blk protocol.binary.encode(&resize_buffer, .{
+                .resize = .{
+                    .cols = size.grid.columns,
+                    .rows = size.grid.rows,
+                    .cell_w = cell_w,
+                    .cell_h = cell_h,
+                },
+            }) catch {
+                attachment.dead = true;
+                return false;
+            };
+        },
+    };
+    const result = attachment.live.appendKind(
         attachment.allocator,
         attachment.attachment.stream_id,
         sequence,
+        kind,
         bytes,
         peer.monotonicMs(),
     ) catch {
@@ -2733,6 +2802,182 @@ test "windowed attach records live output so its acknowledgment keeps the client
     }
     try testing.expect(second_sequence > last_sequence);
     try testing.expectEqual(@as(usize, 1), service.peerCount());
+}
+
+test "pane.resize updates a live pane without a new stream or snapshot" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-resize.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+
+    const attach_req = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}},\"subscription\":{{\"initial_window_bytes\":65536,\"screen_only\":false,\"compression\":false}}}}}}", .{pane_id});
+    defer testing.allocator.free(attach_req);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = attach_req }));
+
+    var stream_id: u64 = 0;
+    var saw_end = false;
+    const attach_deadline = peer.monotonicMs() + 2_000;
+    while (!saw_end and peer.monotonicMs() < attach_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                stream_id = jsonU64(parsed.value.object.get("result").?.object, "stream_id").?;
+            },
+            .snapshot_end => saw_end = true,
+            else => {},
+        };
+    }
+    try testing.expect(saw_end);
+    try testing.expect(stream_id != 0);
+
+    const runtime = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    try runtime.processOutput("before\n");
+    service.pumpAllAttachments();
+
+    const resize_req = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":100,\"rows\":30,\"cell_w\":9,\"cell_h\":18}}}}}}", .{pane_id});
+    defer testing.allocator.free(resize_req);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = resize_req }));
+
+    var saw_result = false;
+    var saw_snapshot = false;
+    var saw_resize = false;
+    var resize_sequence: u64 = 0;
+    var last_sequence: u64 = 0;
+    var output_bytes: u64 = 0;
+    const resize_deadline = peer.monotonicMs() + 2_000;
+    while ((!saw_result or !saw_resize) and peer.monotonicMs() < resize_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                try testing.expectEqual(@as(u64, 3), jsonU64(parsed.value.object, "request_id").?);
+                try testing.expectEqual(@as(usize, 0), parsed.value.object.get("result").?.object.count());
+                saw_result = true;
+            },
+            .snapshot_begin, .snapshot_chunk, .snapshot_end => saw_snapshot = true,
+            .resize => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                const decoded = try protocol.binary.decode(.resize, frame.payload);
+                try testing.expectEqual(@as(u16, 100), decoded.resize.cols);
+                try testing.expectEqual(@as(u16, 30), decoded.resize.rows);
+                try testing.expectEqual(@as(u16, 9), decoded.resize.cell_w);
+                try testing.expectEqual(@as(u16, 18), decoded.resize.cell_h);
+                resize_sequence = frame.header.sequence;
+                last_sequence = frame.header.sequence;
+                saw_resize = true;
+            },
+            .output => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                last_sequence = frame.header.sequence;
+                output_bytes += frame.payload.len;
+            },
+            else => {},
+        };
+    }
+    try testing.expect(saw_result);
+    try testing.expect(!saw_snapshot);
+    try testing.expect(saw_resize);
+    try testing.expectEqual(@as(u16, 100), runtime.size.grid.columns);
+    try testing.expectEqual(@as(u16, 30), runtime.size.grid.rows);
+
+    try runtime.processOutput("after\n");
+    service.pumpAllAttachments();
+
+    const after_deadline = peer.monotonicMs() + 2_000;
+    while (last_sequence <= resize_sequence and peer.monotonicMs() < after_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .snapshot_begin, .snapshot_chunk, .snapshot_end => saw_snapshot = true,
+            .output => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                last_sequence = frame.header.sequence;
+                output_bytes += frame.payload.len;
+            },
+            else => {},
+        };
+    }
+    try testing.expect(!saw_snapshot);
+    try testing.expect(last_sequence > resize_sequence);
+
+    // Resize consumes zero output credit, so acking the post-resize sequence
+    // with only output payload bytes must keep the connection open.
+    var ack_buffer: [16]u8 = undefined;
+    const ack = try protocol.binary.encode(&ack_buffer, .{ .output_ack = .{
+        .highest_sequence_applied = last_sequence,
+        .total_output_bytes_consumed = output_bytes,
+    } });
+    try writeAll(client, try protocol.encode(&buffer, .{
+        .message_type = .output_ack,
+        .stream_id = stream_id,
+        .payload = ack,
+    }));
+    try service.step(&wait);
+    try testing.expectEqual(@as(usize, 1), service.peerCount());
+
+    // Error paths: unknown pane, out-of-range size, and browser pane.
+    {
+        const bad_pane = try callControl(&service, client, &buffer, "{\"request_id\":4,\"method\":\"pane.resize\",\"params\":{\"pane_id\":\"11111111111111111111111111111111\",\"view_size\":{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}");
+        defer bad_pane.deinit();
+        try expectResultCode(bad_pane, "not_found");
+    }
+    {
+        const bad_size = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":5,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":1,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{pane_id});
+        defer testing.allocator.free(bad_size);
+        const parsed = try callControl(&service, client, &buffer, bad_size);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+    }
+    {
+        const split_browser = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":6,\"method\":\"pane.split\",\"params\":{{\"pane_id\":\"{s}\",\"direction\":\"right\",\"new_pane\":{{\"kind\":\"browser\",\"url\":\"https://example.com\"}}}}}}", .{pane_id});
+        defer testing.allocator.free(split_browser);
+        const created = try callControl(&service, client, &buffer, split_browser);
+        defer created.deinit();
+        var browser_id: [32]u8 = undefined;
+        try copyId(created.value.object.get("result").?.object, "pane_id", &browser_id);
+        const browser_resize = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":7,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{browser_id});
+        defer testing.allocator.free(browser_resize);
+        const parsed = try callControl(&service, client, &buffer, browser_resize);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "unsupported");
+    }
 }
 
 test "service routes PTY output through the pane authority and replies" {

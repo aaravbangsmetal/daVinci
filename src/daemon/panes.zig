@@ -30,6 +30,7 @@ pub const terminal_limits: terminal.Limits = .{
 /// callback; a subscriber must copy what it needs before returning.
 pub const Event = union(enum) {
     output: []const u8,
+    resize: terminal.Size,
 };
 
 /// Return false to end the subscription. The callback runs on the daemon
@@ -264,6 +265,13 @@ pub const Pane = struct {
         if (drained.reply_overflow) return error.ReplyOverflow;
         if (drained.reset) self.program.reset();
         if (self.reply_error) |err| return err;
+    }
+
+    /// Broadcast a resize on the pane's ordered event stream after the
+    /// authoritative terminal and PTY have accepted the new size.
+    pub fn publishResize(self: *Pane, size: terminal.Size) FeedError!void {
+        if (self.closed) return error.PaneClosed;
+        try self.publish(.{ .resize = size });
     }
 
     /// Queue committed user bytes through the same per-pane FIFO as replies.
@@ -557,8 +565,9 @@ const Counter = struct {
 
     fn send(context: *anyopaque, sequence: u64, event: Event) bool {
         const self: *Counter = @ptrCast(@alignCast(context));
-        const bytes = switch (event) {
-            .output => |output| output,
+        const len = switch (event) {
+            .output => |output| output.len,
+            .resize => 0,
         };
         if (self.count == 0) {
             self.first_sequence = sequence;
@@ -567,7 +576,7 @@ const Counter = struct {
         }
         self.last_sequence = sequence;
         self.count += 1;
-        self.bytes += bytes.len;
+        self.bytes += len;
         return true;
     }
 };

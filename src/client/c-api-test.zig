@@ -127,7 +127,7 @@ test "the C ABI attaches through P6.1 and copies a frame" {
     try testing.expectError(error.NotFound, client.acquireFrame(handle, allocator));
 }
 
-test "a changed view size reattaches so the daemon sees it" {
+test "a changed view size resizes live without reattaching" {
     const allocator = testing.allocator;
     const memory = try test_support.Memory.init(allocator);
     defer memory.deinit();
@@ -147,12 +147,13 @@ test "a changed view size reattaches so the daemon sees it" {
     try waitForMirror(client);
     memory.clearWritten();
 
-    // The live attach is replaced by a fresh pane.attach carrying the new
-    // size. The test peer never answers it, so only the request is checked.
+    // A live view-size change sends pane.resize instead of re-attaching. The
+    // test peer never answers it, so only the request is checked.
     try client.setViewSize(handle, resizedRequest());
     try client.app.step(0);
     const written = memory.written();
-    try testing.expect(std.mem.indexOf(u8, written, "\"pane.attach\"") != null);
+    try testing.expect(std.mem.indexOf(u8, written, "\"pane.resize\"") != null);
+    try testing.expect(std.mem.indexOf(u8, written, "\"pane.attach\"") == null);
     try testing.expect(std.mem.indexOf(u8, written, "\"cols\":20") != null);
     try testing.expect(std.mem.indexOf(u8, written, "\"rows\":4") != null);
 }
