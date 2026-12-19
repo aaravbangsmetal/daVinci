@@ -43,6 +43,10 @@ pub const Subscription = struct {
     /// The client can restore gzip-compressed snapshots. The daemon still
     /// marks each transfer, so a daemon that ignores this field is safe.
     compression: bool = false,
+    /// Opt in to receiving bounded daemon-to-client CLIPBOARD frames.
+    /// Defaults to false so mirrors, CLI views and remote connections never
+    /// request clipboard delivery.
+    clipboard_write: bool = false,
 
     pub fn validate(self: Subscription) error{InvalidSubscription}!void {
         if (self.initial_window_bytes < limits.remote_output_window_min or
@@ -142,7 +146,7 @@ test "attach request carries the pane ID and view size in the control schema" {
     defer testing.allocator.free(payload);
 
     try testing.expectEqualStrings(
-        "{\"request_id\":7,\"method\":\"pane.attach\",\"params\":{\"pane_id\":\"0123456789abcdef0123456789abcdef\",\"view_size\":{\"cols\":120,\"rows\":40,\"cell_w\":8,\"cell_h\":16},\"subscription\":{\"initial_window_bytes\":4194304,\"screen_only\":false,\"compression\":false}}}",
+        "{\"request_id\":7,\"method\":\"pane.attach\",\"params\":{\"pane_id\":\"0123456789abcdef0123456789abcdef\",\"view_size\":{\"cols\":120,\"rows\":40,\"cell_w\":8,\"cell_h\":16},\"subscription\":{\"initial_window_bytes\":4194304,\"screen_only\":false,\"compression\":false,\"clipboard_write\":false}}}",
         payload,
     );
 
@@ -150,6 +154,18 @@ test "attach request carries the pane ID and view size in the control schema" {
     const request = try protocol.control.decodeRequest(testing.allocator, protocol.control.v0, frame_payload);
     defer request.deinit();
     try testing.expectEqual(protocol.control.Method.@"pane.attach", request.outcome.call.method);
+
+    const opted_in = try (Request{
+        .request_id = 8,
+        .pane_id = 0x0123456789abcdef0123456789abcdef,
+        .view_size = .{ .cols = 120, .rows = 40, .cell_w = 8, .cell_h = 16 },
+        .subscription = .{ .clipboard_write = true },
+    }).encode(testing.allocator);
+    defer testing.allocator.free(opted_in);
+    try testing.expect(std.mem.indexOf(u8, opted_in, "\"clipboard_write\":true") != null);
+    const opted_req = try protocol.control.decodeRequest(testing.allocator, protocol.control.v0, payloadFrame(opted_in));
+    defer opted_req.deinit();
+    try testing.expectEqual(protocol.control.Method.@"pane.attach", opted_req.outcome.call.method);
 }
 
 test "attach requests reject zero pane IDs and invalid view sizes" {

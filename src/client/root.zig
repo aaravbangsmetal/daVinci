@@ -286,6 +286,29 @@ export fn davinci_client_title(
     return .ok;
 }
 
+export fn davinci_client_take_clipboard(
+    client: ?*Client,
+    stream_id: u64,
+    out_write: ?*?*const abi.ClipboardWrite,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const out = out_write orelse return .invalid_argument;
+    const write = value.takeClipboard(stream_id, value.allocator) catch |err| return statusFor(err);
+    out.* = &write.abi;
+    return .ok;
+}
+
+export fn davinci_client_release_clipboard(
+    client: ?*Client,
+    write: ?*abi.ClipboardWrite,
+) void {
+    const value = write orelse return;
+    const wrapper: *core.ClipboardWrite = @fieldParentPtr("abi", value);
+    const allocator = if (client) |entry| entry.allocator else std.heap.c_allocator;
+    wrapper.deinit(allocator);
+    allocator.destroy(wrapper);
+}
+
 export fn davinci_client_search(
     client: ?*Client,
     stream_id: u64,
@@ -374,4 +397,16 @@ test "client sees terminal and protocol" {
 test "the client engine build matches the daemon's pinned identifier" {
     try std.testing.expect(protocol.handshake.validEngineId(connection.engine_build_id));
     try std.testing.expectEqualStrings("libghostty-vt-1.0.2", connection.engine_build_id);
+}
+
+test "the clipboard C ABI entry points validate arguments and release null safely" {
+    var out: ?*const abi.ClipboardWrite = null;
+    try std.testing.expectEqual(abi.Status.invalid_argument, davinci_client_take_clipboard(null, 1, &out));
+
+    const client = try Client.init(std.testing.allocator, null);
+    defer client.deinit();
+    try std.testing.expectEqual(abi.Status.invalid_argument, davinci_client_take_clipboard(client, 1, null));
+    try std.testing.expectEqual(abi.Status.not_found, davinci_client_take_clipboard(client, 1, &out));
+    davinci_client_release_clipboard(client, null);
+    davinci_client_release_clipboard(null, null);
 }

@@ -130,6 +130,7 @@ fn onRenderHold(_: c.GhosttyTerminal, ctx: ?*anyopaque, held: bool) callconv(.c)
 
 fn onClipboardWrite(_: c.GhosttyTerminal, ctx: ?*anyopaque, request: [*c]const c.GhosttyClipboardWrite) callconv(.c) void {
     const queue = fromContext(ctx) orelse return;
+    if (request == null) return;
     var reply: c.GhosttyClipboardWriteReply = .{
         .size = @sizeOf(c.GhosttyClipboardWriteReply),
         .result = enqueueClipboard(queue, request.*),
@@ -149,13 +150,22 @@ fn enqueueClipboard(queue: *Queue, request: c.GhosttyClipboardWrite) c.GhosttyCl
         else => return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED,
     };
     var parts: [Queue.clipboard_parts_limit]effects.ClipboardWrite.Content = undefined;
-    if (request.contents_len > parts.len) {
+    if (request.contents_len > parts.len or (request.contents_len != 0 and request.contents == null)) {
         queue.drop();
         return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
     }
     for (0..request.contents_len) |i| {
         const part = request.contents[i];
-        parts[i] = .{ .mime = bytes(part.mime), .data = bytes(part.data) };
+        if ((part.mime.len != 0 and part.mime.ptr == null) or (part.data.len != 0 and part.data.ptr == null)) {
+            queue.drop();
+            return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+        }
+        const mime = bytes(part.mime);
+        if (!validClipboardMime(mime)) {
+            queue.drop();
+            return c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+        }
+        parts[i] = .{ .mime = mime, .data = bytes(part.data) };
     }
 
     return switch (queue.appendClipboard(.{ .location = location, .contents = parts[0..request.contents_len] })) {
@@ -164,6 +174,14 @@ fn enqueueClipboard(queue: *Queue, request: c.GhosttyClipboardWrite) c.GhosttyCl
         .too_large => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA,
         .full => c.GHOSTTY_CLIPBOARD_WRITE_RESULT_BUSY,
     };
+}
+
+fn validClipboardMime(mime: []const u8) bool {
+    if (mime.len == 0 or mime.len > Queue.clipboard_mime_limit) return false;
+    for (mime) |byte| {
+        if (byte < 0x20 or byte > 0x7e) return false;
+    }
+    return true;
 }
 
 test "registration failure propagates before any callback runs" {
@@ -177,4 +195,76 @@ test "registration failure propagates before any callback runs" {
     // An out-of-range option is rejected by the engine and must not be
     // mistaken for a successful installation.
     try std.testing.expect(c.ghostty_terminal_set(terminal, 9999, null) != c.GHOSTTY_SUCCESS);
+}
+
+fn ghosttyString(text: []const u8) c.GhosttyString {
+    var value = std.mem.zeroes(c.GhosttyString);
+    value.ptr = if (text.len == 0) @as([*c]const u8, null) else text.ptr;
+    value.len = text.len;
+    return value;
+}
+
+const RawClipboardContent = @typeInfo(@TypeOf(@as(c.GhosttyClipboardWrite, undefined).contents)).pointer.child;
+
+fn clipboardContent(mime: []const u8, data: []const u8) RawClipboardContent {
+    var item = std.mem.zeroes(RawClipboardContent);
+    item.mime = ghosttyString(mime);
+    item.data = ghosttyString(data);
+    return item;
+}
+
+test "clipboard callback denies writes when no view is attached and rejects malformed parts" {
+    const queue = try Queue.init(std.testing.allocator);
+    defer queue.deinit(std.testing.allocator);
+
+    var valid = [_]RawClipboardContent{
+        clipboardContent("text/plain", "hello"),
+        clipboardContent("text/html", "<b>hello</b>"),
+    };
+    var req = std.mem.zeroes(c.GhosttyClipboardWrite);
+    req.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+    req.contents = &valid[0];
+    req.contents_len = valid.len;
+
+    // No active view: denied before staging any bytes.
+    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED, enqueueClipboard(queue, req));
+    try std.testing.expectEqual(@as(usize, 0), queue.event_count);
+
+    // Active view accepts a multi-part write and an empty clear write.
+    queue.setActiveView(11);
+    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS, enqueueClipboard(queue, req));
+    var clear = std.mem.zeroes(c.GhosttyClipboardWrite);
+    clear.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+    clear.contents = null;
+    clear.contents_len = 0;
+    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS, enqueueClipboard(queue, clear));
+    try std.testing.expectEqual(@as(usize, 2), queue.event_count);
+
+    // Null contents with nonzero length is rejected.
+    var bad_null = clear;
+    bad_null.contents_len = 1;
+    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, bad_null));
+
+    // Malformed MIME types (empty, control char, NUL, non-ASCII) are rejected.
+    const bad_mimes = [_][]const u8{ "", "text/plain\n", "text/\x00plain", "text/\x80plain" };
+    for (bad_mimes) |mime| {
+        var one = [_]RawClipboardContent{clipboardContent(mime, "x")};
+        var bad = std.mem.zeroes(c.GhosttyClipboardWrite);
+        bad.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+        bad.contents = &one[0];
+        bad.contents_len = 1;
+        try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, bad));
+    }
+
+    // Oversized data is rejected without staging.
+    const oversized = try std.testing.allocator.alloc(u8, Queue.clipboard_limit + 1);
+    defer std.testing.allocator.free(oversized);
+    @memset(oversized, 'a');
+    var big = [_]RawClipboardContent{clipboardContent("text/plain", oversized)};
+    var big_req = std.mem.zeroes(c.GhosttyClipboardWrite);
+    big_req.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+    big_req.contents = &big[0];
+    big_req.contents_len = 1;
+    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, big_req));
+    try std.testing.expectEqual(@as(usize, 2), queue.event_count);
 }

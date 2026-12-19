@@ -113,6 +113,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     }
 
     public func refresh() {
+        _ = drainClipboardWrite()
         surface.invalidateFrame()
     }
 
@@ -171,6 +172,31 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     /// `terminal.copyOnSelect`: finishing a mouse selection also copies it.
     public var copiesOnSelect = false
+
+    /// Whether program clipboard writes (OSC 52 / Kitty clipboard) may reach
+    /// the macOS pasteboard from this view. Remote sessions always disable it.
+    public var allowsClipboardWrites = true
+
+    /// Sink invoked for accepted program clipboard writes. Tests may override
+    /// it to target an isolated pasteboard instead of `NSPasteboard.general`.
+    var clipboardWriter: (TerminalClipboardWrite) -> Bool = { Clipboard.apply($0) }
+
+    /// Consumes at most one pending program clipboard write from the C client
+    /// and delivers it to the pasteboard when this view is local and visible.
+    @discardableResult
+    func drainClipboardWrite() -> Bool {
+        guard streamID != 0 else { return false }
+        guard let write = client.takeClipboardWrite(streamID: streamID) else { return false }
+        return deliverClipboardWrite(write)
+    }
+
+    @discardableResult
+    func deliverClipboardWrite(_ write: TerminalClipboardWrite) -> Bool {
+        guard streamID != 0, allowsClipboardWrites, !client.isRemote, !isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        return clipboardWriter(write)
+    }
 
     /// Edit > Copy. The selection text is computed from retained rows, so it
     /// stays exact across soft wraps and wide cells.
@@ -577,6 +603,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     // MARK: - TerminalFrameSource
 
     public func acquireFrame() -> TerminalFrame? {
+        _ = drainClipboardWrite()
         guard streamID != 0,
               let acquired = client.acquireTerminalFrame(streamID: streamID)
         else { return nil }

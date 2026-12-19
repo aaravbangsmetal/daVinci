@@ -33,10 +33,13 @@ pub const Event = union(enum) {
 };
 
 /// Return false to end the subscription. The callback runs on the daemon
-/// thread and must not re-enter this pane.
+/// thread and must not re-enter this pane. `clipboard` is set only for views
+/// that explicitly opted in to clipboard writes; mirrors and remote views
+/// leave it null.
 pub const Subscriber = struct {
     context: *anyopaque,
     send: *const fn (context: *anyopaque, sequence: u64, event: Event) bool,
+    clipboard: ?*const fn (context: *anyopaque, write: terminal.Effects.ClipboardWrite) bool = null,
 };
 
 const SubscriberSlot = struct {
@@ -139,6 +142,7 @@ pub const Pane = struct {
     effects: *terminal.Effects.Queue,
     last_sequence: u64 = 0,
     next_subscriber: u64 = 1,
+    active_subscriber: ?u64 = null,
     subscribers: [limits.clients_max]?SubscriberSlot = @splat(null),
     reply_error: ?FeedError = null,
     closed: bool = false,
@@ -235,7 +239,7 @@ pub const Pane = struct {
                 .context = self,
                 .reply = stageReply,
                 .effect = countEffect,
-                .clipboard_write = dropClipboard,
+                .clipboard_write = forwardClipboard,
             });
             if (drained.reply_overflow) return error.ReplyOverflow;
             if (drained.reset) self.program.reset();
@@ -283,19 +287,44 @@ pub const Pane = struct {
         return self.prompt_count;
     }
 
-    /// Registers a view. The pane assigns a never-reused connection-local ID
-    /// so the caller can detach it later.
+    /// Registers a view without clipboard delivery. The pane assigns a
+    /// never-reused pane-local ID so the caller can detach it later.
     pub fn subscribe(self: *Pane, context: *anyopaque, send: *const fn (*anyopaque, u64, Event) bool) error{SubscriberLimit}!u64 {
+        return self.subscribeWith(.{ .context = context, .send = send });
+    }
+
+    /// Registers a view with optional clipboard delivery and makes it the
+    /// pane's active view. A subscriber with a null clipboard sink clears the
+    /// authority's active clipboard target so mirrors and remote clients never
+    /// receive or redirect clipboard writes.
+    pub fn subscribeWith(self: *Pane, subscriber: Subscriber) error{SubscriberLimit}!u64 {
         for (&self.subscribers) |*slot| {
             if (slot.* != null) continue;
             if (self.next_subscriber == 0 or self.next_subscriber == std.math.maxInt(u64))
                 return error.SubscriberLimit;
             const id = self.next_subscriber;
             self.next_subscriber += 1;
-            slot.* = .{ .id = id, .subscriber = .{ .context = context, .send = send } };
+            slot.* = .{ .id = id, .subscriber = subscriber };
+            self.activateView(id);
             return id;
         }
         return error.SubscriberLimit;
+    }
+
+    /// Marks `id` as the active view for clipboard effects. Views without a
+    /// clipboard sink clear the authority's target so writes are denied.
+    pub fn activateView(self: *Pane, id: u64) void {
+        for (&self.subscribers) |*slot| {
+            const entry = slot.* orelse continue;
+            if (entry.id != id) continue;
+            self.active_subscriber = id;
+            const token: ?terminal.Effects.ViewToken = if (entry.subscriber.clipboard != null)
+                @as(terminal.Effects.ViewToken, id)
+            else
+                null;
+            self.authority.setActiveView(token);
+            return;
+        }
     }
 
     pub fn unsubscribe(self: *Pane, id: u64) void {
@@ -303,6 +332,10 @@ pub const Pane = struct {
             if (slot.*) |entry| {
                 if (entry.id == id) slot.* = null;
             }
+        }
+        if (self.active_subscriber == id) {
+            self.active_subscriber = null;
+            self.authority.setActiveView(null);
         }
     }
 
@@ -312,7 +345,30 @@ pub const Pane = struct {
         const assigned = self.last_sequence;
         for (&self.subscribers) |*slot| {
             const entry = slot.* orelse continue;
-            if (!entry.subscriber.send(entry.subscriber.context, assigned, event)) slot.* = null;
+            if (!entry.subscriber.send(entry.subscriber.context, assigned, event)) {
+                slot.* = null;
+                if (self.active_subscriber == entry.id) {
+                    self.active_subscriber = null;
+                    self.authority.setActiveView(null);
+                }
+            }
+        }
+    }
+
+    fn forwardClipboard(context: *anyopaque, target: terminal.Effects.ViewToken, write: terminal.Effects.ClipboardWrite) void {
+        const self: *Pane = @ptrCast(@alignCast(context));
+        const active = self.active_subscriber orelse return;
+        if (@as(terminal.Effects.ViewToken, active) != target) return;
+        for (&self.subscribers) |*slot| {
+            const entry = slot.* orelse continue;
+            if (entry.id != active) continue;
+            const deliver = entry.subscriber.clipboard orelse return;
+            if (!deliver(entry.subscriber.context, write)) {
+                slot.* = null;
+                self.active_subscriber = null;
+                self.authority.setActiveView(null);
+            }
+            return;
         }
     }
 
@@ -765,4 +821,101 @@ test "a real child reads the OSC 11 reply from its pane within 250 ms" {
     try testing.expectEqual(@as(c_int, 0), (status >> 8) & 0xff);
     std.debug.print("OSC 11 reply round trip: {d} ms\n", .{elapsed});
     try testing.expect(elapsed < 250);
+}
+
+const ClipboardSpy = struct {
+    writes: usize = 0,
+    last_location: terminal.Effects.ClipboardWrite.Location = .standard,
+    last_parts: usize = 0,
+    last_mime: [128]u8 = undefined,
+    last_mime_len: usize = 0,
+    last_data: [256]u8 = undefined,
+    last_data_len: usize = 0,
+
+    fn send(_: *anyopaque, _: u64, _: Event) bool {
+        return true;
+    }
+
+    fn clipboard(context: *anyopaque, write: terminal.Effects.ClipboardWrite) bool {
+        const self: *ClipboardSpy = @ptrCast(@alignCast(context));
+        self.writes += 1;
+        self.last_location = write.location;
+        self.last_parts = write.contents.len;
+        if (write.contents.len != 0) {
+            const part = write.contents[0];
+            const mime_len = @min(part.mime.len, self.last_mime.len);
+            @memcpy(self.last_mime[0..mime_len], part.mime[0..mime_len]);
+            self.last_mime_len = mime_len;
+            const data_len = @min(part.data.len, self.last_data.len);
+            @memcpy(self.last_data[0..data_len], part.data[0..data_len]);
+            self.last_data_len = data_len;
+        } else {
+            self.last_mime_len = 0;
+            self.last_data_len = 0;
+        }
+        return true;
+    }
+};
+
+test "OSC 52 clipboard writes reach only the active opted-in view and are denied when detached" {
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+
+    // No view attached: the authority has no active view and denies OSC 52.
+    try testing.expect(fixture.pane.effects.active_view == null);
+    try fixture.pane.processOutput("\x1b]52;c;SGVsbG8=\x07");
+
+    // A non-clipboard subscriber (mirror / remote) keeps active_view null.
+    var mirror: Counter = .{};
+    const mirror_id = try fixture.pane.subscribe(&mirror, Counter.send);
+    try testing.expect(fixture.pane.effects.active_view == null);
+    try fixture.pane.processOutput("\x1b]52;c;SGVsbG8=\x07");
+
+    // First opted-in view receives the write.
+    var first: ClipboardSpy = .{};
+    const first_id = try fixture.pane.subscribeWith(.{
+        .context = &first,
+        .send = ClipboardSpy.send,
+        .clipboard = ClipboardSpy.clipboard,
+    });
+    try fixture.pane.processOutput("\x1b]52;c;SGVsbG8=\x07");
+    try testing.expectEqual(@as(usize, 1), first.writes);
+    try testing.expectEqual(terminal.Effects.ClipboardWrite.Location.standard, first.last_location);
+    try testing.expectEqualStrings("Hello", first.last_data[0..first.last_data_len]);
+
+    // A second opted-in view claims ownership; the first receives nothing.
+    var second: ClipboardSpy = .{};
+    const second_id = try fixture.pane.subscribeWith(.{
+        .context = &second,
+        .send = ClipboardSpy.send,
+        .clipboard = ClipboardSpy.clipboard,
+    });
+    try fixture.pane.processOutput("\x1b]52;c;V29ybGQ=\x07");
+    try testing.expectEqual(@as(usize, 1), first.writes);
+    try testing.expectEqual(@as(usize, 1), second.writes);
+    try testing.expectEqualStrings("World", second.last_data[0..second.last_data_len]);
+
+    // Activating the non-clipboard mirror denies writes to both local views.
+    fixture.pane.activateView(mirror_id);
+    try testing.expect(fixture.pane.effects.active_view == null);
+    try fixture.pane.processOutput("\x1b]52;c;SGVsbG8=\x07");
+    try testing.expectEqual(@as(usize, 1), first.writes);
+    try testing.expectEqual(@as(usize, 1), second.writes);
+
+    // Activating the first view again restores delivery to it alone.
+    fixture.pane.activateView(first_id);
+    try fixture.pane.processOutput("\x1b]52;c;T0s=\x07");
+    try testing.expectEqual(@as(usize, 2), first.writes);
+    try testing.expectEqualStrings("OK", first.last_data[0..first.last_data_len]);
+    try testing.expectEqual(@as(usize, 1), second.writes);
+
+    // Detaching the active view clears ownership so further writes are denied.
+    fixture.pane.unsubscribe(first_id);
+    try testing.expect(fixture.pane.effects.active_view == null);
+    try fixture.pane.processOutput("\x1b]52;c;SGVsbG8=\x07");
+    try testing.expectEqual(@as(usize, 2), first.writes);
+    try testing.expectEqual(@as(usize, 1), second.writes);
+
+    fixture.pane.unsubscribe(second_id);
+    fixture.pane.unsubscribe(mirror_id);
 }

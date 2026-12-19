@@ -63,6 +63,21 @@ pub const SearchResult = extern struct {
     selected_offset: u32,
 };
 
+pub const ClipboardPart = extern struct {
+    size: usize,
+    mime: [*c]const u8,
+    mime_len: usize,
+    data: [*c]const u8,
+    data_len: usize,
+};
+
+pub const ClipboardWrite = extern struct {
+    size: usize,
+    location: u32,
+    part_count: u32,
+    parts: [*c]const ClipboardPart,
+};
+
 /// Shared with the render copy; the C header fixes this at 16 bytes.
 pub const Cell = terminal.RenderCell;
 pub const RowId = terminal.RenderRowId;
@@ -117,6 +132,10 @@ comptime {
     std.debug.assert(@offsetOf(Frame, "row_ids") == 72);
     std.debug.assert(@sizeOf(ViewSize) == 16);
     std.debug.assert(@offsetOf(ViewSize, "cols") == 8);
+    std.debug.assert(@sizeOf(ClipboardPart) == 40);
+    std.debug.assert(@offsetOf(ClipboardPart, "data") == 24);
+    std.debug.assert(@sizeOf(ClipboardWrite) == 24);
+    std.debug.assert(@offsetOf(ClipboardWrite, "parts") == 16);
 }
 
 test "ABI structs have the documented sizes" {
@@ -130,5 +149,7 @@ test "ABI structs have the documented sizes" {
     try testing.expectEqual(@as(usize, 24), @sizeOf(Mouse));
     try testing.expectEqual(@as(usize, 32), @sizeOf(Selection));
     try testing.expectEqual(@as(usize, 24), @sizeOf(SearchResult));
+    try testing.expectEqual(@as(usize, 40), @sizeOf(ClipboardPart));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(ClipboardWrite));
     try testing.expectEqual(@as(usize, 160), @sizeOf(Frame));
 }

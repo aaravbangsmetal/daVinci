@@ -206,3 +206,103 @@ public final class TerminalImageCache: @unchecked Sendable {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }
+
+/// Target clipboard buffer for a program clipboard write (OSC 52 or Kitty
+/// clipboard protocol). Values match the wire and C ABI discriminants.
+public enum TerminalClipboardLocation: UInt32, Equatable, Sendable {
+    case standard = 0
+    case selection = 1
+    case primary = 2
+}
+
+/// One MIME-tagged representation inside an atomic clipboard write.
+public struct TerminalClipboardPart: Equatable, Sendable {
+    public let mime: String
+    public let data: Data
+
+    public init(mime: String, data: Data) {
+        self.mime = mime
+        self.data = data
+    }
+}
+
+/// Safe pasteboard operation resolved from an untrusted terminal clipboard write.
+public enum TerminalClipboardAction: Equatable, Sendable {
+    case clear
+    case write(plainText: String?, html: String?)
+}
+
+/// A validated program clipboard write bounded to the engine and protocol limits.
+/// MIME types and payloads are untrusted program bytes and must never be logged.
+public struct TerminalClipboardWrite: Equatable, Sendable {
+    public static let maxParts = 8
+    public static let maxMimeBytes = 128
+    public static let maxTotalBytes = 64 * 1024
+
+    public let location: TerminalClipboardLocation
+    public let parts: [TerminalClipboardPart]
+
+    public var isClear: Bool { parts.isEmpty }
+
+    public init?(location: TerminalClipboardLocation, parts: [TerminalClipboardPart]) {
+        guard parts.count <= Self.maxParts else { return nil }
+        var totalBytes = 0
+        for part in parts {
+            let mimeBytes = part.mime.utf8
+            guard !mimeBytes.isEmpty, mimeBytes.count <= Self.maxMimeBytes else { return nil }
+            guard mimeBytes.allSatisfy({ $0 >= 0x20 && $0 <= 0x7e }) else { return nil }
+            guard part.data.count <= Self.maxTotalBytes else { return nil }
+            let partBytes = mimeBytes.count + part.data.count
+            guard partBytes <= Self.maxTotalBytes - totalBytes else { return nil }
+            totalBytes += partBytes
+        }
+        self.location = location
+        self.parts = parts
+    }
+
+    /// Resolves this write into a safe macOS pasteboard action, or nil when
+    /// it targets an unsupported buffer, carries invalid UTF-8, or contains no
+    /// allowlisted representation. File promises and URI lists are never written.
+    public var action: TerminalClipboardAction? {
+        guard location == .standard else { return nil }
+        if parts.isEmpty { return .clear }
+
+        var plainText: String?
+        var html: String?
+        for part in parts {
+            guard let base = Self.allowedMimeBase(part.mime) else { continue }
+            guard let text = String(bytes: part.data, encoding: .utf8) else { return nil }
+            switch base {
+            case "text/plain":
+                if plainText == nil { plainText = text }
+            case "text/html":
+                if html == nil { html = text }
+            default:
+                break
+            }
+        }
+        guard plainText != nil || html != nil else { return nil }
+        return .write(plainText: plainText, html: html)
+    }
+
+    private static func allowedMimeBase(_ raw: String) -> String? {
+        let segments = raw.split(separator: ";", omittingEmptySubsequences: false)
+        guard let first = segments.first else { return nil }
+        let base = trimSpaces(first).lowercased()
+        guard base == "text/plain" || base == "text/html" else { return nil }
+        for parameter in segments.dropFirst() {
+            let trimmed = trimSpaces(parameter).lowercased()
+            guard trimmed == "charset=utf-8" || trimmed == "charset=\"utf-8\"" else {
+                return nil
+            }
+        }
+        return base
+    }
+
+    private static func trimSpaces(_ slice: Substring) -> Substring {
+        var result = slice
+        while result.first == " " { result = result.dropFirst() }
+        while result.last == " " { result = result.dropLast() }
+        return result
+    }
+}

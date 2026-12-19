@@ -743,6 +743,11 @@ pub const Service = struct {
             .context = &lookup,
             .find = findInputTarget,
         });
+        if (activatesView(frame)) {
+            if (lookup.attachment) |attachment| {
+                attachment.pane.activateView(attachment.pane_subscription);
+            }
+        }
         if (ack) |value| {
             var buffer: [8]u8 = undefined;
             const payload = value.encodePayload(&buffer) catch return error.InvalidInput;
@@ -1360,6 +1365,7 @@ pub const Service = struct {
             .window = read_options.initial_window_bytes,
             .screen_only = read_options.screen_only,
             .compression = read_options.compression,
+            .clipboard_write = read_options.clipboard_write,
         };
 
         const max_snapshot: usize = @intCast(self.advertised_limits.snapshot_bytes);
@@ -1416,7 +1422,11 @@ pub const Service = struct {
             if (previous.pane.id != pane.id) continue;
             self.retireAttachment(entry, other);
         }
-        stored.pane_subscription = pane.subscribe(stored, onPaneOutput) catch {
+        stored.pane_subscription = pane.subscribeWith(.{
+            .context = stored,
+            .send = onPaneOutput,
+            .clipboard = if (stored.attachment.clipboard_write) onPaneClipboard else null,
+        }) catch {
             entry.subscriptions.end(self.allocator, attachment.stream_id);
             stored.attachment.deinit();
             self.allocator.destroy(stored);
@@ -1596,7 +1606,12 @@ pub const Service = struct {
 
     fn replyAttachError(self: *Service, entry: *Peer, request_id: u64, err: attach.Error) !void {
         const code: []const u8 = switch (err) {
-            error.InvalidViewSize, error.InvalidWindow, error.ScreenOnlyUnsupported, error.CompressionRequiresWindow => "invalid_params",
+            error.InvalidViewSize,
+            error.InvalidWindow,
+            error.ScreenOnlyUnsupported,
+            error.CompressionRequiresWindow,
+            error.ClipboardRequiresWindow,
+            => "invalid_params",
             error.OutOfMemory => "internal",
             else => "internal",
         };
@@ -1981,6 +1996,37 @@ fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
     }
 }
 
+fn onPaneClipboard(context: *anyopaque, write: terminal.Effects.ClipboardWrite) bool {
+    const attachment: *Attachment = @ptrCast(@alignCast(context));
+    if (attachment.dead) return false;
+    if (!attachment.attachment.clipboard_write or !attachment.end_sent) return true;
+
+    var parts: [protocol.binary.Clipboard.parts_max]protocol.binary.Clipboard.Part = undefined;
+    if (write.contents.len > parts.len) return true;
+    for (write.contents, 0..) |part, i| {
+        parts[i] = .{ .mime = part.mime, .data = part.data };
+    }
+    const location: protocol.binary.Clipboard.Location = switch (write.location) {
+        .standard => .standard,
+        .selection => .selection,
+        .primary => .primary,
+    };
+    const clipboard = protocol.binary.Clipboard.init(location, parts[0..write.contents.len]) catch return true;
+    const encoded_len = protocol.binary.encodedLen(.{ .clipboard = clipboard }) catch return true;
+    const payload = attachment.allocator.alloc(u8, encoded_len) catch return true;
+    defer attachment.allocator.free(payload);
+    const encoded = protocol.binary.encode(payload, .{ .clipboard = clipboard }) catch return true;
+
+    // Drop on queue pressure so clipboard effects never stall PTY draining.
+    attachment.peer.connection.queue(attachment.allocator, .{
+        .message_type = .clipboard,
+        .stream_id = attachment.attachment.stream_id,
+        .sequence = 0,
+        .payload = encoded,
+    }) catch {};
+    return true;
+}
+
 const Sink = struct {
     service: *Service,
 
@@ -2022,7 +2068,17 @@ const Sink = struct {
 
 const InputLookup = struct {
     entry: *Peer,
+    attachment: ?*Attachment = null,
 };
+
+fn activatesView(frame: protocol.Frame) bool {
+    return switch (frame.header.message_type) {
+        .input, .key, .paste => true,
+        // Mouse press (action 0) claims the view; release and motion do not.
+        .mouse => frame.payload.len > 0 and frame.payload[0] == 0,
+        else => false,
+    };
+}
 
 fn inputKey(entry: *Peer) u64 {
     return @intFromPtr(entry);
@@ -2034,6 +2090,7 @@ fn findInputTarget(context: *anyopaque, stream_id: u64) ?input_mod.Target {
         const attachment = slot.* orelse continue;
         if (attachment.dead) continue;
         if (attachment.attachment.stream_id != stream_id) continue;
+        lookup.attachment = attachment;
         return .{
             .context = attachment.pane,
             .authority = attachment.pane.authority,
@@ -3374,4 +3431,191 @@ test "a persisted theme answers a pane created before any client connects" {
     try rawDescriptor(opened.slave);
     _ = try service.adoptDevicePane(model.Id.fromInt(0x77), opened.pty);
     try expectSlaveReply(&service, opened.slave, "\x1b]11;?\x1b\\", "\x1b]11;rgb:1c1c/1c1c/1c1c\x1b\\");
+}
+
+test "CLIPBOARD frames reach only the active opted-in peer and never a non-opted-in mirror" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-clipboard.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var spawner: MultiDeviceSpawn = .{};
+    defer spawner.deinit();
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(5),
+        .spawn = .{ .context = &spawner, .run = MultiDeviceSpawn.run },
+    });
+    defer service.deinit();
+    const local_peer = try openTestClient(&service, home_path);
+    defer _ = c.close(local_peer);
+    const mirror_peer = try openTestClient(&service, home_path);
+    defer _ = c.close(mirror_peer);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, local_peer, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+    try testing.expectEqual(@as(usize, 1), spawner.count);
+    try rawDescriptor(spawner.slaves[0]);
+
+    const runtime = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    // With no attached view, OSC 52 is denied before staging.
+    try testing.expect(runtime.effects.active_view == null);
+    try runtime.processOutput("\x1b]52;c;SGVsbG8=\x07");
+
+    // Local peer opts in to clipboard writes.
+    const local_req = try std.fmt.allocPrint(
+        testing.allocator,
+        "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}},\"subscription\":{{\"initial_window_bytes\":65536,\"screen_only\":false,\"compression\":false,\"clipboard_write\":true}}}}}}",
+        .{pane_id},
+    );
+    defer testing.allocator.free(local_req);
+    try writeAll(local_peer, try protocol.encode(&buffer, .{ .message_type = .request, .payload = local_req }));
+
+    var local_stream: u64 = 0;
+    var saw_end = false;
+    var deadline = peer.monotonicMs() + 2_000;
+    while (!saw_end and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, local_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                local_stream = jsonU64(parsed.value.object.get("result").?.object, "stream_id").?;
+            },
+            .snapshot_end => saw_end = true,
+            else => {},
+        };
+    }
+    try testing.expect(saw_end and local_stream != 0);
+
+    try runtime.processOutput("\x1b]52;c;SGVsbG8=\x07");
+    service.pumpAllAttachments();
+
+    var saw_clipboard = false;
+    deadline = peer.monotonicMs() + 2_000;
+    while (!saw_clipboard and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, local_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            if (frame.header.message_type != .clipboard) continue;
+            try testing.expectEqual(local_stream, frame.header.stream_id);
+            try testing.expectEqual(@as(u64, 0), frame.header.sequence);
+            const decoded = (try protocol.binary.decode(.clipboard, frame.payload)).clipboard;
+            try testing.expectEqual(protocol.binary.Clipboard.Location.standard, decoded.location);
+            try testing.expectEqual(@as(u8, 1), decoded.count);
+            try testing.expectEqualStrings("Hello", decoded.parts()[0].data);
+            saw_clipboard = true;
+        }
+    }
+    try testing.expect(saw_clipboard);
+
+    // Second peer attaches without clipboard_write (mirror / remote / older client).
+    const mirror_req = try std.fmt.allocPrint(
+        testing.allocator,
+        "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}},\"subscription\":{{\"initial_window_bytes\":65536,\"screen_only\":false,\"compression\":false}}}}}}",
+        .{pane_id},
+    );
+    defer testing.allocator.free(mirror_req);
+    try writeAll(mirror_peer, try protocol.encode(&buffer, .{ .message_type = .request, .payload = mirror_req }));
+
+    saw_end = false;
+    deadline = peer.monotonicMs() + 2_000;
+    while (!saw_end and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, mirror_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            if (frame.header.message_type == .snapshot_end) saw_end = true;
+        }
+    }
+    try testing.expect(saw_end);
+    try testing.expect(runtime.effects.active_view == null);
+
+    // Outputting OSC 52 while the mirror is active delivers CLIPBOARD to neither peer.
+    try runtime.processOutput("\x1b]52;c;V29ybGQ=\x07");
+    service.pumpAllAttachments();
+    var mirror_saw_output = false;
+    deadline = peer.monotonicMs() + 2_000;
+    while (!mirror_saw_output and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, mirror_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            try testing.expect(frame.header.message_type != .clipboard);
+            if (frame.header.message_type == .output) mirror_saw_output = true;
+        }
+    }
+    try testing.expect(mirror_saw_output);
+
+    // Local peer sends input to reclaim active ownership, then receives the next OSC 52.
+    try writeAll(local_peer, try protocol.encode(&buffer, .{
+        .message_type = .input,
+        .stream_id = local_stream,
+        .sequence = 1,
+        .payload = "a",
+    }));
+    var saw_input_ack = false;
+    deadline = peer.monotonicMs() + 2_000;
+    while (!saw_input_ack and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, local_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            try testing.expect(frame.header.message_type != .clipboard);
+            if (frame.header.message_type == .input_ack) saw_input_ack = true;
+        }
+    }
+    try testing.expect(saw_input_ack);
+
+    try runtime.processOutput("\x1b]52;c;T0s=\x07");
+    service.pumpAllAttachments();
+    saw_clipboard = false;
+    deadline = peer.monotonicMs() + 2_000;
+    while (!saw_clipboard and peer.monotonicMs() < deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, local_peer, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| {
+            if (frame.header.message_type != .clipboard) continue;
+            const decoded = (try protocol.binary.decode(.clipboard, frame.payload)).clipboard;
+            try testing.expectEqualStrings("OK", decoded.parts()[0].data);
+            saw_clipboard = true;
+        }
+    }
+    try testing.expect(saw_clipboard);
 }

@@ -35,6 +35,7 @@ final class TemporaryDaemon: @unchecked Sendable {
     private var nextStream: UInt64 = 0
     private var attachedPanes: Set<String> = []
     private var attachSizesByPane: [String: [(cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)]] = [:]
+    private var clipboardOptInByPane: [String: Bool] = [:]
     private var focusCalls = 0
 
     init() throws {
@@ -134,6 +135,12 @@ final class TemporaryDaemon: @unchecked Sendable {
         return attachSizesByPane[paneID] ?? []
     }
 
+    func clipboardOptIn(for paneID: String) -> Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        return clipboardOptInByPane[paneID]
+    }
+
     var focusCount: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -216,6 +223,8 @@ final class TemporaryDaemon: @unchecked Sendable {
             if let paneID = params["pane_id"] as? String {
                 attachedPanes.insert(paneID)
                 recordAttachSize(paneID, params["view_size"] as? [String: Any])
+                let subscription = params["subscription"] as? [String: Any]
+                clipboardOptInByPane[paneID] = (subscription?["clipboard_write"] as? Bool) ?? false
             }
             lock.unlock()
             return ("{\"stream_id\":\(stream),\"epoch\":\(stream)}", nil)

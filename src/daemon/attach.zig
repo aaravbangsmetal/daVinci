@@ -22,6 +22,7 @@ pub const Error = error{
     SnapshotTooSmall,
     SequenceExhausted,
     CompressionRequiresWindow,
+    ClipboardRequiresWindow,
 } || PaneError || subscriptions.Error || std.mem.Allocator.Error;
 
 /// A view's pixel and grid size as it arrives on the wire.
@@ -59,12 +60,15 @@ pub const Options = struct {
     /// The client may accept gzip-compressed snapshot chunks. A transfer that
     /// does not shrink is still sent uncompressed.
     compression: bool = false,
+    /// The client opts in to receiving bounded CLIPBOARD frames while active.
+    clipboard_write: bool = false,
 
     fn validate(self: Options) Error!void {
         if (!self.opted_in) {
-            // Screen-only and compression are opt-in subscription features.
+            // Screen-only, compression and clipboard delivery are opt-in subscription features.
             if (self.screen_only) return error.ScreenOnlyUnsupported;
             if (self.compression) return error.CompressionRequiresWindow;
+            if (self.clipboard_write) return error.ClipboardRequiresWindow;
             return;
         }
         if (self.window < subscriptions.min_window or self.window > subscriptions.max_window)
@@ -132,6 +136,8 @@ pub const Attachment = struct {
     prefix_only: bool = false,
     /// Snapshot chunks are gzip-compressed; `snapshot_length` stays plain.
     compressed: bool = false,
+    /// The client opted in to receiving bounded CLIPBOARD frames while active.
+    clipboard_write: bool = false,
     /// Decompressed snapshot length declared in `SNAPSHOT_BEGIN`.
     snapshot_length: usize,
     next_chunk: usize = 0,
@@ -242,6 +248,7 @@ pub fn begin(
         .snapshot = snapshot,
         .prefix_only = prefix_only,
         .compressed = compressed,
+        .clipboard_write = options.clipboard_write,
         .snapshot_length = plain_length,
     };
 }

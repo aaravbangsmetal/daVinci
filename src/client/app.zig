@@ -31,6 +31,7 @@ pub const Target = struct {
     connector: ?connection.Connector = null,
     attach: ?connection.AttachOptions = null,
     backoff: ?backoff.Options = null,
+    clipboard_write: bool = false,
 };
 
 pub const Error = error{
@@ -85,6 +86,7 @@ pub const App = struct {
             .session_limits = self.options.session_limits,
             .backoff = target.backoff orelse self.options.backoff,
             .resync_backoff = self.options.resync_backoff,
+            .clipboard_write = target.clipboard_write,
         }, target.transport, target.connector);
         errdefer item.deinit();
         try self.connections.append(self.allocator, item);

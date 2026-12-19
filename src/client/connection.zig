@@ -59,6 +59,10 @@ pub const Options = struct {
     initial_window_bytes: u32 = limits.remote_output_window_max,
     catch_up_window_bytes: u32 = limits.remote_output_window_min,
     compression: bool = true,
+    /// Opt in to receiving bounded daemon-to-client CLIPBOARD frames. Only
+    /// local interactive views set this; remote connections and CLI mirrors
+    /// leave it false and never stage clipboard writes.
+    clipboard_write: bool = false,
     handshake_deadline_ms: u64 = limits.handshake_deadline_ms,
     partial_frame_deadline_ms: u64 = limits.partial_frame_deadline_ms,
 };
@@ -157,6 +161,21 @@ const OutgoingFrame = struct {
 
 const event_limit = 256;
 
+/// One owned clipboard write received from a local daemon for an opted-in
+/// view. All part MIME types and payloads live inside `storage`.
+pub const ClipboardWrite = struct {
+    location: binary.Clipboard.Location,
+    count: u8,
+    mime_lens: [binary.Clipboard.parts_max]u16,
+    data_lens: [binary.Clipboard.parts_max]u32,
+    storage: []u8,
+
+    pub fn deinit(self: *ClipboardWrite, allocator: std.mem.Allocator) void {
+        allocator.free(self.storage);
+        self.* = undefined;
+    }
+};
+
 pub const Connection = struct {
     allocator: std.mem.Allocator,
     options: Options,
@@ -205,6 +224,9 @@ pub const Connection = struct {
     ack_queued: bool = false,
     catch_up: bool = false,
     history_requested: bool = false,
+    /// Latest atomic clipboard write staged for this local opted-in view.
+    /// Bounded to one write (<= 64 KiB); newer writes overwrite earlier ones.
+    pending_clipboard: ?ClipboardWrite = null,
 
     pub fn initAt(
         allocator: std.mem.Allocator,
@@ -265,6 +287,7 @@ pub const Connection = struct {
     }
 
     pub fn deinit(self: *Connection) void {
+        self.clearPendingClipboard();
         self.dropTransport();
         self.clearOutgoing();
         self.outgoing.deinit(self.allocator);
@@ -355,6 +378,27 @@ pub const Connection = struct {
         defer self.mirror_mutex.unlock();
         const current = self.session.mirror orelse return out[0..0];
         return try current.title(out);
+    }
+
+    /// Take the latest pending clipboard write, transferring an owned copy to
+    /// the caller. Returns null when none is pending or when this connection
+    /// did not opt in (remote connections and mirrors).
+    pub fn takeClipboard(self: *Connection, allocator: std.mem.Allocator) error{OutOfMemory}!?ClipboardWrite {
+        self.mirror_mutex.lock();
+        defer self.mirror_mutex.unlock();
+        if (!self.options.clipboard_write) return null;
+        var pending = self.pending_clipboard orelse return null;
+        const copy = try allocator.dupe(u8, pending.storage);
+        const result: ClipboardWrite = .{
+            .location = pending.location,
+            .count = pending.count,
+            .mime_lens = pending.mime_lens,
+            .data_lens = pending.data_lens,
+            .storage = copy,
+        };
+        self.pending_clipboard = null;
+        pending.deinit(self.allocator);
+        return result;
     }
 
     /// Scroll the current mirror viewport. Returns false when no mirror
@@ -519,8 +563,13 @@ pub const Connection = struct {
         const previous = self.options.attach;
         self.options.attach = value;
         if (value) |options_attach| {
+            if (previous) |old| {
+                if (old.pane_id != options_attach.pane_id) self.clearPendingClipboard();
+            }
             self.session.pane_id = options_attach.pane_id;
             self.session.view_size = options_attach.view_size;
+        } else {
+            self.clearPendingClipboard();
         }
         if (self.state == .ready) {
             // A live mirror must take a fresh snapshot to apply a new view
@@ -584,6 +633,7 @@ pub const Connection = struct {
         self.deferred_ack = null;
         self.ack_queued = false;
         self.attached_size = .{ .cols = 0, .rows = 0 };
+        self.clearPendingClipboard();
         self.handshake_deadline = now_ms + self.options.handshake_deadline_ms;
         self.session.disconnected();
         self.sendHello(now_ms);
@@ -726,6 +776,7 @@ pub const Connection = struct {
                 const update = self.session.onResync(header.stream_id);
                 try self.handleUpdate(update, now_ms);
             },
+            .clipboard => try self.handleClipboard(frame.payload),
             .event, .input_ack => {},
             .request => return error.UnexpectedRequest,
             else => return error.UnexpectedFrame,
@@ -904,6 +955,7 @@ pub const Connection = struct {
                     self.options.initial_window_bytes,
                 .screen_only = screen_only,
                 .compression = self.options.compression,
+                .clipboard_write = self.options.clipboard_write,
             },
         }).encode(self.allocator) catch return;
         defer self.allocator.free(payload);
@@ -998,6 +1050,7 @@ pub const Connection = struct {
         }
         self.dropTransport();
         self.clearOutgoing();
+        self.clearPendingClipboard();
         self.catch_up = self.session.mirror != null;
         self.session.disconnected();
         self.pending_attach = null;
@@ -1046,6 +1099,44 @@ pub const Connection = struct {
         self.ack_queued = false;
     }
 
+    fn clearPendingClipboard(self: *Connection) void {
+        if (self.pending_clipboard) |*pending| pending.deinit(self.allocator);
+        self.pending_clipboard = null;
+    }
+
+    fn handleClipboard(self: *Connection, payload: []const u8) !void {
+        // Only local connections that opted in accept clipboard frames. Remote
+        // connections and CLI mirrors ignore unsolicited CLIPBOARD frames.
+        if (!self.options.clipboard_write) return;
+        if (!self.session.isLive()) return;
+        const decoded = (binary.decode(.clipboard, payload) catch return error.InvalidClipboard).clipboard;
+
+        var total: usize = 0;
+        for (decoded.parts()) |part| total += part.mime.len + part.data.len;
+        const storage = try self.allocator.alloc(u8, total);
+
+        var pending: ClipboardWrite = .{
+            .location = decoded.location,
+            .count = decoded.count,
+            .mime_lens = @splat(0),
+            .data_lens = @splat(0),
+            .storage = storage,
+        };
+        var offset: usize = 0;
+        for (decoded.parts(), 0..) |part, i| {
+            pending.mime_lens[i] = @intCast(part.mime.len);
+            pending.data_lens[i] = @intCast(part.data.len);
+            @memcpy(storage[offset..][0..part.mime.len], part.mime);
+            offset += part.mime.len;
+            @memcpy(storage[offset..][0..part.data.len], part.data);
+            offset += part.data.len;
+        }
+
+        self.clearPendingClipboard();
+        self.pending_clipboard = pending;
+        self.frame_generation +%= 1;
+    }
+
     fn pushEvent(self: *Connection, event: Event) void {
         if (self.events.items.len == event_limit) {
             _ = self.events.orderedRemove(0);
@@ -1063,7 +1154,7 @@ fn seedForMachine(machine: id.MachineId) u64 {
 
 fn isStreamFrame(message_type: protocol.MessageType) bool {
     return switch (message_type) {
-        .snapshot_begin, .snapshot_chunk, .snapshot_end, .output, .resize, .reset, .exit, .resync => true,
+        .snapshot_begin, .snapshot_chunk, .snapshot_end, .output, .resize, .reset, .exit, .resync, .clipboard => true,
         else => false,
     };
 }
