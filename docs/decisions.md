@@ -1965,3 +1965,16 @@ unfocused paper in dark and 7–9 in light.
 **Reason.** daVinci is a small, new open-source project. Vouching and claim rules made the first contribution feel like paperwork and closed pull requests from people who just wanted to help. Requiring approval before fork CI runs keeps the runners and secrets safe without turning newcomers away.
 
 **Revisit** if review load or spam outgrows one maintainer.
+
+## D84 — Mouse modes in the client frame
+
+**Proposed for contract review.**
+- Append a `uint32_t mouse_modes` field to `davinci_frame` at byte offset 160. The existing 160-byte prefix remains unchanged, the new full size is 168 bytes, and `DAVINCI_CLIENT_ABI_VERSION` stays 1. Consumers check `frame->size` through the end of the field before reading it; old consumers ignore the appended field.
+- Bits 0–2 independently report DECSET 1000, 1002 and 1003 tracking; bit 3 reports SGR encoding DECSET 1006. Tracking and encoding are distinct: 1006 alone does not mean mouse reporting is active. The pointer may use its reporting affordance when any tracking bit is set.
+- Bit 4 marks the state valid. Without it, the producer cannot report the state, and consumers must not infer that tracking is off. With it, set bits are active modes and clear defined bits are inactive. A reset clears the corresponding mode; a full terminal reset clears all four mode bits.
+- Unknown bits are ignored for forward compatibility. The field is a bitset so tracking and encoding state can coexist.
+- This is a C ABI-only contract; network messages and terminal behavior do not change here. Mode extraction and UI behavior are deferred until the contract is reviewed.
+
+**Reason.** The client needs authoritative, frame-consistent mouse state without confusing a mouse encoding mode with reporting being enabled. An explicit validity bit lets the ABI grow before the terminal mirror begins exporting that state.
+
+**Revisit** if the mirror cannot provide a reliable validity boundary or the supported DEC mode set changes.

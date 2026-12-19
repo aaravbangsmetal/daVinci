@@ -72,6 +72,14 @@ pub const Image = terminal.RenderImage;
 pub const color_default: u32 = terminal.render_color_default;
 pub const color_palette: u32 = 0x8000_0000;
 
+pub const mouse_mode_tracking_1000: u32 = 1 << 0;
+pub const mouse_mode_tracking_1002: u32 = 1 << 1;
+pub const mouse_mode_tracking_1003: u32 = 1 << 2;
+pub const mouse_mode_sgr_1006: u32 = 1 << 3;
+pub const mouse_modes_valid: u32 = 1 << 4;
+pub const mouse_tracking_mask: u32 =
+    mouse_mode_tracking_1000 | mouse_mode_tracking_1002 | mouse_mode_tracking_1003;
+
 pub const Frame = extern struct {
     size: usize,
     abi_version: u32,
@@ -100,6 +108,7 @@ pub const Frame = extern struct {
     images: [*c]const Image,
     image_bytes: usize,
     image_data: [*c]const u8,
+    mouse_modes: u32 = 0,
 };
 
 comptime {
@@ -115,6 +124,7 @@ comptime {
     std.debug.assert(@offsetOf(Frame, "size") == 0);
     std.debug.assert(@offsetOf(Frame, "sequence") == 64);
     std.debug.assert(@offsetOf(Frame, "row_ids") == 72);
+    std.debug.assert(@offsetOf(Frame, "mouse_modes") == 160);
     std.debug.assert(@sizeOf(ViewSize) == 16);
     std.debug.assert(@offsetOf(ViewSize, "cols") == 8);
 }
@@ -130,5 +140,9 @@ test "ABI structs have the documented sizes" {
     try testing.expectEqual(@as(usize, 24), @sizeOf(Mouse));
     try testing.expectEqual(@as(usize, 32), @sizeOf(Selection));
     try testing.expectEqual(@as(usize, 24), @sizeOf(SearchResult));
-    try testing.expectEqual(@as(usize, 160), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 168), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 160), @offsetOf(Frame, "mouse_modes"));
+    try testing.expectEqual(@as(u32, 0x7), mouse_tracking_mask);
+    try testing.expectEqual(@as(u32, 0x8), mouse_mode_sgr_1006);
+    try testing.expectEqual(@as(u32, 0x10), mouse_modes_valid);
 }
