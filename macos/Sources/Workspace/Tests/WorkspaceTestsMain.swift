@@ -54,6 +54,7 @@ struct WorkspaceTestsMain {
         splitDividerChecks(reporter)
         windowChromeChecks(reporter)
         paneHeaderChecks(reporter)
+        compactHeaderChecks(reporter)
         resizeStormChecks(reporter)
         performanceChecks(reporter)
         paneFocusChecks(reporter)
@@ -1327,8 +1328,8 @@ struct WorkspaceTestsMain {
             title: "a very long program name",
             subtitle: "~/src/daVinci"
         )
-        // At the narrowest width that still fits the four controls, the text
-        // gives way entirely and the cluster stays inside the header.
+        // At a narrow width that still fits the four controls, the text
+        // gives way and the cluster stays inside the header.
         let narrow = WorkspacePaneCardView(pane: a, style: .standard)
         narrow.frame = NSRect(x: 0, y: 0, width: 140, height: 200)
         narrow.apply(header: longHeader, zoomed: false)
@@ -1338,25 +1339,11 @@ struct WorkspaceTestsMain {
         let narrowFirst = narrowFrames.map(\.minX).min() ?? 0
         let narrowLast = narrowFrames.map(\.maxX).max() ?? 0
         reporter.check(
-            "pane header: truncation keeps the controls clear at the narrowest width",
+            "pane header: truncation keeps the controls clear at a narrow width",
             narrow.areControlsVisible
                 && narrow.headerTitleFrame.maxX <= narrowFirst + 0.5
                 && narrowLast <= narrow.bounds.width - inset + 0.5,
             "title \(narrow.headerTitleFrame), controls \(narrowFrames)"
-        )
-
-        // Below the width that fits the cluster, it starts at the leading
-        // edge and clips at the card instead of spilling into the neighbour.
-        let cramped = WorkspacePaneCardView(pane: a, style: .standard)
-        cramped.frame = NSRect(x: 0, y: 0, width: 80, height: 200)
-        cramped.apply(header: longHeader, zoomed: false)
-        cramped.layoutSubtreeIfNeeded()
-        let crampedFrames = cramped.headerControlFrames.sorted { $0.minX < $1.minX }
-        reporter.check(
-            "pane header: a cramped cluster starts at the leading edge",
-            crampedFrames.count == 4
-                && (crampedFrames.first?.minX ?? -1) >= inset - 0.5,
-            "controls \(crampedFrames)"
         )
 
         // With a little more room the title truncates and still leaves the
@@ -1374,6 +1361,258 @@ struct WorkspaceTestsMain {
                 && snug.headerTitleFrame.maxX
                     <= snugFirst - WorkspaceChrome.current.textGap + 0.5,
             "title \(snug.headerTitleFrame), controls \(snugFrames)"
+        )
+    }
+
+    @MainActor
+    private static func compactHeaderChecks(_ reporter: Reporter) {
+        let saved = WorkspaceChrome.current
+        defer { WorkspaceChrome.current = saved }
+        WorkspaceChrome.current = .fallback
+        let chrome = WorkspaceChrome.current
+        let directIDs = [
+            "pane.header.splitRight", "pane.header.splitDown",
+            "pane.header.zoom", "pane.header.close",
+        ]
+        let overflowIDs = ["pane.header.overflow"]
+        let fullWidth = CGFloat(directIDs.count) * chrome.controlSize
+            + CGFloat(directIDs.count - 1) * chrome.headerControls + 2 * chrome.panePadding
+        let paddedOverflowWidth = chrome.controlSize + 2 * chrome.panePadding
+
+        let size = NSSize(width: 1440, height: 600)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSView(frame: NSRect(origin: .zero, size: size))
+        window.contentView = host
+        let card = WorkspacePaneCardView(pane: id(1), style: .standard)
+        host.addSubview(card)
+        let nextField = NSTextView(frame: NSRect(x: 300, y: 0, width: 100, height: 40))
+        host.addSubview(nextField)
+        var model = WorkspacePaneHeader(
+            title: "A long program title",
+            subtitle: "~/src/a-very-long-directory",
+            progress: WorkspacePaneProgress(state: .indeterminate),
+            shortcuts: [.splitRight: "⌘D", .splitDown: "⇧⌘D", .close: "⌥⌘W"]
+        )
+        var commands: [WorkspacePaneHeaderCommand] = []
+        card.onCommand = { commands.append($0) }
+        card.apply(header: model, zoomed: false)
+
+        func checkLayout(width: CGFloat, identifiers: [String]) {
+            card.frame = NSRect(x: 0, y: 0, width: width, height: 200)
+            card.layoutSubtreeIfNeeded()
+            let buttons = card.headerControlButtons
+            let frames = card.headerControlFrames
+            let installed = allSubviews(of: card)
+                .compactMap { ($0 as? NSButton)?.accessibilityIdentifier() }
+                .filter { $0.hasPrefix("pane.header.") }
+            reporter.check(
+                "compact header: correct native controls at \(width) pt",
+                buttons.compactMap { $0.accessibilityIdentifier() } == identifiers
+                    && Set(installed) == Set(identifiers)
+                    && installed.count == identifiers.count
+                    && (card.headerOverflowMenu != nil) == (identifiers == overflowIDs),
+                "installed \(installed)"
+            )
+            let headerBounds = card.headerFrame.insetBy(dx: -0.5, dy: -0.5)
+            reporter.check(
+                "compact header: complete button frames at \(width) pt",
+                frames.count == identifiers.count
+                    && frames.allSatisfy {
+                        abs($0.width - chrome.controlSize) <= 0.5
+                            && abs($0.height - chrome.controlSize) <= 0.5
+                            && headerBounds.contains($0)
+                    }
+                    && card.areControlsVisible == !identifiers.isEmpty,
+                "header \(card.headerFrame), controls \(frames)"
+            )
+            if let first = frames.first {
+                reporter.check(
+                    "compact header: title and path clear the controls at \(width) pt",
+                    [card.headerTitleFrame, card.headerPathFrame, card.headerMarkFrame].allSatisfy {
+                        $0.isEmpty || $0.maxX <= first.minX + 0.5
+                    }
+                )
+            }
+        }
+
+        // Resize the same card, including the exact fit boundary, the widths
+        // reported in the issue, and widths below the padded menu button.
+        checkLayout(width: 280, identifiers: directIDs)
+        let originalButtons = card.headerControlButtons
+        reporter.check("compact header: a wide header shows the progress mark", !card.headerMarkFrame.isEmpty)
+        checkLayout(width: fullWidth + 1, identifiers: directIDs)
+        checkLayout(width: fullWidth, identifiers: directIDs)
+        reporter.check("compact header: the mark yields at the full-row boundary", card.headerMarkFrame.isEmpty)
+        guard let split = originalButtons.first,
+              let header = allSubviews(of: card).first(where: { $0.accessibilityIdentifier() == "pane.header" })
+        else {
+            reporter.check("compact header: header and full-row focus target exist", false)
+            return
+        }
+        window.makeFirstResponder(split)
+        reporter.check("compact header: direct button has keyboard focus", window.firstResponder === split)
+        checkLayout(width: fullWidth - 1, identifiers: overflowIDs)
+        reporter.check("compact header: focus moves to More", window.firstResponder === card.headerControlButtons.first)
+        checkLayout(width: fullWidth, identifiers: directIDs)
+        reporter.check("compact header: focus returns to the full row", window.firstResponder === split)
+        checkLayout(width: 90, identifiers: overflowIDs)
+        checkLayout(width: 80, identifiers: overflowIDs)
+        checkLayout(width: paddedOverflowWidth, identifiers: overflowIDs)
+        checkLayout(width: paddedOverflowWidth - 1, identifiers: overflowIDs)
+        checkLayout(width: chrome.controlSize, identifiers: overflowIDs)
+        header.nextKeyView = nextField
+        checkLayout(width: chrome.controlSize - 1, identifiers: [])
+        reporter.check("compact header: removing the last control advances focus", window.firstResponder === nextField)
+        checkLayout(width: 0, identifiers: [])
+        checkLayout(width: 80, identifiers: overflowIDs)
+        reporter.check("compact header: reappearing controls preserve focus elsewhere", window.firstResponder === nextField)
+
+        guard let overflow = card.headerControlButtons.first,
+              let menu = card.headerOverflowMenu else {
+            reporter.check("compact header: overflow control and menu exist", false)
+            return
+        }
+        let center = NSPoint(x: overflow.bounds.midX, y: overflow.bounds.midY)
+        let hitPoint = overflow.convert(center, to: host)
+        let screenPoint = window.convertPoint(toScreen: overflow.convert(center, to: nil))
+        reporter.check(
+            "compact header: mouse and accessibility hit tests reach More",
+            card.hitTest(hitPoint) === overflow
+                && (header.accessibilityHitTest(screenPoint) as? NSButton) === overflow
+        )
+        reporter.check(
+            "compact header: overflow button has an accessible name and the token symbol size",
+            overflow.accessibilityLabel() == "More Pane Controls"
+                && overflow.toolTip == "More Pane Controls"
+                && overflow.isAccessibilityElement()
+                && overflow.action != nil
+                && card.headerControlSymbolSizes == [chrome.symbolPointSize]
+                && card.accessibilityLabel()?.contains(model.title) == true
+        )
+        func overflowCountInNavigation() -> Int {
+            let children = header.accessibilityChildrenInNavigationOrder()?.map { $0 as Any }
+                ?? header.accessibilityChildren() ?? []
+            return NSAccessibility.unignoredChildren(from: children)
+                .filter { ($0 as? NSButton) === overflow }.count
+        }
+        reporter.check(
+            "compact header: accessibility navigation offers More once as a button",
+            overflowCountInNavigation() == 1 && overflow.accessibilityRole() == .button
+        )
+        reporter.check(
+            "compact header: overflow menu offers every direct command",
+            menu.items.map(\.title) == ["Split Right", "Split Down", "Zoom Pane", "Close"]
+                && menu.items.allSatisfy(\.isEnabled)
+                && menu.items.last?.toolTip == "Close (⌥⌘W)"
+        )
+        for index in menu.items.indices {
+            menu.performActionForItem(at: index)
+        }
+        reporter.check(
+            "compact header: menu actions use the existing command handler",
+            commands == [.splitRight, .splitDown, .toggleZoom, .close]
+        )
+
+        card.setFocus(false, showsFocus: true, animated: false)
+        reporter.check(
+            "compact header: unrevealed controls leave the mouse hit to the header",
+            !card.areControlsVisible && card.hitTest(hitPoint) === header
+        )
+        card.setHeaderHoveredForCheck(true)
+        reporter.check(
+            "compact header: hover reveals the overflow button",
+            card.areControlsVisible && overflow.contentTintColor == .labelColor
+        )
+        card.setHeaderHoveredForCheck(false)
+        reporter.check("compact header: leaving hover hides controls", !card.areControlsVisible)
+        card.headerControlsAlways = true
+        reporter.check("compact header: always-show reveals controls", card.areControlsVisible)
+        card.headerControlsAlways = false
+        card.setFocus(true, showsFocus: true, animated: false)
+
+        model.closeEnabled = false
+        card.apply(header: model, zoomed: true)
+        reporter.check(
+            "compact header: menu reflects zoom and disabled Close",
+            menu.items.map(\.title) == ["Split Right", "Split Down", "Restore Pane", "Close"]
+                && menu.items.last?.isEnabled == false
+        )
+        if let close = menu.items.last, let action = close.action {
+            _ = NSApp.sendAction(action, to: close.target, from: close)
+        }
+        reporter.check(
+            "compact header: disabled Close cannot dispatch its command",
+            commands == [.splitRight, .splitDown, .toggleZoom, .close]
+        )
+
+        checkLayout(width: fullWidth, identifiers: directIDs)
+        reporter.check(
+            "compact header: widening removes More from accessibility navigation",
+            overflowCountInNavigation() == 0
+        )
+        reporter.check(
+            "compact header: widening restores the original button states",
+            card.headerControlButtons.count == originalButtons.count
+                && zip(card.headerControlButtons, originalButtons).allSatisfy { $0.0 === $0.1 }
+                && card.headerControlButtons.last?.isEnabled == false
+                && card.headerControlButtons.dropLast().last?.accessibilityLabel() == "Restore Pane"
+        )
+        model.closeEnabled = true
+        card.apply(header: model, zoomed: false)
+        checkLayout(width: 90, identifiers: overflowIDs)
+        reporter.check(
+            "compact header: shrinking again restores the enabled menu",
+            card.headerOverflowMenu?.items.map(\.title) == ["Split Right", "Split Down", "Zoom Pane", "Close"]
+                && card.headerOverflowMenu?.items.last?.isEnabled == true
+        )
+
+        // The first card reserves the space used by the system window buttons.
+        card.titleLeading = 80
+        checkLayout(width: fullWidth, identifiers: overflowIDs)
+        reporter.check(
+            "compact header: overflow clears the window button area",
+            card.headerControlFrames.first.map { $0.minX >= card.titleLeading } == true
+        )
+        checkLayout(width: 90, identifiers: [])
+        checkLayout(width: 280, identifiers: directIDs)
+        reporter.check("compact header: widening restores the progress mark", !card.headerMarkFrame.isEmpty)
+
+        // A freshly restored session splits each successive pane to the
+        // right. Its deepest splits can be cramped even at the default width.
+        var layout = SplitLayout(pane: id(1))
+        for value in UInt64(2)...5 {
+            _ = try! layout.split(
+                id(value - 1), direction: .right,
+                newPane: id(value), splitID: id(100 + value)
+            )
+        }
+        let workspace = SplitWorkspaceView(frame: NSRect(origin: .zero, size: size), splitLayout: layout)
+        workspace.isAutomaticResizeDraining = false
+        workspace.minimumPaneWidth = 280
+        workspace.minimumPaneHeight = 160
+        workspace.headerControlsAlways = true
+        workspace.cardStyle = .standard
+        workspace.headerProvider = { _ in WorkspacePaneHeader(title: "A long restored title") }
+        window.contentView = workspace
+        workspace.layoutSubtreeIfNeeded()
+        let cards = layout.paneIDs.compactMap { workspace.paneCard($0) }
+        let cramped = cards.filter { $0.bounds.width < fullWidth && $0.bounds.width >= chrome.controlSize }
+        reporter.check(
+            "compact header: nested restored layout uses complete overflow buttons",
+            cards.count == 5 && !cramped.isEmpty && cramped.allSatisfy {
+                $0.headerControlButtons.compactMap { $0.accessibilityIdentifier() } == overflowIDs
+                    && $0.headerControlFrames.count == 1
+                    && $0.headerFrame.insetBy(dx: -0.5, dy: -0.5).contains($0.headerControlFrames[0])
+                    && $0.areControlsVisible
+            },
+            "card widths \(cards.map { $0.bounds.width })"
         )
     }
 

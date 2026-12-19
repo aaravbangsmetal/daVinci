@@ -1093,10 +1093,11 @@ settles in about 0.4 s; the token is the pace people perceive.
   - Title, path and the control cluster use Auto Layout inside the header,
     so the text truncates before it can touch the controls. The header view
     itself stays frame-placed by the card.
-- Controls, leading to trailing: Split Right (`rectangle.split.2x1`), Split
-  Down (`rectangle.split.1x2`), Zoom and Close (`xmark`). There is no capsule
-  and no More button. Each is a plain `NSButton` of `Height.paneControl` (22),
-  `Icon.paneControl` (11) and `Space.headerControls` (2) apart:
+- When the full row fits, controls are, leading to trailing: Split Right
+  (`rectangle.split.2x1`), Split Down (`rectangle.split.1x2`), Zoom and Close
+  (`xmark`). There is no capsule. Each is a plain `NSButton` of
+  `Height.paneControl` (22), `Icon.paneControl` (11) and
+  `Space.headerControls` (2) apart:
   - At rest the glyph is `secondaryLabelColor` and there is no fill. On hover
     or press the glyph is `labelColor` over a circular fill of
     `Radius.capsule(height:)` (height / 2). The fill is the card's live
@@ -1106,10 +1107,11 @@ settles in about 0.4 s; the token is the pace people perceive.
     change flows through without a new colour. Increase Contrast uses the
     stronger token steps. The pointer is re-read after layout, a key-window
     change and an action, so a moved or hidden control never keeps a fill.
-  - When the window has one pane the Close control stays visible but
-    `isEnabled = false`: its glyph is `textQuaternary`, it takes no hover or
-    press fill and no action, and VoiceOver reads it as dimmed. A second pane
-    enables it again. The menu and ⌘W still close the window.
+  - When the window has one pane Close is present but `isEnabled = false` in
+    the full row or the compact menu. Its button glyph is `textQuaternary`,
+    it takes no hover or press fill and no action, and VoiceOver reads it as
+    dimmed. A second pane enables it again. The menu and ⌘W still close the
+    window.
   - Zoom uses `arrow.up.left.and.arrow.down.right`; while the pane is zoomed
     it uses `arrow.down.right.and.arrow.up.left` and its tooltip and
     accessibility label become "Restore Pane".
@@ -1119,17 +1121,32 @@ settles in about 0.4 s; the token is the pace people perceive.
   - Each control carries an accessibility label and a tooltip with its
     bound shortcut from the shortcut registry.
   - Visible on the focused pane and on hover.
+  - **Provisional compact header for #353, pending maintainer confirmation.**
+    When a cramped layout cannot fit all four controls with their spacing and
+    padding (118 pt at the current tokens, plus any extra window-button
+    clearance), replace the row with one native `NSButton` (`ellipsis`,
+    accessibility label "More Pane Controls"). The button opens an `NSMenu`
+    with Split Right, Split Down, Zoom Pane (Restore Pane while zoomed) and
+    Close, using the same actions and enabled states. It uses the existing
+    control size, symbol and hover/press treatment and the same focus, hover
+    and always-show behavior. Text and the leading mark yield to the available
+    space. Reduce the control inset when necessary to fit one whole button,
+    respecting any space reserved for the standard window buttons. If even
+    one button cannot fit, the application menus and shortcuts remain
+    available. Widening the pane restores the full row. The header's
+    right-click menu continues to offer Zoom Pane and New Window.
 - "Pane material" (Glass by default, Paper the alternative) is one real
   setting. Reduce Transparency and Increase Contrast force Paper. The old
   `pane.translucent` boolean is read as Glass while existing files migrate.
 - A pane's layout slot keeps `Size.paneMinimumWidth` (280) and
   `Height.paneMinimumHeight` (160). The two axes are separate: a left/right
   split clamps width and a stacked split clamps height. The width fits the
-  four 22 pt controls (94 with spacing and padding) and about 30 terminal
+  four 22 pt controls (94 with spacing, 118 with padding) and about 30 terminal
   columns; the height fits the header, the content gap, padding and about six
   rows. When a split is too small for two minimums, the divider keeps the
-  model's 0.05–0.95 range so it still moves. The clamped placements are the
-  sizes the daemon receives; no pane is committed below the minimum.
+  model's 0.05–0.95 range so it still moves. Such a split can place panes below
+  the normal minimum, so the header's compact behavior follows the actual
+  card width. The daemon receives sizes derived from the clamped placements.
 - The pane token metrics live in `DesignTokens.Space`, `Radius.pane`,
   `Height.paneHeader` and `Size.paneMinimumWidth`; the app installs them into
   the workspace at launch.

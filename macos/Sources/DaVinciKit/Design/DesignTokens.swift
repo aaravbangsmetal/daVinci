@@ -344,8 +344,9 @@ public enum DesignTokens {
         public static let settingsStatusTile: CGFloat = 28
         /// The connection dot in a Remote Hosts row.
         public static let settingsStatusDot: CGFloat = 7
-        /// A pane's layout slot must keep this width: the four 26 pt header
-        /// controls need 136 pt, and about 30 terminal columns stay readable.
+        /// A pane's normal layout slot minimum. The four 22 pt header controls
+        /// need 118 pt with spacing and padding, and about 30 terminal columns
+        /// stay readable.
         public static let paneMinimumWidth: CGFloat = 280
         /// The default window content size and the smallest it can be dragged.
         public static let windowDefault = NSSize(width: 1440, height: 860)

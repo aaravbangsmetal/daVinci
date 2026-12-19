@@ -1035,7 +1035,7 @@ final class WorkspacePaneCardView: NSView {
     /// The header's kind mark in the card's coordinates, for checks.
     var headerMarkFrame: NSRect { convert(header.markFrame, from: header) }
     /// The header's frame in the card's coordinates, for checks.
-    var headerFrame: NSRect { header.frame }
+    var headerFrame: NSRect { convert(header.bounds, from: header) }
     /// The pane's content inset, so a check can confirm the grid clears the
     /// header.
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }
@@ -1179,6 +1179,8 @@ final class WorkspacePaneCardView: NSView {
     }
     /// The header's right-click menu, for checks.
     var headerContextMenu: NSMenu { header.contextMenuForTesting }
+    /// The compact header's command menu, for checks.
+    var headerOverflowMenu: NSMenu? { header.overflowMenuForTesting }
     /// The path label's tooltip, for checks.
     var headerPathToolTip: String? { header.pathToolTip }
     /// The path label's frame in the card's coordinates, for checks.
@@ -1690,12 +1692,18 @@ private struct ProgressRingView: View {
 /// Controls show on the active pane and while the pointer is over the pane.
 @MainActor
 private final class WorkspacePaneHeaderView: NSView {
+    private enum ControlPresentation: Equatable {
+        case full
+        case overflow
+        case none
+    }
+
     var onCommand: ((WorkspacePaneHeaderCommand) -> Void)?
     var onActivate: (() -> Void)?
     var padding: CGFloat = 12 {
         didSet {
             guard padding != oldValue else { return }
-            updateControlAnchors(force: true)
+            updateControlAnchors()
             needsUpdateConstraints = true
         }
     }
@@ -1704,7 +1712,7 @@ private final class WorkspacePaneHeaderView: NSView {
     var titleLeading: CGFloat = 12 {
         didSet {
             guard titleLeading != oldValue else { return }
-            updateControlAnchors(force: true)
+            updateControlAnchors()
             needsUpdateConstraints = true
         }
     }
@@ -1731,9 +1739,18 @@ private final class WorkspacePaneHeaderView: NSView {
         rootView: AnyView(ProgressRingView(model: ringModel))
     )
     private let controlStack: NSStackView
-    private let buttons: [NSButton]
-    private var zoomButton: NSButton { buttons[2] }
-    private var closeButton: NSButton { buttons[3] }
+    private let buttons: [HeaderButton]
+    private let overflowButton: HeaderButton
+    private var zoomButton: HeaderButton { buttons[2] }
+    private var closeButton: HeaderButton { buttons[3] }
+    private var presentation: ControlPresentation = .none
+    private var presentedButtons: [HeaderButton] {
+        switch presentation {
+        case .full: buttons
+        case .overflow: [overflowButton]
+        case .none: []
+        }
+    }
     private var isHovering = false
     private var isActive = true
     private var zoomed = false
@@ -1787,8 +1804,7 @@ private final class WorkspacePaneHeaderView: NSView {
     /// The card's live paper, so a control's fill follows a tone change.
     var paperColor: NSColor = .textBackgroundColor {
         didSet {
-            for button in buttons {
-                guard let button = button as? HeaderButton else { continue }
+            for button in buttons + [overflowButton] {
                 button.paperColor = paperColor
                 button.updateFill()
             }
@@ -1796,17 +1812,18 @@ private final class WorkspacePaneHeaderView: NSView {
     }
     private let clusterWidth: CGFloat
     private var markSlotWidth: CGFloat = 0
-    private var usesTrailingAnchor = true
     private var reservesMark = true
     private var markLeading: NSLayoutConstraint?
     private var markWidth: NSLayoutConstraint?
     private var textLeading: NSLayoutConstraint?
     private var textAfterMark: NSLayoutConstraint?
-    private var controlsLeading: NSLayoutConstraint?
+    private var textTrailing: NSLayoutConstraint?
     private var controlsTrailing: NSLayoutConstraint?
+    private var controlsWidth: NSLayoutConstraint?
 
     private lazy var contextMenu: NSMenu = makeContextMenu()
     private var zoomMenuItem: NSMenuItem? { contextMenu.item(at: 0) }
+    private lazy var overflowMenu: NSMenu = makeOverflowMenu()
 
     init() {
         let chrome = WorkspaceChrome.current
@@ -1832,10 +1849,15 @@ private final class WorkspacePaneHeaderView: NSView {
         )
         let allButtons = [splitRight, splitDown, zoom, close]
         buttons = allButtons
+        overflowButton = Self.makeButton(
+            symbol: "ellipsis",
+            label: "More Pane Controls",
+            identifier: "pane.header.overflow"
+        )
         clusterWidth = CGFloat(allButtons.count) * chrome.controlSize
             + CGFloat(allButtons.count - 1) * chrome.headerControls
 
-        controlStack = NSStackView(views: allButtons)
+        controlStack = NSStackView()
         controlStack.orientation = .horizontal
         controlStack.alignment = .centerY
         controlStack.spacing = chrome.headerControls
@@ -1844,6 +1866,7 @@ private final class WorkspacePaneHeaderView: NSView {
         controlStack.setContentHuggingPriority(.required, for: .horizontal)
         controlStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         controlStack.setAccessibilityElement(false)
+        controlStack.isHidden = true
 
         super.init(frame: .zero)
 
@@ -1945,10 +1968,14 @@ private final class WorkspacePaneHeaderView: NSView {
             (splitDown, #selector(splitDownPressed(_:))),
             (zoom, #selector(zoomPressed(_:))),
             (close, #selector(closePressed(_:))),
+            (overflowButton, #selector(overflowPressed(_:))),
         ] {
             button.target = self
             button.action = action
         }
+        // Expose the same button that the compact header returns from accessibilityHitTest.
+        overflowButton.setAccessibilityElement(true)
+        overflowButton.setAccessibilityRole(.button)
 
         markLeading = markHost.leadingAnchor.constraint(
             equalTo: leadingAnchor,
@@ -1963,10 +1990,6 @@ private final class WorkspacePaneHeaderView: NSView {
             equalTo: markHost.trailingAnchor,
             constant: chrome.titleMark
         )
-        controlsLeading = controlStack.leadingAnchor.constraint(
-            equalTo: leadingAnchor,
-            constant: padding
-        )
         controlsTrailing = controlStack.trailingAnchor.constraint(
             equalTo: trailingAnchor,
             constant: -padding
@@ -1975,16 +1998,16 @@ private final class WorkspacePaneHeaderView: NSView {
         markWidth?.isActive = true
         controlsTrailing?.isActive = true
 
-        // The text yields to the cluster, so the two never overlap. The
-        // cluster keeps its button count, control size and spacing exactly.
-        let textTrailing = textStack.trailingAnchor.constraint(
+        // The text yields to whichever controls fit inside the header.
+        textTrailing = textStack.trailingAnchor.constraint(
             lessThanOrEqualTo: controlStack.leadingAnchor,
             constant: -chrome.textGap
         )
-        textTrailing.priority = NSLayoutConstraint.Priority(rawValue: 999)
-        textTrailing.isActive = true
+        textTrailing?.priority = NSLayoutConstraint.Priority(rawValue: 999)
+        textTrailing?.isActive = true
 
-        controlStack.widthAnchor.constraint(equalToConstant: clusterWidth).isActive = true
+        controlsWidth = controlStack.widthAnchor.constraint(equalToConstant: 0)
+        controlsWidth?.isActive = true
         controlStack.heightAnchor.constraint(equalToConstant: chrome.controlSize).isActive = true
 
         NSLayoutConstraint.activate([
@@ -1994,7 +2017,7 @@ private final class WorkspacePaneHeaderView: NSView {
         ])
 
         updateMark()
-        updateControlAnchors(force: true)
+        updateControlAnchors()
         updateControls(animated: false)
     }
 
@@ -2052,13 +2075,38 @@ private final class WorkspacePaneHeaderView: NSView {
         return menu
     }
 
+    private func makeOverflowMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for button in buttons {
+            let item = NSMenuItem(
+                title: button.accessibilityLabel() ?? "",
+                action: button.action,
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.isEnabled = button.isEnabled
+            item.toolTip = button.toolTip
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// The menu uses the current button labels, actions and availability,
+    /// including Restore Pane and the disabled Close on a single pane.
+    private func updateOverflowMenu() {
+        for (item, button) in zip(overflowMenu.items, buttons) {
+            item.title = button.accessibilityLabel() ?? ""
+            item.isEnabled = button.isEnabled
+            item.toolTip = button.toolTip
+        }
+    }
+
     override var isFlipped: Bool { true }
 
     override func updateConstraints() {
         markLeading?.constant = titleLeading
         textLeading?.constant = titleLeading
-        controlsLeading?.constant = padding
-        controlsTrailing?.constant = -padding
         super.updateConstraints()
     }
 
@@ -2068,31 +2116,79 @@ private final class WorkspacePaneHeaderView: NSView {
         needsUpdateConstraints = true
     }
 
-    /// The cluster follows the trailing edge while it fits beside the padding.
-    /// Below that it starts at the leading edge and clips at the card, so it
-    /// never spills over the neighbouring pane. The mark is dropped before
-    /// the cluster.
-    private func updateControlAnchors(force: Bool = false) {
-        let fits = bounds.width >= padding * 2 + clusterWidth
-        let markWidthValue = markSlotWidth
-        // Keep a readable title slot beside the cluster; below that, drop the
-        // leading slot so the title can use the leading padding. With no
-        // progress, program icon or browser globe, the slot is already gone.
-        let titleMinimum = WorkspaceChrome.current.controlSize
-        let reserves = markWidthValue > 0 && fits
-            && bounds.width >= titleLeading + markWidthValue
-                + WorkspaceChrome.current.titleMark + clusterWidth
-                + WorkspaceChrome.current.textGap + titleMinimum
-        guard force || fits != usesTrailingAnchor || reserves != reservesMark else { return }
-        usesTrailingAnchor = fits
-        reservesMark = reserves
-        controlsTrailing?.isActive = fits
-        controlsLeading?.isActive = !fits
-        markLeading?.isActive = reserves
-        markWidth?.constant = markWidthValue
-        markHost.isHidden = !reserves
-        textAfterMark?.isActive = reserves
-        textLeading?.isActive = !reserves
+    /// Keep the full cluster when it fits. A cramped split can fall below the
+    /// pane minimum, so use one menu button and yield the padding if needed.
+    /// The first pane must also leave room for the system window buttons.
+    private func updateControlAnchors() {
+        let chrome = WorkspaceChrome.current
+        let size = chrome.controlSize
+        let windowButtonClearance = titleLeading > padding ? titleLeading : 0
+        let available = bounds.width - windowButtonClearance
+        let nextPresentation: ControlPresentation
+        let controlWidth: CGFloat
+        let trailingInset: CGFloat
+        let fullWidth = max(titleLeading, padding) + clusterWidth + padding
+        if bounds.height >= size && bounds.width >= fullWidth {
+            nextPresentation = .full
+            controlWidth = clusterWidth
+            trailingInset = padding
+        } else if bounds.height >= size && available >= size {
+            nextPresentation = .overflow
+            controlWidth = size
+            trailingInset = min(padding, (available - size) / 2)
+        } else {
+            nextPresentation = .none
+            controlWidth = 0
+            trailingInset = min(padding, bounds.width)
+        }
+
+        if nextPresentation != presentation {
+            let focusWindow = presentedButtons.contains { $0 === window?.firstResponder } ? window : nil
+            if presentation == .overflow { overflowMenu.cancelTracking() }
+            // Resign while the old button is still in the responder chain.
+            focusWindow?.makeFirstResponder(nil)
+            controlsWidth?.isActive = false
+            for button in presentedButtons {
+                button.setPressed(false)
+                controlStack.removeArrangedSubview(button)
+                button.removeFromSuperview()
+            }
+            presentation = nextPresentation
+            controlsWidth?.constant = controlWidth
+            for button in presentedButtons {
+                controlStack.addArrangedSubview(button)
+            }
+            controlsWidth?.isActive = true
+            controlStack.isHidden = presentation == .none
+            if let focusWindow {
+                let replacement: NSView? = presentedButtons.first { $0.isEnabled && $0.acceptsFirstResponder }
+                focusWindow.makeFirstResponder(replacement ?? nextValidKeyView)
+            }
+            if presentation == .overflow { updateOverflowMenu() }
+            updateControls(animated: false)
+        }
+        controlsTrailing?.constant = -trailingInset
+
+        let textGap = presentation == .none ? 0 : chrome.textGap
+        let textEnd = bounds.width - trailingInset - controlWidth - textGap
+        let textWidth = textEnd - titleLeading
+        reservesMark = markSlotWidth > 0
+            && textWidth >= markSlotWidth + chrome.titleMark + size
+        markWidth?.constant = markSlotWidth
+        markHost.isHidden = !reservesMark
+        if reservesMark {
+            textLeading?.isActive = false
+            textAfterMark?.isActive = true
+        } else {
+            textAfterMark?.isActive = false
+            textLeading?.isActive = true
+        }
+        // At the fit boundary there may be no room even for the text stack's
+        // own spacing. The pane card's accessibility label still names it.
+        let showsText = textWidth > chrome.titleToPath
+        textStack.isHidden = !showsText
+        textTrailing?.constant = -textGap
+        textTrailing?.isActive = showsText
         syncActivityAnimation()
     }
 
@@ -2325,7 +2421,7 @@ private final class WorkspacePaneHeaderView: NSView {
         let value = max(0, width)
         guard abs(value - markSlotWidth) > 0.01 else { return }
         markSlotWidth = value
-        updateControlAnchors(force: true)
+        updateControlAnchors()
     }
 
     private func syncActivityAnimation() {
@@ -2365,7 +2461,7 @@ private final class WorkspacePaneHeaderView: NSView {
         } else if previousTitle != model.title, progress != nil {
             updateProgressAccessibilityLabel()
         }
-        (closeButton as? HeaderButton)?.setHeaderEnabled(model.closeEnabled)
+        closeButton.setHeaderEnabled(model.closeEnabled)
         self.zoomed = zoomed
         zoomMenuItem?.state = zoomed ? .on : .off
         let zoomTitle = zoomed ? "Restore Pane" : "Zoom Pane"
@@ -2385,6 +2481,7 @@ private final class WorkspacePaneHeaderView: NSView {
         ] {
             button.toolTip = Self.tooltip(label, model.shortcuts[command])
         }
+        if presentation == .overflow { updateOverflowMenu() }
         needsLayout = true
     }
 
@@ -2406,8 +2503,8 @@ private final class WorkspacePaneHeaderView: NSView {
     /// tracking areas call the same tint change.
     func setHoverPreviewForCheck(_ hovered: Bool) {
         setHovering(hovered)
-        for button in buttons {
-            (button as? HeaderButton)?.setHoverPreview(hovered)
+        for button in presentedButtons {
+            button.setHoverPreview(hovered)
         }
     }
 
@@ -2422,15 +2519,20 @@ private final class WorkspacePaneHeaderView: NSView {
     /// Code-level press for the offscreen evidence renders. It marks the first
     /// control so the render shows the pressed fill next to the resting ones.
     func setPressedPreviewForCheck(_ pressed: Bool) {
-        (buttons.first as? HeaderButton)?.setPressed(pressed)
+        presentedButtons.first?.setPressed(pressed)
     }
 
     /// The right-click menu on the header, for checks.
     var contextMenuForTesting: NSMenu { contextMenu }
 
+    var overflowMenuForTesting: NSMenu? {
+        presentation == .overflow ? overflowMenu : nil
+    }
+
     /// One control's rounded-layer fill, for checks.
     func controlLayerFill(at index: Int) -> NSColor? {
-        guard buttons.indices.contains(index), let fill = buttons[index].layer?.backgroundColor else {
+        let controls = presentedButtons
+        guard controls.indices.contains(index), let fill = controls[index].layer?.backgroundColor else {
             return nil
         }
         return NSColor(cgColor: fill)
@@ -2438,16 +2540,19 @@ private final class WorkspacePaneHeaderView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        for button in buttons {
-            (button as? HeaderButton)?.updateFill()
+        for button in buttons + [overflowButton] {
+            button.updateFill()
         }
     }
 
-    var controlsVisible: Bool { showsControlsAlways || isActive || isHovering }
+    var controlsVisible: Bool {
+        presentation != .none && (showsControlsAlways || isActive || isHovering)
+    }
 
     /// The title label's visible frame, for checks. A label's cell insets its
     /// drawing two points inside the view, so the alignment rect is the text.
     var titleFrame: NSRect {
+        guard !textStack.isHidden else { return .zero }
         let rect = titleLabel.alignmentRect(forFrame: titleLabel.bounds)
         return convert(rect, from: titleLabel)
     }
@@ -2471,18 +2576,20 @@ private final class WorkspacePaneHeaderView: NSView {
         return convert(rect, from: visible)
     }
     /// The path label's frame, for checks.
-    var pathFrame: NSRect { convert(subtitleLabel.bounds, from: subtitleLabel) }
+    var pathFrame: NSRect {
+        textStack.isHidden ? .zero : convert(subtitleLabel.bounds, from: subtitleLabel)
+    }
     /// The path label's tooltip, for checks.
     var pathToolTip: String? { subtitleLabel.toolTip }
-    /// The four controls, for checks.
-    var controlButtons: [NSButton] { buttons }
+    /// The controls currently installed in the stack, for checks.
+    var controlButtons: [NSButton] { presentedButtons }
     /// The configured symbol size of each control, for checks.
     var controlSymbolPointSizes: [CGFloat] {
-        buttons.map { ($0 as? HeaderButton)?.symbolPointSize ?? 0 }
+        presentedButtons.map(\.symbolPointSize)
     }
     /// The controls' frames in the header's coordinates, for checks.
     var controlFrames: [NSRect] {
-        buttons.map { convert($0.bounds, from: $0) }
+        presentedButtons.map { convert($0.bounds, from: $0) }
     }
 
     private func updateControls(animated: Bool) {
@@ -2553,9 +2660,12 @@ private final class WorkspacePaneHeaderView: NSView {
     /// screen coordinates; the rest of the empty row stays the header for
     /// drags.
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        if let button = buttons.first(where: { $0.accessibilityFrame().contains(point) }) {
-            return button
+        guard Thread.isMainThread else { return super.accessibilityHitTest(point) }
+        // AppKit's synchronous accessibility override is nonisolated.
+        let button = MainActor.assumeIsolated {
+            presentedButtons.first { $0.accessibilityFrame().contains(point) }
         }
+        if let button { return button }
         return super.accessibilityHitTest(point)
     }
 
@@ -2578,7 +2688,7 @@ private final class WorkspacePaneHeaderView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         guard controlsVisible else { return self }
-        if buttons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
+        if presentedButtons.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
             return hit
         }
         return self
@@ -2587,7 +2697,21 @@ private final class WorkspacePaneHeaderView: NSView {
     @objc private func splitRightPressed(_ sender: Any?) { onCommand?(.splitRight) }
     @objc private func splitDownPressed(_ sender: Any?) { onCommand?(.splitDown) }
     @objc private func zoomPressed(_ sender: Any?) { onCommand?(.toggleZoom) }
-    @objc private func closePressed(_ sender: Any?) { onCommand?(.close) }
+    @objc private func closePressed(_ sender: Any?) {
+        guard closeButton.isEnabled else { return }
+        onCommand?(.close)
+    }
+    @objc private func overflowPressed(_ sender: Any?) {
+        guard presentation == .overflow, overflowButton.window != nil else { return }
+        updateOverflowMenu()
+        let bounds = overflowButton.bounds
+        let bottom = overflowButton.isFlipped ? bounds.maxY : bounds.minY
+        _ = overflowMenu.popUp(
+            positioning: nil,
+            at: NSPoint(x: bounds.minX, y: bottom),
+            in: overflowButton
+        )
+    }
     @objc private func toggleZoomFromMenu(_ sender: Any?) { onCommand?(.toggleZoom) }
     @objc private func newWindowFromMenu(_ sender: Any?) { onCommand?(.newWindow) }
 }
