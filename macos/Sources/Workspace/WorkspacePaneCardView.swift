@@ -1923,6 +1923,8 @@ private final class WorkspacePaneHeaderView: NSView {
             button.target = self
             button.action = action
         }
+        // Expose the same button that the compact header returns from accessibilityHitTest.
+        overflowButton.setAccessibilityElement(true)
 
         markLeading = markHost.leadingAnchor.constraint(
             equalTo: leadingAnchor,
@@ -2607,9 +2609,12 @@ private final class WorkspacePaneHeaderView: NSView {
     /// screen coordinates; the rest of the empty row stays the header for
     /// drags.
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        if let button = presentedButtons.first(where: { $0.accessibilityFrame().contains(point) }) {
-            return button
+        guard Thread.isMainThread else { return super.accessibilityHitTest(point) }
+        // AppKit's synchronous accessibility override is nonisolated.
+        let button = MainActor.assumeIsolated {
+            presentedButtons.first { $0.accessibilityFrame().contains(point) }
         }
+        if let button { return button }
         return super.accessibilityHitTest(point)
     }
 
