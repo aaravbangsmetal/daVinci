@@ -82,35 +82,48 @@ For a UI change:
 `NSApplication` and renders the real views offscreen at 2× into sRGB bitmaps,
 in dark and light. Each view is hosted in a borderless window that is never
 ordered on screen, so no Screen Recording permission is needed. PNGs go to
-`--out`, default `.context/design-shots/current/`:
+`--out`, default `.context/design-shots/current/`. Every name ends in `-dark`
+or `-light`:
 
 | File | View |
 |---|---|
-| `tabstrip-900-*.png`, `tabstrip-1470-*.png` | `TabStripView`, 900×52 and 1470×52, two tabs on the `frame` band |
-| `pane-focused-*.png`, `pane-unfocused-*.png` | `WorkspacePaneCardView`, 600×400 |
-| `palette-*.png` | the command palette's content view, taken from a panel that is never shown |
+| `window-1-pane`, `window-2-panes` to `window-5-panes`, `window` | the workspace window with one to five panes; `window` repeats the three-pane one |
+| `window-3-panes-paper`, `window-fullscreen-1470` | the same window with the Paper material, and in full screen |
+| `split-limits-before`, `split-limits-after` | a split before and after the pane minimums apply |
+| `pane-focused`, `pane-unfocused`, `pane-hovered`, `pane-pressed`, `pane-increase-contrast`, `pane-translucent` | one `WorkspacePaneCardView` in each state |
+| `pane-progress`, `pane-determinate`, `pane-determinate-70` | the pane header's progress indicator: spinner, 40 % and 70 % |
+| `pane-program-progress`, `pane-program-icon`, `pane-program-shell`, `pane-program-bare` | the pane header's program mark |
+| `pane-placeholder`, `glass-black`, `glass-white`, `terminal-band` | an empty pane, the glass pane over black and white, and terminal cell backgrounds |
+| `quick-connect-open`, `quick-connect-result`, `quick-connect-hover`, `quick-connect-invalid` | the Quick Connect panel in each state |
+| `palette`, `find-bar`, `find-match` | the Finder (⌘K) panel, the find bar and a highlighted match |
+| `rename-sheet`, `rename-panel-beside-host`, `about`, `first-run` | the rename sheet, the rename panel beside Quick Connect, About and the first-run view |
+| `connection-toast`, `undo-toast`, `failure-banner`, `failure-full`, `terminal-status` | toasts and pane failure states |
+| `browser-chrome`, `browser-security` | a browser pane's chrome and security view |
+| `live-composite` | a real window captured through WindowServer, written only when a GUI session is active |
 
 It asserts, printing `ok:` or `FAIL:` and exiting 1 on any failure:
 
-- the title-bar band has at least 400 pixels that are not `frame` (tabs drew);
-- the selected tab fill is 28 ± 1 pt tall;
-- the pane's outer edge pixel is darker than the pane fill, and in dark no
-  edge pixel is brighter than `#3A3A3A`;
-- the unfocused pane body is `paneDimmed` ± 2 per channel;
-- no chrome pixel is a saturated colour, except the selected program mark;
-- a 0 pt tab strip fails the first two checks, naming a pixel and coordinate.
+- window header geometry, and pane gaps at 1× and 2×;
+- pane edges at rest, stronger with Increase Contrast, for Paper and Glass;
+- pane header, progress and program mark in each state;
+- the focus step between a focused and an unfocused pane;
+- the paper fallback with Reduce Transparency;
+- split minimums and the full-screen inset;
+- no accent colour in pane, Quick Connect or palette chrome;
+- every terminal cell background is painted;
+- the live composite separates panes, focus and corners, when it can run.
 
-`--broken-strip` runs the strip assertions against a 0 pt strip to show a
-failure. A failure names the device pixel as `px (x, y)` from the top left of
-the PNG and its colour, so open the PNG to see it. The pane card is internal
-to `Workspace`, so the test uses `@testable import`; that works in the debug
-build `swift build` makes, which is what `scripts/check` runs.
+A view that can't be rendered prints `skip:` and does not fail the run. The
+exact rules live in `DesignRenderChecks.swift` and `LiveGlassChecks.swift` under
+`macos/Sources/DaVinciTest`. The pane card is internal to `Workspace`, so the
+test uses `@testable import`; that works in the debug build `swift build`
+makes, which is what `scripts/check` runs.
 
 ### Design shots
 
 `scripts/design-shot` builds the test binary, runs the design mode and sorts
 the PNGs into `.context/design-shots/<branch>/light`, `/dark` and
-`/fullscreen` (the 1470 pt strips), then prints their paths. It exits 1 if a
+`/fullscreen` (the 1470 pt windows), then prints their paths. It exits 1 if a
 render check failed, after copying the PNGs. `--capture` also runs
 `screencapture`, but only when Screen Recording is granted; it is never
 required.
