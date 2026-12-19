@@ -1925,6 +1925,7 @@ private final class WorkspacePaneHeaderView: NSView {
         }
         // Expose the same button that the compact header returns from accessibilityHitTest.
         overflowButton.setAccessibilityElement(true)
+        overflowButton.setAccessibilityRole(.button)
 
         markLeading = markHost.leadingAnchor.constraint(
             equalTo: leadingAnchor,
