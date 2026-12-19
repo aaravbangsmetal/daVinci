@@ -259,6 +259,8 @@ public final class TerminalWindowSession: NSObject {
     /// A faster timer for panes whose program reports progress.
     private var paneProgressTimer: Timer?
     private var paneInfoInFlight = false
+    /// Creation proves the counter started at zero, even if a poll fails.
+    private var newPaneIDs: Set<String> = []
     private let programNamer = PaneProgramNamer()
     /// False once the daemon answers `unsupported`, so an older daemon is
     /// asked only once.
@@ -604,7 +606,7 @@ public final class TerminalWindowSession: NSObject {
         started = false
         cancelConnectingToast()
         switch result {
-        case let .ready(layout):
+        case let .ready(layout, created):
             let reattached = didSeeConnected
             isReady = true
             didSeeConnected = true
@@ -620,7 +622,7 @@ public final class TerminalWindowSession: NSObject {
                     _ = attach(view, paneID: paneID)
                 }
             }
-            applyLayout(layout, selectLast: false)
+            applyLayout(layout, selectLast: false, created: created)
             syncTheme(force: true)
             onConnectionStateChange?(.connected)
         case let .failure(failure):
@@ -778,12 +780,21 @@ public final class TerminalWindowSession: NSObject {
 
     // MARK: - Applying daemon results
 
-    private func applyLayout(_ layout: DaemonTabLayout, selectLast: Bool) {
+    private func applyLayout(_ layout: DaemonTabLayout, selectLast: Bool, created: Bool = false) {
         defer { startPaneInfoPolling() }
         daemonWindowID = layout.windowID
         daemonRevision = layout.revision
         let previousSelection = selectedPaneID
         tabs = layout.tabs
+        if created, let paneID = tabs.first?.paneID {
+            newPaneIDs.insert(paneID)
+        } else {
+            for paneID in tabs.flatMap(\.paneIDs) {
+                if let uuid = DaemonIdentifier.uuid(fromHex: paneID) {
+                    ActivityNotificationCenter.shared.restorePane(PaneID(uuid))
+                }
+            }
+        }
         let liveTabIDs = Set(tabs.map(\.daemonTabID))
         for tabID in Array(tabWorkspaces.keys) where !liveTabIDs.contains(tabID) {
             removeWorkspace(tabID)
@@ -805,6 +816,7 @@ public final class TerminalWindowSession: NSObject {
     private func applyCreate(_ outcome: CreateOutcome) {
         switch outcome {
         case let .created(tab, revision):
+            if paneInfoSupported { newPaneIDs.insert(tab.paneID) }
             daemonRevision = revision
             if let index = tabs.firstIndex(where: { $0.daemonTabID == tab.daemonTabID }) {
                 tabs[index] = tab
@@ -825,7 +837,7 @@ public final class TerminalWindowSession: NSObject {
         case let .layout(layout):
             isReady = true
             dismissControlFailure()
-            applyLayout(layout, selectLast: true)
+            applyLayout(layout, selectLast: true, created: true)
         case let .failed(failure):
             handle(failure)
         }
@@ -1005,6 +1017,7 @@ public final class TerminalWindowSession: NSObject {
         }
         workspace.view.setContentView(view, for: newID)
         tabs[tabIndex].paneIDs.append(newPane)
+        if paneInfoSupported { newPaneIDs.insert(newPane) }
         daemonRevision = revision
         workspace.view.flushResizes()
         if window?.isKeyWindow != false {
@@ -1685,14 +1698,15 @@ public final class TerminalWindowSession: NSObject {
             return
         }
         paneInfoInFlight = true
-        let client = self.client
-        controlQueue.async { [weak self] in
+        // Queue one request at a time. A tab or split request made during
+        // a slow remote poll can run before the next pane on the same client.
+        Task { [weak self] in
             var answers: [String: PaneProgramInfo] = [:]
             var unsupported = false
             for paneID in paneIDs {
+                guard let self else { return }
                 do {
-                    let result = try client.request(method: "pane.info", params: ["pane_id": paneID], timeout: 2)
-                    answers[paneID] = PaneProgramInfo(result: result)
+                    answers[paneID] = try await self.requestPaneInfo(paneID)
                 } catch let DavinciClientError.daemon(code, _) where code == "unsupported" {
                     unsupported = true
                     break
@@ -1700,8 +1714,17 @@ public final class TerminalWindowSession: NSObject {
                     continue
                 }
             }
-            Task { @MainActor in
-                self?.applyPaneInfo(answers, unsupported: unsupported)
+            self?.applyPaneInfo(answers, unsupported: unsupported)
+        }
+    }
+
+    private func requestPaneInfo(_ paneID: String) async throws -> PaneProgramInfo {
+        try await withCheckedThrowingContinuation { continuation in
+            controlQueue.async { [client] in
+                continuation.resume(with: Result {
+                    let result = try client.request(method: "pane.info", params: ["pane_id": paneID])
+                    return PaneProgramInfo(result: result)
+                })
             }
         }
     }
@@ -1743,6 +1766,7 @@ public final class TerminalWindowSession: NSObject {
             paneProgressTimer = nil
         }
         let live = Set(tabs.flatMap(\.paneIDs))
+        newPaneIDs.formIntersection(live)
         var answered = false
         for (paneID, info) in answers where live.contains(paneID) {
             // A failed or empty answer keeps the last name and title. Only a
@@ -1760,16 +1784,18 @@ public final class TerminalWindowSession: NSObject {
             }
             if let uuid = DaemonIdentifier.uuid(fromHex: paneID) {
                 let pane = PaneID(uuid)
-                let title = next.title ?? next.name ?? ""
                 let center = ActivityNotificationCenter.shared
+                let isNewPane = newPaneIDs.contains(paneID)
+                if info.bellCount != nil { newPaneIDs.remove(paneID) }
                 center.notePaneActivity(
                     pane: pane,
-                    title: title,
+                    isNewPane: isNewPane,
                     bellCount: info.bellCount,
                     exit: info.exit,
                     isForeground: NSApp.isActive && window?.isKeyWindow == true && selectedPaneID == paneID
                 )
                 if info.exit == nil, previousProgress != next.progress {
+                    let title = next.title ?? next.name ?? ""
                     center.noteProgress(pane: pane, title: title, progress: next.progress)
                 }
             }
@@ -1809,7 +1835,7 @@ public final class TerminalWindowSession: NSObject {
     // MARK: - Daemon preparation
 
     private enum SetupResult: Sendable {
-        case ready(DaemonTabLayout)
+        case ready(DaemonTabLayout, created: Bool)
         case failure(SetupFailure)
     }
 
@@ -1947,7 +1973,7 @@ public final class TerminalWindowSession: NSObject {
                 windowList: list,
                 preferredPaneID: preferredPaneID
             ) {
-                return .ready(layout)
+                return .ready(layout, created: false)
             }
         }
 
@@ -1976,7 +2002,7 @@ public final class TerminalWindowSession: NSObject {
         guard let layout = DaemonTabLayout.parseCreation(created) else {
             return .failure(.invalidLayout("The daemon returned no terminal pane."))
         }
-        return .ready(layout)
+        return .ready(layout, created: true)
     }
 
     /// A first request triggers the daemon handshake. Report an engine or

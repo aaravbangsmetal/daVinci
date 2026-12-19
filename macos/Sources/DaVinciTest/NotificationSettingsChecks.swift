@@ -228,12 +228,11 @@ enum NotificationSettingsChecks {
                 return true
             }
         )
-        let pane = PaneID(UUID())
+        var pane = PaneID(UUID())
         func poll(_ result: [String: Any], foreground: Bool = false) {
             let sample = PaneProgramInfo(result: result)
             center.notePaneActivity(
                 pane: pane,
-                title: "shell",
                 bellCount: sample.bellCount,
                 exit: sample.exit,
                 isForeground: foreground
@@ -260,23 +259,40 @@ enum NotificationSettingsChecks {
         check(
             "notifications: a failed child exit routes once and reports the actual status",
             notices.map(\.title) == ["Needs attention", "Failed"] && sounds == 2
-                && notices.last?.body == "shell exited with status 7."
+                && notices.last?.body == "The pane’s child process exited with status 7."
                 && center.panes(in: .failed) == [pane] && center.badgeCount == 1
         )
         center.viewed()
         poll(failure)
         check("notifications: viewing clears badges without replaying the exit", center.badgeCount == 0 && sounds == 2)
 
+        let closedAt = Date(timeIntervalSince1970: 100)
+        center.now = { closedAt }
         center.forget(pane)
+        center.now = { closedAt.addingTimeInterval(ClosedItem.graceSeconds - 1) }
+        center.restorePane(pane)
+        center.now = { closedAt.addingTimeInterval(ClosedItem.graceSeconds + 10) }
+        poll(failure)
+        check(
+            "notifications: undoing a close does not replay a child exit",
+            notices.count == 2 && sounds == 2 && center.badgeCount == 0
+        )
+
+        pane = PaneID(UUID())
         poll(["exit": ["kind": "exit", "code": 0]])
         check("notifications: a clean exit without progress does not report failure", notices.count == 2)
         center.forget(pane)
+        center.now = { closedAt.addingTimeInterval(2 * ClosedItem.graceSeconds + 10) }
+        center.restorePane(pane)
         poll(["exit": ["kind": "signal", "code": 15]])
-        check("notifications: a signaled child reports failure", notices.last?.body == "shell was terminated by signal 15.")
+        check(
+            "notifications: after undo expires a signaled child reports failure",
+            notices.last?.body == "The pane’s child process was terminated by signal 15."
+        )
     }
 
     private static func backgroundPaneChecks(_ check: (String, Bool) -> Void) {
-        guard let daemon = try? TemporaryDaemon(reportsPaneInfo: true),
+        guard let daemon = try? TemporaryDaemon(initialPaneInfo: #"{"bell_count":1,"name":"vim"}"#),
               let session = try? TerminalWindowSession(socketPath: daemon.path)
         else {
             check("notifications: background pane fixture starts", false)
@@ -320,25 +336,52 @@ enum NotificationSettingsChecks {
         guard waitFor({ session.isReady }), let background = session.selectedPaneID,
               waitFor({ daemon.paneInfoPollCount(for: background) >= 1 })
         else {
-            check("notifications: first pane establishes a bell baseline", false)
+            check("notifications: first pane opens", false)
             return
         }
         session.newTab()
-        guard waitFor({ session.tabCount == 2 && session.selectedPaneID != background })
+        guard waitFor({ session.tabCount == 2 && session.selectedPaneID != background }),
+              let second = session.selectedPaneID
         else {
             check("notifications: second tab opens", false)
             return
         }
-
-        daemon.setPaneInfo(#"{"bell_count":1,"exit":{"kind":"exit","code":7}}"#, for: background)
+        session.selectTab(at: 0)
+        check(
+            "notifications: a new window and background tab count bells before their first poll",
+            waitFor { notices.count == 2 } && notices.map(\.title) == ["Needs attention", "Needs attention"]
+        )
+        notices.removeAll()
+        session.selectTab(at: 1)
+        daemon.setPaneInfo(#"{"bell_count":2,"exit":{"kind":"exit","code":7}}"#, for: background)
         check(
             "notifications: a background tab receives bell and exit via pane.info",
             waitFor { notices.map(\.title) == ["Needs attention", "Failed"] }
+        )
+        check(
+            "notifications: a child exit is not attributed to the last foreground program",
+            notices.last?.body == "The pane’s child process exited with status 7."
         )
         let polls = daemon.paneInfoPollCount(for: background)
         check(
             "notifications: the next background poll does not replay either notification",
             waitFor { daemon.paneInfoPollCount(for: background) >= polls + 2 } && notices.count == 2
+        )
+
+        let (gate, firstCount) = daemon.pauseNextPaneInfo(for: background)
+        guard waitFor({ daemon.paneInfoPollCount(for: background) > firstCount }) else {
+            gate.signal()
+            check("notifications: a background poll starts", false)
+            return
+        }
+        let secondCount = daemon.paneInfoPollCount(for: second)
+        session.newTab()
+        gate.signal()
+        check(
+            "notifications: queued tab creation runs between pane polls",
+            waitFor { session.tabCount == 3 }
+                && daemon.pollsBeforeLastTabCreation(for: second) == secondCount
+                && waitFor { daemon.paneInfoPollCount(for: second) > secondCount }
         )
     }
 

@@ -39,6 +39,7 @@ public final class ActivityNotificationCenter {
     private var titles: [PaneID: String] = [:]
     private var bellCounts: [PaneID: UInt64] = [:]
     private var observedExits: Set<PaneID> = []
+    private var closedExits: [PaneID: Date] = [:]
     /// The panes currently counted in each state. Working is live membership;
     /// Attention, Failed and Done stay until the user views the app.
     private var pending: [ActivityState: Set<PaneID>] = [:]
@@ -112,25 +113,32 @@ public final class ActivityNotificationCenter {
 
     // MARK: - Pane activity
 
-    /// The first bell count is a baseline. Changes within a poll interval
-    /// coalesce to one notification, and foreground bells advance the baseline.
+    /// Undo restores the original child. Restore its exit marker as soon as
+    /// the layout arrives, even if the next remote poll is still seconds away.
+    func restorePane(_ pane: PaneID) {
+        if let deadline = closedExits.removeValue(forKey: pane), deadline > now() {
+            observedExits.insert(pane)
+        }
+    }
+
+    /// A newly created pane starts at zero. An existing pane may have rung
+    /// before we attached, so only subsequent changes count there.
     func notePaneActivity(
         pane: PaneID,
-        title: String,
+        isNewPane: Bool = false,
         bellCount: UInt64?,
         exit: PaneProgramInfo.ExitStatus?,
         isForeground: Bool
     ) {
         if let bellCount {
-            let previous = bellCounts.updateValue(bellCount, forKey: pane)
+            let previous = bellCounts.updateValue(bellCount, forKey: pane) ?? (isNewPane ? 0 : nil)
             if let previous, bellCount > previous, !isForeground {
                 pending[.needsAttention, default: []].insert(pane)
-                fire(.needsAttention, pane: pane, title: title)
+                fire(.needsAttention, pane: pane, title: "A background pane")
                 refreshBadge()
             }
         }
         guard let exit, observedExits.insert(pane).inserted else { return }
-        titles[pane] = title
         if exit.failed {
             samples[pane] = nil
             pending[.working]?.remove(pane)
@@ -139,7 +147,8 @@ public final class ActivityNotificationCenter {
             let reason = exit.kind == .signal
                 ? "was terminated by signal \(exit.code)."
                 : "exited with status \(exit.code)."
-            fire(.failed, pane: pane, title: title, failureReason: reason)
+            // Foreground facts describe a process group, not necessarily the child.
+            fire(.failed, pane: pane, title: "The pane’s child process", failureReason: reason)
             refreshBadge()
         } else {
             finish(pane: pane, at: now())
@@ -212,7 +221,11 @@ public final class ActivityNotificationCenter {
         samples[pane] = nil
         titles[pane] = nil
         bellCounts[pane] = nil
-        observedExits.remove(pane)
+        if observedExits.remove(pane) != nil {
+            let date = now()
+            closedExits = closedExits.filter { $0.value > date }
+            closedExits[pane] = date.addingTimeInterval(ClosedItem.graceSeconds)
+        }
         for state in pending.keys {
             pending[state]?.remove(pane)
         }
