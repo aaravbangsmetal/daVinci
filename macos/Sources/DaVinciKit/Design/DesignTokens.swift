@@ -977,12 +977,12 @@ public enum DesignTokens {
         /// The shell tones as fractions of the palette background. Dark darkens
         /// the background for the content base and lifts each surface from it;
         /// light mirrors the system light grouped look.
-        public static let darkContentBlacken: CGFloat = 0.50
-        public static let darkSidebarLift: CGFloat = 0.017
-        public static let darkCardLift: CGFloat = 0.030
-        public static let darkSearchLift: CGFloat = 0.070
-        public static let darkFieldLift: CGFloat = 0.085
-        public static let darkControlLift: CGFloat = 0.079
+        public static let darkContentBlacken: CGFloat = 0.19
+        public static let darkSidebarLift: CGFloat = 0.004
+        public static let darkCardLift: CGFloat = 0.008
+        public static let darkSearchLift: CGFloat = 0.046
+        public static let darkFieldLift: CGFloat = 0.055
+        public static let darkControlLift: CGFloat = 0.049
         public static let lightContentBlacken: CGFloat = 0.045
         public static let lightSidebarBlacken: CGFloat = 0.085
         public static let lightCardLift: CGFloat = 0.85

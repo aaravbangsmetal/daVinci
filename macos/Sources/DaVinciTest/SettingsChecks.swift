@@ -877,9 +877,9 @@ enum SettingsChecks {
         }
         check(
             "settings surface: dark resolves the sampled content, sidebar and card",
-            near(dark, 14.0 / 255)
-                && near(sidebar, 18.0 / 255)
-                && near(card, 21.0 / 255)
+            near(dark, 20.0 / 255)
+                && near(sidebar, 21.0 / 255)
+                && near(card, 22.0 / 255)
         )
         check(
             "settings surface: the search field resolves the sampled fill",
