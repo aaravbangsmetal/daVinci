@@ -1166,6 +1166,10 @@ public final class SplitWorkspaceView: NSView {
     /// in, and a closing card contracts a little while its siblings expand.
     private func animateStructuralChange(_ start: StructuralStart) {
         lastStructuralMotions.removeAll(keepingCapacity: true)
+        for previous in structuralClosingCards.values {
+            removeStructuralAnimations(previous)
+            previous.removeFromSuperview()
+        }
         structuralClosingCards.removeAll(keepingCapacity: true)
         let reduce = WorkspaceMotion.reduceMotion
         let visible = Set(panePlacements().map(\.pane))
@@ -1187,19 +1191,15 @@ public final class SplitWorkspaceView: NSView {
                     fadesIn: false
                 )
             } else {
-                // Start from the card's own final rect, a hair smaller. The
-                // old zero-width slot start made a new pane span the gap for
-                // one frame and then snap inward.
-                let startRect = finalFrame.insetBy(
-                    dx: finalFrame.width * 0.01,
-                    dy: finalFrame.height * 0.01
-                )
+                let startRect = appearingStartRect(for: pane, final: finalFrame)
                 let startInSuper = superview.convert(startRect, from: self)
                 if reduce {
                     removeStructuralAnimations(card)
                     fade(card, to: 1, from: 0)
                 } else {
-                    animate(card, from: startInSuper, to: card.frame, fadeFrom: 0)
+                    animate(card, from: startInSuper, to: card.frame, fadeFrom: 0, fadeTo: 1) { [weak card] in
+                        card?.alphaValue = 1
+                    }
                 }
                 lastStructuralMotions[pane] = WorkspaceCardMotion(
                     pane: pane,
@@ -1210,13 +1210,38 @@ public final class SplitWorkspaceView: NSView {
             }
         }
 
-        // A closed pane is gone in the same layout pass. Re-adding its old
-        // card to animate it out painted the pane and its header controls for
-        // a frame or two before the fade, which read as a flicker.
+        let closeScale = WorkspaceChrome.current.cardCloseScale
         for pane in start.closing {
-            guard let card = start.cards[pane] else { continue }
+            guard let card = start.cards[pane], let old = start.frames[pane] else { continue }
             card.ignoresHitTesting = true
-            card.removeFromSuperview()
+            card.isHidden = false
+            card.alphaValue = 1
+            addSubview(card, positioned: .above, relativeTo: zoomHost)
+            card.frame = old
+            let inset = NSSize(
+                width: old.width * (1 - closeScale) / 2,
+                height: old.height * (1 - closeScale) / 2
+            )
+            let target = old.insetBy(dx: inset.width, dy: inset.height)
+            let cleanup: @MainActor @Sendable () -> Void = { [weak self, weak card] in
+                card?.removeFromSuperview()
+                if let card, self?.structuralClosingCards[pane] === card {
+                    self?.structuralClosingCards.removeValue(forKey: pane)
+                }
+            }
+            if reduce {
+                removeStructuralAnimations(card)
+                fade(card, to: 0, completion: cleanup)
+            } else {
+                animate(card, from: old, to: target, fadeTo: 0, completion: cleanup)
+            }
+            lastStructuralMotions[pane] = WorkspaceCardMotion(
+                pane: pane,
+                from: old,
+                to: target,
+                fadesIn: false
+            )
+            structuralClosingCards[pane] = card
         }
     }
 
