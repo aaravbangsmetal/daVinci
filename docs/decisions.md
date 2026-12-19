@@ -1965,3 +1965,22 @@ unfocused paper in dark and 7–9 in light.
 **Reason.** daVinci is a small, new open-source project. Vouching and claim rules made the first contribution feel like paperwork and closed pull requests from people who just wanted to help. Requiring approval before fork CI runs keeps the runners and secrets safe without turning newcomers away.
 
 **Revisit** if review load or spam outgrows one maintainer.
+
+## D84 — The daemon names its build in the status file
+
+**Accepted.** `davincid.status.json` gains `version`, the release version from
+`VERSION`, and `engine_build`, the engine identifier the handshake uses.
+
+- **The app compares the release version.** Settings › Server shows Version
+  mismatch when the running daemon's `version` differs from the app's own, and
+  when the field is missing, because only an older daemon omits it. The client
+  library and `davincid` come from the same `VERSION` file, so the app uses
+  `davinci_client_version()` as the bundled daemon's version.
+- **The engine build is recorded, not compared.** The client C ABI does not
+  expose the app's own engine identifier. The handshake still refuses a
+  terminal stream when the engines differ.
+- **Diagnostic only.** The socket protocol, the daemon update gate and
+  stop or restart behavior do not change. Neither field contains terminal
+  contents, input or environment values.
+
+**Revisit** when the client C ABI exposes its engine identifier.

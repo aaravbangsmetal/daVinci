@@ -314,7 +314,9 @@ enum SettingsShots {
             )
             let started = Int(Date().timeIntervalSince1970 * 1000) - 3 * 60 * 60 * 1000
             let status = """
-            {"daemon_id":"5f0c1a94b3d24e6fa871c2d09e13b5d7","pid":5150,\
+            {"version":"\(DaemonStatusModel.bundledVersion ?? "")",\
+            "engine_build":"scratch",\
+            "daemon_id":"5f0c1a94b3d24e6fa871c2d09e13b5d7","pid":5150,\
             "started_wall_ms":\(started),"started_mono_ms":1000,\
             "crash_recovered":false,"phase":"running","clients":1,\
             "panes":3,"log_failures":0}

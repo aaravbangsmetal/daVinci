@@ -4,6 +4,10 @@
 //! nothing that links AppKit, WebKit or a network listener.
 
 const std = @import("std");
+const version_options = @import("version_options");
+
+/// The release this daemon was built from. See the top-level VERSION file.
+pub const version = version_options.version;
 
 pub const pty = @import("pty");
 pub const model = @import("model");

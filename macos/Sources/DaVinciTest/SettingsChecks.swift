@@ -979,12 +979,16 @@ enum SettingsChecks {
                 && DaemonSidebarState.notRunning.label == "Not running"
                 && DaemonSidebarState.versionMismatch.label == "Version mismatch"
         )
-        let json = """
-        {"daemon_id":"0123456789abcdeffedcba9876543210","pid":4242,
-         "started_wall_ms":1700000000000,"started_mono_ms":1000,
-         "crash_recovered":true,"phase":"running","clients":2,"panes":3,
-         "log_failures":0}
-        """
+        func json(version: String?) -> String {
+            let field = version.map { "\"version\":\"\($0)\"," } ?? ""
+            return """
+            {\(field)"daemon_id":"0123456789abcdeffedcba9876543210","pid":4242,
+             "started_wall_ms":1700000000000,"started_mono_ms":1000,
+             "crash_recovered":true,"phase":"running","clients":2,"panes":3,
+             "log_failures":0}
+            """
+        }
+        let bundled = DaemonStatusModel.bundledVersion
         withTemporaryConfig { config in
             let runtime = config.deletingLastPathComponent()
                 .appendingPathComponent("run", isDirectory: true)
@@ -1005,10 +1009,20 @@ enum SettingsChecks {
             _ = waitUntil(2) { model.socketExists }
             let starting = model.sidebarState
 
-            write(json, to: status)
+            write(json(version: bundled), to: status)
             model.refresh()
             _ = waitUntil(2) { model.status != nil }
             let running = model.sidebarState
+
+            write(json(version: "0.0.0-other"), to: status)
+            model.refresh()
+            _ = waitUntil(2) { model.status?.version == "0.0.0-other" }
+            let otherBuild = model.sidebarState
+
+            write(json(version: nil), to: status)
+            model.refresh()
+            _ = waitUntil(2) { model.status != nil && model.status?.version == nil }
+            let unnamedBuild = model.sidebarState
 
             write("not json", to: status)
             model.refresh()
@@ -1021,6 +1035,12 @@ enum SettingsChecks {
                     && starting == .starting
                     && running == .running
                     && mismatch == .versionMismatch
+            )
+            check(
+                "settings server row: a daemon from another build is a version mismatch",
+                bundled?.isEmpty == false
+                    && otherBuild == .versionMismatch
+                    && unnamedBuild == .versionMismatch
             )
         }
     }

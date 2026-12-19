@@ -276,6 +276,10 @@ pub const CrashMarker = struct {
 };
 
 pub const Status = struct {
+    /// The build that wrote the file. Both values are fixed at compile time
+    /// and contain nothing JSON needs to escape.
+    version: []const u8,
+    engine_build: []const u8,
     daemon_id: [16]u8,
     pid: c.pid_t,
     started_wall_ms: u64,
@@ -308,9 +312,11 @@ pub const Status = struct {
 
         var id: [32]u8 = undefined;
         writeId(&self.daemon_id, &id);
-        var buffer: [512]u8 = undefined;
-        const body = std.fmt.bufPrint(&buffer, "{{\"daemon_id\":\"{s}\",\"pid\":{d},\"started_wall_ms\":{d},\"started_mono_ms\":{d}," ++
+        var buffer: [1024]u8 = undefined;
+        const body = std.fmt.bufPrint(&buffer, "{{\"version\":\"{s}\",\"engine_build\":\"{s}\",\"daemon_id\":\"{s}\",\"pid\":{d},\"started_wall_ms\":{d},\"started_mono_ms\":{d}," ++
             "\"crash_recovered\":{s},\"phase\":\"{s}\",\"clients\":{d},\"panes\":{d},\"log_failures\":{d}}}\n", .{
+            self.version,
+            self.engine_build,
             &id,
             self.pid,
             self.started_wall_ms,
@@ -509,6 +515,8 @@ test "status is an atomic JSON snapshot without content" {
     defer tmp.cleanup();
 
     const status: Status = .{
+        .version = "1.2.3",
+        .engine_build = "engine-a",
         .daemon_id = .{ 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10 },
         .pid = 42,
         .started_wall_ms = 10,
@@ -525,6 +533,8 @@ test "status is an atomic JSON snapshot without content" {
     const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, bytes, .{});
     defer parsed.deinit();
     const object = parsed.value.object;
+    try testing.expectEqualStrings("1.2.3", object.get("version").?.string);
+    try testing.expectEqualStrings("engine-a", object.get("engine_build").?.string);
     try testing.expectEqualStrings("0123456789abcdeffedcba9876543210", object.get("daemon_id").?.string);
     try testing.expectEqual(@as(i64, 42), object.get("pid").?.integer);
     try testing.expectEqualStrings("terminating", object.get("phase").?.string);

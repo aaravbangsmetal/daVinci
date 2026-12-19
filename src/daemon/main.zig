@@ -75,6 +75,8 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     defer service.deinit();
 
     var status: lifecycle.Status = .{
+        .version = daemon.version,
+        .engine_build = daemon.handshake.default_engine_build_id,
         .daemon_id = service.daemon_id,
         .pid = c.getpid(),
         .started_wall_ms = lifecycle.wallMs(),

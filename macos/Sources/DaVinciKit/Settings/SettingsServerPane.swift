@@ -1,4 +1,5 @@
 import AppKit
+import CDavinci
 import Combine
 import Foundation
 import SwiftUI
@@ -14,8 +15,9 @@ public struct DaemonStatusFile: Equatable, Sendable {
     public let clients: Int
     public let panes: Int
     public let crashRecovered: Bool
-    /// The daemon's release version, when it writes one. Current daemons may
-    /// omit it; the About window then leaves the line out.
+    /// The daemon's release version. Daemons older than the field omit it; the
+    /// About window then leaves the line out and the Server row reports a
+    /// version mismatch.
     public let version: String?
 
     public static func parse(_ data: Data) -> DaemonStatusFile? {
@@ -106,14 +108,20 @@ public final class DaemonStatusModel: ObservableObject {
 
     public var isRunning: Bool { socketExists }
 
-    /// The four states the Server row names. A status file this build cannot
-    /// parse was written by a different daemon build, which reads as a version
-    /// mismatch rather than an error. A socket without a snapshot yet is still
-    /// starting.
+    /// The release of the daemon bundled with this app. The client library and
+    /// `davincid` are built from the same VERSION file.
+    public nonisolated static let bundledVersion: String? =
+        davinci_client_version().map { String(cString: $0) }
+
+    /// The four states the Server row names. A status file that this build
+    /// cannot parse, or that names another release or none, was written by a
+    /// different daemon build. That reads as a version mismatch rather than an
+    /// error. A socket without a snapshot yet is still starting.
     public var sidebarState: DaemonSidebarState {
         guard checkedAt != nil else { return .starting }
         guard socketExists else { return .notRunning }
         guard let status else { return statusExists ? .versionMismatch : .starting }
+        guard status.version == Self.bundledVersion else { return .versionMismatch }
         return status.phase == "running" ? .running : .starting
     }
 

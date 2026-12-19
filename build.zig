@@ -74,6 +74,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "persist", .module = persist },
             .{ .name = "terminal", .module = terminal },
             .{ .name = "protocol", .module = protocol },
+            .{ .name = "version_options", .module = version_module },
         },
     });
 
