@@ -171,8 +171,85 @@ enum TerminalSplitChecks {
         )
 
         dragCoalescingChecks(check)
+        do {
+            try reopenChecks(check)
+        } catch {
+            check("splits: run pane undo checks (\(error))", false)
+        }
 
         window.orderOut(nil)
+    }
+
+    private static func reopenChecks(_ check: (String, Bool) -> Void) throws {
+        // The protocol peer has no undo history. Exercise the real close,
+        // undo and window.list sequence on an isolated daemon.
+        let directory = URL(fileURLWithPath: "/private/tmp/davinci-splits-\(UUID())")
+        let runtime = directory.appendingPathComponent("run")
+        try FileManager.default.createDirectory(
+            at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let socket = runtime.appendingPathComponent("davincid.sock").path
+        let daemon = Process()
+        daemon.executableURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("zig-out/bin/davincid")
+        daemon.environment = ["DAVINCI_SOCKET": socket]
+        try daemon.run()
+        defer {
+            if daemon.isRunning { daemon.terminate() }
+            check("splits: isolated daemon stops", waitUntil { !daemon.isRunning })
+        }
+        guard waitUntil({ FileManager.default.fileExists(atPath: socket) }) else {
+            check("splits: isolated daemon starts", false)
+            return
+        }
+        let session = try TerminalWindowSession(socketPath: socket)
+        let window = AppWindow.make(version: "test")
+        session.attach(to: window)
+        defer { window.orderOut(nil) }
+        session.start()
+        guard waitUntil({ session.isReady }), let workspace = session.selectedWorkspaceView,
+              let first = session.selectedPaneID else {
+            check("splits: undo session starts", false)
+            return
+        }
+        for (index, direction) in [WorkspaceDirection.right, .down, .down].enumerated() {
+            if index == 2 { session.focusPane(first) }
+            session.splitFocusedPane(direction)
+            guard waitUntil({ session.selectedTabPaneIDs.count == index + 2 }) else {
+                check("splits: create a 2x2 grid", false)
+                return
+            }
+        }
+        for (index, divider) in workspace.dividerPlacements().enumerated() {
+            workspace.previewDividerRatio(divider.split, ratio: 0.38 + Double(index) * 0.09)
+        }
+        workspace.endDividerDrag()
+        let before = workspace.splitLayout
+        let survivor = session.paneView(forPaneID: first)
+        session.closeFocusedPane()
+        guard waitUntil({ session.selectedTabPaneIDs.count == 3 }) else {
+            check("splits: one pane closes", false)
+            return
+        }
+        session.reopenClosedItem()
+        check("splits: undo restores all panes in traversal order", waitUntil {
+            session.selectedTabPaneIDs == before.paneIDs.map(\.description)
+        })
+        check(
+            "splits: undo restores both axes, divider ratios and focus",
+            session.selectedWorkspaceView?.splitLayout == before
+        )
+        check(
+            "splits: surviving terminals keep their views",
+            survivor != nil && session.paneView(forPaneID: first) === survivor
+        )
+        check(
+            "splits: reopened terminal has an attached view",
+            (session.paneView(forPaneID: before.focus.description)?.streamID ?? 0) != 0
+        )
     }
 
     /// A simulated 60-step divider drag: the coalescer bounds the traffic,
