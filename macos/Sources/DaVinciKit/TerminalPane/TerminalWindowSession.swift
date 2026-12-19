@@ -238,6 +238,8 @@ public final class TerminalWindowSession: NSObject {
     private var daemonRevision: UInt64 = 0
     private var paneViews: [String: TerminalPaneView] = [:]
     private var tabWorkspaces: [String: TabSplitWorkspace] = [:]
+    // The daemon retains a single pane close. Keep geometry only, never views or streams.
+    private var lastPaneClose: (tabID: String, layout: SplitLayout)?
     private var primaryViewAssigned = false
     private var config: AppConfig?
     private var theme: SystemTheme?
@@ -799,7 +801,25 @@ public final class TerminalWindowSession: NSObject {
         }
         pruneDetachedViews()
         dismissControlFailure()
+        for tab in tabs {
+            if let workspace = tabWorkspaces[tab.daemonTabID] {
+                reconcile(workspace, with: tab)
+            }
+        }
         showSelectedTab(focus: true)
+    }
+
+    private func reconcile(_ workspace: TabSplitWorkspace, with tab: TerminalTab) {
+        let current = workspace.view.splitLayout
+        let panes = tab.paneIDs.compactMap { WorkspaceID($0) }
+        guard panes.count == tab.paneIDs.count, panes != current.paneIDs else { return }
+        let saved = lastPaneClose?.tabID == tab.daemonTabID ? lastPaneClose?.layout : nil
+        guard let updated = current.reloaded(panes: panes, beforeClose: saved)
+            ?? Self.makeLayout(paneIDs: tab.paneIDs, focus: current.focus.description)
+        else { return }
+        if let saved, updated.contains(saved.focus) { lastPaneClose = nil }
+        workspace.view.setLayout(updated)
+        workspace.view.flushResizes()
     }
 
     private func applyCreate(_ outcome: CreateOutcome) {
@@ -1079,7 +1099,16 @@ public final class TerminalWindowSession: NSObject {
               let pane = WorkspaceID(paneID),
               workspace.view.splitLayout.contains(pane)
         else { return }
-        try? workspace.view.closePane(pane)
+        var beforeClose = workspace.view.splitLayout
+        // Focus can move while the daemon handles the close request.
+        do {
+            try beforeClose.focus(pane)
+            try workspace.view.closePane(pane)
+        } catch {
+            reloadFromDaemon()
+            return
+        }
+        lastPaneClose = (tabID, beforeClose)
         detachView(paneID: paneID)
         if let index = tabs.firstIndex(where: { $0.daemonTabID == tabID }) {
             tabs[index].paneIDs.removeAll { $0 == paneID }
@@ -1315,6 +1344,11 @@ public final class TerminalWindowSession: NSObject {
     /// so background tabs keep their mirrors without paying for a layout pass.
     private func workspace(for tab: TerminalTab) -> TabSplitWorkspace? {
         if let existing = tabWorkspaces[tab.daemonTabID] {
+            // A reload can add panes to an existing tab. Attach lazily so
+            // hidden tabs wait until shown and a failed attach can retry.
+            for pane in existing.view.splitLayout.paneIDs where existing.view.paneContentView(pane) == nil {
+                guard ensurePaneView(pane.description, in: existing) != nil else { return nil }
+            }
             return existing
         }
         guard let layout = Self.makeLayout(paneIDs: tab.paneIDs) else { return nil }

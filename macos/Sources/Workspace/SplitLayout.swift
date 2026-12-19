@@ -166,6 +166,40 @@ public struct SplitLayout: Equatable, Sendable {
         return newPane
     }
 
+    /// window.list supplies traversal order but no split nodes. Accept a
+    /// reconstructed tree only if it accounts for every pane in that order.
+    public func reloaded(panes: [WorkspaceID], beforeClose: SplitLayout?) -> SplitLayout? {
+        let current = paneIDs
+        if panes == current { return self }
+        if let saved = beforeClose, panes.count == current.count + 1,
+           let restored = restoringClosedPane(from: saved), restored.paneIDs == panes {
+            return restored
+        }
+
+        let wanted = Set(panes)
+        guard wanted.count == panes.count, !wanted.isDisjoint(with: current) else { return nil }
+        var result = self
+        do {
+            for id in current where !wanted.contains(id) {
+                try result.close(id)
+            }
+            let survivor = result.focus
+            // An unseen split has no axis on the wire. Add only the new
+            // leaves beside their neighbours, preserving surviving subtrees.
+            for (index, id) in panes.enumerated() where !result.contains(id) {
+                if index > 0 {
+                    try result.split(panes[index - 1], direction: .right, newPane: id)
+                } else if let anchor = result.paneIDs.first {
+                    try result.split(anchor, direction: .left, newPane: id)
+                }
+            }
+            try result.focus(survivor)
+        } catch {
+            return nil
+        }
+        return result.paneIDs == panes ? result : nil
+    }
+
     /// Removes a pane and promotes its sibling. Closing the tab's last pane is
     /// P10.2's job, so this reports `lastPane` and changes nothing.
     public mutating func close(_ paneID: WorkspaceID) throws {
@@ -297,26 +331,56 @@ public struct SplitLayout: Equatable, Sendable {
         return lastPane(split.second)
     }
 
+    /// Close promotes the sibling. Wrap that same node again so edits to
+    /// either subtree survive, even if the sibling is itself a split.
+    private func restoringClosedPane(from saved: SplitLayout) -> SplitLayout? {
+        let id = saved.focus
+        guard !contains(id), let pane = saved.pane(id),
+              let parent = saved.parentSplit(of: id), !contains(parent.id),
+              paneCount < WorkspaceLimits.maxPanes else { return nil }
+        let first = parent.first.id == id
+        let sibling = first ? parent.second.id : parent.first.id
+        let (tree, found) = Self.splitting(
+            root,
+            target: sibling,
+            added: pane,
+            splitID: parent.id,
+            axis: parent.axis,
+            newFirst: first,
+            ratio: parent.ratio
+        )
+        guard found, Self.fitsDepth(tree, remaining: WorkspaceLimits.maxSplitDepth) else { return nil }
+        return try? SplitLayout(root: tree, focus: id, zoomed: saved.zoomed)
+    }
+
+    private static func fitsDepth(_ node: WorkspaceNode, remaining: Int) -> Bool {
+        guard case .split(let split) = node else { return true }
+        return remaining > 0
+            && fitsDepth(split.first, remaining: remaining - 1)
+            && fitsDepth(split.second, remaining: remaining - 1)
+    }
+
     private static func splitting(
         _ node: WorkspaceNode,
         target: WorkspaceID,
         added: WorkspacePane,
         splitID: WorkspaceID,
         axis: WorkspaceAxis,
-        newFirst: Bool
+        newFirst: Bool,
+        ratio: Double = 0.5
     ) -> (WorkspaceNode, Bool) {
-        switch node {
-        case .pane(let pane) where pane.id == target:
-            let old = WorkspaceNode.pane(pane)
+        if node.id == target {
             let new = WorkspaceNode.pane(added)
             let split = WorkspaceSplit(
                 id: splitID,
                 axis: axis,
-                ratio: 0.5,
-                first: newFirst ? new : old,
-                second: newFirst ? old : new
+                ratio: ratio,
+                first: newFirst ? new : node,
+                second: newFirst ? node : new
             )
             return (.split(split), true)
+        }
+        switch node {
         case .pane:
             return (node, false)
         case .split(var split):
@@ -326,7 +390,8 @@ public struct SplitLayout: Equatable, Sendable {
                 added: added,
                 splitID: splitID,
                 axis: axis,
-                newFirst: newFirst
+                newFirst: newFirst,
+                ratio: ratio
             )
             if foundFirst {
                 split.first = first
@@ -338,7 +403,8 @@ public struct SplitLayout: Equatable, Sendable {
                 added: added,
                 splitID: splitID,
                 axis: axis,
-                newFirst: newFirst
+                newFirst: newFirst,
+                ratio: ratio
             )
             if foundSecond {
                 split.second = second
