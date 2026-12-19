@@ -182,6 +182,16 @@ if [ -n "$cli" ]; then
   fi
 fi
 
+# The daemon uses these login-shell wrappers as ZDOTDIR for bundled zsh panes.
+# Keep the support files beside them so the user's ZDOTDIR is restored after
+# startup and history remains in the user's home directory.
+zsh_dir="$bundle/Contents/Resources/shell/zsh"
+mkdir -p "$zsh_dir"
+for startup in .zshenv .zprofile .zshrc .zlogin; do
+  cp "$root/shell/zsh/wrappers/$startup" "$zsh_dir/$startup"
+done
+cp "$root/shell/zsh/zdotdir.zsh" "$root/shell/zsh/davinci.zsh" "$zsh_dir/"
+
 if [ "$launch_agent" = 1 ]; then
   [ -n "$daemon" ] || die "--launch-agent needs --daemon"
   case $bundle_id in
