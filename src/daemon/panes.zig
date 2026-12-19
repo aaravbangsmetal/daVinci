@@ -565,8 +565,9 @@ const Counter = struct {
 
     fn send(context: *anyopaque, sequence: u64, event: Event) bool {
         const self: *Counter = @ptrCast(@alignCast(context));
-        const bytes = switch (event) {
-            .output => |output| output,
+        const len = switch (event) {
+            .output => |output| output.len,
+            .resize => 0,
         };
         if (self.count == 0) {
             self.first_sequence = sequence;
@@ -575,7 +576,7 @@ const Counter = struct {
         }
         self.last_sequence = sequence;
         self.count += 1;
-        self.bytes += bytes.len;
+        self.bytes += len;
         return true;
     }
 };
