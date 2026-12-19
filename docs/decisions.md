@@ -1965,3 +1965,32 @@ unfocused paper in dark and 7–9 in light.
 **Reason.** daVinci is a small, new open-source project. Vouching and claim rules made the first contribution feel like paperwork and closed pull requests from people who just wanted to help. Requiring approval before fork CI runs keeps the runners and secrets safe without turning newcomers away.
 
 **Revisit** if review load or spam outgrows one maintainer.
+
+## D84 — Cursor blink choice is a size-versioned frame tail
+
+**Proposed for #338.** Keep `davinci_frame.cursor_blinking` unchanged and
+append a `u32 cursor_blink_choice` after the current final member. The frame's
+`size` gates reads; `abi_version` and `DAVINCI_CLIENT_ABI_VERSION` remain 1
+because this is a tail-only, size-versioned addition. Values 1–3 are the
+three choices: engine default, explicit blinking and explicit steady. Value 0
+means the producer cannot report the choice, including the compatibility
+period before the runtime producer is updated.
+
+Consumers require a valid v1 prefix and read the tail only when `size` covers
+the whole field. Version mismatch is unsupported and is not negotiated. A
+missing, unavailable or unknown value falls back to the existing boolean; an
+unknown value is never reinterpreted as the engine default. A client applies
+its preference only to the engine-default choice; explicit blinking and
+steady remain explicit. This does not change the in-process frame lifetime,
+require an allocation, alter the socket protocol or implement cursor behavior.
+The follow-up must populate and consume the field and test both preference
+directions before claiming #338 complete.
+
+**Reason.** The current boolean cannot distinguish the engine default from an
+explicit steady block cursor. Preserving it and appending a size-gated choice
+lets old clients keep reading the old prefix and lets new clients identify
+old producers without changing existing field meanings.
+
+**Revisit** if a producer cannot report all three states from its terminal
+state, or if an ABI-version change is required to evolve the frame beyond this
+append-only extension.

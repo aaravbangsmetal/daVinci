@@ -72,6 +72,13 @@ pub const Image = terminal.RenderImage;
 pub const color_default: u32 = terminal.render_color_default;
 pub const color_palette: u32 = 0x8000_0000;
 
+pub const CursorBlinkChoice = enum(u32) {
+    unavailable = 0,
+    engine_default = 1,
+    blinking = 2,
+    steady = 3,
+};
+
 pub const Frame = extern struct {
     size: usize,
     abi_version: u32,
@@ -100,7 +107,30 @@ pub const Frame = extern struct {
     images: [*c]const Image,
     image_bytes: usize,
     image_data: [*c]const u8,
+    cursor_blink_choice: u32 = @backingInt(CursorBlinkChoice.unavailable),
 };
+
+pub fn frameHasValidPrefix(frame_size: usize) bool {
+    return frame_size >= @offsetOf(Frame, "cursor_blink_choice");
+}
+
+pub fn frameHasCursorBlinkChoice(frame_size: usize) bool {
+    return frame_size >= @offsetOf(Frame, "cursor_blink_choice") + @sizeOf(u32);
+}
+
+pub fn supportsFrameAbiVersion(frame_abi_version: u32) bool {
+    return frame_abi_version == abi_version;
+}
+
+pub fn decodeCursorBlinkChoice(value: u32) ?CursorBlinkChoice {
+    return switch (value) {
+        @backingInt(CursorBlinkChoice.unavailable) => .unavailable,
+        @backingInt(CursorBlinkChoice.engine_default) => .engine_default,
+        @backingInt(CursorBlinkChoice.blinking) => .blinking,
+        @backingInt(CursorBlinkChoice.steady) => .steady,
+        else => null,
+    };
+}
 
 comptime {
     std.debug.assert(@sizeOf(Cell) == 16);
@@ -115,6 +145,8 @@ comptime {
     std.debug.assert(@offsetOf(Frame, "size") == 0);
     std.debug.assert(@offsetOf(Frame, "sequence") == 64);
     std.debug.assert(@offsetOf(Frame, "row_ids") == 72);
+    std.debug.assert(@offsetOf(Frame, "cursor_blink_choice") == 160);
+    std.debug.assert(@sizeOf(Frame) == 168);
     std.debug.assert(@sizeOf(ViewSize) == 16);
     std.debug.assert(@offsetOf(ViewSize, "cols") == 8);
 }
@@ -130,5 +162,33 @@ test "ABI structs have the documented sizes" {
     try testing.expectEqual(@as(usize, 24), @sizeOf(Mouse));
     try testing.expectEqual(@as(usize, 32), @sizeOf(Selection));
     try testing.expectEqual(@as(usize, 24), @sizeOf(SearchResult));
-    try testing.expectEqual(@as(usize, 160), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 168), @sizeOf(Frame));
+}
+
+test "cursor blink choices have stable ABI values" {
+    const testing = std.testing;
+    try testing.expectEqual(@as(u32, 0), @backingInt(CursorBlinkChoice.unavailable));
+    try testing.expectEqual(@as(u32, 1), @backingInt(CursorBlinkChoice.engine_default));
+    try testing.expectEqual(@as(u32, 2), @backingInt(CursorBlinkChoice.blinking));
+    try testing.expectEqual(@as(u32, 3), @backingInt(CursorBlinkChoice.steady));
+}
+
+test "frame size gates the cursor blink choice tail" {
+    const testing = std.testing;
+    const prefix_size = @offsetOf(Frame, "cursor_blink_choice");
+    const choice_end = prefix_size + @sizeOf(u32);
+
+    try testing.expect(supportsFrameAbiVersion(1));
+    try testing.expect(!supportsFrameAbiVersion(std.math.maxInt(u32)));
+    try testing.expect(!frameHasValidPrefix(prefix_size - 1));
+    try testing.expect(frameHasValidPrefix(prefix_size));
+    try testing.expect(!frameHasCursorBlinkChoice(prefix_size));
+    try testing.expect(!frameHasCursorBlinkChoice(choice_end - 1));
+    try testing.expect(frameHasCursorBlinkChoice(choice_end));
+}
+
+test "unknown cursor blink choices remain unknown" {
+    const testing = std.testing;
+    try testing.expectEqual(@as(?CursorBlinkChoice, .blinking), decodeCursorBlinkChoice(2));
+    try testing.expectEqual(@as(?CursorBlinkChoice, null), decodeCursorBlinkChoice(std.math.maxInt(u32)));
 }

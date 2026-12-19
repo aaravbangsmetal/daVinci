@@ -4,6 +4,7 @@
  */
 #include "davinci_client.h"
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
 
@@ -28,6 +29,7 @@ _Static_assert(sizeof(davinci_search_result) == 24, "search result");
 _Static_assert(offsetof(davinci_frame, size) == 0, "size is first");
 _Static_assert(offsetof(davinci_frame, abi_version) == 8, "abi version");
 _Static_assert(offsetof(davinci_frame, cols) == 12, "columns");
+_Static_assert(offsetof(davinci_frame, cursor_blinking) == 36, "legacy cursor blink field");
 _Static_assert(offsetof(davinci_frame, sequence) == 64, "sequence");
 _Static_assert(offsetof(davinci_frame, row_ids) == 72, "row ids");
 _Static_assert(offsetof(davinci_frame, dirty_rows) == 80, "dirty rows");
@@ -36,12 +38,44 @@ _Static_assert(offsetof(davinci_frame, graphemes) == 104, "graphemes");
 _Static_assert(offsetof(davinci_frame, codepoints) == 120, "codepoints");
 _Static_assert(offsetof(davinci_frame, images) == 136, "images");
 _Static_assert(offsetof(davinci_frame, image_data) == 152, "image data");
-_Static_assert(sizeof(davinci_frame) == 160, "frame size");
+_Static_assert(offsetof(davinci_frame, cursor_blink_choice) == 160, "cursor blink choice tail");
+_Static_assert(DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE == 164, "cursor blink choice extent");
+_Static_assert(sizeof(davinci_frame) == 168, "frame size");
+_Static_assert(DAVINCI_CURSOR_BLINK_CHOICE_UNAVAILABLE == 0, "unavailable choice");
+_Static_assert(DAVINCI_CURSOR_BLINK_CHOICE_ENGINE_DEFAULT == 1, "engine default choice");
+_Static_assert(DAVINCI_CURSOR_BLINK_CHOICE_BLINKING == 2, "blinking choice");
+_Static_assert(DAVINCI_CURSOR_BLINK_CHOICE_STEADY == 3, "steady choice");
 
 _Static_assert(DAVINCI_CLIENT_ABI_VERSION == 1, "ABI version");
 _Static_assert(DAVINCI_OK == 0, "status starts at zero");
 
+static int has_cursor_blink_choice(const davinci_frame *frame) {
+    return frame->size >= DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE;
+}
+
+static int is_known_cursor_blink_choice(uint32_t value) {
+    switch (value) {
+    case DAVINCI_CURSOR_BLINK_CHOICE_UNAVAILABLE:
+    case DAVINCI_CURSOR_BLINK_CHOICE_ENGINE_DEFAULT:
+    case DAVINCI_CURSOR_BLINK_CHOICE_BLINKING:
+    case DAVINCI_CURSOR_BLINK_CHOICE_STEADY:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 int main(void) {
+    davinci_frame frame = {0};
+    frame.size = offsetof(davinci_frame, cursor_blink_choice);
+    assert(!has_cursor_blink_choice(&frame));
+    frame.size = DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE - 1;
+    assert(!has_cursor_blink_choice(&frame));
+    frame.size = DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE;
+    assert(has_cursor_blink_choice(&frame));
+    assert(is_known_cursor_blink_choice(DAVINCI_CURSOR_BLINK_CHOICE_ENGINE_DEFAULT));
+    assert(!is_known_cursor_blink_choice(UINT32_MAX));
+
     printf("c-abi-layout ok: cell=%zu frame=%zu\n",
            sizeof(davinci_cell), sizeof(davinci_frame));
     return 0;

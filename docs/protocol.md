@@ -275,3 +275,41 @@ For example, this `pane.close` request can receive either response below, depend
 ## Limits
 
 See [advertised limits](#advertised-limits) for the values in `WELCOME`. Check addition and multiplication before allocation.
+
+## Client C ABI: cursor blink choice
+
+This section defines an additive extension to the local `davinci_frame` C ABI;
+it does not add a socket frame or change control API negotiation. The existing
+`cursor_blinking` `u32` keeps its meaning and position. Append
+`cursor_blink_choice: u32` after `image_data`, without changing
+`DAVINCI_CLIENT_ABI_VERSION` or the per-frame `abi_version` (both remain 1).
+The known values are:
+
+| Value | Name | Meaning |
+|---:|---|---|
+| 0 | `UNAVAILABLE` | Producer cannot report the choice; use the legacy `cursor_blinking` interpretation |
+| 1 | `ENGINE_DEFAULT` | No explicit program blink choice; the client preference controls blinking |
+| 2 | `BLINKING` | Program explicitly requests blinking, independent of the client preference |
+| 3 | `STEADY` | Program explicitly requests a steady cursor, independent of the client preference |
+
+The field is an unsigned 32-bit integer so unknown future values can be
+handled without reading an invalid C enum representation. A consumer first
+checks that `size` covers `abi_version`, then checks `abi_version == 1` and
+requires the original 160-byte frame prefix. Version mismatches are
+unsupported; the C ABI has no version negotiation or downgrade. A frame
+shorter than that prefix is malformed and must be rejected before reading its
+other members. Read the new field only when `size` covers it:
+`size >= offsetof(davinci_frame, cursor_blink_choice) + sizeof(uint32_t)`.
+Do not allocate based on `size`; it reports the producer's accessible frame
+extent. A producer reports its actual struct size.
+
+For a frame without the complete field, value 0, or any unrecognized value, a
+consumer falls back to the existing `cursor_blinking` field. It must not
+silently treat an unknown value as `ENGINE_DEFAULT`. New consumers ignore
+trailing bytes they do not know. Existing consumers ignore this appended
+field, and the frame remains immutable until `davinci_client_release_frame`.
+There is no retry or resynchronization behavior at this in-process boundary.
+
+This contract does not populate the explicit choice from terminal state or
+change app rendering. Those runtime changes and the issue's behavioral
+acceptance checks belong to a follow-up implementation.
