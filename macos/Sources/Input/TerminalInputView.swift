@@ -1,5 +1,18 @@
 import AppKit
 
+/// Supplies a drag of the current terminal selection. The pane implements it;
+/// the view asks it only on a plain left press, so a program that asked for
+/// mouse reports never loses a click to a drag.
+@MainActor
+public protocol TerminalSelectionDragSource: AnyObject {
+    /// Whether the cell lies inside the current selection.
+    func selectionContains(cell: TerminalMouseCell) -> Bool
+
+    /// The dragging item for the selected text, or nil when there is none.
+    /// `point` is the pointer in the view's coordinates.
+    func selectionDragItem(at point: NSPoint) -> NSDraggingItem?
+}
+
 /// Reference NSView that forwards key and pointer events to the input and
 /// mouse controllers. It can host a drawing view, such as P7.1's
 /// `TerminalView`, or a view that already draws can embed the controllers
@@ -25,6 +38,33 @@ open class TerminalInputView: NSView {
     }
 
     private var mouseTrackingArea: NSTrackingArea?
+
+    /// A press on the selection is held back until the pointer either moves
+    /// past `selectionDragThreshold` (a drag of the text) or lets go (a
+    /// click, replayed unchanged).
+    private struct PendingSelectionPress {
+        var viewPoint: NSPoint
+        var location: TerminalMouseLocation
+        var mods: TerminalModifiers
+    }
+
+    private var pendingSelectionPress: PendingSelectionPress?
+
+    /// Drags the current selection out of the view as text. Nil turns the
+    /// feature off.
+    public weak var selectionDragSource: (any TerminalSelectionDragSource)?
+
+    /// Distance in points the pointer travels with the button down before a
+    /// press on the selection becomes a drag.
+    public static let selectionDragThreshold: CGFloat = 4
+
+    /// True from the moment a drag session starts until AppKit reports its
+    /// end, so one gesture can never start two sessions.
+    public private(set) var isSelectionDragActive = false
+
+    /// Starts the AppKit drag session. Nil uses `beginDraggingSession`; a test
+    /// replaces it to count sessions without handing the mouse to AppKit.
+    public var selectionDragStarter: (@MainActor (NSDraggingItem, NSEvent) -> Void)?
 
     public init(
         frame: NSRect = .zero,
@@ -145,14 +185,37 @@ open class TerminalInputView: NSView {
         // A click belongs to the terminal even when the host forgot to take
         // focus on show, so the next keystroke reaches this view.
         window?.makeFirstResponder(self)
+        // A new press means any earlier gesture is over, even if AppKit never
+        // reported the end of a session.
+        pendingSelectionPress = nil
+        isSelectionDragActive = false
+        if holdPressForSelectionDrag(event) { return }
         handle(.press, button: .left, event: event)
     }
 
     public override func mouseUp(with event: NSEvent) {
+        // A press that never became a drag was a click: give the terminal the
+        // press it was owed before the release, so the selection collapses or
+        // extends exactly as it did before drags existed.
+        if let pending = pendingSelectionPress {
+            pendingSelectionPress = nil
+            replay(pending)
+        }
         handle(.release, button: .left, event: event)
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        if let pending = pendingSelectionPress {
+            let point = convert(event.locationInWindow, from: nil)
+            let distance = hypot(point.x - pending.viewPoint.x, point.y - pending.viewPoint.y)
+            // Small jitter neither selects nor drags.
+            guard distance > Self.selectionDragThreshold else { return }
+            pendingSelectionPress = nil
+            if beginSelectionDrag(with: event, at: point) { return }
+            // Nothing to drag after all (the text scrolled away): select as a
+            // plain drag would have.
+            replay(pending)
+        }
         handle(.motion, button: .left, event: event)
     }
 
@@ -257,6 +320,69 @@ open class TerminalInputView: NSView {
         set { mouse.alternateScreen = newValue }
     }
 
+    // MARK: - Selection drag
+
+    /// Modifiers that already mean something on a selection press: Shift
+    /// extends, Option makes a block, Control is a secondary click, Command
+    /// is the menu's.
+    private static let selectionDragBlockingModifiers: TerminalModifiers = [
+        .shift, .control, .option, .command,
+    ]
+
+    /// Holds a press back when it could start a drag of the selection. Only a
+    /// plain single click, with mouse reporting off, on a selected cell
+    /// qualifies; every other press reaches the terminal untouched.
+    private func holdPressForSelectionDrag(_ event: NSEvent) -> Bool {
+        guard let source = selectionDragSource,
+              event.clickCount == 1,
+              mouse.tracking == .none
+        else { return false }
+        let mods = Self.modifiers(for: event)
+        guard mods.isDisjoint(with: Self.selectionDragBlockingModifiers),
+              let location = mouseLocation(for: event),
+              source.selectionContains(cell: location.cell)
+        else { return false }
+        pendingSelectionPress = PendingSelectionPress(
+            viewPoint: convert(event.locationInWindow, from: nil),
+            location: location,
+            mods: mods
+        )
+        return true
+    }
+
+    private func replay(_ pending: PendingSelectionPress) {
+        mouse.handlePointer(
+            action: .press,
+            button: .left,
+            mods: pending.mods,
+            location: pending.location,
+            clickCount: 1
+        )
+    }
+
+    /// Starts one drag session carrying the selected text. Nothing about the
+    /// selection or the terminal changes here or when the session ends.
+    private func beginSelectionDrag(with event: NSEvent, at point: NSPoint) -> Bool {
+        guard !isSelectionDragActive,
+              let item = selectionDragSource?.selectionDragItem(at: point)
+        else { return false }
+        isSelectionDragActive = true
+        if let selectionDragStarter {
+            selectionDragStarter(item, event)
+        } else {
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+        return true
+    }
+
+    /// Called when the session ends, completed or cancelled. It only clears
+    /// the gesture: a cancelled drag must leave the selection, the clipboard
+    /// and the program exactly as they were.
+    public func finishSelectionDrag(operation: NSDragOperation) {
+        isSelectionDragActive = false
+        pendingSelectionPress = nil
+    }
+
     // MARK: - Helpers
 
     private func handle(
@@ -297,5 +423,24 @@ open class TerminalInputView: NSView {
         if flags.contains(.command) { mods.insert(.command) }
         if flags.contains(.capsLock) { mods.insert(.capsLock) }
         return mods
+    }
+}
+
+extension TerminalInputView: @preconcurrency NSDraggingSource {
+    /// Text leaves as a copy only. A terminal selection is output, not an
+    /// object the destination could take away.
+    public func draggingSession(
+        _ session: NSDraggingSession,
+        sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+        .copy
+    }
+
+    public func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        finishSelectionDrag(operation: operation)
     }
 }

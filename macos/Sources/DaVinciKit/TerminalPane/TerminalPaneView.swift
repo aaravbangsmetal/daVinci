@@ -12,7 +12,7 @@ import Workspace
 /// identities from the mirror.
 @MainActor
 public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, TerminalInputSink,
-    TerminalMouseSelectionSink, TerminalMouseScrollSink, PasteSink,
+    TerminalMouseSelectionSink, TerminalMouseScrollSink, TerminalSelectionDragSource, PasteSink,
     FindContentSource, NSMenuItemValidation {
     public let client: DavinciClient
     public let surface: TerminalView
@@ -60,6 +60,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         mouseGeometryProvider = { [weak self] in self?.mouseGeometry() }
         selectionSink = self
         scrollSink = self
+        selectionDragSource = self
         // The surface is the hit-tested view, and AppKit walks up to this
         // registered pane, so a drop anywhere over the grid lands here.
         registerForDraggedTypes([.fileURL])
@@ -407,6 +408,23 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     private func selectionText() -> String? {
         selection.text(in: retained.lines)
+    }
+
+    // MARK: - Dragging the selection out
+
+    /// Whether the cell is inside the painted selection. The view asks on a
+    /// press, so a press elsewhere selects as it always did.
+    public func selectionContains(cell: TerminalMouseCell) -> Bool {
+        guard streamID != 0, let point = content.point(at: cell) else { return false }
+        return selection.contains(point, in: retained.lines)
+    }
+
+    /// The selected text as a drag item. The text is read again here, at the
+    /// moment the drag starts, so output that scrolled the selection out of
+    /// retained history while the button was down yields no drag at all.
+    public func selectionDragItem(at point: NSPoint) -> NSDraggingItem? {
+        guard streamID != 0, let text = selectionText() else { return nil }
+        return SelectionDrag.draggingItem(for: text, at: point)
     }
 
     private func updateSelectionHighlights() {
