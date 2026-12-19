@@ -158,6 +158,10 @@ public enum ConfigLoader {
     # notifications.working.badge = false
     # notifications.working.sound = false
     # notifications.working.soundName = "Glass"
+    # notifications.attention.system = true
+    # notifications.attention.badge = true
+    # notifications.attention.sound = false
+    # notifications.attention.soundName = "Glass"
     # notifications.failed.system = true
     # notifications.failed.badge = true
     # notifications.failed.sound = true

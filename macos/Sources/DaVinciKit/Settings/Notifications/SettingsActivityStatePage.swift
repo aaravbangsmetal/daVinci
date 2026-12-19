@@ -67,8 +67,10 @@ struct SettingsActivityStatePage: View {
         switch state {
         case .working:
             "A program shows this state while it reports OSC 9;4 progress in a foreground pane."
+        case .needsAttention:
+            "A pane rings the terminal bell while you are looking elsewhere."
         case .failed:
-            "A program shows this state while its progress report asks for the error state. daVinci does not guess a failure from output."
+            "A program reports a progress error, or the pane’s child exits with a nonzero status or is terminated by a signal."
         case .done:
             "A program shows this state when its progress report clears after at least \(Int(ActivityNotificationCenter.doneThreshold)) seconds."
         }

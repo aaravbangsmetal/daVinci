@@ -1635,7 +1635,7 @@ public final class TerminalWindowSession: NSObject {
 
     // MARK: - Program names
 
-    /// Asks the daemon what runs in each visible pane. Local requests are
+    /// Polls pane activity, including panes on background tabs. Local requests are
     /// cheap; a remote one opens an SSH control channel, so it is asked less
     /// often. A pane whose program reports progress is asked at the faster
     /// progress cadence. Requests run on the control queue, never on the main
@@ -1665,21 +1665,20 @@ public final class TerminalWindowSession: NSObject {
     private static let pollsWithoutWindowServer = false
     #endif
 
-    /// `only` limits a fast progress poll to the panes that reported progress.
-    /// The base poll skips them, so no pane is asked twice per turn.
+    /// The base poll covers the entire window, even when occluded. Visible
+    /// panes already on the fast progress poll are skipped on the base turn.
     private func refreshPaneInfo(only: Set<String>? = nil) {
-        guard paneInfoSupported, !paneInfoInFlight,
-              Self.pollsWithoutWindowServer
-                || window?.occlusionState.contains(.visible) != false,
-              let workspace = selectedWorkspaceView
-        else { return }
-        checkSessionConnection()
-        let visible = workspace.splitLayout.paneIDs.map(\.description)
+        guard paneInfoSupported, !paneInfoInFlight else { return }
+        if Self.pollsWithoutWindowServer || window?.occlusionState.contains(.visible) != false {
+            checkSessionConnection()
+        }
+        let visible = selectedWorkspaceView?.splitLayout.paneIDs.map(\.description) ?? []
+        let fast = Set(visible.filter { paneInfo[$0]?.progress != nil })
         let paneIDs: [String]
         if let only {
             paneIDs = visible.filter(only.contains)
         } else {
-            paneIDs = visible.filter { paneInfo[$0]?.progress == nil }
+            paneIDs = tabs.flatMap(\.paneIDs).filter { !fast.contains($0) }
         }
         guard !paneIDs.isEmpty else {
             updateProgressPolling()
@@ -1743,8 +1742,9 @@ public final class TerminalWindowSession: NSObject {
             paneProgressTimer?.invalidate()
             paneProgressTimer = nil
         }
+        let live = Set(tabs.flatMap(\.paneIDs))
         var answered = false
-        for (paneID, info) in answers {
+        for (paneID, info) in answers where live.contains(paneID) {
             // A failed or empty answer keeps the last name and title. Only a
             // real foreground answer replaces them, so the header never drops
             // back to an empty title once it knows one.
@@ -1758,20 +1758,27 @@ public final class TerminalWindowSession: NSObject {
             if paneInfo[paneID] != next {
                 paneInfo[paneID] = next
             }
-            if previousProgress != next.progress, let uuid = UUID(uuidString: paneID) {
-                ActivityNotificationCenter.shared.noteProgress(
-                    pane: PaneID(uuid),
-                    title: next.title ?? next.name ?? "",
-                    progress: next.progress
+            if let uuid = DaemonIdentifier.uuid(fromHex: paneID) {
+                let pane = PaneID(uuid)
+                let title = next.title ?? next.name ?? ""
+                let center = ActivityNotificationCenter.shared
+                center.notePaneActivity(
+                    pane: pane,
+                    title: title,
+                    bellCount: info.bellCount,
+                    exit: info.exit,
+                    isForeground: NSApp.isActive && window?.isKeyWindow == true && selectedPaneID == paneID
                 )
+                if info.exit == nil, previousProgress != next.progress {
+                    center.noteProgress(pane: pane, title: title, progress: next.progress)
+                }
             }
         }
-        let live = Set(tabs.flatMap(\.paneIDs))
         for paneID in paneInfo.keys where !live.contains(paneID) {
             paneInfo[paneID] = nil
             paneInfoAnswerID[paneID] = nil
             liveTitles[paneID] = nil
-            if let uuid = UUID(uuidString: paneID) {
+            if let uuid = DaemonIdentifier.uuid(fromHex: paneID) {
                 ActivityNotificationCenter.shared.forget(PaneID(uuid))
             }
         }

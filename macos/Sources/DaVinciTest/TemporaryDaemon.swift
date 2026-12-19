@@ -36,8 +36,23 @@ final class TemporaryDaemon: @unchecked Sendable {
     private var attachedPanes: Set<String> = []
     private var attachSizesByPane: [String: [(cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)]] = [:]
     private var focusCalls = 0
+    private var paneInfoReplies: [String: String]?
+    private var paneInfoPolls: [String: Int] = [:]
 
-    init() throws {
+    func setPaneInfo(_ json: String, for paneID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        paneInfoReplies?[paneID] = json
+    }
+
+    func paneInfoPollCount(for paneID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return paneInfoPolls[paneID, default: 0]
+    }
+
+    init(reportsPaneInfo: Bool = false) throws {
+        paneInfoReplies = reportsPaneInfo ? [:] : nil
         let name = "davinci-app-test-\(getpid())-\(UInt32.random(in: 1...UInt32.max)).sock"
         path = NSTemporaryDirectory() + name
         listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -207,6 +222,13 @@ final class TemporaryDaemon: @unchecked Sendable {
             return splitPane(params)
         case "pane.focus":
             return focusPane(params)
+        case "pane.info":
+            guard let paneID = params["pane_id"] as? String else { return (nil, "invalid_params") }
+            lock.lock()
+            defer { lock.unlock() }
+            paneInfoPolls[paneID, default: 0] += 1
+            guard let paneInfoReplies else { return (nil, "unsupported") }
+            return (paneInfoReplies[paneID] ?? #"{"bell_count":0}"#, nil)
         case "pane.resize":
             return ("{}", nil)
         case "pane.attach":

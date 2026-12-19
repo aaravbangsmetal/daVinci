@@ -11,6 +11,8 @@ enum NotificationSettingsChecks {
         positionChecks(check)
         routingChecks(check)
         centerChecks(check)
+        terminalActivityChecks(check)
+        backgroundPaneChecks(check)
         configChecks(check)
         paneChecks(check)
     }
@@ -210,6 +212,136 @@ enum NotificationSettingsChecks {
 
     // MARK: - The live centre
 
+    private static func terminalActivityChecks(_ check: (String, Bool) -> Void) {
+        var preferences = NotificationPreferences.default
+        preferences.setChannels(
+            ActivityChannels(systemNotification: true, dockBadge: true, sound: true),
+            for: .needsAttention
+        )
+        var notices: [FinishedNotice] = []
+        var sounds = 0
+        let center = ActivityNotificationCenter(
+            preferences: preferences,
+            deliver: { notices.append($0) },
+            playSound: { _, _ in
+                sounds += 1
+                return true
+            }
+        )
+        let pane = PaneID(UUID())
+        func poll(_ result: [String: Any], foreground: Bool = false) {
+            let sample = PaneProgramInfo(result: result)
+            center.notePaneActivity(
+                pane: pane,
+                title: "shell",
+                bellCount: sample.bellCount,
+                exit: sample.exit,
+                isForeground: foreground
+            )
+        }
+
+        poll(["bell_count": 3])
+        poll(["bell_count": 4], foreground: true)
+        poll(["bell_count": 4])
+        poll(["bell_count": true, "exit": ["kind": "exit", "code": true]])
+        check("notifications: baseline, foreground and malformed activity stay quiet", notices.isEmpty && sounds == 0)
+
+        poll(["bell_count": 6])
+        poll(["bell_count": 6])
+        check(
+            "notifications: background bells coalesce and route attention once",
+            notices.map(\.title) == ["Needs attention"] && sounds == 1
+                && center.panes(in: .needsAttention) == [pane] && center.badgeCount == 1
+        )
+
+        let failure: [String: Any] = ["bell_count": 6, "exit": ["kind": "exit", "code": 7]]
+        poll(failure)
+        poll(failure)
+        check(
+            "notifications: a failed child exit routes once and reports the actual status",
+            notices.map(\.title) == ["Needs attention", "Failed"] && sounds == 2
+                && notices.last?.body == "shell exited with status 7."
+                && center.panes(in: .failed) == [pane] && center.badgeCount == 1
+        )
+        center.viewed()
+        poll(failure)
+        check("notifications: viewing clears badges without replaying the exit", center.badgeCount == 0 && sounds == 2)
+
+        center.forget(pane)
+        poll(["exit": ["kind": "exit", "code": 0]])
+        check("notifications: a clean exit without progress does not report failure", notices.count == 2)
+        center.forget(pane)
+        poll(["exit": ["kind": "signal", "code": 15]])
+        check("notifications: a signaled child reports failure", notices.last?.body == "shell was terminated by signal 15.")
+    }
+
+    private static func backgroundPaneChecks(_ check: (String, Bool) -> Void) {
+        guard let daemon = try? TemporaryDaemon(reportsPaneInfo: true),
+              let session = try? TerminalWindowSession(socketPath: daemon.path)
+        else {
+            check("notifications: background pane fixture starts", false)
+            return
+        }
+        defer { daemon.stop() }
+        let center = ActivityNotificationCenter.shared
+        let preferences = center.preferences
+        let delivery = center.deliver
+        let sound = center.playSound
+        let badge = center.setBadge
+        let active = center.isAppActive
+        var notices: [FinishedNotice] = []
+        center.apply(.default)
+        center.deliver = { notices.append($0) }
+        center.playSound = nil
+        center.setBadge = nil
+        center.isAppActive = { false }
+        defer {
+            for paneID in daemon.panes {
+                if let uuid = DaemonIdentifier.uuid(fromHex: paneID) {
+                    center.forget(PaneID(uuid))
+                }
+            }
+            center.deliver = delivery
+            center.playSound = sound
+            center.setBadge = badge
+            center.isAppActive = active
+            center.apply(preferences)
+        }
+
+        func waitFor(_ condition: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(6)
+            while !condition(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            return condition()
+        }
+
+        session.start()
+        guard waitFor({ session.isReady }), let background = session.selectedPaneID,
+              waitFor({ daemon.paneInfoPollCount(for: background) >= 1 })
+        else {
+            check("notifications: first pane establishes a bell baseline", false)
+            return
+        }
+        session.newTab()
+        guard waitFor({ session.tabCount == 2 && session.selectedPaneID != background })
+        else {
+            check("notifications: second tab opens", false)
+            return
+        }
+
+        daemon.setPaneInfo(#"{"bell_count":1,"exit":{"kind":"exit","code":7}}"#, for: background)
+        check(
+            "notifications: a background tab receives bell and exit via pane.info",
+            waitFor { notices.map(\.title) == ["Needs attention", "Failed"] }
+        )
+        let polls = daemon.paneInfoPollCount(for: background)
+        check(
+            "notifications: the next background poll does not replay either notification",
+            waitFor { daemon.paneInfoPollCount(for: background) >= polls + 2 } && notices.count == 2
+        )
+    }
+
     private static func centerChecks(_ check: (String, Bool) -> Void) {
         var preferences = NotificationPreferences.default
         preferences.states[.working] = ActivityChannels(
@@ -373,6 +505,7 @@ enum NotificationSettingsChecks {
         notifications.volume = 35
         notifications.working.system = true
         notifications.working.badge = true
+        notifications.attention.sound = true
         notifications.done.sound = true
         notifications.done.soundName = "Ping"
         """
@@ -386,6 +519,7 @@ enum NotificationSettingsChecks {
                     && config.notifications.volume == 35
                     && config.notifications.channels(for: .working).systemNotification
                     && config.notifications.channels(for: .working).dockBadge
+                    && config.notifications.channels(for: .needsAttention).sound
                     && config.notifications.channels(for: .done).sound
                     && config.notifications.channels(for: .done).soundName == "Ping"
             )
