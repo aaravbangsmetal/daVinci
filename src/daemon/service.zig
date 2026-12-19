@@ -1999,16 +1999,26 @@ fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
     };
     const bytes: []const u8 = switch (event) {
         .output => |value| value,
-        .resize => |size| protocol.binary.encode(&resize_buffer, .{
-            .resize = .{
-                .cols = size.grid.columns,
-                .rows = size.grid.rows,
-                .cell_w = size.cell_width_px,
-                .cell_h = size.cell_height_px,
-            },
-        }) catch {
-            attachment.dead = true;
-            return false;
+        .resize => |size| blk: {
+            const cell_w = std.math.cast(u16, size.cell_width_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            const cell_h = std.math.cast(u16, size.cell_height_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            break :blk protocol.binary.encode(&resize_buffer, .{
+                .resize = .{
+                    .cols = size.grid.columns,
+                    .rows = size.grid.rows,
+                    .cell_w = cell_w,
+                    .cell_h = cell_h,
+                },
+            }) catch {
+                attachment.dead = true;
+                return false;
+            };
         },
     };
     const result = attachment.live.appendKind(
