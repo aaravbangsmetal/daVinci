@@ -90,6 +90,25 @@ enum FullScreenTitlebarChecks {
             splitID: WorkspaceID(high: 0, low: 101)
         )
         let window = AppWindow.make(version: "test")
+        let transition = TransitionObserver(window: window)
+        var movedPointer = false
+        var savedPointer: CGPoint = .zero
+        defer {
+            if movedPointer {
+                warpPointer(to: savedPointer)
+            }
+            if window.styleMask.contains(.fullScreen) {
+                window.toggleFullScreen(nil)
+                _ = wait(8, until: {
+                    transition.didExitFullScreen && !window.styleMask.contains(.fullScreen)
+                })
+            }
+            NotificationCenter.default.removeObserver(transition)
+            window.orderOut(nil)
+            window.close()
+            NSApp.setActivationPolicy(previousPolicy)
+        }
+
         let workspace = SplitWorkspaceView(
             frame: NSRect(x: 0, y: 0, width: 1000, height: 600),
             splitLayout: layout
@@ -104,19 +123,42 @@ enum FullScreenTitlebarChecks {
         window.contentView = workspace
         window.setContentSize(NSSize(width: 1000, height: 600))
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        _ = wait(3, until: { NSApp.isActive && window.isKeyWindow })
 
-        let savedPointer = CGEvent(source: nil)?.location ?? .zero
-        window.toggleFullScreen(nil)
-        guard wait(8, until: { window.styleMask.contains(.fullScreen) }) else {
-            print("skip: fullscreen: this session did not enter full screen")
-            window.orderOut(nil)
-            window.close()
-            NSApp.setActivationPolicy(previousPolicy)
+        guard ensureActiveAndKey(window) else {
+            print(
+                "skip: fullscreen: window did not become active and key before entering full screen "
+                    + "(\(windowStateSummary(window)))"
+            )
             return
         }
+
+        window.toggleFullScreen(nil)
+        guard wait(8, until: {
+            transition.didEnterFullScreen && window.styleMask.contains(.fullScreen)
+        }) else {
+            print("skip: fullscreen: this session did not enter full screen")
+            return
+        }
+
+        guard ensureActiveAndKey(window) else {
+            print(
+                "skip: fullscreen: window did not become active and key after entering full screen "
+                    + "(\(windowStateSummary(window)))"
+            )
+            return
+        }
+
+        guard let screen = window.screen, let display = displayBounds(for: screen) else {
+            check("fullscreen: the window has a display to reveal on", false)
+            return
+        }
+
+        // Move away first and confirm the pointer has left the top edge, so
+        // neither the rest check nor the reveal starts inside the reveal zone.
+        savedPointer = pointerLocation() ?? .zero
+        movedPointer = true
+        let away = CGPoint(x: display.midX, y: display.midY)
+        moveAwayFromRevealZone(to: away, display: display)
 
         // The system fades the detached title bar in and out rather than
         // changing its frame, so its CGWindow alpha is the hidden state.
@@ -127,45 +169,100 @@ enum FullScreenTitlebarChecks {
         let restFrame = card.map { $0.convert($0.bounds, to: workspace) }
         let restHeader = card?.headerFrame.height
 
-        if let screen = window.screen, let display = displayBounds(for: screen) {
-            // Leave first, then approach, so the pointer is not already in
-            // the reveal zone and AppKit receives a real move into it.
-            movePointer(to: CGPoint(x: display.midX, y: display.midY))
-            pump(0.3)
-            movePointer(to: CGPoint(x: display.midX, y: display.minY + 120))
-            pump(0.1)
-            movePointer(to: CGPoint(x: display.midX, y: display.minY + 40))
-            pump(0.1)
-            movePointer(to: CGPoint(x: display.midX, y: display.minY + 5))
-            let revealed = wait(5, until: { (titlebarAlpha(window) ?? 0) >= 0.99 })
-            check("fullscreen: a pointer at the top edge reveals the window buttons", revealed)
-            check("fullscreen: the window stays key while the buttons show", window.isKeyWindow)
-
-            let shownFrame = card.map { $0.convert($0.bounds, to: workspace) }
-            let shownHeader = card?.headerFrame.height
-            check(
-                "fullscreen: the pane layout does not move when the buttons show",
-                restFrame != nil && restFrame == shownFrame && restHeader == shownHeader
+        guard ensureActiveAndKey(window) else {
+            print(
+                "skip: fullscreen: window did not remain active and key before pointer reveal "
+                    + "(\(windowStateSummary(window)))"
             )
-            if revealed, let restFrame, let shownFrame, restFrame != shownFrame {
-                print("fullscreen: card moved from \(restFrame) to \(shownFrame)")
-            }
-
-            movePointer(to: CGPoint(x: display.midX, y: display.midY))
-            pump(0.1)
-            movePointer(to: CGPoint(x: display.midX, y: display.midY + 1))
-            let hidden = wait(5, until: { titlebarAlpha(window) == 0 })
-            check("fullscreen: the window buttons hide after the pointer leaves", hidden)
-        } else {
-            check("fullscreen: the window has a display to reveal on", false)
+            return
         }
 
-        CGWarpMouseCursorPosition(savedPointer)
-        window.toggleFullScreen(nil)
-        _ = wait(8, until: { !window.styleMask.contains(.fullScreen) })
-        window.orderOut(nil)
-        window.close()
-        NSApp.setActivationPolicy(previousPolicy)
+        // Ensure the pointer is still outside the reveal zone right before
+        // approaching, in case another process moved it during the rest check.
+        if let location = pointerLocation(), location.y < display.minY + 120 {
+            moveAwayFromRevealZone(to: away, display: display)
+        }
+
+        // Approach from below the reveal zone so AppKit receives a real move into it.
+        for point in [
+            CGPoint(x: display.midX, y: display.minY + 120),
+            CGPoint(x: display.midX, y: display.minY + 40),
+            CGPoint(x: display.midX, y: display.minY + 5),
+        ] {
+            movePointer(to: point)
+            _ = wait(0.5, until: { pointerIsNear(point, tolerance: 10) })
+        }
+        let revealed = wait(5, until: { (titlebarAlpha(window) ?? 0) >= 0.99 })
+        check("fullscreen: a pointer at the top edge reveals the window buttons", revealed)
+        check("fullscreen: the window stays key while the buttons show", window.isKeyWindow)
+
+        let shownFrame = card.map { $0.convert($0.bounds, to: workspace) }
+        let shownHeader = card?.headerFrame.height
+        check(
+            "fullscreen: the pane layout does not move when the buttons show",
+            restFrame != nil && restFrame == shownFrame && restHeader == shownHeader
+        )
+        if revealed, let restFrame, let shownFrame, restFrame != shownFrame {
+            print("fullscreen: card moved from \(restFrame) to \(shownFrame)")
+        }
+
+        movePointer(to: away)
+        _ = wait(0.5, until: { pointerIsNear(away, tolerance: 10) })
+        movePointer(to: CGPoint(x: display.midX, y: display.midY + 1))
+        let hidden = wait(5, until: { titlebarAlpha(window) == 0 })
+        check("fullscreen: the window buttons hide after the pointer leaves", hidden)
+    }
+
+    @MainActor
+    private final class TransitionObserver: NSObject {
+        var didEnterFullScreen = false
+        var didExitFullScreen = false
+
+        init(window: NSWindow) {
+            super.init()
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(handleEnter(_:)),
+                name: NSWindow.didEnterFullScreenNotification,
+                object: window
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleExit(_:)),
+                name: NSWindow.didExitFullScreenNotification,
+                object: window
+            )
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        @objc private func handleEnter(_ note: Notification) {
+            didEnterFullScreen = true
+        }
+
+        @objc private func handleExit(_ note: Notification) {
+            didExitFullScreen = true
+        }
+    }
+
+    private static func ensureActiveAndKey(_ window: NSWindow, timeout: TimeInterval = 3) -> Bool {
+        if NSApp.isActive && window.isKeyWindow && window.isOnActiveSpace {
+            return true
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return wait(timeout, until: {
+            NSApp.isActive && window.isKeyWindow && window.isOnActiveSpace
+        })
+    }
+
+    private static func windowStateSummary(_ window: NSWindow) -> String {
+        "active=\(NSApp.isActive), key=\(window.isKeyWindow), "
+            + "onActiveSpace=\(window.isOnActiveSpace), "
+            + "fullScreen=\(window.styleMask.contains(.fullScreen))"
     }
 
     /// The alpha WindowServer composites for the detached full-screen title
@@ -194,6 +291,30 @@ enum FullScreenTitlebarChecks {
         return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
     }
 
+    private static func pointerLocation() -> CGPoint? {
+        CGEvent(source: nil)?.location
+    }
+
+    private static func pointerIsNear(_ target: CGPoint, tolerance: CGFloat) -> Bool {
+        guard let location = pointerLocation() else { return false }
+        return abs(location.x - target.x) <= tolerance
+            && abs(location.y - target.y) <= tolerance
+    }
+
+    private static func warpPointer(to point: CGPoint) {
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private static func moveAwayFromRevealZone(to point: CGPoint, display: CGRect) {
+        warpPointer(to: point)
+        movePointer(to: point)
+        _ = wait(1, until: {
+            guard let location = pointerLocation() else { return false }
+            return location.y >= display.minY + 120
+        })
+    }
+
     private static func movePointer(to point: CGPoint) {
         CGEvent(
             mouseEventSource: nil,
@@ -208,9 +329,11 @@ enum FullScreenTitlebarChecks {
     private static func pump(_ seconds: TimeInterval) {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
             if let event = NSApp.nextEvent(
                 matching: .any,
-                until: Date().addingTimeInterval(0.05),
+                until: Date().addingTimeInterval(min(0.05, remaining)),
                 inMode: .default,
                 dequeue: true
             ) {
