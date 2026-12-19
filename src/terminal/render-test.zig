@@ -92,6 +92,36 @@ test "render copy keeps default and palette colours for the viewer's theme" {
     try testing.expectEqual(render.color_default, direct.bg);
 }
 
+// Regression test for issue #379:
+// Erased cells should preserve their palette background colours.
+test "render copy preserves palette colours for erased cells" {
+    const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);
+    defer mirror.deinit();
+
+    // Erase using a 256-colour background.
+    try mirror.write("\x1b[48;5;236mabc\r\x1b[K");
+
+    // Erase using an ANSI background on the next row.
+    try mirror.write("\r\n\x1b[44mxyz\r\x1b[K");
+
+    const state = try root.RenderState.init(testing.allocator);
+    defer state.deinit();
+    var frame = try copyFrame(mirror, state);
+    defer frame.deinit();
+
+    const indexed_erase = frame.cellAt(0, 0);
+    try testing.expectEqual(
+        render.color_palette_bit | 236,
+        indexed_erase.bg,
+    );
+
+    const ansi_erase = frame.cellAt(0, 1);
+    try testing.expectEqual(
+        render.color_palette_bit | 4,
+        ansi_erase.bg,
+    );
+}
+
 test "clean makes the next copy report only new dirt" {
     const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);
     defer mirror.deinit();
