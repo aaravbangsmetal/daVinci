@@ -450,6 +450,14 @@ test "view, input and wait fields enforce v0 numeric and cross-field rules" {
     try expectRequest("pane.info", base ++ "}", true);
     try expectResult(.@"pane.info", "{}", true);
     try expectResult(.@"pane.info", "{\"name\":\"zsh\",\"cwd\":\"/Users\"}", true);
+    try expectResult(.@"pane.info", "{\"bell_count\":0}", true);
+    try expectResult(.@"pane.info", "{\"bell_count\":18446744073709551615,\"exit\":{\"kind\":\"exit\",\"code\":7}}", true);
+    try expectResult(.@"pane.info", "{\"bell_count\":-1}", false);
+    try expectResult(.@"pane.info", "{\"bell_count\":18446744073709551616}", false);
+    try expectResult(.@"pane.info", "{\"bell_count\":true}", false);
+    try expectResult(.@"pane.info", "{\"exit\":{\"kind\":\"signal\",\"code\":15}}", true);
+    try expectResult(.@"pane.info", "{\"exit\":{\"kind\":\"unknown\",\"code\":1}}", false);
+    try expectResult(.@"pane.info", "{\"exit\":{\"kind\":\"exit\",\"code\":1.5}}", false);
     try expectResult(.@"pane.info", "{\"name\":7}", false);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"prompt\",\"timeout_ms\":0}", true);
     try expectRequest("pane.wait", base ++ ",\"kind\":\"text\",\"timeout_ms\":0,\"text\":\"sample\"}", true);

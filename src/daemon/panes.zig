@@ -147,6 +147,8 @@ pub const Pane = struct {
     exit_status: ?pty.ExitStatus = null,
     /// Monotonic count of prompt starts seen in the authoritative terminal.
     prompt_count: u64 = 0,
+    /// Count only bells observed by the authoritative terminal.
+    bell_count: u64 = 0,
     /// The program facts `pane.info` reports: the last title and progress,
     /// each with the foreground process group that owned the terminal when
     /// the daemon applied it. Untrusted bytes, never logged.
@@ -359,6 +361,7 @@ fn countEffect(context: *anyopaque, effect: terminal.Effects.Effect) void {
             .prompt_start => self.prompt_count +|= 1,
             else => {},
         },
+        .bell => self.bell_count +|= 1,
         .title => |value| self.program.recordTitle(value, self.sampledForeground()),
         .progress => |report| self.program.recordProgress(report, self.sampledForeground()),
         else => {},

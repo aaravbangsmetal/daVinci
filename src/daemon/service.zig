@@ -1139,14 +1139,23 @@ pub const Service = struct {
             state: []const u8,
             percent: ?u8 = null,
         };
+        const Exit = struct { kind: []const u8, code: i32 };
         const Result = struct {
             name: ?[]const u8 = null,
             executable: ?[]const u8 = null,
             cwd: ?[]const u8 = null,
             title: ?[]const u8 = null,
             progress: ?Progress = null,
+            bell_count: u64,
+            exit: ?Exit = null,
         };
-        var result: Result = .{ .title = validText(pane.title(foreground)) };
+        var result: Result = .{
+            .title = validText(pane.title(foreground)),
+            .bell_count = pane.bell_count,
+        };
+        if (paneExitStatus(pane)) |status| {
+            result.exit = .{ .kind = @tagName(status.kind), .code = status.code };
+        }
         if (pane.progress(foreground)) |progress| {
             if (terminal.Effects.Progress.controlName(progress.state)) |state| {
                 result.progress = .{ .state = state, .percent = progress.percent };
@@ -2961,6 +2970,34 @@ test "pane.info omits a title and facts it cannot attribute" {
     for ([_][]const u8{ "name", "executable", "cwd", "progress" }) |key| {
         if (result.get(key)) |value| try testing.expect(value == .string);
     }
+
+    try testing.expectEqual(0, jsonU64(result, "bell_count").?);
+    try testing.expect(result.get("exit") == null);
+
+    // OSC's BEL terminator above was not a terminal bell. An actual bell
+    // stays observable across polls and doesn't generate terminal input.
+    try writeSlave(spawner.slave, "\x07bell");
+    try waitForScreen(&service, pane, "bell");
+    for (0..2) |_| {
+        const polled = try callControl(&service, client, &buffer, request);
+        defer polled.deinit();
+        const activity = polled.value.object.get("result").?.object;
+        try testing.expectEqual(1, jsonU64(activity, "bell_count").?);
+        try testing.expect(activity.get("exit") == null);
+    }
+
+    var input: [1]u8 = undefined;
+    const count = c.read(spawner.slave, &input, input.len);
+    try testing.expect(count == -1 and c.errno(count) == .AGAIN);
+
+    pane.recordExit(.{ .exited = 7 });
+    const polled = try callControl(&service, client, &buffer, request);
+    defer polled.deinit();
+    const activity = polled.value.object.get("result").?.object;
+    const status = activity.get("exit").?.object;
+    try testing.expectEqualStrings("exit", status.get("kind").?.string);
+    try testing.expectEqual(7, jsonU32(status, "code").?);
+    try testing.expectEqual(1, jsonU64(activity, "bell_count").?);
 
     const missing = "{\"request_id\":3,\"method\":\"pane.info\",\"params\":{\"pane_id\":\"0000000000000000000000000000000f\"}}";
     const failed = try callControl(&service, client, &buffer, missing);
