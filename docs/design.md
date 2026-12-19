@@ -605,9 +605,9 @@ divider. Choosing one writes `terminal.font.family`, clears
 |---|---|---|
 | `SettingsTerminal.columnGap` | 12 | between a column and its divider |
 | `SettingsTerminal.columnLabelGap` | 8 | a column label to its control |
-| `SettingsTerminal.styleWidth` | 180 | the bordered Font style pop-up's column |
-| `SettingsTerminal.sizeWidth` | 100 | the Font size pop-up's column |
-| `SettingsTerminal.weightWidth` | 80 | the Weight pop-up's column, equal to its box |
+| `SettingsTerminal.styleWidth` | 185 | the bordered Font style pop-up's column |
+| `SettingsTerminal.sizeWidth` | 65 | the Font size pop-up's column |
+| `SettingsTerminal.weightWidth` | 54 | the Weight pop-up's column, equal to its box |
 | `SettingsTerminal.lineHeightWidth` | 128 | the Line height pop-up's column |
 | `SettingsTerminal.controlHeight` | 23 | every column box's height, measured at 46 px in the target |
 | `SettingsTerminal.stylePopUpInset` | 5 | the pop-up leading padding that puts its title at 9 pt (9 − 4) |

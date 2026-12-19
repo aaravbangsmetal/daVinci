@@ -1116,11 +1116,11 @@ public enum DesignTokens {
         /// and its control.
         public static let columnGap: CGFloat = 12
         public static let columnLabelGap: CGFloat = 8
-        public static let styleWidth: CGFloat = 180
-        public static let sizeWidth: CGFloat = 100
+        public static let styleWidth: CGFloat = 185
+        public static let sizeWidth: CGFloat = 65
         /// The Weight pop-up's column is its box; the target leaves no dead
         /// space between the box and the following divider.
-        public static let weightWidth: CGFloat = 80
+        public static let weightWidth: CGFloat = 54
         public static let lineHeightWidth: CGFloat = 128
         /// Every column's control is 23 pt tall, measured from the target's
         /// 2× crop (46 px), so the four controls share one bottom baseline.
