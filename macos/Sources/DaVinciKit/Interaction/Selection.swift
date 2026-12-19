@@ -483,6 +483,19 @@ public struct SelectionModel: Sendable {
         return result
     }
 
+    /// Whether the cell at `point` lies inside a painted run of the selection.
+    /// A press on such a cell may start a drag of the selected text instead of
+    /// a new selection. An empty selection and a selection with an end that
+    /// left retained history contain nothing, so neither can start a drag.
+    public func contains(_ point: SelectionPoint, in lines: [TerminalLine]) -> Bool {
+        guard hasRange else { return false }
+        return ranges(in: lines).contains { range in
+            range.line == point.line
+                && point.column >= range.startColumn
+                && point.column < range.endColumn
+        }
+    }
+
     private func resolvedSpan(
         at point: SelectionPoint,
         kind requested: SelectionKind,
