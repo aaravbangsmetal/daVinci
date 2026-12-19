@@ -238,6 +238,32 @@ fn copyCell(
         c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW,
         &raw,
     ));
+
+    // Preserve the original palette index for erased cell backgrounds.
+    var bg = try cellColor(
+        cells,
+        style.bg_color,
+        c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+        default_bg,
+    );
+
+    var content_tag: c.GhosttyCellContentTag = c.GHOSTTY_CELL_CONTENT_CODEPOINT;
+    try check(c.ghostty_cell_get(
+        raw,
+        c.GHOSTTY_CELL_DATA_CONTENT_TAG,
+        &content_tag,
+    ));
+
+    if (content_tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+        var palette_index: c.GhosttyColorPaletteIndex = 0;
+        try check(c.ghostty_cell_get(
+            raw,
+            c.GHOSTTY_CELL_DATA_COLOR_PALETTE,
+            &palette_index,
+        ));
+        bg = color_palette_bit | @as(u32, palette_index);
+    }
+
     var wide: c.GhosttyCellWide = c.GHOSTTY_CELL_WIDE_NARROW;
     try check(c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_WIDE, &wide));
     var hyperlink = false;
@@ -280,7 +306,7 @@ fn copyCell(
     return .{
         .text = text,
         .fg = try cellColor(cells, style.fg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, default_fg),
-        .bg = try cellColor(cells, style.bg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, default_bg),
+        .bg = bg,
         .style = style.flags,
         .width = width,
         .flags = flags,
