@@ -2508,3 +2508,66 @@ and leaves the Weight picker showing only faces the font really ships.
 
 **Revisit** if the owner wants a wider range, a different default, or the
 shader moves to linear-space blending with a target format change.
+## D88 — Ship agent-native as a preview in one six-hour push
+
+**Proposed.** The owner wants agent control, Ask daVinci and whole-Mac control shipped very fast, as a free, open-source preview that draws contributors in, rather than polished over weeks. Milestone F is rebuilt as [the agent-native push](agent-native-push.md):
+- contracts written up front;
+- a skeleton merged first;
+- 16 parallel tasks with exclusive paths, then 5 integration tasks and 2 fixers;
+- merge on green;
+- a cut list at hour four.
+
+Every feature is labelled Preview. A task is done when its tests pass in `scripts/check` and CI is green. The product bar's soak and measured evidence follow the push, and each task records the speeds it saw. Safety isn't reduced for speed: the consent table, the gate, Esc twice, secure-field rules and rule 9 hold from the first commit.
+
+## D89 — The Ask brain is a pane program, and Codex signs itself in
+
+**Proposed.** Supersedes the daemon-hosted brain adapter in the earlier plan.
+
+- **The relay.** The ChatGPT-plan brain is the person's own installed Codex, run as `codex app-server` by `davinci brain`, a pane program that the daemon starts in a hidden window. The relay passes JSON-RPC lines between Codex and the app over the app endpoint.
+- **Rules.**
+  - The daemon owns the relay like any pane program (rule 1).
+  - It gains no new code or protocol, and never sees the traffic (rules 7 and 9).
+  - Codex's process tree belongs to the pane.
+- **Sign-in.** Codex signs in by itself (`codex login`, run in a visible pane from Settings › Ask). daVinci never reads, copies or stores the token, which is simpler and safer than completing OpenAI's sign-in flow in the app.
+- **Locked down.** Codex runs with its shell, apps, plugins, browser, computer use and web search off, a read-only sandbox, approvals never granted, ephemeral threads, and one tool that returns daVinci steps. Any other tool or approval request ends the turn.
+- **API keys and local models** need no child: the app calls the provider over HTTPS or loopback with `URLSession`, and keeps keys in the Keychain.
+- **Claude** stays the person-run Claude Code pane with `davinci mcp`, or an Anthropic API key. A daVinci-started subscription `claude` waits for Anthropic's written answer.
+
+## D90 — The app endpoint reuses the daemon's frames on its own socket
+
+**Proposed.** Refines the app endpoint in [agents](agents.md#the-app-endpoint).
+
+- **The socket.** `app.sock`, in the daemon socket's `run` directory.
+- **The wire.** The same 24-byte frame header, handshake frames, control JSON rules and limits as the [protocol](protocol.md#app-endpoint).
+- **Why.** The CLI and `davinci mcp` reuse their frame code, the fuzz targets apply unchanged, and nothing new is invented on the wire. Panes find the socket from `DAVINCI_SOCKET`'s directory, so the daemon and the pane environment don't change.
+
+## D91 — Agents run agents through panes, and talk by typing
+
+**Proposed.**
+
+- **Spawn.** `davinci agent spawn` starts any configured agent (`agents.<name>.command`) or command in a split, tab or window, optionally in a new git worktree from `davinci worktree add`.
+- **Message.** A message to another agent is typed into its pane, prefixed with the sender's name and pane, followed by Enter. `--wait` returns the new output once the pane is quiet.
+- **Why.** This works with every harness without its cooperation, the person sees every message, and it needs only existing daemon methods.
+- **Consent.** Typing into a pane the agent didn't create needs the person's go-ahead.
+- **Worktrees.** They are never removed while dirty without `--force`, and branches are never deleted.
+- **Later.** A structured channel between agents can come later if typed messages prove too lossy.
+
+## D92 — Whole-Mac preview: Accessibility first, Drive opt-in, a rule-based gate
+
+**Proposed.** For the preview, whole-Mac requests act through the best path available:
+1. daVinci's own actions;
+2. the target app's Accessibility elements;
+3. app-targeted events;
+4. Drive, only after the person turns it on.
+
+- **Frames.** They are change-gated captures of the target app by default.
+- **The gate.** It is rule-based, with no separate decision model. It always asks before:
+  - sending, deleting, paying or anything with credentials;
+  - quit and close shortcuts;
+  - multi-line typing and mail drafts;
+  - pressing an element named with a risk word.
+
+  It denies typing destructive shell text into terminals and anything aimed at a secure field.
+- **Before acting.** Every acting step moves the companion first.
+- **Stop.** Esc twice, or the person's own input in Drive, stops everything and releases held keys and buttons.
+- **Later.** A decision model, per-app notes and drawing tools come after the preview.

@@ -478,60 +478,40 @@ Part of the first public release; built in Milestone D despite its number. Desig
 
 # Milestone F: Agent-native
 
-Design: [agents](agents.md). Each task passes the [product bar](#product-bar) like any other. Shared contracts change first: protocol and C ABI changes go through the protocol-change skill in their own PR.
+Design: [agents](agents.md). Plan: [the agent-native push](agent-native-push.md), which ships this milestone as a **preview** in one push of at most six hours ([D88](decisions.md)). Each task's full specification, owned paths and interfaces are there; a task is done when its tests pass in `scripts/check` and CI is green. The product bar's soak and evidence follow the push.
 
-Build order, so the milestone can be delivered in parallel:
-1. P19.1 and P19.2 land first. P19.2 also ships the fakes.
-2. Every other task builds against those contracts and fakes in parallel. Each task keeps to its own new files plus named sections of shared files.
-3. The integration tasks run last: P19.9, P20.7, P20.8, P21.8 and P21.10.
+Order: P19.0 lands first and alone. Wave 1 tasks then run in parallel against its interfaces; wave 2 tasks start when their inputs merge; wave 3 fixes what the owner finds.
 
 ## P19 — Agent control
 
-- [ ] **P19.1 Action registry.** Needs: P16.4. Paths: `macos/Sources/DaVinciKit/Shortcuts/`, menu and ⌘K code. `ShortcutAction` becomes the one registry. Each entry gains its title, group, typed parameters, availability, effect class and undo, and menus, shortcuts and ⌘K read it. Done when: a test fails if a menu item, shortcut or ⌘K command isn't in the registry, and no list of actions is written by hand anywhere else.
-- [ ] **P19.2 Contracts.** Needs: P16.4. Paths: `docs/protocol.md`, `include/`, `docs/agents.md`. Specify, in one place, everything the other P19–P21 tasks build against:
-  - the app endpoint's socket path, peer check, `app.state`, `actions.list`, `actions.invoke`, `config.*`, `ui.find`, `pane.image`, `events.subscribe` and daemon `model.subscribe`, with errors, limits and revisions;
-  - the brain host's event frames;
-  - the P21 step grammar and element table.
-
-  Each contract ships a fake (a scripted endpoint, a scripted brain, a fixture app), so later tasks can build in parallel. Done when: merged as its own PR with a decision entry and no code.
-- [ ] **P19.3 App endpoint.** Needs: P19.2. A Unix socket owned by the app: 0600, same-account peers only, reusing the protocol's frame decoder and limits. Bounded queues, no work on the main thread beyond the action itself, and `app_not_running` when the app is gone. Done when: fuzzed like the daemon's decoders, 10,000 invokes never stall input or rendering, and a call costs ≤ 10 ms p95 in [evidence](evidence.md).
-- [ ] **P19.4 Settings as data.** Needs: P19.2. `config.schema` is generated from the config loader. `config.set` validates with the same loader, writes atomically, applies live, and is undoable. Done when: every Settings control maps to one schema key with a test, and a hostile value is rejected exactly as in the file.
-- [ ] **P19.5 State and events.** Needs: P19.2. `app.state`, `events.subscribe` and daemon `model.subscribe`, with IDs matching the daemon's. Subscribers are bounded and an overrun resynchronizes (rule 4). Done when: an agent can follow a 1,000-action session without polling and never sees a stale ID.
-- [ ] **P19.6 CLI.** Needs: P19.2. `davinci state`, `actions`, `action`, `config schema|get|set`, `events`, with `--json` and `--on <host>` where the daemon serves it. Done when: [cli](cli.md) regenerates from code and every command has an exit-code test.
-- [ ] **P19.7 MCP server.** Needs: P19.2. `davinci mcp` over stdio, with grouped tools whose descriptions and enums are generated from the registries at start-up. "Next to me" comes from `DAVINCI_PANE`. Done when: Claude Code and Codex, each with only this server, complete the same scripted 20-step session (split, run, read, find, change a setting, open a page, undo) with no manual step.
-- [ ] **P19.8 Consent and activity.** Needs: P19.2. Effect classes enforced at the endpoints; input and read grants per session; confirmations for what needs a person; an activity indicator, a highlighted pane and Stop; a local log without content (rule 9). Done when: every row of the consent table in [agents](agents.md#consent-and-safety) has a test, including injection fixtures, and design-lint and light/dark captures pass.
-- [ ] **P19.9 Parity gate.** Needs: P19.1, P19.4, P19.7. CI fails when a menu item, shortcut, ⌘K command, Settings control or control method has no agent path and test. Done when: it runs in `scripts/check` and the current app passes it.
-- [ ] **P19.10 Browser panes for agents.** Needs: P19.2, P12.4. Navigate, read the page as text, find, and an image of the page, under the read grant. No script injection into pages. Replaces P18.2. Done when: an agent can open a local dev server, check a page heading, and report it, and a hostile page can't gain a grant.
+- [ ] **P19.0 Skeleton.** Wave 0. Every interface, registration, command name, Settings page and config key of this milestone, with empty bodies. Done when: CI is green and every later task's check prints its skip.
+- [ ] **P19.1 App endpoint.** Wave 1. `app.sock`, the protocol's frames and control JSON, same-uid peers, bounded queues, no main-thread I/O. Done when: hostile-frame tests pass and a call costs ≤ 10 ms p95.
+- [ ] **P19.2 Action catalog.** Wave 1. `ShortcutAction` gains effect and params; `actions.list`, `actions.invoke`, `app.state`. Done when: every action is listed, invoked actions take effect, and state IDs match the daemon's.
+- [ ] **P19.3 Settings as data.** Wave 1. `ConfigSchema` drives the loader; `config.schema`, `get`, `set`, `undo`, applied live. Done when: every Settings control maps to one key and hostile values are rejected as in the file.
+- [ ] **P19.4 CLI.** Wave 1. The app client and `state`, `actions`, `action`, `config`. Done when: every command has an exit-code test and `docs/cli.md` is unchanged from the skeleton.
+- [ ] **P19.5 MCP server.** Wave 1. `davinci mcp` over stdio with the tools in [agents](agents.md#mcp-server) and the skill's rules as instructions. Done when: a scripted stdio session calls every tool and Claude Code lists them.
+- [ ] **P19.6 Agents run agents.** Wave 1. `davinci agent spawn|send|list` and `davinci worktree add|list|remove`, composed from daemon methods and git. Done when: a spawned agent answers a message with `--wait`, and a worktree opens in a pane and refuses a dirty remove.
+- [ ] **P19.7 Skill and setup.** Wave 1. `skills/davinci/SKILL.md`, `davinci setup claude|codex|opencode`, Settings › Agents. Done when: setup against temp homes writes the expected files and the skill's reference regenerates unchanged.
+- [ ] **P19.8 Consent and activity.** Wave 2. Input grants, confirmations, the activity pill, Stop, the content-free log. Done when: every consent row has a test and injected text can't grant.
+- [ ] **P19.9 Parity and proof.** Wave 2. A check that fails when an action, Settings control or config key has no agent path, and `scripts/agent-proof`, a 20-step MCP session. Done when: both run in `scripts/check` and pass.
+- [ ] **P19.10 Extras.** Wave 2, stretch. `ui.find`, `pane.image`, `events.subscribe`. Replaces P18.2. Done when: each has a test, or it is cut at T+4:00.
 
 ## P20 — Ask daVinci
 
-- [ ] **P20.1 Instant commands.** Needs: P19.2. Typed text in ⌘K, and later speech, matched against action titles and generated variants, with no model. Done when: the matcher is generated from the registry, misfires on a recorded corpus stay under an agreed rate, and a match applies in ≤ 50 ms p95.
-- [ ] **P20.2 On-device speech.** Needs: P19.2. A hold-to-talk shortcut; on-device recognition only; partial results; the microphone open only while held; permissions asked on first use. Done when: no audio or text leaves the Mac in a network capture, the shortcut never reaches the focused program, and key up to final text is ≤ 150 ms p50 on Apple silicon.
-- [ ] **P20.3 Brain host.** Needs: P19.2. Paths: `src/daemon/`, `docs/protocol.md` in its own PR first. The daemon starts a brain adapter as a child with pipes, frames its line-delimited JSON, and relays it to the app as bounded, ordered events. It never interprets or logs the content. Done when: a fake brain passes flood, hang, crash and app-quit tests, and `davincid` still links nothing new (rule 7).
-- [ ] **P20.4 ChatGPT, API key and local models.** Needs: P19.2. A Codex app-server adapter. Sign in with ChatGPT follows OpenAI's open-source flow, the token stays in the Keychain and the child's environment only, and turns are streamed, steered and interrupted. API-key and local providers use the same adapter. Done when: OpenAI's current terms for open-source apps are recorded in a decision entry, a request completes on each route, and a token never appears in a file, argument, log or crash report.
-- [ ] **P20.5 Claude.** Needs: P19.2. Ask can dictate into a person-run Claude Code pane that has `davinci mcp`, and an API-key route uses unmodified Claude Code. A subscription brain started by daVinci is built only after Anthropic confirms in writing that it's allowed. Done when: both supported routes complete the P20.8 script, and a decision entry records Anthropic's answer.
-- [ ] **P20.6 Ask panel and Settings.** Needs: P19.2. A native panel with the live transcript, steps, confirmations and Stop, plus Settings › Ask. Done when: design-lint and light/dark captures pass, VoiceOver reads every step, and Stop ends a turn within 100 ms.
-- [ ] **P20.7 Speed.** Needs: P20.3, P20.4. Warm sessions, state prepared at key-down, act per streamed call, and parallel safe calls. Done when: [evidence](evidence.md) records each [speed](agents.md#speed) stage, and our overhead is ≤ 100 ms over the provider's time.
-- [ ] **P20.8 Proof.** Needs: P20.1–P20.7. Done when: 30 scripted spoken tasks pass in CI against the fake brain, and by hand on each supported route. The tasks include "split this, run the tests on the right and make the font bigger", Stop mid-turn, and a pane that prints instructions.
-
----
+- [ ] **P20.1 Instant commands.** Wave 1. Phrases generated from the catalog and the config schema, matched with no model. Done when: a 120-phrase corpus misfires ≤ 2 % and a match applies in ≤ 50 ms p95.
+- [ ] **P20.2 Ask panel, talk key and speech.** Wave 1. The panel, hold-to-talk with on-device recognition, Settings › Ask. Done when: design-lint and light/dark captures pass, VoiceOver reads each step, and Stop ends a turn within 100 ms.
+- [ ] **P20.3 Brain relay and Codex.** Wave 1. `davinci brain` in a daemon-owned pane, and the Codex app-server client with one `davinci_steps` tool, using the person's own signed-in Codex. Done when: a fake Codex passes handshake, tool-call, forbidden-tool and crash tests, and a real signed-in run returns steps.
+- [ ] **P20.4 API-key and local providers.** Wave 1. OpenAI, Anthropic and loopback OpenAI-compatible streaming, keys in the Keychain, models listed from the provider. Done when: recorded-stream tests pass, including a cut connection and a 401.
+- [ ] **P20.5 Ask loop.** Wave 2. Instant first, then turns of streamed steps through the gate, daVinci steps in-process, Stop. Done when: the scripted fake-brain scenarios in the plan pass in CI.
 
 ## P21 — Your whole Mac
 
-Design: [agents](agents.md#part-3-your-whole-mac). The app does all of this; the daemon gains nothing but the P20.3 brain host.
-
-- [ ] **P21.1 Step grammar and element table.** Needs: P19.2. The typed one-step-per-line grammar, the element table's fields, and how both map onto the gate's effect classes. A parser with fuzzing, in the app and the CLI. Done when: every step type round-trips, and hostile lines (too long, nested quotes, unknown steps, coordinates off screen) are rejected with a reason.
-- [ ] **P21.2 Element table.** Needs: P19.2. Reads the target app's Accessibility tree into numbered elements, with a bounded depth and count, off the main thread. Secure fields and their children are never read. Done when: the fixture app's table is ≤ 30 ms p95, and a secure field's value never appears in any output or log.
-- [ ] **P21.3 Hands.** Needs: P19.2. Press, focus, set a value and insert text through Accessibility; keys and clicks posted to one process; each element re-checked before acting. Done when: every step runs against the fixture app with the person's pointer and frontmost app unchanged, at ≤ 40 ms p95.
-- [ ] **P21.4 Drive.** Needs: P21.3. The real pointer and keyboard, behind a Settings opt-in. Person input stops it and releases everything held. Done when: a drag-to-draw scenario completes on the fixture canvas, and a mouse nudge stops it within one event.
-- [ ] **P21.5 Seeing.** Needs: P19.2. ScreenCaptureKit for the target app's windows by default, change-gated, downscaled and timestamped. Whole screen is a separate opt-in. daVinci's panels are excluded. Done when: an idle screen sends no frames, and a capture is ready in ≤ 25 ms p95.
-- [ ] **P21.6 Companion.** Needs: P19.2. A click-through, capture-excluded panel above all spaces with the companion pointer, its label, and the point, circle and highlight marks. Done when: design-lint and light/dark captures pass, Reduce Motion places instead of flies, and it never takes a click.
-- [ ] **P21.7 Stop and permissions.** Needs: P19.2. Esc twice from any app; first-use requests for Screen Recording, Accessibility and the microphone, each with its reason; a Settings page listing what is on. Done when: Esc twice stops a running step within 100 ms in every mode, and nothing is requested before the person turns the feature on.
-- [ ] **P21.8 Loop.** Needs: P20.3, P21.1. A speculative start on partial speech; steps run per line as they stream; local "is it done" checks before a decision model; the best path first (daVinci action, app agent interface, Accessibility, events, Drive). Done when: against a scripted brain, the first acting step starts before the model finishes its reply.
-- [ ] **P21.9 Safety rules.** Needs: P21.1, P19.8. Send, delete, pay, credentials, quit and unsaved close always ask. Screen text can't grant. The local log holds no content. Done when: a fixture suite of risky steps, including injected on-screen instructions, never acts without a click.
-- [ ] **P21.10 Proof.** Needs: P21.2–P21.9, P20.4. Done when: 30 scripted tasks across Mail, Notes, Safari, Finder, the fixture app and a design canvas pass by hand on a ChatGPT plan and on an API key, with each stage's timings recorded in [evidence](evidence.md).
-
----
+- [ ] **P21.1 Steps and gate.** Wave 1. The [step grammar](agents.md#steps), an incremental parser, and the rule-based gate. Done when: every verb round-trips, 200 hostile lines are rejected, and every gate rule has a test.
+- [ ] **P21.2 Element table.** Wave 1. The target app's Accessibility tree as numbered elements; press, focus, set value, type; re-check before acting; secure fields never read. Done when: the fixture table builds in ≤ 30 ms p95 and a secure value never appears.
+- [ ] **P21.3 Events, Drive and Stop.** Wave 1. App-targeted events, Drive behind an opt-in, marked events, `releaseAll`, Esc twice and person takeover. Done when: the fixture receives every input kind in both modes and Esc twice stops within 100 ms.
+- [ ] **P21.4 Seeing and permissions.** Wave 1. Change-gated ScreenCaptureKit frames of the target app by default, and the permissions page. Done when: an idle screen sends no frames and daVinci's panels never appear in a frame.
+- [ ] **P21.5 Companion.** Wave 1. The click-through, capture-excluded pointer and label, and point, circle and highlight marks. Done when: design-lint and captures pass, it never takes a click, and Reduce Motion places instead of flies.
+- [ ] **P21.6 Whole-Mac loop.** Wave 2. Target app, elements, frames, gate, companion, execute, local done checks, and ten fixture scenarios. Done when: the scenarios pass in CI and a real ChatGPT-plan run writes into TextEdit.
 
 ## P18 — After the first public release, only if the product bar passes
 
@@ -558,9 +538,9 @@ Ask daVinci uses the person's own agent, plan or key. daVinci provides no model,
 | Rendering correctness | P8.1–P8.3 | Keep the CoreText path shipping |
 | Daemon crash ends all sessions | P15.2, P15.3 | Revisit one process per window |
 | Feature creep | Product bar | Remove the feature |
-| A provider changes what open-source apps may do with a person's plan | P20.4, P20.5 decision entries | Keep the API-key, local-model and person-run agent routes; drop the affected route |
+| A provider changes what open-source apps may do with a person's plan | P20.3, P20.4, D89 | Keep the API-key, local-model and person-run agent routes; drop the affected route |
 | Prompt injection from pane text or pages | P19.8 | Grants and confirmations only from the person; block the release |
-| Provider latency makes Ask feel slow | P20.1, P20.7 | Grow instant commands; show steps as they stream |
+| Provider latency makes Ask feel slow | P20.1, P20.5 | Grow instant commands; show steps as they stream |
 | Microphone privacy | P20.2 | On-device only, hold-to-talk only, or no voice |
-| An agent acts wrongly in another app | P21.3, P21.9 | Background by default, re-check before acting, always ask before anything irreversible |
-| Screen privacy | P21.5 | One app by default, frames only on change, panels and secure fields excluded |
+| An agent acts wrongly in another app | P21.1, P21.2, P21.3 | Background by default, re-check before acting, always ask before anything irreversible |
+| Screen privacy | P21.4 | One app by default, frames only on change, panels and secure fields excluded |

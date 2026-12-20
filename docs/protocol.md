@@ -273,6 +273,56 @@ For example, this `pane.close` request can receive either response below, depend
 {"request_id":0,"error":{"code":"revision_conflict","message":"The layout changed."}}
 ```
 
+## App endpoint
+
+The app serves the calls only it can answer on a second socket, `app.sock`, in the same `run` directory as the daemon socket ([agents](agents.md#the-app-endpoint), [D90](decisions.md)). It exists only while the app runs. It uses this page's frame header and the `HELLO`, `WELCOME`, `REQUEST`, `RESPONSE`, `EVENT` and `RESYNC` frames with the same control JSON rules, limits and error codes. Other frame types close the connection.
+
+- **Peers.** The socket is mode 0600 in a 0700 directory, and every peer must have the app's uid (`getpeereid`).
+- **Handshake.** `HELLO {versions: [0], client_kind: "cli" | "mcp" | "brain" | "test", agent_name?: string, pane?: id}` gets `WELCOME {version: 0, app_build: string, limits: {frame_payload_bytes, control_json_depth, queued_events}}`. `agent_name` and `pane` name the calling agent for consent and the activity display.
+- **Events.** Subscriptions queue at most `queued_events` (256) events per connection. An overrun sends `RESYNC {reason: "overrun"}` and ends the subscription (rule 4).
+- **More error codes:**
+  - `app_not_ready`: the app is still launching;
+  - `denied`: the consent gate refused, with `reason`, for example `needs_grant` or `needs_person`;
+  - `cancelled`: Stop ended the call.
+
+  A client that can't connect reports `app_not_running`.
+
+### App methods
+
+| Method | Params | Result | Effect |
+|---|---|---|---|
+| `app.ping` | `{}` | `{}` | read |
+| `app.state` | `{}` | `{key_window?: id, windows: [AppWindowState], focused_pane?: id, appearance: "light" \| "dark", font_size: number, open_ui?: string}` | read |
+| `actions.list` | `{group?: string, query?: string, pane?: id}` | `{actions: [ActionEntry]}` | read |
+| `actions.invoke` | `{action: string, pane?: id, params?: object}` | `{ran: bool, focused_pane?: id}` | the action's own effect |
+| `config.schema` | `{}` | `{keys: [ConfigKey]}` | read |
+| `config.get` | `{keys?: [string]}` | `{values: object}` | read |
+| `config.set` | `{key: string, value: JSON}` | `{key, value, previous, applied: bool}` | change |
+| `config.undo` | `{}` | `{key, value}` | change |
+| `ask.submit` | `{text: string}` | `{session: u64}` | as its steps |
+| `ask.stop` | `{}` | `{}` | view |
+| `brain.write` | `{line: string}` | `{}` | from a `brain` client only |
+| `ui.find` | `{pane: id, query: string}` | `{matches: u32, current?: u32}` | read of content |
+| `pane.image` | `{pane: id, max_edge?: u32}` | `{png_base64: string, width: u32, height: u32}` | read of content |
+| `events.subscribe` | `{kinds: [string]}` | `{subscription: u64}` | read |
+
+The rows from `ui.find` down are stretch goals (P19.10) and answer `unknown_method` until built.
+
+| Event (`EVENT.kind`) | Data |
+|---|---|
+| `brain.line` | `{line: string}`, sent to the app by the relay |
+| `brain.closed` | `{reason: string}` |
+| `focus` | `{pane: id}` |
+| `action` | `{action: string, pane?: id, by?: string}` |
+| `config` | `{key: string}` |
+
+| Type | Shape |
+|---|---|
+| `AppWindowState` | `{window_id: id, title: string, tabs: [{tab_id: id, title: string, panes: [AppPaneState]}], zoomed_pane?: id}` |
+| `AppPaneState` | `{pane_id: id, kind: PaneKind, title: string, cwd?: string, program?: string, focused: bool}` |
+| `ActionEntry` | `{id: string, title: string, group: string, effect: string, params: [{name, type, required}], available: bool, shortcut?: string}` |
+| `ConfigKey` | `{key: string, type: "bool" \| "int" \| "double" \| "string" \| "enum", values?: [string], min?: number, max?: number, default: JSON, live: bool, description: string}` |
+
 ## Limits
 
 See [advertised limits](#advertised-limits) for the values in `WELCOME`. Check addition and multiplication before allocation.
