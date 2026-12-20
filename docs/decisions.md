@@ -2220,3 +2220,99 @@ the highlight in the palette layer fixes every theme and follows live changes.
 palette, if AppKit exposes a public highlight-change API with a different
 notification, or if a system highlight colour needs a different text-contrast
 rule than the AA lift.
+
+## D87 — Glass cards: flat edge, quiet dark border, a little translucency
+
+**Accepted.** The owner asked for the glass edge to be minimised so the stacked
+gap reads no wider than the side gap, for a quiet dark card border like Paper's
+but less bright and visible in both appearances, for a little more translucency
+in Glass, and for every gap — between cards and from each card to the window
+edge — to have one width (issues #702, and the equal-gap addendum). The tones
+from #697 stay within ±2 with the same focus step and gap lift, and Paper,
+Reduce Transparency and Increase Contrast keep their opaque cards.
+
+- **Why the card surface moved off `NSGlassEffectView`.** The system clear glass
+  was measured live on macOS 27.2 at 2× across every option the brief names.
+  Its top and bottom edges draw a bright rim inside the card (`39, 36, 33, 32,
+  …` over a 31 paper) with a soft falloff about 8 px wide; keeping it would
+  need the paper at 0.96 or more to stay flat within 2 levels. Clear glass in
+  light also carries its own near-opaque white body: with the paper at 0 and no
+  tint it passed only 2 levels of a 12-level window-backdrop shift, and with
+  the paper at 0.74 the pane leak fell to 0–1. `.regular` glass measured the
+  same dark rim and added light corner differences (9–16 levels). With the
+  window base at 0.94, 1.0 and the paper at 0.90 / 0.80 / 0.74 / 0, no
+  combination held the dark 31 / 29 tones while giving the pane an 8–14 level
+  shift and a flat edge.
+- **Comfortable card surface.** On every release a comfortable Glass card is
+  now the system behind-window `NSVisualEffectView` material
+  `Glass.paneSurfaceMaterial` (`.headerView`), blending `.behindWindow` and
+  pinned `.active`, with its paper layer at `Surface.paneGlassTint` (0.74)
+  above it. This is the same layering the pre-26 fallback already used, so the
+  card no longer has a separate macOS 26 path. The material adds no edge of its
+  own: the paper is flat to the border, the card keeps its tone when the window
+  resigns key, and the card clips its material, paper and veil to its rounded
+  frame. The material passes the desktop without the system glass's rim; the
+  measured live leak (black versus white backdrop) is 12–13 levels for the
+  panes in dark, 7–13 in light (the #683 maximum is 13, inside the 8–14 band)
+  and 11 for the gap in both. Default text keeps 10.8:1 dark and 10.9:1 light
+  over both backdrops. The busy backdrop shows a maximum adjacent level step of
+  1 inside every pane body. `Glass.paneTintAlpha`, `paneTintAlphaDark` and
+  `paneFocusTintAlphaStep`, and the `WorkspaceChrome` tint wiring, are removed.
+- **Window base translucency.** `Surface.window` now carries
+  `Surface.windowAlpha` (0.95) over the desktop, so the gap passes the same
+  faint share of the backdrop (`11` levels black to white) and the gap tone
+  stays `#222222` (34) dark and `#F4F4F4` (244) light over the neutral
+  backdrop. The workspace's behind-window material stays at
+  `Surface.windowBaseAlpha` (0.15) above it. Offscreen renders pin the base
+  opaque so their pixels remain the token tones. The focus veil follows the
+  window base tone and its alpha. The translucent base is the window chrome and
+  is shared with Paper; in Paper, Reduce Transparency and Increase Contrast the
+  cards themselves stay opaque at paper alpha 1 with no material, and the Paper
+  live pass measures a 0-level pane leak.
+- **Quiet dark border.** Comfortable cards now draw the existing `applyPaneEdge`
+  / `WorkspacePaneEdgeRenderer` hairline in Glass too, at `Line.paneEdge`
+  (0.5 pt, one device pixel at 2×) on the clipped continuous-corner layer.
+  `Line.paneEdgeGlassColor` derives from the opaque `Surface.window` tone
+  blended toward black by `Line.paneEdgeGlassDarkBlend` (0.21) in dark and
+  `Line.paneEdgeGlassLightBlend` (0.04) in light; it is never a fixed grey.
+  Measured live across all six transitions: dark border `25` against gap `34`
+  and paper `31 / 30` (9 below the gap, darker than both); light border `236`
+  against gap `244` and paper `250 / 255` (8 below the gap). Paper keeps its
+  `separatorColor` hairline and Increase Contrast keeps its stronger 1 pt
+  `Line.paneEdgeIncreaseContrastColor` edge. Compact spacing still draws only
+  the split view's one divider and no card border.
+- **Equal gaps.** The extra height on the stacked gap came from the system
+  glass edge drawn just outside the card frame on the sides and the glass
+  falloff inside the top and bottom edges. With the material card clipped to
+  its frame and the paper flat, the three-pane live scan measures every one of
+  the six bands — left, right, top, bottom, side gap, stacked gap — at 12
+  device px at 2× (6 pt at 1×) in Glass and in Paper, equal within 0 px. The
+  one `Space.paneGap` / `Space.paneInset` token is unchanged.
+- **Tones.** On the neutral backdrop the live composite measures dark
+  unfocused 31, focused 30 (step 1), gap and window edge 34 (lift 3); light
+  unfocused 250, focused 255 (step 5), gap and window edge 244. That is within
+  ±2 of #697's 31 / 29 / 34 and keeps the 1–2 step and 3–5 lift; light is
+  unchanged. Key and non-key windows differ by 0 levels, corners match the gap
+  at 0 levels and header control glyphs peak at 154 dark / 255 light. The
+  offscreen render paints the 0.74 paper over the token base: 31 focused / 32
+  unfocused dark and 252 / 248 light.
+- **Checks.** `LiveGlassChecks` retargets the #683 leak to the 8–14 band (max
+  and range printed), adds live text contrast and busy-backdrop legibility, a
+  live border drop and flat-paper deviation check, a row-and-column scan of the
+  six gap bands in Glass and a Paper pass for the same bands and opacity, and
+  keeps the key/non-key steadiness check. `DesignRenderChecks` checks the
+  material surface, the quiet glass edge colour and width, the Paper and
+  Increase Contrast edges, the 0.74 paper alpha and the token-base contrast;
+  `WorkspaceTestsMain` checks the glass edge colour and drop in both
+  appearances and the 0.74 paper; `WindowsChecks` checks the translucent window
+  base.
+
+**Reason.** The system glass's own edge and light-mode body made a flat paper
+and an 8–14 level translucency mutually exclusive; the system behind-window
+material with the paper at 0.74 and the quiet border delivers both, keeps the
+#697 tones and gives every gap the one spacing token's width.
+
+**Revisit** if AppKit exposes a public way to suppress `NSGlassEffectView`'s
+edge and light-mode opacity, if the owner wants the window gap opaque in Paper
+and Reduce Transparency as well, or if the measured pane tones need to move
+outside the ±2 band to make the light unfocused pane reach 8 levels.
