@@ -1090,8 +1090,8 @@ enum DesignRenderChecks {
         let delta = abs(gap.luminance - pane.luminance)
         var problems: [String] = []
         // The offscreen stand-in omits the behind-window material, so the
-        // paper at 0.74 over the window base sits two levels from the gap in
-        // dark; the live composite check holds the measured three-level lift.
+        // paper at the glass tint over the window base sits a few levels from
+        // the gap in dark; the live composite check holds the measured lift.
         if delta < 2 {
             problems.append(
                 String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
@@ -1463,7 +1463,7 @@ enum DesignRenderChecks {
     /// The pane paper's own alpha over the two test backdrops, the closest
     /// offscreen stand-in for the translucent card. The behind-window
     /// material that passes the desktop is a live WindowServer surface; the
-    /// live composite check measures the real 8–14 level leak over black and
+    /// live composite check measures the real 3–6 level leak over black and
     /// white and the live text contrast. Here the paper layer must be the
     /// token alpha, stay translucent rather than opaque, and keep default text
     /// at 7:1 over the token window base.
@@ -4162,17 +4162,17 @@ enum DesignRenderChecks {
         let focusedPaper = resolved(DesignTokens.Surface.paneFocused)
         print("tone \(appearance.name): gap \(window.hex) \(window.luminance), pane \(pane.hex) \(pane.luminance), focused \(focusedPaper.hex) \(focusedPaper.luminance)")
         if appearance == .dark {
-            // The gap and window base land near 33–34, the pane paper near
-            // 31 and the focused paper 1–2 levels deeper: the #692 tones ten
-            // percent lower.
-            if !(32...35).contains(window.luminance) {
-                problems.append(String(format: "the gap is %.1f, want 32–35", window.luminance))
+            // The gap and window base land near 29, the pane paper near 27
+            // and the focused paper 1–2 levels deeper: the #709 tones, a
+            // tenth darker in dark.
+            if !(28...31).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 28–31", window.luminance))
             }
-            if !(29...33).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 29–33", pane.luminance))
+            if !(25...29).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 25–29", pane.luminance))
             }
-            if !(27...31).contains(focusedPaper.luminance) {
-                problems.append(String(format: "the focused paper is %.1f, want 27–31", focusedPaper.luminance))
+            if !(24...28).contains(focusedPaper.luminance) {
+                problems.append(String(format: "the focused paper is %.1f, want 24–28", focusedPaper.luminance))
             }
         } else {
             if !(241...245).contains(window.luminance) {

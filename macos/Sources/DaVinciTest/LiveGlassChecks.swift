@@ -340,7 +340,7 @@ enum LiveGlassChecks {
         let nonKey: StateMeasurement
     }
 
-    private static let leakBand = 8...14
+    private static let leakBand = 3...6
     private static let flatEdgeLimit = 2
 
     private enum BackdropKind: String {
@@ -599,7 +599,7 @@ enum LiveGlassChecks {
 
             // Capture the same points over pure black, pure white and a busy
             // pattern behind this window. The panes and the gap must shift
-            // 8–14 levels between black and white: a faint hint of the desktop,
+            // 3–6 levels between black and white: a faint hint of the desktop,
             // never legible, and the default text keeps 7:1 over both.
             var backdropShots: [(name: String, shot: Shot)] = []
             var blackShot: Shot?
@@ -1090,9 +1090,8 @@ enum LiveGlassChecks {
         }
         let lowLeak = leakBand.lowerBound
         let highLeak = leakBand.upperBound
-        // The #683 check used each group's maximum over the black and white
-        // backdrops; retarget it to the 8–14 level band and keep the range in
-        // the summary.
+        // The #709 check uses each group's maximum over the black and white
+        // backdrops in the 3–6 level band and keeps the range in the summary.
         if m.leakPaneMax < lowLeak || m.leakPaneMax > highLeak {
             problems.append(
                 "\(label): pane backdrop leak is \(m.leakPaneMin)–\(m.leakPaneMax) levels, want the pane to shift \(lowLeak)–\(highLeak)"
@@ -1176,19 +1175,19 @@ enum LiveGlassChecks {
             }
         }
         if appearance == .dark {
-            // P09 tones within ±2: unfocused 31, focused 29, gap 34, with the
-            // same 1–2 focus step and 3–5 gap lift as #697.
-            if !(29.0...33.0).contains(unfocused) {
-                problems.append(String(format: "%@: unfocused paper is %.1f, want 29–33", label, unfocused))
+            // P12 tones within ±1: unfocused 28, focused 27, gap 31, with the
+            // 1–2 focus step and 3–5 gap lift kept from #706.
+            if !(27.0...29.0).contains(unfocused) {
+                problems.append(String(format: "%@: unfocused paper is %.1f, want 27–29", label, unfocused))
             }
-            if !(27.0...31.0).contains(focused) {
-                problems.append(String(format: "%@: focused paper is %.1f, want 27–31", label, focused))
+            if !(26.0...28.0).contains(focused) {
+                problems.append(String(format: "%@: focused paper is %.1f, want 26–28", label, focused))
             }
             if !(1.0...2.0).contains(step) {
                 problems.append(String(format: "%@: focus step is %.1f, want 1–2 levels darker", label, step))
             }
-            if !(32.0...36.0).contains(gap) {
-                problems.append(String(format: "%@: gap is %.1f, want 32–36", label, gap))
+            if !(30.0...32.0).contains(gap) {
+                problems.append(String(format: "%@: gap is %.1f, want 30–32", label, gap))
             }
             let lift = gap - unfocused
             if !(3.0...5.0).contains(lift) {
@@ -1196,9 +1195,9 @@ enum LiveGlassChecks {
                     String(format: "%@: gap is %.1f, want 3–5 levels above the unfocused paper %.1f", label, gap, unfocused)
                 )
             }
-            if !(32.0...36.0).contains(m.windowEdge.rounded()) {
+            if !(30.0...32.0).contains(m.windowEdge.rounded()) {
                 problems.append(
-                    String(format: "%@: window edge is %.1f, want 32–36", label, m.windowEdge.rounded())
+                    String(format: "%@: window edge is %.1f, want 30–32", label, m.windowEdge.rounded())
                 )
             }
             let edgeLift = m.windowEdge.rounded() - unfocused
