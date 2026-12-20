@@ -141,8 +141,8 @@ enum LiveGlassChecks {
         }
         WorkspaceChrome.installDesignTokens()
         var chrome = WorkspaceChrome.current
-        chrome.makePaneSurface = { content, radius, tint in
-            GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+        chrome.makePaneSurface = { radius in
+            GlassSurface.makePane(cornerRadius: radius)
         }
         WorkspaceChrome.current = chrome
         GlassSurface.forcesFallback = false
@@ -297,10 +297,18 @@ enum LiveGlassChecks {
     }
 
     private struct HorizontalEdge {
-        let rim: Double
-        let glowWidth: Int
-        let glowPeak: Double
+        let border: Double
+        let gap: Double
+        let paper: Double
+        /// How many pixels from the card edge inward differ from the paper
+        /// by more than 2 levels: the border plus any glow band.
+        let deviationWidth: Int
         let profile: [Int]
+    }
+
+    private struct BandMeasurement {
+        let widths: [(name: String, width: Int)]
+        let borders: [(name: String, gap: Double, border: Double, paper: Double)]
     }
 
     private struct StateMeasurement {
@@ -313,8 +321,15 @@ enum LiveGlassChecks {
         let cornerDistances: [Int]
         let cornerWorst: RGB?
         let controlsPeak: Double
-        let leakPane: Int
-        let leakGap: Int
+        let leakPaneMin: Int
+        let leakPaneMax: Int
+        let leakGapMin: Int
+        let leakGapMax: Int
+        let contrastMin: Double
+        let busyStep: Int
+        let bands: BandMeasurement
+        let paperBands: BandMeasurement?
+        let paperOpaque: Bool
         let edgeAbove: HorizontalEdge
         let edgeBelow: HorizontalEdge
         let summary: [String]
@@ -325,7 +340,8 @@ enum LiveGlassChecks {
         let nonKey: StateMeasurement
     }
 
-    private static let leakLimit = 6
+    private static let leakBand = 8...14
+    private static let flatEdgeLimit = 2
 
     private enum BackdropKind: String {
         case neutral
@@ -582,11 +598,13 @@ enum LiveGlassChecks {
             }
 
             // Capture the same points over pure black, pure white and a busy
-            // pattern behind this window. The panes and the gap may pass only a
-            // hint of what is behind.
+            // pattern behind this window. The panes and the gap must shift
+            // 8–14 levels between black and white: a faint hint of the desktop,
+            // never legible, and the default text keeps 7:1 over both.
             var backdropShots: [(name: String, shot: Shot)] = []
             var blackShot: Shot?
             var whiteShot: Shot?
+            var busyShot: Shot?
             let kinds: [BackdropKind] = savesBackdrops
                 ? [.black, .white, .busy]
                 : [.black, .white]
@@ -601,81 +619,171 @@ enum LiveGlassChecks {
                 }
                 if kind == .black { blackShot = backdropShot }
                 if kind == .white { whiteShot = backdropShot }
+                if kind == .busy { busyShot = backdropShot }
             }
             showBackdrop(.neutral)
             guard let blackShot, let whiteShot else { return nil }
-            var leakPane = 0
+            let palette = TerminalTheme.palette(for: appearance == .dark ? .dark : .light)
+            func textContrast(_ fill: RGB) -> Double {
+                let under = RGBAColor(
+                    red: CGFloat(fill.r) / 255,
+                    green: CGFloat(fill.g) / 255,
+                    blue: CGFloat(fill.b) / 255
+                )
+                let fg = palette.foreground
+                let text = RGBAColor(
+                    red: fg.red * fg.alpha + under.red * (1 - fg.alpha),
+                    green: fg.green * fg.alpha + under.green * (1 - fg.alpha),
+                    blue: fg.blue * fg.alpha + under.blue * (1 - fg.alpha)
+                )
+                return ThemeContrast.ratio(text, under)
+            }
+            var leakPaneMin = Int.max
+            var leakPaneMax = 0
+            var contrastMin = Double.greatestFiniteMagnitude
             var paneLeakText: [String] = []
             for (name, point) in panePoints {
                 let black = sample(blackShot, point)
                 let white = sample(whiteShot, point)
                 let distance = black.distance(to: white)
-                leakPane = max(leakPane, distance)
+                leakPaneMin = min(leakPaneMin, distance)
+                leakPaneMax = max(leakPaneMax, distance)
+                contrastMin = min(contrastMin, textContrast(black), textContrast(white))
                 paneLeakText.append("\(name) \(black.hex)/\(white.hex) \(distance)")
             }
-            var leakGap = 0
+            var leakGapMin = Int.max
+            var leakGapMax = 0
             var gapLeakText: [String] = []
             for (name, point) in gapPoints {
                 let black = sample(blackShot, point)
                 let white = sample(whiteShot, point)
                 let distance = black.distance(to: white)
-                leakGap = max(leakGap, distance)
+                leakGapMin = min(leakGapMin, distance)
+                leakGapMax = max(leakGapMax, distance)
                 gapLeakText.append("\(name) \(black.hex)/\(white.hex) \(distance)")
             }
-            let leakSummary = "backdrop leak pane max \(leakPane) [\(paneLeakText.joined(separator: ", "))], gap max \(leakGap) [\(gapLeakText.joined(separator: ", "))]"
+            let leakSummary = "backdrop leak pane \(leakPaneMin)–\(leakPaneMax) [\(paneLeakText.joined(separator: ", "))], gap \(leakGapMin)–\(leakGapMax) [\(gapLeakText.joined(separator: ", "))], min text contrast \(String(format: "%.1f", contrastMin)):1"
+
+            let bands = LiveGlassChecks.measureBands(
+                shot: shot,
+                scale: scale,
+                frames: (frameA, frameB, frameC)
+            )
+
+            var busyStep = 0
+            if let busyShot {
+                busyStep = LiveGlassChecks.busyStep(
+                    shot: busyShot,
+                    scale: scale,
+                    frames: [frameA, frameB, frameC]
+                )
+            }
 
             // Scan from the horizontal gap into both cards, 20 pt deep, to
-            // measure the system glass edge: its rim peak and the soft glow
-            // between the rim and the paper.
+            // measure the quiet border and the flat paper up to it.
             let topIsB = frameB.minY <= frameC.minY
             let topFrame = topIsB ? frameB : frameC
             let bottomFrame = topIsB ? frameC : frameB
             let topCorner = sample(shot, bodyPoint(topFrame))
             let bottomCorner = sample(shot, bodyPoint(bottomFrame))
-            func scanEdge(x: Int, edgeRow: Int, above: Bool, paper: Double) -> HorizontalEdge {
+            func scanEdge(x: Int, edgeRow: Int, above: Bool, paper: Double, gap: Double) -> HorizontalEdge {
                 let depth = Int((20 * scale).rounded())
                 var values: [Double] = []
                 values.reserveCapacity(depth)
                 for index in 0..<depth {
                     let row = above ? edgeRow - 1 - index : edgeRow + index
-                    values.append(shot[x, row].luminance)
+                    values.append(shot[x, min(max(row, 0), shot.height - 1)].luminance)
                 }
-                let rim = values.max() ?? paper
-                var glow: [Double] = []
-                if let rimIndex = values.firstIndex(of: rim) {
-                    var index = rimIndex + 1
-                    while index < values.count, values[index] >= rim * 0.8 { index += 1 }
-                    while index < values.count, values[index] > paper + 2 {
-                        glow.append(values[index])
-                        index += 1
-                    }
-                }
+                var deviation = 0
+                while deviation < values.count, abs(values[deviation] - paper) > 2 { deviation += 1 }
                 let profile = values.prefix(Int(16 * scale)).map { Int($0.rounded()) }
                 return HorizontalEdge(
-                    rim: rim,
-                    glowWidth: glow.count,
-                    glowPeak: glow.max() ?? paper,
+                    border: values.first ?? paper,
+                    gap: gap,
+                    paper: paper,
+                    deviationWidth: deviation,
                     profile: profile
                 )
             }
             let column = shotX(topFrame.midX)
+            let aboveEdgeRow = min(max(shotY(topFrame.maxY), 0), shot.height - 1)
+            let belowEdgeRow = min(max(shotY(bottomFrame.minY), 0), shot.height - 1)
             let edgeAbove = scanEdge(
                 x: column,
-                edgeRow: shotY(topFrame.maxY),
+                edgeRow: aboveEdgeRow,
                 above: true,
-                paper: topCorner.luminance
+                paper: topCorner.luminance,
+                gap: shot[column, aboveEdgeRow].luminance
             )
             let edgeBelow = scanEdge(
                 x: column,
-                edgeRow: shotY(bottomFrame.minY),
+                edgeRow: belowEdgeRow,
                 above: false,
-                paper: bottomCorner.luminance
+                paper: bottomCorner.luminance,
+                gap: shot[column, max(belowEdgeRow - 1, 0)].luminance
             )
             let edgeSummary = String(
-                format: "horizontal edge above rim %.1f glow %d px peak %.1f %@; below rim %.1f glow %d px peak %.1f %@",
-                edgeAbove.rim, edgeAbove.glowWidth, edgeAbove.glowPeak, "\(edgeAbove.profile)",
-                edgeBelow.rim, edgeBelow.glowWidth, edgeBelow.glowPeak, "\(edgeBelow.profile)"
+                format: "horizontal edge above border %.1f gap %.1f paper %.1f deviation %d px %@; below border %.1f gap %.1f paper %.1f deviation %d px %@",
+                edgeAbove.border, edgeAbove.gap, edgeAbove.paper, edgeAbove.deviationWidth, "\(edgeAbove.profile)",
+                edgeBelow.border, edgeBelow.gap, edgeBelow.paper, edgeBelow.deviationWidth, "\(edgeBelow.profile)"
             )
+
+            // Paper mode: the same three-pane layout keeps the same six gap
+            // widths and its cards stay opaque over both backdrops.
+            var paperBands: BandMeasurement?
+            var paperOpaque = true
+            var paperSummary = "paper pass not captured"
+            if savesBackdrops {
+                workspace.paneMaterial = .paper
+                showBackdrop(.neutral)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                window.displayIfNeeded()
+                if let captured = captureCompositedWindow(window) {
+                    let paperShot = LiveGlassChecks.shot(from: captured, appearance: appearance)
+                    let paperScale = CGFloat(paperShot.width) / max(1, window.frame.width)
+                    let measured = LiveGlassChecks.measureBands(
+                        shot: paperShot,
+                        scale: paperScale,
+                        frames: (frameA, frameB, frameC)
+                    )
+                    paperBands = measured
+                    let bandText = measured.widths.map { "\($0.name) \($0.width)" }.joined(separator: ", ")
+                    var overBlack: Shot?
+                    var overWhite: Shot?
+                    for kind in [BackdropKind.black, .white] {
+                        showBackdrop(kind)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                        window.displayIfNeeded()
+                        guard let img = captureCompositedWindow(window) else { continue }
+                        let s = LiveGlassChecks.shot(from: img, appearance: appearance)
+                        if kind == .black { overBlack = s }
+                        if kind == .white { overWhite = s }
+                    }
+                    var paneShift = 0
+                    var gapShift = 0
+                    if let overBlack, let overWhite {
+                        for (_, point) in panePoints {
+                            paneShift = max(paneShift, sample(overBlack, point).distance(to: sample(overWhite, point)))
+                        }
+                        for (_, point) in gapPoints {
+                            gapShift = max(gapShift, sample(overBlack, point).distance(to: sample(overWhite, point)))
+                        }
+                    } else {
+                        paperOpaque = false
+                    }
+                    if paneShift > 0 { paperOpaque = false }
+                    paperSummary = "paper gap bands px: \(bandText); pane leak \(paneShift), gap leak \(gapShift)"
+                }
+                workspace.paneMaterial = .glass
+                showBackdrop(.neutral)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                window.displayIfNeeded()
+            }
+
+            let bandSummary = "gap bands px: " + bands.widths.map { "\($0.name) \($0.width)" }.joined(separator: ", ")
+            let borderSummary = "borders: " + bands.borders.map {
+                String(format: "%@ gap %.0f border %.0f paper %.0f", $0.name, $0.gap, $0.border, $0.paper)
+            }.joined(separator: "; ")
 
             var summary = [
                 String(
@@ -690,6 +798,10 @@ enum LiveGlassChecks {
                 "corner distances \(cornerDistances) worst \(worst?.hex ?? "-") controls peak \(String(format: "%.1f", controlsPeak))",
                 leakSummary,
                 edgeSummary,
+                bandSummary,
+                borderSummary,
+                "busy backdrop: max adjacent step \(busyStep) levels",
+                paperSummary,
             ]
             let frontmost = NSWorkspace.shared.frontmostApplication
             let onScreen = (CGWindowListCopyWindowInfo(
@@ -723,8 +835,15 @@ enum LiveGlassChecks {
                 cornerDistances: cornerDistances,
                 cornerWorst: worst,
                 controlsPeak: controlsPeak,
-                leakPane: leakPane,
-                leakGap: leakGap,
+                leakPaneMin: leakPaneMin,
+                leakPaneMax: leakPaneMax,
+                leakGapMin: leakGapMin,
+                leakGapMax: leakGapMax,
+                contrastMin: contrastMin,
+                busyStep: busyStep,
+                bands: bands,
+                paperBands: paperBands,
+                paperOpaque: paperOpaque,
                 edgeAbove: edgeAbove,
                 edgeBelow: edgeBelow,
                 summary: summary
@@ -833,6 +952,127 @@ enum LiveGlassChecks {
         return problems
     }
 
+    /// Scans a row through the top-right card and a column through the
+    /// right column of the three-pane layout. Together they cross all six
+    /// visible backdrop bands: left edge, side gap, right edge, top edge,
+    /// stacked gap and bottom edge. Also records the border and paper pixel
+    /// at every transition.
+    private static func measureBands(
+        shot: Shot,
+        scale: CGFloat,
+        frames: (NSRect, NSRect, NSRect)
+    ) -> BandMeasurement {
+        let (a, b, c) = frames
+        func px(_ value: CGFloat, _ limit: Int) -> Int {
+            min(max(Int((value * scale).rounded()), 0), limit - 1)
+        }
+        let rowY = px(b.midY, shot.height)
+        let colX = px(b.midX, shot.width)
+        let sideX = min(max(px((a.maxX + b.minX) / 2, shot.width), 0), shot.width - 1)
+        let gapTone = shot[sideX, rowY]
+        func isGap(_ color: RGB) -> Bool { color.distance(to: gapTone) <= 2 }
+        func rowColor(_ x: Int) -> RGB { shot[min(max(x, 0), shot.width - 1), rowY] }
+        func colColor(_ y: Int) -> RGB { shot[colX, min(max(y, 0), shot.height - 1)] }
+
+        var widths: [(name: String, width: Int)] = []
+        var borders: [(name: String, gap: Double, border: Double, paper: Double)] = []
+        func record(_ name: String, gap: RGB, border: RGB, paper: RGB) {
+            borders.append((name, gap.luminance, border.luminance, paper.luminance))
+        }
+
+        // Row: left edge, side gap, right edge.
+        var left = 0
+        while left < shot.width, isGap(rowColor(left)) { left += 1 }
+        widths.append(("left", left))
+        if left > 0, left + 3 < shot.width {
+            record("left", gap: rowColor(left - 1), border: rowColor(left), paper: rowColor(left + 3))
+        }
+        let sideStart = max(0, px(a.maxX, shot.width) - 3)
+        let sideEnd = min(shot.width - 1, px(b.minX, shot.width) + 3)
+        var sideFirst: Int?
+        var sideLast: Int?
+        for x in sideStart...sideEnd where isGap(rowColor(x)) {
+            if sideFirst == nil { sideFirst = x }
+            sideLast = x
+        }
+        if let first = sideFirst, let last = sideLast {
+            widths.append(("side gap", last - first + 1))
+            record("side left card", gap: rowColor(first), border: rowColor(first - 1), paper: rowColor(first - 4))
+            record("side right card", gap: rowColor(last), border: rowColor(last + 1), paper: rowColor(last + 4))
+        } else {
+            widths.append(("side gap", 0))
+        }
+        var right = 0
+        while right < shot.width, isGap(rowColor(shot.width - 1 - right)) { right += 1 }
+        widths.append(("right", right))
+        let rightBorder = shot.width - 1 - right
+        if right > 0, rightBorder - 3 >= 0 {
+            record("right", gap: rowColor(rightBorder + 1), border: rowColor(rightBorder), paper: rowColor(rightBorder - 3))
+        }
+
+        // Column: top edge, stacked gap, bottom edge.
+        var top = 0
+        while top < shot.height, isGap(colColor(top)) { top += 1 }
+        widths.append(("top", top))
+        if top > 0, top + 3 < shot.height {
+            record("top", gap: colColor(top - 1), border: colColor(top), paper: colColor(top + 3))
+        }
+        let stackedStart = max(0, px(b.maxY, shot.height) - 3)
+        let stackedEnd = min(shot.height - 1, px(c.minY, shot.height) + 3)
+        var stackedFirst: Int?
+        var stackedLast: Int?
+        for y in stackedStart...stackedEnd where isGap(colColor(y)) {
+            if stackedFirst == nil { stackedFirst = y }
+            stackedLast = y
+        }
+        if let first = stackedFirst, let last = stackedLast {
+            widths.append(("stacked gap", last - first + 1))
+            record("stacked upper card", gap: colColor(first), border: colColor(first - 1), paper: colColor(first - 4))
+            record("stacked lower card", gap: colColor(last), border: colColor(last + 1), paper: colColor(last + 4))
+        } else {
+            widths.append(("stacked gap", 0))
+        }
+        var bottom = 0
+        while bottom < shot.height, isGap(colColor(shot.height - 1 - bottom)) { bottom += 1 }
+        widths.append(("bottom", bottom))
+        let bottomBorder = shot.height - 1 - bottom
+        if bottom > 0, bottomBorder - 3 >= 0 {
+            record("bottom", gap: colColor(bottomBorder + 1), border: colColor(bottomBorder), paper: colColor(bottomBorder - 3))
+        }
+        return BandMeasurement(widths: widths, borders: borders)
+    }
+
+    /// The largest adjacent-pixel luminance step inside each pane body on the
+    /// busy backdrop capture. A blurred, faint backdrop has steps of about
+    /// one level; legible text or bars would show large steps.
+    private static func busyStep(
+        shot: Shot,
+        scale: CGFloat,
+        frames: [NSRect]
+    ) -> Int {
+        var worst = 0
+        for frame in frames {
+            let x0 = Int(((frame.minX + 16) * scale).rounded(.up))
+            let x1 = Int(((frame.maxX - 16) * scale).rounded(.down))
+            let y0 = Int(((frame.minY + 64) * scale).rounded(.up))
+            let y1 = Int(((frame.maxY - 16) * scale).rounded(.down))
+            guard x1 - x0 > 2, y1 - y0 > 2 else { continue }
+            let minX = max(0, x0)
+            let maxX = min(shot.width - 2, x1)
+            let minY = max(0, y0)
+            let maxY = min(shot.height - 2, y1)
+            for y in minY...maxY {
+                for x in minX...maxX {
+                    let here = shot[x, y].luminance
+                    let next = shot[x + 1, y].luminance
+                    let below = shot[x, y + 1].luminance
+                    worst = max(worst, Int(abs(here - next).rounded()), Int(abs(here - below).rounded()))
+                }
+            }
+        }
+        return worst
+    }
+
     private static func stateProblems(
         _ m: StateMeasurement,
         appearance: DesignRenderChecks.Appearance,
@@ -848,32 +1088,107 @@ enum LiveGlassChecks {
                 "\(label): a corner pixel \(worst.hex) differs from the gap by \(m.cornerDistances.max() ?? 0) levels"
             )
         }
-        if m.leakPane > leakLimit {
+        let lowLeak = leakBand.lowerBound
+        let highLeak = leakBand.upperBound
+        // The #683 check used each group's maximum over the black and white
+        // backdrops; retarget it to the 8–14 level band and keep the range in
+        // the summary.
+        if m.leakPaneMax < lowLeak || m.leakPaneMax > highLeak {
             problems.append(
-                "\(label): pane pixels differ by \(m.leakPane) levels over the black and white backdrops, want at most \(leakLimit)"
+                "\(label): pane backdrop leak is \(m.leakPaneMin)–\(m.leakPaneMax) levels, want the pane to shift \(lowLeak)–\(highLeak)"
             )
         }
-        if m.leakGap > leakLimit {
+        if m.leakGapMax < lowLeak || m.leakGapMax > highLeak {
             problems.append(
-                "\(label): gap pixels differ by \(m.leakGap) levels over the black and white backdrops, want at most \(leakLimit)"
+                "\(label): gap backdrop leak is \(m.leakGapMin)–\(m.leakGapMax) levels, want the gap to shift \(lowLeak)–\(highLeak)"
             )
+        }
+        if m.contrastMin < 7 {
+            problems.append(
+                String(format: "%@: text contrast is %.2f:1 over the backdrops, want 7:1", label, m.contrastMin)
+            )
+        }
+        if m.busyStep > 2 {
+            problems.append(
+                "\(label): the busy backdrop shows a \(m.busyStep)-level adjacent step through a pane, want at most 2"
+            )
+        }
+        let widths = m.bands.widths.map { $0.width }
+        if let low = widths.min(), let high = widths.max(), high - low > 1 {
+            let text = m.bands.widths.map { "\($0.name) \($0.width)" }.joined(separator: ", ")
+            problems.append("\(label): gap bands are not equal within 1 px: \(text)")
+        }
+        if let paper = m.paperBands {
+            let pwidths = paper.widths.map { $0.width }
+            if let low = pwidths.min(), let high = pwidths.max(), high - low > 1 {
+                let text = paper.widths.map { "\($0.name) \($0.width)" }.joined(separator: ", ")
+                problems.append("\(label): Paper gap bands are not equal within 1 px: \(text)")
+            }
+        }
+        if !m.paperOpaque {
+            problems.append("\(label): a Paper card passes the backdrop")
+        }
+        let dropBand: ClosedRange<Double> = appearance == .dark ? 6...10 : 4...16
+        for border in m.bands.borders {
+            let drop = border.gap - border.border
+            if border.border >= border.paper - 2 || border.border >= border.gap - 2 {
+                problems.append(
+                    String(
+                        format: "%@: %@ border %.0f is not darker than both paper %.0f and gap %.0f",
+                        label, border.name, border.border, border.paper, border.gap
+                    )
+                )
+            }
+            if !dropBand.contains(drop) {
+                problems.append(
+                    String(
+                        format: "%@: %@ border is %.0f levels below the gap, want %.0f–%.0f",
+                        label, border.name, drop, dropBand.lowerBound, dropBand.upperBound
+                    )
+                )
+            }
+        }
+        for (edge, name) in [
+            (m.edgeAbove, "upper card"),
+            (m.edgeBelow, "lower card"),
+        ] {
+            if edge.deviationWidth > flatEdgeLimit {
+                problems.append(
+                    "\(label): horizontal edge \(name) deviates from paper for \(edge.deviationWidth) px, want at most \(flatEdgeLimit)"
+                )
+            }
+            let drop = edge.gap - edge.border
+            if edge.border >= edge.paper - 2 || edge.border >= edge.gap - 2 {
+                problems.append(
+                    String(
+                        format: "%@: horizontal edge %@ border %.0f is not darker than paper %.0f and gap %.0f",
+                        label, name, edge.border, edge.paper, edge.gap
+                    )
+                )
+            }
+            if !dropBand.contains(drop) {
+                problems.append(
+                    String(
+                        format: "%@: horizontal edge %@ border is %.0f levels below the gap, want %.0f–%.0f",
+                        label, name, drop, dropBand.lowerBound, dropBand.upperBound
+                    )
+                )
+            }
         }
         if appearance == .dark {
-            // The dark tones are ten percent lower than #692: the unfocused
-            // paper lands on raw 30–31 (reference-scale 40–41), the focused
-            // paper on 29 (38–39) and the gap and window edge on 33–34
-            // (44–45). See D86 for the reference-scale conversion.
-            if !(30.0...31.0).contains(unfocused) {
-                problems.append(String(format: "%@: unfocused paper is %.1f, want 30–31", label, unfocused))
+            // P09 tones within ±2: unfocused 31, focused 29, gap 34, with the
+            // same 1–2 focus step and 3–5 gap lift as #697.
+            if !(29.0...33.0).contains(unfocused) {
+                problems.append(String(format: "%@: unfocused paper is %.1f, want 29–33", label, unfocused))
             }
-            if focused != 29.0 {
-                problems.append(String(format: "%@: focused paper is %.1f, want 29", label, focused))
+            if !(27.0...31.0).contains(focused) {
+                problems.append(String(format: "%@: focused paper is %.1f, want 27–31", label, focused))
             }
             if !(1.0...2.0).contains(step) {
                 problems.append(String(format: "%@: focus step is %.1f, want 1–2 levels darker", label, step))
             }
-            if !(33.0...34.0).contains(gap) {
-                problems.append(String(format: "%@: gap is %.1f, want 33–34", label, gap))
+            if !(32.0...36.0).contains(gap) {
+                problems.append(String(format: "%@: gap is %.1f, want 32–36", label, gap))
             }
             let lift = gap - unfocused
             if !(3.0...5.0).contains(lift) {
@@ -881,9 +1196,9 @@ enum LiveGlassChecks {
                     String(format: "%@: gap is %.1f, want 3–5 levels above the unfocused paper %.1f", label, gap, unfocused)
                 )
             }
-            if !(33.0...34.0).contains(m.windowEdge.rounded()) {
+            if !(32.0...36.0).contains(m.windowEdge.rounded()) {
                 problems.append(
-                    String(format: "%@: window edge is %.1f, want 33–34", label, m.windowEdge.rounded())
+                    String(format: "%@: window edge is %.1f, want 32–36", label, m.windowEdge.rounded())
                 )
             }
             let edgeLift = m.windowEdge.rounded() - unfocused
@@ -898,37 +1213,14 @@ enum LiveGlassChecks {
             if !(140.0...160.0).contains(m.controlsPeak) {
                 problems.append(String(format: "%@: header control glyphs peak at %.1f, want 140–160", label, m.controlsPeak))
             }
-            for (edge, paper, name) in [
-                (m.edgeAbove, m.unfocused, "upper card"),
-                (m.edgeBelow, m.focused, "lower card"),
-            ] {
-                if edge.rim > 90 {
-                    problems.append(
-                        String(format: "%@: horizontal edge %@ rim is %.1f, want at most 90", label, name, edge.rim)
-                    )
-                }
-                if edge.glowWidth > 8 {
-                    problems.append(
-                        String(
-                            format: "%@: horizontal edge %@ glow is %d px wide, want at most 8",
-                            label, name, edge.glowWidth
-                        )
-                    )
-                }
-                if edge.glowPeak > paper + 15 {
-                    problems.append(
-                        String(
-                            format: "%@: horizontal edge %@ glow peaks at %.1f, want at most paper + 15 (%.1f)",
-                            label, name, edge.glowPeak, paper + 15
-                        )
-                    )
-                }
-            }
         } else {
-            if focused < 254 || focused < unfocused {
+            if focused < 253 || focused < unfocused {
                 problems.append(
                     String(format: "%@: the focused pane is %.1f, want the brightest near 255", label, focused)
                 )
+            }
+            if !(248.0...252.0).contains(unfocused) {
+                problems.append(String(format: "%@: unfocused paper is %.1f, want 248–252", label, unfocused))
             }
             if !(4.0...6.0).contains(step) {
                 problems.append(String(format: "%@: focus step is %.1f, want 4–6 levels brighter focused", label, step))

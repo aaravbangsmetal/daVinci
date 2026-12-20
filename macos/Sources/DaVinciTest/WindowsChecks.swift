@@ -470,11 +470,13 @@ enum WindowsChecks {
             surface = DesignTokens.Surface.window.usingColorSpace(.sRGB)
         }
         let baseMatches = windowBase != nil && surface != nil
-            && windowBase!.alphaComponent == 1
+            && abs(windowBase!.alphaComponent - surface!.alphaComponent) < 0.01
+            && abs(surface!.alphaComponent - DesignTokens.Surface.windowAlpha) < 0.01
+            && surface!.alphaComponent < 1
             && abs(windowBase!.redComponent - surface!.redComponent) < 0.01
             && abs(windowBase!.greenComponent - surface!.greenComponent) < 0.01
             && abs(windowBase!.blueComponent - surface!.blueComponent) < 0.01
-        check("windows: the window background is the opaque Surface.window base", baseMatches)
+        check("windows: the window background is the translucent Surface.window base", baseMatches)
 
         let leading = WorkspaceID(high: 0, low: 1)
         var layout = SplitLayout(pane: leading)

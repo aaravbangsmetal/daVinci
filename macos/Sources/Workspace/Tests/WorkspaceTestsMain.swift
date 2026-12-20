@@ -1622,10 +1622,9 @@ struct WorkspaceTestsMain {
             focused.paperAlpha == WorkspaceChrome.current.paneTintAlpha
         )
         reporter.check(
-            "chrome: the fallback glass tint is near opaque",
-            WorkspaceChrome.current.paneTintAlpha >= 0.85
-                && WorkspaceChrome.fallback.paneTintAlpha >= 0.85
-                && WorkspaceChrome.fallback.paneGlassTintAlpha >= 0.85
+            "chrome: the glass paper is translucent at the token alpha",
+            (0.70..<0.85).contains(WorkspaceChrome.current.paneTintAlpha)
+                && WorkspaceChrome.fallback.paneTintAlpha == WorkspaceChrome.current.paneTintAlpha
         )
         WorkspaceMotion.reduceTransparencyOverride = true
         focused.refreshForAccessibilityDisplay()
@@ -2601,9 +2600,50 @@ struct WorkspaceTestsMain {
         WorkspaceMotion.increaseContrastOverride = false
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
-            "chrome: a card draws one plain separator hairline at rest",
+            "chrome: a card draws one plain hairline at rest",
             abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
         )
+        edgeView.appearance = NSAppearance(named: .darkAqua)
+        WorkspaceMotion.increaseContrastOverride = false
+        edgeView.paneMaterial = .glass
+        edgeView.refreshForAccessibilityDisplay()
+        var glassBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            glassBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a glass card draws the quiet glass edge",
+            sameColor(glassBorder, WorkspacePaneEdgeStyle.fallback.glassColor, tolerance: 0.01)
+        )
+        let darkEdge = rgb(WorkspacePaneEdgeStyle.fallback.glassColor, in: NSAppearance(named: .darkAqua)!)
+        let darkGap = rgb(WorkspaceChrome.fallbackWindowTone, in: NSAppearance(named: .darkAqua)!)
+        let darkPaper = rgb(WorkspaceChrome.fallbackFocusedPaper, in: NSAppearance(named: .darkAqua)!)
+        let darkDrop = darkGap.luminance - darkEdge.luminance
+        reporter.check(
+            "chrome: the dark glass edge sits 6–10 levels below the gap and paper",
+            darkDrop >= 6 && darkDrop <= 10 && darkEdge.luminance < darkPaper.luminance,
+            "edge \(darkEdge.text) gap \(darkGap.text) drop \(darkDrop)"
+        )
+        let lightEdge = rgb(WorkspacePaneEdgeStyle.fallback.glassColor, in: NSAppearance(named: .aqua)!)
+        let lightGap = rgb(WorkspaceChrome.fallbackWindowTone, in: NSAppearance(named: .aqua)!)
+        let lightDrop = lightGap.luminance - lightEdge.luminance
+        reporter.check(
+            "chrome: the light glass edge is a quiet grey below the gap",
+            lightDrop >= 4 && lightDrop <= 16 && lightEdge.luminance < rgb(WorkspaceChrome.fallbackPanePaper, in: NSAppearance(named: .aqua)!).luminance,
+            "edge \(lightEdge.text) gap \(lightGap.text) drop \(lightDrop)"
+        )
+        edgeView.paneMaterial = .paper
+        edgeView.refreshForAccessibilityDisplay()
+        var paperBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            paperBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a paper card draws the separator hairline",
+            sameColor(paperBorder, .separatorColor, tolerance: 0.01)
+        )
+        edgeView.paneMaterial = .glass
+        edgeView.refreshForAccessibilityDisplay()
         WorkspaceMotion.increaseContrastOverride = true
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
