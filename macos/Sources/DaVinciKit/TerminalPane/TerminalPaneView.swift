@@ -717,10 +717,12 @@ extension WorkspaceChrome {
             structuralDuration: tokens.Motion.structural.duration,
             cardCloseScale: tokens.Motion.cardCloseScale,
             focusVeil: tokens.Focus.veil,
+            windowBaseAlpha: tokens.Surface.windowBaseAlpha,
             panePaper: tokens.Surface.pane,
             focusedPaper: tokens.Surface.paneFocused,
             paneTintAlpha: tokens.Surface.paneGlassTint,
             paneGlassTintAlpha: tokens.Glass.paneTintAlpha,
+            paneGlassTintAlphaDark: tokens.Glass.paneTintAlphaDark,
             paneGlassFocusTintStep: tokens.Glass.paneFocusTintAlphaStep,
             makePaneSurface: { content, radius, tint in
                 GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)

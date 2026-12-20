@@ -38,6 +38,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var cardCloseScale: CGFloat
     /// The unfocused-pane veil colour: the window base tone.
     public var focusVeil: NSColor
+    /// The behind-window window-base material's alpha over `Surface.window`.
+    public var windowBaseAlpha: CGFloat
     /// A pane's paper. The focused pane uses the same paper; focus is the
     /// veil over the others.
     public var panePaper: NSColor
@@ -47,8 +49,11 @@ public struct WorkspaceChrome: @unchecked Sendable {
     /// The paper alpha inside a Glass card's behind-window material below
     /// macOS 26 and in the pre-26 fallback.
     public var paneTintAlpha: CGFloat
-    /// The paper tint alpha of the system glass card on macOS 26 and later.
+    /// The paper tint alpha of the system glass card on macOS 26 and later
+    /// in light.
     public var paneGlassTintAlpha: CGFloat
+    /// The paper tint alpha of the system glass card in dark.
+    public var paneGlassTintAlphaDark: CGFloat
     /// How much the focused card's system glass tint alpha steps so the
     /// rendered focused card stays 1–2 levels darker than an unfocused one.
     public var paneGlassFocusTintStep: CGFloat
@@ -91,10 +96,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         structuralDuration: TimeInterval,
         cardCloseScale: CGFloat,
         focusVeil: NSColor,
+        windowBaseAlpha: CGFloat,
         panePaper: NSColor,
         focusedPaper: NSColor,
         paneTintAlpha: CGFloat,
         paneGlassTintAlpha: CGFloat,
+        paneGlassTintAlphaDark: CGFloat,
         paneGlassFocusTintStep: CGFloat,
         makePaneSurface: @escaping @MainActor (NSView, CGFloat, NSColor) -> WorkspacePaneSurface,
         headerControlHover: CGFloat,
@@ -124,10 +131,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.structuralDuration = structuralDuration
         self.cardCloseScale = cardCloseScale
         self.focusVeil = focusVeil
+        self.windowBaseAlpha = windowBaseAlpha
         self.panePaper = panePaper
         self.focusedPaper = focusedPaper
         self.paneTintAlpha = paneTintAlpha
         self.paneGlassTintAlpha = paneGlassTintAlpha
+        self.paneGlassTintAlphaDark = paneGlassTintAlphaDark
         self.paneGlassFocusTintStep = paneGlassFocusTintStep
         self.makePaneSurface = makePaneSurface
         self.headerControlHover = headerControlHover
@@ -156,16 +165,18 @@ public struct WorkspaceChrome: @unchecked Sendable {
         paneHeaderHeight: 40,
         panePadding: 12,
         paneContentGap: 2,
-        focusDim: 0.2,
+        focusDim: 0.45,
         focusDuration: 0.15,
         structuralDuration: 0.24,
         cardCloseScale: 0.94,
-        focusVeil: fallbackWindowTone,
+        focusVeil: fallbackFocusVeil,
+        windowBaseAlpha: 0.15,
         panePaper: fallbackPanePaper,
         focusedPaper: fallbackFocusedPaper,
-        paneTintAlpha: 0.80,
-        paneGlassTintAlpha: 0.5,
-        paneGlassFocusTintStep: 0.04,
+        paneTintAlpha: 0.90,
+        paneGlassTintAlpha: 0.90,
+        paneGlassTintAlphaDark: 0.49,
+        paneGlassFocusTintStep: 0.03,
         makePaneSurface: { _, radius, _ in
             let fallback = NSVisualEffectView()
             fallback.material = .underWindowBackground
@@ -197,29 +208,57 @@ public struct WorkspaceChrome: @unchecked Sendable {
 
     /// The window base tone, without importing the token module into the
     /// standalone Workspace build: the system's behind-window tone in dark and
-    /// the darker window background in light.
+    /// the selected-content grey lifted toward the paper in light.
     static var fallbackWindowTone: NSColor {
         NSColor(name: nil) { appearance in
             var result = NSColor.windowBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 if dark {
-                    result = .underPageBackgroundColor
+                    let base = NSColor.underPageBackgroundColor
+                    result = base.blended(withFraction: 0.17, of: .black) ?? base
                 } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
                     .usingColorSpace(.sRGB),
                     let paper = NSColor(cgColor: NSColor.textBackgroundColor.cgColor)?
                         .usingColorSpace(.sRGB) {
-                    result = selected.blended(withFraction: 0.22, of: paper) ?? selected
+                    result = selected.blended(withFraction: 0.66, of: paper) ?? selected
                 }
             }
             return result
         }
     }
 
-    /// The pane paper is the system text background. The pane no longer takes
-    /// an extra dark step.
+    /// The unfocused focus veil: the window base tone opaque in light and at
+    /// the dark share in dark, so the focused paper's shade sets the dark
+    /// step. Mirrors `DesignTokens.Focus.veil`.
+    static var fallbackFocusVeil: NSColor {
+        NSColor(name: nil) { appearance in
+            var result = NSColor.windowBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let base = NSColor(cgColor: fallbackWindowTone.cgColor) ?? fallbackWindowTone
+                result = dark ? base.withAlphaComponent(0.20) : base
+            }
+            return result
+        }
+    }
+
+    /// The pane paper is the system text background in light and the
+    /// under-page background stepped toward black in dark.
     static var fallbackPanePaper: NSColor {
-        .textBackgroundColor
+        NSColor(name: nil) { appearance in
+            var result = NSColor.textBackgroundColor
+            appearance.performAsCurrentDrawingAppearance {
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                guard dark else {
+                    result = NSColor.textBackgroundColor
+                    return
+                }
+                let base = NSColor.underPageBackgroundColor
+                result = base.blended(withFraction: 0.22, of: .black) ?? base
+            }
+            return result
+        }
     }
 
     /// The focused paper is the pane paper shaded toward black by the token
@@ -229,10 +268,13 @@ public struct WorkspaceChrome: @unchecked Sendable {
             var paper = NSColor.textBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                paper = NSColor.textBackgroundColor.blended(
-                    withFraction: dark ? 0.12 : 0.075,
-                    of: .black
-                ) ?? paper
+                guard dark else {
+                    paper = NSColor.textBackgroundColor
+                    return
+                }
+                let base = NSColor.underPageBackgroundColor
+                    .blended(withFraction: 0.22, of: .black) ?? NSColor.underPageBackgroundColor
+                paper = base.blended(withFraction: 0.05, of: .black) ?? base
             }
             return paper
         }
@@ -287,9 +329,9 @@ public struct WorkspaceChrome: @unchecked Sendable {
         setCornerRadius?(radius)
     }
 
-    /// Resolves the system glass style for the appearance: clear in dark so
-    /// the paper tint reads darker than the base, regular in light so the
-    /// near-white tint still reads slightly darker than the light base.
+    /// Keeps the system glass clear in both appearances; the paper tint and
+    /// the focus veil carry the tone, and clear glass adds no halo over the
+    /// gap or the rounded corners.
     public func updateDarkGlassStyle(_ isDark: Bool) {
         setDarkGlassStyle?(isDark)
     }
@@ -800,6 +842,14 @@ final class WorkspacePaneCardView: NSView {
             built.updateDarkGlassStyle(isDarkAppearance())
             if built.installsContent {
                 addSubview(built.view)
+                // The system glass's light shifts with the window's key state.
+                // The card's own paper sits inside the glass content view at
+                // the paper alpha and carries nearly all of the tone, so the
+                // glass adds only its edge and a faint light shift. It goes to
+                // the bottom: a rebuild after the body is installed must not
+                // put the paper over the grid.
+                paperHost.removeFromSuperview()
+                contentHost.addSubview(paperHost, positioned: .below, relativeTo: nil)
             } else {
                 // The fallback material cannot take the content through a
                 // `contentView`, so the paper tint and the content sit above
@@ -830,10 +880,13 @@ final class WorkspacePaneCardView: NSView {
 
     private func resolvedGlassTint() -> NSColor {
         let chrome = WorkspaceChrome.current
-        // Both styles darken as the tint alpha rises, so the focused card's
-        // step is added in dark and light.
+        // System clear glass darkens as the tint alpha rises in dark, so the
+        // dark appearance keeps the measured alpha while light carries the
+        // high near-opaque tint. The focused card adds its small step to both.
+        let dark = isDarkAppearance()
         let step = isActive ? chrome.paneGlassFocusTintStep : 0
-        let alpha = min(1, max(0, chrome.paneGlassTintAlpha + step))
+        let base = dark ? chrome.paneGlassTintAlphaDark : chrome.paneGlassTintAlpha
+        let alpha = min(1, max(0, base + step))
         var tint = paperColor.withAlphaComponent(alpha)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             tint = paperColor.withAlphaComponent(alpha).usingColorSpace(.sRGB) ?? tint
@@ -861,7 +914,8 @@ final class WorkspacePaneCardView: NSView {
                 paperHost.layer?.backgroundColor = paperColor.cgColor
                 contentHost.layer?.backgroundColor = NSColor.clear.cgColor
             } else if surface?.appliesTint == true {
-                paperHost.layer?.backgroundColor = NSColor.clear.cgColor
+                paperHost.layer?.backgroundColor =
+                    paperColor.withAlphaComponent(paperAlpha).cgColor
                 contentHost.layer?.backgroundColor = NSColor.clear.cgColor
             } else {
                 paperHost.layer?.backgroundColor =
@@ -944,8 +998,8 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         surface?.view.frame = bounds
-        paperHost.frame = bounds
         contentHost.frame = bounds
+        paperHost.frame = paperHost.superview === contentHost ? contentHost.bounds : bounds
         let headerSize = NSSize(
             width: max(0, contentHost.bounds.width),
             height: min(style.headerHeight, contentHost.bounds.height)
@@ -993,7 +1047,9 @@ final class WorkspacePaneCardView: NSView {
         case .paper:
             return paperHost.layer?.backgroundColor?.alpha ?? 1
         case .glass:
-            if surface?.appliesTint == true { return WorkspaceChrome.current.paneTintAlpha }
+            if surface?.appliesTint == true {
+                return paperHost.layer?.backgroundColor?.alpha ?? 0
+            }
             return paperHost.layer?.backgroundColor?.alpha
                 ?? WorkspaceChrome.current.paneTintAlpha
         }
@@ -1005,7 +1061,10 @@ final class WorkspacePaneCardView: NSView {
             return paperHost.frame == bounds
         case .glass:
             return surface?.appliesTint == true
-                ? contentHost.frame == bounds
+                ? paperHost.superview === contentHost
+                    && contentHost.subviews.first === paperHost
+                    && paperHost.frame == contentHost.bounds
+                    && contentHost.frame == bounds
                 : paperHost.frame == bounds
         }
     }
@@ -1216,6 +1275,11 @@ final class WorkspacePaneCardView: NSView {
         veil.layer?.cornerRadius = radius
         veil.layer?.cornerCurve = .continuous
         veil.layer?.masksToBounds = radius > 0
+        // The paper inside the system glass content view clips to the same
+        // rounded shape because the card layer itself is not clipped there.
+        paperHost.layer?.cornerRadius = radius
+        paperHost.layer?.cornerCurve = .continuous
+        paperHost.layer?.masksToBounds = radius > 0
         surface?.updateCornerRadius(radius)
     }
 
@@ -1473,7 +1537,7 @@ private final class HeaderButton: NSButton {
             applyFill(.clear)
             return
         }
-        contentTintColor = isHovering || isPressed ? .labelColor : .tertiaryLabelColor
+        contentTintColor = isHovering || isPressed ? .labelColor : .secondaryLabelColor
         let fraction: CGFloat
         if isPressed {
             fraction = WorkspaceMotion.increaseContrast

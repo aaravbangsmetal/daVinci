@@ -19,6 +19,10 @@ private final class Reporter {
     }
 }
 
+private final class ToneNotificationCounter: @unchecked Sendable {
+    var value = 0
+}
+
 private struct Fixture: Decodable {
     let name: String
     let frame: TerminalFrame
@@ -1067,9 +1071,9 @@ struct TerminalViewTestsMain {
         runToneTests(reporter: reporter)
     }
 
-    /// The pane paper is the system paper in light and the system paper
-    /// stepped toward black in dark; the dark selection and ANSI entries keep
-    /// the one tone scale, and they keep AA.
+    /// The pane paper is the system paper in light and the system under-page
+    /// background stepped toward black in dark; the dark selection and ANSI
+    /// entries keep the one tone scale, and they keep AA.
     @MainActor
     private static func runToneTests(reporter: Reporter) {
         func resolve(_ color: NSColor, _ name: NSAppearance.Name) -> RGBAColor {
@@ -1092,10 +1096,10 @@ struct TerminalViewTestsMain {
                 && abs(first.alpha - second.alpha) < 1.0 / 255
         }
 
-        let systemDark = resolve(.textBackgroundColor, .darkAqua)
+        let systemDark = resolve(.underPageBackgroundColor, .darkAqua)
         let midnight = TerminalTheme.midnight
         reporter.check(
-            "dark paper is the system paper stepped toward black by the dark surface blend",
+            "dark paper is the system under-page background stepped toward black by the dark surface blend",
             midnight.background.red < systemDark.red
                 && midnight.background.red >= systemDark.red * (1 - 2 * Tone.darkSurfaceBlend),
             "\(midnight.background) vs \(systemDark)"
@@ -1103,6 +1107,13 @@ struct TerminalViewTestsMain {
         reporter.check(
             "the dark paper matches the shared pane paper",
             near(midnight.background, resolve(Tone.panePaper, .darkAqua))
+        )
+        let darkSystemBase = resolve(.underPageBackgroundColor, .darkAqua)
+        let darkGapRed = darkSystemBase.red * (1 - Tone.darkGapBlend)
+        reporter.check(
+            "the dark gap blend sits between the system base and the pane paper",
+            darkGapRed < darkSystemBase.red && darkGapRed > midnight.background.red,
+            "\(darkGapRed) between \(midnight.background.red) and \(darkSystemBase.red)"
         )
         let systemLight = resolve(.textBackgroundColor, .aqua)
         reporter.check(
@@ -1130,6 +1141,121 @@ struct TerminalViewTestsMain {
         reporter.check(
             "the accent is unchanged",
             near(midnight.cursor, resolve(.controlAccentColor, .darkAqua))
+        )
+
+        let darkSelection = resolve(.selectedTextBackgroundColor, .darkAqua)
+        let darkSelectionInactive = resolve(.unemphasizedSelectedTextBackgroundColor, .darkAqua)
+        let lightSelection = resolve(.selectedTextBackgroundColor, .aqua)
+        let lightSelectionInactive = resolve(.unemphasizedSelectedTextBackgroundColor, .aqua)
+        reporter.check(
+            "the default dark selection is the system highlight at the tone scale",
+            near(midnight.selection, Tone.scaled(darkSelection))
+                && near(midnight.selectionInactive, Tone.scaled(darkSelectionInactive))
+        )
+        reporter.check(
+            "the default light selection is the system highlight",
+            near(TerminalTheme.daylight.selection, lightSelection)
+                && near(TerminalTheme.daylight.selectionInactive, lightSelectionInactive)
+        )
+        if let rain = BuiltInThemes.named("Rain Barrel", variant: .dark) {
+            reporter.check(
+                "a named dark theme resolves its selection from the system highlight",
+                near(rain.palette.selection, Tone.scaled(darkSelection))
+                    && near(rain.palette.selectionInactive, Tone.scaled(darkSelectionInactive))
+                    && !near(rain.palette.selection, RGBAColor(hex: "#25343A"))
+            )
+        } else {
+            reporter.check("a named dark theme resolves its selection from the system highlight", false)
+        }
+        if let apricot = BuiltInThemes.named("Apricot Haze", variant: .light) {
+            reporter.check(
+                "a named light theme resolves its selection from the system highlight",
+                near(apricot.palette.selection, lightSelection)
+                    && near(apricot.palette.selectionInactive, lightSelectionInactive)
+                    && !near(apricot.palette.selection, RGBAColor(hex: "#EFDDC8"))
+            )
+        } else {
+            reporter.check("a named light theme resolves its selection from the system highlight", false)
+        }
+        let everyThemeFollows = BuiltInThemes.light.allSatisfy {
+            near($0.palette.selection, lightSelection)
+                && near($0.palette.selectionInactive, lightSelectionInactive)
+        } && BuiltInThemes.dark.allSatisfy {
+            near($0.palette.selection, Tone.scaled(darkSelection))
+                && near($0.palette.selectionInactive, Tone.scaled(darkSelectionInactive))
+        }
+        reporter.check("every built-in theme resolves both selections from the system highlight", everyThemeFollows)
+
+        let themed: [(String, TerminalPalette)] =
+            [("Daylight", TerminalTheme.daylight), ("Midnight", midnight)]
+            + BuiltInThemes.light.map { ($0.name, $0.palette) }
+            + BuiltInThemes.dark.map { ($0.name, $0.palette) }
+        let readableSelections = themed.allSatisfy { _, palette in
+            let active = TerminalTheme.selectionFill(palette.selection, over: palette.background)
+            let inactive = TerminalTheme.selectionFill(palette.selectionInactive, over: palette.background)
+            return ThemeContrast.ratio(palette.foreground, active) >= Tone.minimumTextContrast
+                && ThemeContrast.ratio(palette.foreground, inactive) >= Tone.minimumTextContrast
+        }
+        reporter.check("selected text keeps the AA floor on the system selection", readableSelections)
+
+        let lowPalette = TerminalPalette(
+            foreground: RGBAColor(gray: 0.45),
+            background: midnight.background,
+            cursor: midnight.cursor,
+            cursorText: midnight.cursorText,
+            ansi: midnight.ansi
+        )
+        let adjusted = TerminalTheme.applyingSystemSelection(to: lowPalette, variant: .dark)
+        let adjustedFill = TerminalTheme.selectionFill(adjusted.selection, over: adjusted.background)
+        reporter.check(
+            "a failing theme foreground is lifted while the system selection stays",
+            near(adjusted.selection, Tone.scaled(darkSelection))
+                && ThemeContrast.ratio(adjusted.foreground, adjustedFill) >= Tone.minimumTextContrast,
+            "\(ThemeContrast.ratio(adjusted.foreground, adjustedFill))"
+        )
+
+        let savedLight = TerminalThemeSelection.lightName
+        let savedDark = TerminalThemeSelection.darkName
+        let savedCustom = TerminalThemeSelection.customThemes
+        defer {
+            _ = TerminalThemeSelection.configure(
+                lightName: savedLight,
+                darkName: savedDark,
+                customThemes: savedCustom
+            )
+        }
+        _ = TerminalThemeSelection.configure(
+            lightName: "Apricot Haze",
+            darkName: "Rain Barrel",
+            customThemes: []
+        )
+        let selectedDark = TerminalThemeSelection.palette(for: .dark)
+        let selectedLight = TerminalThemeSelection.palette(for: .light)
+        reporter.check(
+            "the selected named themes resolve selection from the system highlight",
+            near(selectedDark.selection, Tone.scaled(darkSelection))
+                && near(selectedLight.selection, lightSelection)
+        )
+
+        let counter = ToneNotificationCounter()
+        let token = NotificationCenter.default.addObserver(
+            forName: TerminalThemeSelection.didChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { counter.value += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        TerminalThemeSelection.observeSystemColors()
+        NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+        let deadline = Date().addingTimeInterval(0.5)
+        while counter.value == 0 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        reporter.check(
+            "a system highlight change reposts the theme selection change",
+            counter.value >= 1,
+            "\(counter.value)"
         )
     }
 

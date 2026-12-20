@@ -471,7 +471,7 @@ enum DesignRenderChecks {
             )
             let glass = glassBackdropChecks(appearance: appearance)
             report(
-                "pane glass \(appearance.name) is translucent and legible over black and white",
+                "pane glass \(appearance.name) passes only a hint of the backdrop and stays legible",
                 glass.problems
             )
             if glass.shots.count == 2 {
@@ -500,6 +500,16 @@ enum DesignRenderChecks {
                 report("terminal band \(appearance.name) paints every cell background", band.problems)
             } else {
                 print("skip: terminal band \(appearance.name): view could not be rendered")
+            }
+
+            if let selection = renderSelection(appearance: appearance) {
+                save(selection.shot, "selection-\(selection.slug)-\(appearance.name)", in: out)
+                report(
+                    "terminal selection \(appearance.name) follows the system highlight",
+                    selection.problems
+                )
+            } else {
+                print("skip: terminal selection \(appearance.name): view could not be rendered")
             }
 
             let surfaces: [(String, Shot)] = [
@@ -1079,7 +1089,7 @@ enum DesignRenderChecks {
         ]
         let delta = abs(gap.luminance - pane.luminance)
         var problems: [String] = []
-        if delta < 6 {
+        if delta < 3 {
             problems.append(
                 String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
             )
@@ -1515,6 +1525,11 @@ enum DesignRenderChecks {
                 String(format: "the pane fill barely shifts between the backdrops (%.1f levels)", shift)
             )
         }
+        if shift > 30 {
+            problems.append(
+                String(format: "the pane fill passes too much of the backdrops (%.1f levels)", shift)
+            )
+        }
         if blackRatio < 7 || whiteRatio < 7 {
             problems.append(
                 String(format: "text contrast %.2f:1 over black, %.2f:1 over white", blackRatio, whiteRatio)
@@ -1598,7 +1613,7 @@ enum DesignRenderChecks {
                 problems.append("the \(side) hairline \(edge.hex) matches the ground \(ground.hex)")
             }
         }
-        if body.distance(to: ground) <= 2 {
+        if body.distance(to: ground) == 0 {
             problems.append("the installed pane surface paints no tone of its own over the test ground")
         }
         let windowTone = appearance.resolve(DesignTokens.Surface.window)
@@ -1805,7 +1820,7 @@ enum DesignRenderChecks {
     /// A comfortable card's surface by release and material. On macOS 26 and
     /// later Glass is AppKit's `NSGlassEffectView` with the content in
     /// `contentView`, the card radius, clear glass and the paper tint at
-    /// `Glass.paneTintAlpha`; the card draws no edge or gradient of its own.
+    /// the appearance's pane tint alpha; the card draws no edge or gradient of its own.
     /// Below macOS 26, in the forced fallback and in Paper the card keeps the
     /// active behind-window material with one plain `separatorColor` hairline;
     /// Increase Contrast forces Paper and widens the hairline. Compact cards
@@ -1832,6 +1847,9 @@ enum DesignRenderChecks {
         WorkspaceChrome.current = chrome
         WorkspaceMotion.increaseContrastOverride = false
         WorkspaceMotion.reduceTransparencyOverride = false
+        let baseTintAlpha = appearance == .dark
+            ? DesignTokens.Glass.paneTintAlphaDark
+            : DesignTokens.Glass.paneTintAlpha
 
         let size = NSRect(x: 0, y: 0, width: 400, height: 300)
         func card(id: Int, material: Workspace.PaneMaterial = .glass) -> WorkspacePaneCardView {
@@ -1877,9 +1895,8 @@ enum DesignRenderChecks {
         if #available(macOS 26.0, *) {
             let glassCard = card(id: 95)
             if let glass = glassCard.paneSurfaceViewForChecks as? NSGlassEffectView {
-                let wantStyle: NSGlassEffectView.Style = appearance == .dark ? .clear : .regular
-                if glass.style != wantStyle {
-                    problems.append("the system glass style is not \(appearance == .dark ? "clear" : "regular")")
+                if glass.style != .clear {
+                    problems.append("the system glass style is not clear")
                 }
                 if abs(glass.cornerRadius - DesignTokens.Radius.pane) > 0.5 {
                     problems.append("the glass radius is \(glass.cornerRadius), want \(DesignTokens.Radius.pane)")
@@ -1887,10 +1904,32 @@ enum DesignRenderChecks {
                 if glass.contentView == nil || glass.contentView?.superview !== glass {
                     problems.append("the pane content is not the glass contentView")
                 }
+                if abs(glassCard.paperLayerAlpha - DesignTokens.Surface.paneGlassTint) > 0.01 {
+                    problems.append(
+                        "the system glass card paper alpha is \(glassCard.paperLayerAlpha), want \(DesignTokens.Surface.paneGlassTint)"
+                    )
+                }
+                if !glassCard.paperCoversCard {
+                    problems.append("the system glass card does not carry the paper inside the glass content view")
+                }
+                // An appearance change rebuilds the surface after the body is
+                // installed; the paper must stay under the body, not cover it.
+                let rebuilt = card(id: 96)
+                rebuilt.setBody(NSView())
+                rebuilt.appearance = NSAppearance(
+                    named: appearance.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                        ? .aqua
+                        : .darkAqua
+                )
+                rebuilt.appearance = appearance.appearance
+                rebuilt.layoutSubtreeIfNeeded()
+                if !rebuilt.paperCoversCard {
+                    problems.append("after an appearance change the glass card's paper is not under the body")
+                }
                 let tint = resolvedTintAlpha(glass)
                 let focusedAlpha = min(
                     1,
-                    max(0, DesignTokens.Glass.paneTintAlpha + DesignTokens.Glass.paneFocusTintAlphaStep)
+                    max(0, baseTintAlpha + DesignTokens.Glass.paneFocusTintAlphaStep)
                 )
                 if abs(tint.alpha - focusedAlpha) > 0.01 {
                     problems.append("the focused glass tint alpha is \(tint.alpha), want \(focusedAlpha)")
@@ -1904,7 +1943,12 @@ enum DesignRenderChecks {
                 if let layer = glassCard.layer, drawsGradientLayer(layer) {
                     problems.append("the system glass card has a gradient layer")
                 }
-                notes.append("system glass \(appearance == .dark ? "clear" : "regular"), focused alpha \(String(format: "%.2f", tint.alpha))")
+                if appearance == .light, baseTintAlpha < 0.85 {
+            problems.append(
+                String(format: "the light glass tint alpha is %.2f, want at least 0.85", baseTintAlpha)
+            )
+        }
+        notes.append("system glass clear, focused alpha \(String(format: "%.2f", tint.alpha))")
             } else {
                 problems.append("a comfortable glass card on macOS 26+ is not NSGlassEffectView")
             }
@@ -1912,8 +1956,8 @@ enum DesignRenderChecks {
             glassCard.refreshForAccessibilityDisplay()
             if let glass = glassCard.paneSurfaceViewForChecks as? NSGlassEffectView {
                 let tint = resolvedTintAlpha(glass)
-                if abs(tint.alpha - DesignTokens.Glass.paneTintAlpha) > 0.01 {
-                    problems.append("the unfocused glass tint alpha is \(tint.alpha), want \(DesignTokens.Glass.paneTintAlpha)")
+                if abs(tint.alpha - baseTintAlpha) > 0.01 {
+                    problems.append("the unfocused glass tint alpha is \(tint.alpha), want \(baseTintAlpha)")
                 }
                 if !paperMatch(tint.color, DesignTokens.Surface.pane) {
                     problems.append("the unfocused glass tint is not the pane paper")
@@ -2037,7 +2081,7 @@ enum DesignRenderChecks {
         // base in both appearances.
         let paperToken = appearance.resolve(DesignTokens.Surface.pane)
         let windowToken = appearance.resolve(DesignTokens.Surface.window)
-        let tintAlpha = DesignTokens.Glass.paneTintAlpha
+        let tintAlpha = baseTintAlpha
         let composited = RGB(
             Int((Double(paperToken.r) * tintAlpha + Double(windowToken.r) * (1 - tintAlpha)).rounded()),
             Int((Double(paperToken.g) * tintAlpha + Double(windowToken.g) * (1 - tintAlpha)).rounded()),
@@ -2600,6 +2644,90 @@ enum DesignRenderChecks {
         return (shot, problems)
     }
 
+    /// A named theme's selection fill, rendered with the theme's own palette
+    /// over its paper. The active selection is drawn in the key-window colour,
+    /// so the sampled cell shows the system highlight rather than a theme hex.
+    static func renderSelection(
+        appearance: Appearance
+    ) -> (shot: Shot, slug: String, problems: [String])? {
+        let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
+        let themeName = appearance == .dark ? "Rain Barrel" : "Apricot Haze"
+        guard let theme = BuiltInThemes.named(themeName, variant: variant) else { return nil }
+        let palette = theme.palette
+        let renderer = CoreTextTerminalRenderer(
+            font: TerminalFont(family: "", size: DesignTokens.Font.monoSize),
+            palette: palette,
+            displayScale: scale
+        )
+        let columns = 20
+        let rows = 3
+        let metrics = renderer.metrics
+        let size = NSRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * metrics.cellWidth,
+            height: CGFloat(rows) * metrics.cellHeight
+        )
+        var line = Array(repeating: TerminalCell(text: " "), count: columns)
+        for (index, character) in "selected text".prefix(columns).enumerated() {
+            line[index].text = String(character)
+        }
+        let frame = TerminalFrame(
+            columns: columns,
+            rows: rows,
+            screenRows: [TerminalRow.blank(columns: columns), TerminalRow(cells: line), TerminalRow.blank(columns: columns)]
+        )
+        let source = DesignTerminalFrameSource(frame: frame)
+        let view = TerminalView(frame: size, renderer: renderer)
+        view.frameSource = source
+        view.windowIsKeyOverride = true
+        view.selectionHighlights = [TerminalSelectionHighlight(row: 1, column: 0, length: 16)]
+        let shot = snapshot(view, appearance: appearance) { view in
+            guard let terminal = view as? TerminalView else { return }
+            terminal.isRenderVisible = true
+            terminal.invalidateFrame()
+            terminal.needsDisplay = true
+            terminal.displayIfNeeded()
+        }
+        let slug = appearance == .dark ? "rain-barrel" : "apricot-haze"
+
+        var system = RGBAColor(gray: 0)
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            let c = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB)
+                ?? NSColor.selectedTextBackgroundColor
+            system = RGBAColor(
+                red: c.redComponent,
+                green: c.greenComponent,
+                blue: c.blueComponent,
+                alpha: c.alphaComponent
+            )
+        }
+        let expected = variant == .dark ? Tone.scaled(system) : system
+        let want = rgb(expected, over: palette.background)
+        let plan = view.lastPlan
+        let sampled = plan?.metrics ?? metrics
+        let column = 14
+        let row = 1
+        let x = Int((CGFloat(column) * sampled.cellWidth + sampled.cellWidth / 2) * scale)
+        let y = Int((CGFloat(row) * sampled.cellHeight + sampled.cellHeight / 2) * scale)
+        let actual = shot[x, y]
+        var problems: [String] = []
+        if actual.distance(to: want) > 2 {
+            problems.append(
+                "the selection fill is \(actual.hex), want the system highlight \(want.hex)"
+            )
+        }
+        let themeHex = RGBAColor(hex: variant == .dark ? "#25343A" : "#EFDDC8")
+        if palette.selection.alpha == 1
+            && abs(palette.selection.red - themeHex.red) < 0.005
+            && abs(palette.selection.green - themeHex.green) < 0.005
+            && abs(palette.selection.blue - themeHex.blue) < 0.005
+        {
+            problems.append("the palette still uses the theme's stored selection \(themeHex.hexString)")
+        }
+        return (shot, slug, problems)
+    }
+
     private static func terminalBandFrame(columns: Int) -> TerminalFrame {
         func band(_ background: TerminalColor, text: String) -> TerminalRow {
             var cells = Array(
@@ -2783,12 +2911,12 @@ enum DesignRenderChecks {
         }
         for (index, button) in buttons.enumerated() {
             let lifted = hovered || (pressed && index == 0)
-            let expected = lifted ? DesignTokens.Text.primary : DesignTokens.Text.tertiary
+            let expected = lifted ? DesignTokens.Text.primary : DesignTokens.Text.secondary
             if button.contentTintColor != expected {
                 problems.append(
                     lifted
                         ? "a lifted control is not in the primary text colour"
-                        : "a control does not rest in the tertiary text colour"
+                        : "a control does not rest in the secondary text colour"
                 )
             }
             let fraction: CGFloat?
@@ -3822,9 +3950,9 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// Focus tone is a 3 % step in both appearances, mirrored: in dark the
-    /// focused fill is 2–3 levels deeper than the unfocused one, and in light
-    /// it is 6–8 levels brighter (the unfocused pane is greyer). In dark the
+    /// Focus tone is a small step in both appearances, mirrored: in dark the
+    /// focused fill is 1–2 levels deeper than the unfocused one, and in light
+    /// it is 4–6 levels brighter (the unfocused pane is greyer). In dark the
     /// focused title ink is also at least 10 levels brighter. The unfocused
     /// veil uses the window base, never black.
     static func focusToneProblems(
@@ -3837,9 +3965,9 @@ enum DesignRenderChecks {
         let unfocusedFill = fillLuminance(unfocused)
         let lift = (unfocusedFill - focusedFill).rounded()
         if appearance == .dark {
-            if !(2...3).contains(lift) {
+            if !(1...2).contains(lift) {
                 problems.append(
-                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 2–3 deeper focused)", focusedFill, unfocusedFill, lift)
+                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 1–2 deeper focused)", focusedFill, unfocusedFill, lift)
                 )
             }
             let focusedInk = titleInkLuminance(focused)
@@ -3849,9 +3977,9 @@ enum DesignRenderChecks {
                     String(format: "title ink focused %.1f, unfocused %.1f", focusedInk, unfocusedInk)
                 )
             }
-        } else if !(-8 ... -6).contains(lift) {
+        } else if !(-6 ... -4).contains(lift) {
             problems.append(
-                String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 6–8 brighter focused)", focusedFill, unfocusedFill, -lift)
+                String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 4–6 brighter focused)", focusedFill, unfocusedFill, -lift)
             )
         }
         return problems
@@ -4036,9 +4164,10 @@ enum DesignRenderChecks {
             SplitWorkspaceView(frame: .zero, splitLayout: SplitLayout(pane: pane)).paneMaterial == .glass
         )
         check(
-            "translucency: the card paper is translucent",
+            "translucency: the card paper passes only a hint of the backdrop",
             card.paperAlpha == DesignTokens.Surface.paneGlassTint
-                && card.paperLayerAlpha > 0.5
+                && card.paperAlpha >= 0.85
+                && card.paperLayerAlpha >= 0.85
                 && card.paperLayerAlpha < 0.99
         )
         let terminalAlpha = terminal.layer?.backgroundColor?.alpha ?? 1
@@ -4064,10 +4193,11 @@ enum DesignRenderChecks {
         )
     }
 
-    /// The pane paper is the system paper in light and the same paper stepped
-    /// 15 % toward black in dark. The window base keeps the measured gap tone
-    /// with the same dark step and is lifted toward the paper in light, and
-    /// focus moves the paper deeper in dark and brighter in light.
+    /// The pane paper is the system under-page background stepped 15 % toward
+    /// black in dark and the system paper in light. The window base keeps the
+    /// measured gap tone with its smaller dark step and is lifted toward the
+    /// paper in light, and focus moves the paper deeper in dark and brighter
+    /// in light.
     static func toneProblems(_ appearance: Appearance) -> [String] {
         var problems: [String] = []
         func resolved(_ color: NSColor) -> RGB {
@@ -4087,18 +4217,21 @@ enum DesignRenderChecks {
         let focusedPaper = resolved(DesignTokens.Surface.paneFocused)
         print("tone \(appearance.name): gap \(window.hex) \(window.luminance), pane \(pane.hex) \(pane.luminance), focused \(focusedPaper.hex) \(focusedPaper.luminance)")
         if appearance == .dark {
-            // 15 % deeper than the system tones: the gap lands near 34 and
-            // the pane near 25 on both macOS 26 and 27.
-            if !(31...36).contains(window.luminance) {
-                problems.append(String(format: "the gap is %.1f, want 31–36", window.luminance))
+            // The gap and window base land near 33–34, the pane paper near
+            // 31 and the focused paper 1–2 levels deeper: the #692 tones ten
+            // percent lower.
+            if !(32...35).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 32–35", window.luminance))
             }
-            // The pane is the system text background stepped 15 % toward black.
-            if !(23...27).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 23–27", pane.luminance))
+            if !(29...33).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 29–33", pane.luminance))
+            }
+            if !(27...31).contains(focusedPaper.luminance) {
+                problems.append(String(format: "the focused paper is %.1f, want 27–31", focusedPaper.luminance))
             }
         } else {
-            if !(229...235).contains(window.luminance) {
-                problems.append(String(format: "the gap is %.1f, want 229–235", window.luminance))
+            if !(241...245).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 241–245", window.luminance))
             }
             if !(245...255).contains(pane.luminance) {
                 problems.append(String(format: "the pane is %.1f, want 245–255", pane.luminance))

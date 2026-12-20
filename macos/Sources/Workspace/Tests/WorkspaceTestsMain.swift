@@ -1153,8 +1153,8 @@ struct WorkspaceTestsMain {
                 && buttons[3].toolTip == "Close (⌥⌘W)"
         )
         reporter.check(
-            "pane header: controls rest in the tertiary text colour",
-            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+            "pane header: controls rest in the secondary text colour",
+            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
         )
         focused.setHeaderHoveredForCheck(true)
         reporter.check(
@@ -1177,7 +1177,7 @@ struct WorkspaceTestsMain {
         focused.setHeaderHoveredForCheck(false)
         reporter.check(
             "pane header: leaving hover restores the resting tint",
-            buttons.allSatisfy { $0.contentTintColor == .tertiaryLabelColor }
+            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
         )
         reporter.check(
             "pane header: a resting control has no fill",
@@ -1530,14 +1530,18 @@ struct WorkspaceTestsMain {
     }
 
     @MainActor
-    private static func sameColor(_ lhs: NSColor?, _ rhs: NSColor?) -> Bool {
+    private static func sameColor(
+        _ lhs: NSColor?,
+        _ rhs: NSColor?,
+        tolerance: CGFloat = 0.01
+    ) -> Bool {
         guard let left = lhs?.usingColorSpace(.sRGB),
               let right = rhs?.usingColorSpace(.sRGB)
         else { return lhs == nil && rhs == nil }
-        return abs(left.redComponent - right.redComponent) < 0.01
-            && abs(left.greenComponent - right.greenComponent) < 0.01
-            && abs(left.blueComponent - right.blueComponent) < 0.01
-            && abs(left.alphaComponent - right.alphaComponent) < 0.01
+        return abs(left.redComponent - right.redComponent) < tolerance
+            && abs(left.greenComponent - right.greenComponent) < tolerance
+            && abs(left.blueComponent - right.blueComponent) < tolerance
+            && abs(left.alphaComponent - right.alphaComponent) < tolerance
     }
 
     @MainActor
@@ -1617,6 +1621,12 @@ struct WorkspaceTestsMain {
             "chrome: glass draws the paper at the token alpha",
             focused.paperAlpha == WorkspaceChrome.current.paneTintAlpha
         )
+        reporter.check(
+            "chrome: the fallback glass tint is near opaque",
+            WorkspaceChrome.current.paneTintAlpha >= 0.85
+                && WorkspaceChrome.fallback.paneTintAlpha >= 0.85
+                && WorkspaceChrome.fallback.paneGlassTintAlpha >= 0.85
+        )
         WorkspaceMotion.reduceTransparencyOverride = true
         focused.refreshForAccessibilityDisplay()
         reporter.check(
@@ -1688,13 +1698,13 @@ struct WorkspaceTestsMain {
             "chrome: focus shades one paper instead of lifting it",
             focused.paperColor == WorkspaceChrome.current.focusedPaper
                 && other.paperColor == WorkspaceChrome.current.panePaper
-                && !sameColor(focused.paperColor, other.paperColor)
+                && !sameColor(focused.paperColor, other.paperColor, tolerance: 0.003)
                 && focusedHeader.luminance < unfocusedHeader.luminance
         )
         let lift = unfocusedHeader.luminance - focusedHeader.luminance
         reporter.check(
             "chrome: the unfocused pane is only slightly lighter",
-            lift >= 4 && lift <= 6.01,
+            lift >= 1 && lift <= 3.01,
             "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) lift \(lift)"
         )
 
@@ -1804,11 +1814,12 @@ struct WorkspaceTestsMain {
                 && finalA.width < oldA.width
         )
         reporter.check(
-            "motion: the new card grows out of the shared edge",
+            "motion: the new card grows from a hair smaller and fades in",
             motionB.fadesIn
-                && motionB.from.width == 0
-                && approx(Double(motionB.from.minX), Double(finalB.minX), 0.5)
-                && approx(Double(motionB.from.height), Double(finalB.height), 0.5)
+                && motionB.from.width < finalB.width
+                && motionB.from.height < finalB.height
+                && approx(Double(motionB.from.midX), Double(finalB.midX), 0.5)
+                && approx(Double(motionB.from.midY), Double(finalB.midY), 0.5)
                 && approx(Double(motionB.to.width), Double(finalB.width), 0.5)
         )
         reporter.check(
@@ -1910,26 +1921,16 @@ struct WorkspaceTestsMain {
         }
         let openB = closingCard.convert(closingCard.bounds, to: closeView)
         try? closeView.closePane(b)
-        guard let closeMotion = closeView.structuralMotionForCheck(b) else {
-            reporter.check("motion: close records the closing card", false)
-            return
-        }
         reporter.check(
-            "motion: the closing card contracts toward its centre",
-            closeMotion.to.width < openB.width
-                && closeMotion.to.height < openB.height
-                && closeView.subviews.contains { $0 === closingCard }
+            "motion: the closing card leaves at once without a motion record",
+            closeView.structuralMotionForCheck(b) == nil
+                && !closeView.subviews.contains { $0 === closingCard }
         )
         reporter.check(
             "motion: the sibling expands into the space",
             closeView.structuralMotionForCheck(a).map { motion in
-                motion.to.width > motion.from.width
+                motion.to.width > motion.from.width && motion.to.width > openB.width
             } ?? false
-        )
-        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
-        reporter.check(
-            "motion: the closing card leaves after its animation",
-            !closeView.subviews.contains { $0 === closingCard }
         )
     }
 
@@ -2121,7 +2122,7 @@ struct WorkspaceTestsMain {
             view.layoutSubtreeIfNeeded()
             defer { window.close() }
 
-            let baseColor = WorkspaceChrome.current.focusVeil
+            let baseColor = WorkspaceChrome.fallbackWindowTone
             view.setWindowBaseForCheck(baseColor, appearance: dark)
             window.displayIfNeeded()
             CATransaction.flush()
@@ -2525,13 +2526,26 @@ struct WorkspaceTestsMain {
         )
         reporter.check(
             "focus: the focused pane is shaded darker than the others",
-            !sameColor(focused.paperColor, unfocused.paperColor)
+            !sameColor(focused.paperColor, unfocused.paperColor, tolerance: 0.003)
                 && focused.paperColor == WorkspaceChrome.current.focusedPaper,
             "\(focused.paperColor) vs \(unfocused.paperColor)"
         )
+        var veilAndBase: (NSColor?, NSColor?) = (nil, nil)
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            veilAndBase = (
+                WorkspaceChrome.current.focusVeil.usingColorSpace(.sRGB),
+                WorkspaceChrome.fallbackWindowTone.usingColorSpace(.sRGB)
+            )
+        }
+        let veilTone = veilAndBase.0
+        let baseTone = veilAndBase.1
         reporter.check(
-            "focus: the veil is the window base tone",
-            sameColor(WorkspaceChrome.current.focusVeil, WorkspaceChrome.fallbackWindowTone)
+            "focus: the veil is the window base tone at the dark share",
+            veilTone != nil && baseTone != nil
+                && abs((veilTone?.redComponent ?? 1) - (baseTone?.redComponent ?? 0)) < 0.01
+                && abs((veilTone?.greenComponent ?? 1) - (baseTone?.greenComponent ?? 0)) < 0.01
+                && abs((veilTone?.blueComponent ?? 1) - (baseTone?.blueComponent ?? 0)) < 0.01
+                && abs((veilTone?.alphaComponent ?? 0) - 0.20) < 0.01
         )
         reporter.check(
             "focus: the top inset matches the side inset",

@@ -463,7 +463,18 @@ enum WindowsChecks {
     private static func windowChromeChecks(_ check: (String, Bool) -> Void) {
         let window = AppWindow.make(version: "9.9.9")
         check("windows: the window is not opaque", !window.isOpaque)
-        check("windows: the window background is clear", window.backgroundColor == .clear)
+        var windowBase: NSColor?
+        var surface: NSColor?
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            windowBase = window.backgroundColor?.usingColorSpace(.sRGB)
+            surface = DesignTokens.Surface.window.usingColorSpace(.sRGB)
+        }
+        let baseMatches = windowBase != nil && surface != nil
+            && windowBase!.alphaComponent == 1
+            && abs(windowBase!.redComponent - surface!.redComponent) < 0.01
+            && abs(windowBase!.greenComponent - surface!.greenComponent) < 0.01
+            && abs(windowBase!.blueComponent - surface!.blueComponent) < 0.01
+        check("windows: the window background is the opaque Surface.window base", baseMatches)
 
         let leading = WorkspaceID(high: 0, low: 1)
         var layout = SplitLayout(pane: leading)

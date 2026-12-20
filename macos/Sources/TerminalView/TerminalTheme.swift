@@ -157,8 +157,9 @@ public enum TerminalColorScheme: UInt8, Sendable {
 /// `DesignTokens.Surface` uses the same paper through `panePaper`.
 public enum Tone {
     /// The dark appearance's depth for the terminal's selection and ANSI
-    /// palette: a ten percent step toward black. The pane paper no longer
-    /// takes this step; it is the system paper in both appearances.
+    /// palette: a ten percent step toward black. The selection resolves from
+    /// the system highlight first and then keeps this step so it stays
+    /// visible against the darker paper.
     public static let darkModeScale: CGFloat = 0.9
 
     /// How far the default text in the light appearance gives up the label
@@ -176,24 +177,30 @@ public enum Tone {
     public static let minimumTextContrast: Double = 4.5
 
     /// The dark appearance's one further step toward black for the pane paper
-    /// and the window base: both move 15 % toward black, so the whole app
-    /// reads deeper while the light appearance stays untouched.
-    public static let darkSurfaceBlend: CGFloat = 0.15
+    /// and the terminal paper. The window base has its own step,
+    /// `darkGapBlend`, so the gap can sit just above this paper.
+    public static let darkSurfaceBlend: CGFloat = 0.22
+
+    /// The dark appearance's step toward black for the gap and window base.
+    /// At 17 % the gap sits 3–5 levels above the unfocused paper without
+    /// moving the paper itself.
+    public static let darkGapBlend: CGFloat = 0.17
 
     /// The pane paper both the chrome and the terminal use. It is the system
-    /// text background in light, and that paper stepped toward black by
-    /// `darkSurfaceBlend` in dark, so the terminal and the card report one
-    /// paper and a program's colour query matches the viewer's surface.
+    /// text background in light, and in dark the system under-page background
+    /// stepped toward black by `darkSurfaceBlend`, so the terminal and the
+    /// card report one paper and a program's colour query matches the viewer's
+    /// surface.
     public static var panePaper: NSColor {
         NSColor(name: nil) { appearance in
             var resolved = NSColor.textBackgroundColor
             appearance.performAsCurrentDrawingAppearance {
-                let paper = NSColor.textBackgroundColor
                 guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else {
-                    resolved = paper
+                    resolved = NSColor.textBackgroundColor
                     return
                 }
-                resolved = paper.blended(withFraction: darkSurfaceBlend, of: .black) ?? paper
+                let base = NSColor.underPageBackgroundColor
+                resolved = base.blended(withFraction: darkSurfaceBlend, of: .black) ?? base
             }
             return resolved
         }
@@ -302,6 +309,19 @@ public enum Tone {
     }
 }
 
+/// The two system highlight fills for one appearance. The active fill is the
+/// key window's selected-text background and the inactive one is the
+/// unemphasised copy a non-key window uses.
+public struct TerminalSelectionColors: Equatable, Sendable {
+    public var active: RGBAColor
+    public var inactive: RGBAColor
+
+    public init(active: RGBAColor, inactive: RGBAColor) {
+        self.active = active
+        self.inactive = inactive
+    }
+}
+
 /// Light and dark palettes. Surface, text, cursor and selection resolve from
 /// system colours so the grid blends with the pane material and follows the
 /// accent colour and Increase Contrast. ANSI entries have no system equivalent
@@ -313,6 +333,75 @@ public enum Tone {
 public enum TerminalTheme {
     public static var daylight: TerminalPalette { palette(for: .light) }
     public static var midnight: TerminalPalette { palette(for: .dark) }
+
+    /// The system highlight colours for an appearance. In dark the existing
+    /// `Tone` scale applies so the selection stays visible against the deeper
+    /// paper. Returns nil when the system cannot resolve a colour, which lets
+    /// a theme's stored selection remain as the fallback.
+    public static func systemSelection(for variant: TerminalThemeVariant) -> TerminalSelectionColors? {
+        guard let active = resolvedSystemColor(.selectedTextBackgroundColor, variant: variant),
+              let inactive = resolvedSystemColor(.unemphasizedSelectedTextBackgroundColor, variant: variant)
+        else { return nil }
+        let dark = variant == .dark
+        return TerminalSelectionColors(
+            active: dark ? Tone.scaled(active) : active,
+            inactive: dark ? Tone.scaled(inactive) : inactive
+        )
+    }
+
+    /// A selection fill as it is painted over the terminal paper. A
+    /// translucent system highlight composites over the paper.
+    public static func selectionFill(_ selection: RGBAColor, over background: RGBAColor) -> RGBAColor {
+        let alpha = min(max(selection.alpha, 0), 1)
+        return RGBAColor(
+            red: selection.red * alpha + background.red * (1 - alpha),
+            green: selection.green * alpha + background.green * (1 - alpha),
+            blue: selection.blue * alpha + background.blue * (1 - alpha),
+            alpha: 1
+        )
+    }
+
+    /// Replaces a palette's selection fills with the system highlight and
+    /// keeps the theme's foreground at the AA floor against them. A theme's
+    /// stored selection is only a fallback for when the system cannot resolve
+    /// its highlight.
+    public static func applyingSystemSelection(
+        to palette: TerminalPalette,
+        variant: TerminalThemeVariant
+    ) -> TerminalPalette {
+        guard let system = systemSelection(for: variant) else { return palette }
+        var updated = palette
+        updated.selection = system.active
+        updated.selectionInactive = system.inactive
+        let activeFill = selectionFill(system.active, over: palette.background)
+        let inactiveFill = selectionFill(system.inactive, over: palette.background)
+        let activeRatio = ThemeContrast.ratio(palette.foreground, activeFill)
+        let inactiveRatio = ThemeContrast.ratio(palette.foreground, inactiveFill)
+        if min(activeRatio, inactiveRatio) < Tone.minimumTextContrast {
+            let fill = activeRatio <= inactiveRatio ? activeFill : inactiveFill
+            updated.foreground = Tone.keepingTextContrast(palette.foreground, against: fill)
+        }
+        return updated
+    }
+
+    private static func resolvedSystemColor(
+        _ color: NSColor,
+        variant: TerminalThemeVariant
+    ) -> RGBAColor? {
+        let appearance = NSAppearance(named: variant == .dark ? .darkAqua : .aqua)
+        var resolved: RGBAColor?
+        let draw = {
+            guard let srgb = color.usingColorSpace(.sRGB) else { return }
+            resolved = RGBAColor(
+                red: srgb.redComponent,
+                green: srgb.greenComponent,
+                blue: srgb.blueComponent,
+                alpha: srgb.alphaComponent
+            )
+        }
+        if let appearance { appearance.performAsCurrentDrawingAppearance(draw) } else { draw() }
+        return resolved
+    }
 
     public static func palette(for variant: TerminalThemeVariant) -> TerminalPalette {
         let appearance = NSAppearance(named: variant == .dark ? .darkAqua : .aqua)
@@ -343,7 +432,13 @@ public enum TerminalTheme {
                 Tone.keepingTextContrast(Tone.scaled($0), against: background)
             }
             : daylightANSI
-        return TerminalPalette(
+        let selection = dark
+            ? Tone.scaled(resolve(.selectedTextBackgroundColor))
+            : resolve(.selectedTextBackgroundColor)
+        let selectionInactive = dark
+            ? Tone.scaled(resolve(.unemphasizedSelectedTextBackgroundColor))
+            : resolve(.unemphasizedSelectedTextBackgroundColor)
+        let palette = TerminalPalette(
             // Increase Contrast keeps the full label colour.
             foreground: Tone.softenedText(
                 resolve(.labelColor),
@@ -354,14 +449,11 @@ public enum TerminalTheme {
             background: background,
             cursor: cursor,
             cursorText: cursorText,
-            selection: dark
-                ? Tone.scaled(resolve(.selectedTextBackgroundColor))
-                : resolve(.selectedTextBackgroundColor),
-            selectionInactive: dark
-                ? Tone.scaled(resolve(.unemphasizedSelectedTextBackgroundColor))
-                : resolve(.unemphasizedSelectedTextBackgroundColor),
+            selection: selection,
+            selectionInactive: selectionInactive,
             ansi: ansi
         )
+        return applyingSystemSelection(to: palette, variant: variant)
     }
 
     /// Used when the system does not report an insertion-point period.
