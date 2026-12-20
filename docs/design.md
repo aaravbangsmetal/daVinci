@@ -470,16 +470,17 @@ The row, search and toolbar values are in `DesignTokens.Settings`.
 | `Settings.hoverAlphaDark` / `Light` | 0.016 / 0.028 | hover overlay |
 
 The shell tones derive from the effective terminal palette background
-(`TerminalTheme.palette(for:)`): `darkContentBlacken` (0.50) makes the content
-base, then `darkSidebarLift` (0.017), `darkCardLift` (0.030),
-`darkSearchLift` (0.070), `darkFieldLift` (0.085) and `darkControlLift` (0.079)
+(`TerminalTheme.palette(for:)`): `darkContentBlacken` (0.34) makes the content
+base, then `darkSidebarLift` (0.003), `darkCardLift` (0.007),
+`darkSearchLift` (0.046), `darkFieldLift` (0.055) and `darkControlLift` (0.049)
 lift the sidebar, card, search, field and controls. Light mirrors the system
 grouped look from the light palette background with `lightContentBlacken`
 (0.045), `lightSidebarBlacken` (0.085), `lightCardLift` (0.85),
 `lightSearchBlacken` (0.060), `lightFieldBlacken` (0.030) and
-`lightControlBlacken` (0.080). In dark this lands the content at `#0c0c0c`,
-the sidebar at `#111111` and the card at `#141414`, one level below the
-sampled native tones after the 22% dark step.
+`lightControlBlacken` (0.080). In dark this lands the content at `#141414`,
+the sidebar at `#151515` and the card at `#161616` (preview `#131313` three
+levels below the card), keeping both content and card within two levels of
+`#161616` after the 22% dark step.
 The card's native grouped fill composites over the derived base; the sampled
 result stays within three levels of the card tone.
 
