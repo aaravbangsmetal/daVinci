@@ -2316,3 +2316,57 @@ material with the paper at 0.74 and the quiet border delivers both, keeps the
 edge and light-mode opacity, if the owner wants the window gap opaque in Paper
 and Reduce Transparency as well, or if the measured pane tones need to move
 outside the ±2 band to make the light unfocused pane reach 8 levels.
+
+## D93 — A less see-through window, a tenth darker in dark
+
+**Accepted.** The owner asked for the window base to be less see-through while
+still translucent, and for the whole dark window to be a tenth darker: the
+normal panes, the focused pane and the background (#709). The measured live
+composite moves from dark 31 / 30 / 34 to 28 / 26 / 31 for unfocused, focused
+and gap — the focused paper is within ±1 of the 27 target — with the focus
+step and gap lift kept. Light mode tones stay within ±2 of #706.
+
+- **Translucency.** `Surface.windowAlpha` rises from 0.95 to 0.98 and
+  `Surface.paneGlassTint` from 0.74 to 0.90; those are the only two alphas
+  changed. No layer, material or hand-made tint is added and the material
+  stays `Glass.paneSurfaceMaterial` (`.headerView`). Over a black and a white
+  backdrop the live composite now shifts 5 levels for the panes and 4 for the
+  gap in dark, and 3–5 for the panes and 5 for the gap in light (was 12–13
+  and 11 in dark, 7–13 and 11 in light). The panes stay translucent and
+  nothing behind is legible: the busy backdrop's maximum adjacent step stays
+  at 1 level, and the default text keeps 12.0:1 dark and 11.2:1 light over
+  both backdrops (was 10.8:1 dark and 10.9:1 light).
+- **Dark tones.** `Tone.darkSurfaceBlend` moves from 0.22 to 0.30 and
+  `Tone.darkGapBlend` from 0.17 to 0.27, both still derived from the system
+  `underPageBackgroundColor`. The dark tokens resolve to window `#1D1D1D`
+  (29), pane `#1B1B1B` (27) and focused `#1A1A1A` (26); the live composite on
+  the neutral backdrop measures unfocused 28 (was 31), focused 26 (was 30, a
+  2-level step inside the 1–3 band), and gap and window edge 31 (was 34, 3
+  levels above the unfocused paper). Light tokens and live tones are
+  unchanged: unfocused 250, focused 255, gap 244.
+- **Quiet border.** `Line.paneEdgeGlassColor` keeps
+  `Line.paneEdgeGlassDarkBlend` (0.21) and `Line.paneEdgeGlassLightBlend`
+  (0.04), now derived from the darker window tone. The live dark border
+  measures 22 (`#161616`) against gap 31 and paper 28 / 26: 9 levels below the
+  gap, 6 below the unfocused paper and 4 below the focused one. The light
+  border stays 236 against gap 244 and paper 250 / 255. Six gap bands remain
+  12 device px each at 2× in Glass and Paper, key and non-key stay identical,
+  Paper, Reduce Transparency and Increase Contrast stay opaque, and compact
+  spacing keeps its one divider.
+- **Checks.** `LiveGlassChecks` retargets the leak band to 3–6, the dark tone
+  bands to 27–29 unfocused, 26–28 focused and 30–32 for the gap and window
+  edge, and keeps the 1–2 focus step, 3–5 gap lift, 6–10 border drop, six-band
+  scan and steadiness. `DesignRenderChecks` moves the dark token bands to
+  28–31 for the gap, 25–29 for the pane paper and 24–28 for the focused paper.
+  The offscreen Glass focus step is 2 dark (26 / 28) and 6 light (254 / 248).
+  All design render checks pass.
+
+**Reason.** Raising the two existing alphas closes the backdrop leak to a
+faint hint of light while the same behind-window material keeps the cards flat
+and quiet. Moving the two dark tone blends together lowers the paper, focused
+paper and gap by the same proportion, so the focus step and the gap lift
+survive without fixed greys, and the existing border blend lands 9 levels
+below the new gap.
+
+**Revisit** if the owner wants the leak or dark tones moved again, or if a
+future system material changes the measured transmission at these alphas.
