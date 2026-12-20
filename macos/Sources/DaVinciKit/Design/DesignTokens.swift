@@ -49,10 +49,11 @@ public enum DesignTokens {
                 return result.withAlphaComponent(windowAlpha)
             }
         }
-        /// The window base's own alpha over the desktop. 0.95 lets a faint
-        /// share of the backdrop reach the gap and the panes: the live
-        /// composite shifts 8–14 levels between a black and a white backdrop.
-        public static let windowAlpha: CGFloat = 0.95
+        /// The window base's own alpha over the desktop. 0.98 lets only a
+        /// faint share of the backdrop reach the gap and the panes: the live
+        /// composite shifts 3–6 levels between a black and a white backdrop
+        /// without making anything behind legible.
+        public static let windowAlpha: CGFloat = 0.98
         /// The share of the system paper mixed into the selected-content grey
         /// for the light gap: 66 % lands the gap at the measured 243 against
         /// the white pane paper.
@@ -76,11 +77,11 @@ public enum DesignTokens {
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
         /// The card paper's alpha over the behind-window pane material. The
         /// paper carries the card's tone and hides the material's edge; the
-        /// material passes the desktop's light at a measured 8–14 levels
+        /// material passes the desktop's light at a measured 3–6 levels
         /// between a black and a white backdrop without making anything
         /// behind legible. It keeps default text above 7:1 over both
         /// backdrops; the measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.74
+        public static let paneGlassTint: CGFloat = 0.90
     }
 
     /// Glass is the functional layer. A comfortable pane card is the system
@@ -94,7 +95,7 @@ public enum DesignTokens {
         /// own, so the paper stays flat to the card's quiet border and the
         /// panes pass only a faint share of the backdrop. `.headerView` keeps
         /// the measured pane tones at `Surface.paneGlassTint` and the leak
-        /// inside the 8–14 band; D87 records the measured alternatives.
+        /// inside the 3–6 band; D87 records the measured alternatives.
         public static var paneSurfaceMaterial: NSVisualEffectView.Material { .headerView }
         /// The behind-window material for non-card fallbacks. The Settings
         /// sidebar's material view reads it through the same token.
