@@ -24,7 +24,9 @@ public enum DesignTokens {
         /// in light the selected-content grey is lifted toward the system paper
         /// by `windowLightLift`, so the gap sits clearly below the panes. Both
         /// are semantic colours, so Increase Contrast and the appearance apply
-        /// without a fixed value.
+        /// without a fixed value. The colour carries `windowAlpha`, so a little
+        /// of the desktop's light reaches the gap without making anything
+        /// behind the window legible.
         public static var window: NSColor {
             NSColor(name: nil) { appearance in
                 var result = NSColor.windowBackgroundColor
@@ -44,16 +46,20 @@ public enum DesignTokens {
                         result = selected.blended(withFraction: windowLightLift, of: paper) ?? selected
                     }
                 }
-                return result
+                return result.withAlphaComponent(windowAlpha)
             }
         }
+        /// The window base's own alpha over the desktop. 0.95 lets a faint
+        /// share of the backdrop reach the gap and the panes: the live
+        /// composite shifts 8–14 levels between a black and a white backdrop.
+        public static let windowAlpha: CGFloat = 0.95
         /// The share of the system paper mixed into the selected-content grey
         /// for the light gap: 66 % lands the gap at the measured 243 against
         /// the white pane paper.
         private static let windowLightLift: CGFloat = 0.66
-        /// The alpha of the behind-window material over the window's opaque
-        /// `Surface.window` base, so the gap takes the token tone while a
-        /// little of the system material's tone stays visible.
+        /// The alpha of the behind-window material over the `Surface.window`
+        /// base, so the gap takes the token tone while a little of the system
+        /// material's tone stays visible.
         public static let windowBaseAlpha: CGFloat = 0.15
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
@@ -68,53 +74,35 @@ public enum DesignTokens {
         public static var paneFocused: NSColor { Focus.shadedPaper }
         /// Panels and popovers.
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
-        /// The card paper's alpha inside the system glass content view on
-        /// macOS 26 and later, and inside the glass card over the behind-window
-        /// material below macOS 26 and in the pre-26 fallback. The paper
-        /// carries the card's tone; on macOS 26 the glass contributes its edge
-        /// and a faint light shift, so the tone holds when the window resigns
-        /// key. 0.90 keeps the default text above 7:1 over the darkest and the
-        /// brightest test backdrop; the measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.90
+        /// The card paper's alpha over the behind-window pane material. The
+        /// paper carries the card's tone and hides the material's edge; the
+        /// material passes the desktop's light at a measured 8–14 levels
+        /// between a black and a white backdrop without making anything
+        /// behind legible. It keeps default text above 7:1 over both
+        /// backdrops; the measurement is in `docs/design.md`.
+        public static let paneGlassTint: CGFloat = 0.74
     }
 
-    /// Glass is the functional layer. On macOS 26 and later a comfortable
-    /// pane card is the system `NSGlassEffectView`; below macOS 26 the same
-    /// surfaces use these semantic materials. Compact cards share the split
-    /// view's one divider and draw no edge of their own.
+    /// Glass is the functional layer. A comfortable pane card is the system
+    /// behind-window material with its paper tint, on every release; compact
+    /// cards share the split view's one divider and draw no edge of their own.
     public enum Glass {
         /// Floating overlays that sit over the app's content.
         public static var fallbackMaterial: NSVisualEffectView.Material { .popover }
-        /// The pane card's behind-window material below macOS 26 and in the
-        /// pre-26 fallback. It samples the desktop behind the window like the
-        /// window base does, so the card keeps a steady tone and shows the
-        /// backdrop through its paper. On macOS 26 and later a comfortable
-        /// card uses the system `NSGlassEffectView` instead, and the owner
-        /// accepts the system's non-key behaviour (D80).
+        /// The comfortable pane card's behind-window material on every release.
+        /// It samples the desktop behind the window and adds no edge of its
+        /// own, so the paper stays flat to the card's quiet border and the
+        /// panes pass only a faint share of the backdrop. `.headerView` keeps
+        /// the measured pane tones at `Surface.paneGlassTint` and the leak
+        /// inside the 8–14 band; D87 records the measured alternatives.
+        public static var paneSurfaceMaterial: NSVisualEffectView.Material { .headerView }
+        /// The behind-window material for non-card fallbacks. The Settings
+        /// sidebar's material view reads it through the same token.
         public static var paneFallbackMaterial: NSVisualEffectView.Material { .underWindowBackground }
         /// Every sidebar column. It blends behind the window, so the desktop
         /// shows through as it does in the system's own sidebars, in light and
         /// dark.
         public static var sidebarMaterial: NSVisualEffectView.Material { .sidebar }
-
-        /// The paper tint alpha of the system glass card on macOS 26 and
-        /// later in light. Clear glass with a high tint keeps the glass edge
-        /// and text legible; the card's own paper layer inside the content
-        /// view carries the tone at `Surface.paneGlassTint`. Measured in
-        /// `docs/design.md` and D84/D85.
-        public static let paneTintAlpha: CGFloat = 0.90
-        /// The paper tint alpha of the system glass card in dark. On macOS 27
-        /// clear glass darkens as the tint alpha rises, so 0.49 stays the
-        /// measured value; the paper layer inside the content view carries the
-        /// tone, so the glass contributes only its edge and a faint light
-        /// shift and the tone holds when the window resigns key. Measured in
-        /// `docs/design.md` and D84/D85.
-        public static let paneTintAlphaDark: CGFloat = 0.49
-        /// How much the focused card's system glass tint moves the alpha. Both
-        /// styles darken as the tint alpha rises, so the focused step adds this
-        /// to render the focused card 1–2 levels darker. Measured in
-        /// `docs/design.md` and D80.
-        public static let paneFocusTintAlphaStep: CGFloat = 0.03
     }
 
     /// The system fills for pointer states. They differ from the pane paper in
@@ -382,10 +370,33 @@ public enum DesignTokens {
     // MARK: Lines and alpha
 
     public enum Line {
-        /// The 0.5 pt `separatorColor` hairline a comfortable pane card draws
-        /// below macOS 26 and in Paper; the Settings mini-window previews and
-        /// tile art use the same width.
+        /// The 0.5 pt hairline a comfortable pane card draws: the quiet dark
+        /// glass edge in Glass and the `separatorColor` edge in Paper. At 2×
+        /// it is one device pixel. The Settings mini-window previews and tile
+        /// art use the same width.
         public static let paneEdge: CGFloat = 0.5
+        /// How far the Glass card's quiet border blends the window base tone
+        /// toward black in dark and light. The dark border lands 6–10 levels
+        /// below the gap; the light border stays a quiet grey a few levels
+        /// below the gap. Both are derived from `Surface.window`, never fixed.
+        public static let paneEdgeGlassDarkBlend: CGFloat = 0.21
+        public static let paneEdgeGlassLightBlend: CGFloat = 0.04
+        /// The Glass card's quiet border: the opaque `Surface.window` tone
+        /// blended toward black for the appearance.
+        public static var paneEdgeGlassColor: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = NSColor.separatorColor
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    let base = NSColor(cgColor: Surface.window.cgColor)?.usingColorSpace(.sRGB)
+                        ?? Surface.window
+                    let blend = dark ? paneEdgeGlassDarkBlend : paneEdgeGlassLightBlend
+                    result = base.withAlphaComponent(1).blended(withFraction: blend, of: .black)
+                        ?? base.withAlphaComponent(1)
+                }
+                return result
+            }
+        }
         /// The compact pane divider: one device pixel in `separatorColor`,
         /// AppKit's thin split-view divider look. The split view draws it
         /// between flush panes with no backdrop gap.
@@ -1250,22 +1261,24 @@ public enum DesignTokens {
 
     // MARK: Helpers
 
-    /// One plain `separatorColor` hairline around a comfortable pane card,
-    /// wider and stronger with Increase Contrast. Pass `showsEdge` false in
-    /// compact spacing, where the split view draws the one divider between
-    /// flush panes, and on macOS 26 and later where system glass draws its own
-    /// edge.
+    /// One plain hairline around a comfortable pane card: the quiet dark
+    /// `paneEdgeGlassColor` in Glass and `separatorColor` in Paper, wider and
+    /// stronger with Increase Contrast. Pass `showsEdge` false in compact
+    /// spacing, where the split view draws the one divider between flush
+    /// panes.
     @MainActor
     public static func applyPaneEdge(
         to view: NSView,
         showsEdge: Bool = true,
-        increaseContrast: Bool = false
+        increaseContrast: Bool = false,
+        glass: Bool = false
     ) {
         WorkspacePaneEdgeRenderer.apply(
             to: view,
             style: edgeStyle,
             showsEdge: showsEdge,
-            increaseContrast: increaseContrast
+            increaseContrast: increaseContrast,
+            glass: glass
         )
     }
 
@@ -1273,6 +1286,7 @@ public enum DesignTokens {
         WorkspacePaneEdgeStyle(
             width: Line.paneEdge,
             color: .separatorColor,
+            glassColor: Line.paneEdgeGlassColor,
             increaseContrastWidth: Line.paneEdgeIncreaseContrast,
             increaseContrastColor: Line.paneEdgeIncreaseContrastColor
         )

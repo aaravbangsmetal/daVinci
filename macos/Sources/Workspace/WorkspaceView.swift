@@ -237,9 +237,9 @@ public final class SplitWorkspaceView: NSView {
         // The cards keep the same tone when the window is inactive, so the
         // window base must not fall back to the flat inactive fill either.
         material.state = .active
-        // The window's opaque Surface.window background sits under the
-        // material; the material at this alpha adds a little of its own tone
-        // while the gap keeps the token tone and passes no legible backdrop.
+        // The translucent `Surface.window` base sits under the material; the
+        // material at this alpha adds a little of its own tone while the gap
+        // keeps the token tone and passes only a faint share of the desktop.
         material.alphaValue = WorkspaceChrome.current.windowBaseAlpha
         material.autoresizingMask = [.width, .height]
         addSubview(material)
@@ -754,7 +754,9 @@ public final class SplitWorkspaceView: NSView {
             addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
         }
         appearance.performAsCurrentDrawingAppearance {
-            let resolved = color.usingColorSpace(.sRGB) ?? color
+            // The offscreen render has no desktop behind it, so it paints the
+            // window tone opaque.
+            let resolved = (color.usingColorSpace(.sRGB) ?? color).withAlphaComponent(1)
             windowBaseForCheck.fillColor = resolved
             wantsLayer = true
             layer?.backgroundColor = resolved.cgColor

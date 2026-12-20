@@ -40,57 +40,35 @@ public enum GlassSurface {
         )
     }
 
-    /// A pane card's surface. It fills its host and keeps the card's header
-    /// and body together.
+    /// A pane card's surface: the system behind-window material, pinned active
+    /// so the card keeps its tone when the window resigns key. The card puts
+    /// its paper over the material and draws its one quiet hairline border.
     ///
-    /// A comfortable card on macOS 26 and later is the system
-    /// `NSGlassEffectView`: it takes the content in `contentView`, takes the
-    /// corner radius and the paper tint, and draws the glass and its edge
-    /// itself. Compact cards are square and share the split view's one
-    /// divider, so they keep the behind-window material with no edge of their
-    /// own. Below macOS 26 the same material is the fallback and the card
-    /// draws one plain separator hairline.
-    public static func makePane(
-        content: NSView,
-        cornerRadius: CGFloat,
-        tint: NSColor?
-    ) -> WorkspacePaneSurface {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !forcesFallback, cornerRadius > 0 {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.tintColor = tint
-            // Clear in both appearances: the paper tint carries the tone and
-            // regular glass's light halo would cover the gap and corner.
-            glass.style = .clear
-            glass.contentView = content
-            pin(content, to: glass)
-            glass.setAccessibilityElement(false)
-            return WorkspacePaneSurface(
-                view: glass,
-                appliesTint: true,
-                installsContent: true,
-                isSystemGlass: true,
-                updateTint: { [weak glass] color in glass?.tintColor = color },
-                updateCornerRadius: { [weak glass] radius in glass?.cornerRadius = radius },
-                updateDarkGlassStyle: { [weak glass] _ in
-                    glass?.style = .clear
-                }
-            )
-        }
-        #endif
-        let fallback = NSVisualEffectView()
-        fallback.material = DesignRules.paneFallbackMaterial
-        fallback.blendingMode = .behindWindow
+    /// The comfortable card was an `NSGlassEffectView` through D86. Its clear
+    /// glass draws a bright edge rim inside the card and, in light, its own
+    /// near-opaque white body passes only about a sixth of the window's
+    /// backdrop; keeping the paper opaque enough to flatten that rim also
+    /// closed the backdrop to 0 levels. The behind-window material has no
+    /// edge of its own, carries the measured tones and passes the 8–14 level
+    /// leak at `Surface.paneGlassTint` (D87). Compact cards are square and
+    /// share the split view's one divider, so they keep the same material
+    /// with no edge of their own.
+    public static func makePane(cornerRadius: CGFloat) -> WorkspacePaneSurface {
+        let material = NSVisualEffectView()
+        material.material = DesignRules.paneSurfaceMaterial
+        material.blendingMode = .behindWindow
         // The pane keeps its tone when the window resigns key. Only AppKit's
         // own window chrome dims with the inactive window.
-        fallback.state = .active
-        fallback.wantsLayer = true
-        fallback.layer?.cornerRadius = cornerRadius
-        fallback.layer?.cornerCurve = .continuous
-        fallback.layer?.masksToBounds = cornerRadius > 0
-        fallback.setAccessibilityElement(false)
-        return WorkspacePaneSurface(view: fallback, appliesTint: false, installsContent: false)
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.cornerRadius = cornerRadius
+        material.layer?.cornerCurve = .continuous
+        material.layer?.masksToBounds = cornerRadius > 0
+        material.setAccessibilityElement(false)
+        return WorkspacePaneSurface(view: material, updateCornerRadius: { [weak material] radius in
+            material?.layer?.cornerRadius = radius
+            material?.layer?.masksToBounds = radius > 0
+        })
     }
 
     /// A glass surface that is the whole content of a floating panel, so the
@@ -197,7 +175,7 @@ private enum DesignRules {
         DesignTokens.Glass.fallbackMaterial
     }
 
-    static var paneFallbackMaterial: NSVisualEffectView.Material {
-        DesignTokens.Glass.paneFallbackMaterial
+    static var paneSurfaceMaterial: NSVisualEffectView.Material {
+        DesignTokens.Glass.paneSurfaceMaterial
     }
 }
