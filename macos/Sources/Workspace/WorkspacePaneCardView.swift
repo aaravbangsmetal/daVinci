@@ -1036,6 +1036,9 @@ final class WorkspacePaneCardView: NSView {
     var headerMarkFrame: NSRect { convert(header.markFrame, from: header) }
     /// The header's frame in the card's coordinates, for checks.
     var headerFrame: NSRect { header.frame }
+    /// The header's frame converted to the flipped card coordinates, so a
+    /// check can compare its top and height with the body and card rects.
+    var headerFrameInCard: NSRect { convert(header.frame, from: contentHost) }
     /// The pane's content inset, so a check can confirm the grid clears the
     /// header.
     var contentTop: CGFloat { style.headerHeight + style.contentTopGap }

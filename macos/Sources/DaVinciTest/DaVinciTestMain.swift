@@ -141,6 +141,7 @@ struct DaVinciTestMain {
         DaemonUpdateChecks.run(check)
         RemoteInstallChecks.run(check)
         FullScreenTitlebarChecks.run(check)
+        FullScreenPaneLayoutChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")
