@@ -16,6 +16,7 @@ public final class MacStepExecutor: StepExecutor, @unchecked Sendable {
 
     private let targetLock: OSAllocatedUnfairLock<Target>
     private let stopLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private let watcherLock = OSAllocatedUnfairLock(initialState: false)
     private let table: MacElementTableService
     private let poster: MacEventPoster
 
@@ -39,6 +40,7 @@ public final class MacStepExecutor: StepExecutor, @unchecked Sendable {
             target.pid = pid
             target.mode = mode
         }
+        MacStopWatcher.shared.setDriveActive(mode == .drive)
     }
 
     public var pid: pid_t? {
@@ -58,6 +60,7 @@ public final class MacStepExecutor: StepExecutor, @unchecked Sendable {
     }
 
     public func run(_ step: Step, mapping: FrameMapping) async -> StepOutcome {
+        ensureStopWatcher()
         let generation = stopGeneration
         let target = targetLock.withLock { $0 }
         if Task.isCancelled || stopGeneration != generation {
@@ -126,6 +129,17 @@ public final class MacStepExecutor: StepExecutor, @unchecked Sendable {
             return await open(targetName)
         default:
             return StepOutcome(status: .failed, detail: "unsupported_step")
+        }
+    }
+
+    private func ensureStopWatcher() {
+        let first = watcherLock.withLock { started -> Bool in
+            guard !started else { return false }
+            started = true
+            return true
+        }
+        if first {
+            MacStopCenter.shared.start()
         }
     }
 

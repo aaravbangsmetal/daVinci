@@ -560,6 +560,7 @@ enum ElementTableChecks {
             MacStopCenter.shared.trip()
             stopOutcome = await waiter.value
             stopElapsed = ProcessInfo.processInfo.systemUptime - start
+            executor.configure(pid: nil, mode: .background)
             semaphore.signal()
         }
         while semaphore.wait(timeout: .now()) == .timedOut {
