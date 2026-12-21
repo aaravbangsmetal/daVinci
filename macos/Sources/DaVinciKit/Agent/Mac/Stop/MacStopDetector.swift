@@ -40,6 +40,7 @@ public struct MacStopDetector: Sendable {
                     return .escapeTwice
                 }
                 lastEscape = time
+                if driveActive { return .personTookOver }
                 return nil
             }
             if driveActive { return .personTookOver }
