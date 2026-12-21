@@ -830,6 +830,55 @@ agents.<name>.command
 
 **Docs:** this page, the protocol section, and decisions D88–D92, already merged with this plan.
 
+## Skeleton map
+
+P19.0 added every shared type and registration hook. Each check is registered
+in `DaVinciTestMain.swift` and currently prints `SKIP not implemented (P19.x)`.
+Registration files live under `macos/Sources/DaVinciKit/`; check files live
+under `macos/Sources/DaVinciTest/Agent/` unless the table names another path.
+`AgentHandlers.registerAll(_:)` calls the registration lines in task order.
+
+| Task | Registration file (`enum`) | Check file (`type`) | Zig stub files | Token enum |
+|---|---|---|---|---|
+| P19.0 | `Agent/AgentRouter.swift` (`AgentHandlers.registerAll`) | — | — | `Ask`, `Companion`, `AskCard` (created here) |
+| P19.1 | `Agent/Endpoint/AgentEndpointHandlers.swift` (`AgentEndpointHandlers`) | `AgentEndpointChecks.swift` (`AgentEndpointChecks`) | — | — |
+| P19.2 | `Agent/Actions/ActionCatalogHandlers.swift` (`ActionCatalogHandlers`) | `ActionCatalogChecks.swift` (`ActionCatalogChecks`) | — | — |
+| P19.3 | `Agent/Config/ConfigSchemaHandlers.swift` (`ConfigSchemaHandlers`) | `ConfigSchemaChecks.swift` (`ConfigSchemaChecks`) | — | — |
+| P19.4 | — | `AgentCommandsChecks.swift` (`AgentCommandsChecks`) | `src/cli/app-endpoint.zig`, `src/cli/agent-commands.zig` | — |
+| P19.5 | — | `McpChecks.swift` (`McpChecks`) | `src/cli/mcp.zig`, `src/cli/mcp-tools.zig` | — |
+| P19.6 | — | `AgentsChecks.swift` (`AgentsChecks`) | `src/cli/agents.zig`, `src/cli/worktree.zig` | — |
+| P19.7 | `Agent/Setup/SetupHandlers.swift` (`SetupHandlers`) | `SetupChecks.swift` (`SetupChecks`) | `src/cli/setup.zig` | — |
+| P19.8 | `Agent/Consent/ConsentHandlers.swift` (`ConsentHandlers`) | `ConsentChecks.swift` (`ConsentChecks`) | — | — |
+| P19.9 | — | `AgentParityChecks.swift` (`AgentParityChecks`) | — | — |
+| P19.10 | `Agent/Extras/ExtrasHandlers.swift` (`ExtrasHandlers`) | `AgentExtrasChecks.swift` (`AgentExtrasChecks`) | — | — |
+| P20.1 | `Agent/Ask/Instant/InstantCommandHandlers.swift` (`InstantCommandHandlers`) | `InstantCommandChecks.swift` (`InstantCommandChecks`) | — | — |
+| P20.2 | `Agent/Ask/Panel/AskPanelHandlers.swift` (`AskPanelHandlers`) | `AskPanelChecks.swift` (`AskPanelChecks`) | — | `DesignTokens.Ask` |
+| P20.3 | `Agent/Ask/Brain/Codex/CodexBrainHandlers.swift` (`CodexBrainHandlers`) | `CodexBrainChecks.swift` (`CodexBrainChecks`) | `src/cli/brain.zig` | — |
+| P20.4 | `Agent/Ask/Brain/HTTP/BrainHTTPHandlers.swift` (`BrainHTTPHandlers`) | `BrainProviderChecks.swift` (`BrainProviderChecks`) | — | — |
+| P20.5 | `Agent/Ask/Loop/AskLoopHandlers.swift` (`AskLoopHandlers`) | `AskLoopChecks.swift` (`AskLoopChecks`) | — | — |
+| P20.6 | `Agent/Ask/Live/LiveModeHandlers.swift` (`LiveModeHandlers`) | `LiveModeChecks.swift` (`LiveModeChecks`) | — | — |
+| P20.7 | `Agent/Ask/Speech/SpeechEngineHandlers.swift` (`SpeechEngineHandlers`) | `SpeechEngineChecks.swift` (`SpeechEngineChecks`) | — | — |
+| P21.1 | `Agent/Steps/StepGrammarHandlers.swift` (`StepGrammarHandlers`) | `StepGrammarChecks.swift` (`StepGrammarChecks`) | — | — |
+| P21.2 | `Agent/Mac/Elements/ElementTableHandlers.swift` (`ElementTableHandlers`) | `ElementTableChecks.swift` (`ElementTableChecks`) | — | — |
+| P21.3 | `Agent/Mac/Stop/MacEventsHandlers.swift` (`MacEventsHandlers`) | `MacEventsChecks.swift` (`MacEventsChecks`) | — | — |
+| P21.4 | `Agent/Mac/Capture/FrameSourceHandlers.swift` (`FrameSourceHandlers`) | `FrameSourceChecks.swift` (`FrameSourceChecks`) | — | — |
+| P21.5 | `Agent/Mac/Companion/CompanionHandlers.swift` (`CompanionHandlers`) | `CompanionChecks.swift` (`CompanionChecks`) | — | `DesignTokens.Companion` |
+| P21.6 | `Agent/Mac/Loop/WholeMacLoopHandlers.swift` (`WholeMacLoopHandlers`) | `WholeMacLoopChecks.swift` (`WholeMacLoopChecks`) | — | — |
+| P21.7 | `Agent/Mac/Answers/AnswersAndMarksHandlers.swift` (`AnswersAndMarksHandlers`) | `AnswersAndMarksChecks.swift` (`AnswersAndMarksChecks`) | — | `DesignTokens.AskCard` |
+
+Shared skeleton files from P19.0, outside a task's own folder:
+`Agent/AgentRouter.swift` (`AgentRouter`, `JSONValue`, `AgentHandler`,
+`AgentEffect`, `AgentCallContext`, `AgentError`, `AgentHandlers`),
+`Agent/Ask/AskSession.swift` (`AskSession`, `AskState`, `BrainProvider`,
+`BrainTurn`, `BrainTransport`, `AskBrain.windowTitle`),
+`Agent/Ask/SpeechEngine.swift`, `Agent/Ask/LiveProvider.swift`,
+`Agent/Ask/AskSurfaces.swift` (`AskSurfaces`, `SurfaceAnchor`,
+`SurfaceChange`, `AskSurfaceRegistry`), `Agent/Steps/Step.swift` (`Step`,
+`StepParser`, `Gate`, `GateVerdict`, `GateContext`), and `Agent/Mac/`
+(`ElementTable`, `Element`, `StepExecutor`, `StepOutcome`, `FrameSource`,
+`Frame`, `FrameMapping`, `Companion`, `CompanionMark`, and
+`Agent/Mac/Stop/StopSwitch.swift`).
+
 ## Shared files and conflicts
 
 | File | Rule |
