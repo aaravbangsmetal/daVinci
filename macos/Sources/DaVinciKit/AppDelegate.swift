@@ -10,7 +10,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var window: NSWindow?
     private var settingsWindowController: SettingsWindowController?
     private var aboutWindowController: AboutWindowController?
-    private var configStore: ConfigStore?
+    var configStore: ConfigStore?
     private var themeStore: ThemeStore?
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
@@ -948,6 +948,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             shortcutPreferences: preferences
         )
         settingsModel = model
+        AgentWindowRegistry.shared.configuration = { [weak self] in
+            self?.configStore?.config ?? .default
+        }
+        AgentWindowRegistry.shared.reloadConfiguration = { [weak self] in
+            self?.configStore?.reload()
+        }
         installDeveloperMenu(for: model)
         SSHAgentEnvironment.apply(
             store.config.sshAgent,
@@ -978,6 +984,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private func startAgentFeatures(_ config: AppConfig) {
         if config.agentEndpoint {
             AppEndpoint.start()
+        } else {
+            AppEndpoint.stop()
         }
         if config.ask.enabled, askStatusItem == nil {
             askStatusItem = AskStatusItem()
