@@ -616,7 +616,7 @@ fn toolAgentSpawn(state: *Call) ![]u8 {
 
     agents.configure(state.env.io, state.env.connector);
     var spawned = agents.spawn(state.env.allocator, .{
-        .agent = agent,
+        .name = agent,
         .task = state.stringArg("task"),
         .direction = direction,
         .of = of,

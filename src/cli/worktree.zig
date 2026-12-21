@@ -340,8 +340,19 @@ fn writeJson(writer: *std.Io.Writer, value: anytype) !void {
     try writer.writeAll("\n");
 }
 
+var last_exit_code: u8 = agents.exit_ok;
+
+pub fn lastExitCode() u8 {
+    return last_exit_code;
+}
+
 pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, out: *std.Io.Writer) !void {
-    const code = run(allocator, argv, .{ .io = agents.implicitIo(), .out = out, .err = out });
+    const io = agents.implicitIo();
+    var err_buffer: [4096]u8 = undefined;
+    var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
+    defer err_writer.interface.flush() catch {};
+    const code = run(allocator, argv, .{ .io = io, .out = out, .err = &err_writer.interface });
+    last_exit_code = code;
     if (code != agents.exit_ok) return error.CommandFailed;
 }
 
@@ -351,7 +362,7 @@ pub fn run(allocator: std.mem.Allocator, argv: []const []const u8, options: agen
     var args = argv;
     if (args.len != 0 and std.mem.eql(u8, args[0], "worktree")) args = args[1..];
     if (args.len == 0) {
-        agents.reportCurrentError(options.err);
+        _ = agents.reportCurrentError(options.err);
         return agents.exit_usage;
     }
     const sub = args[0];
@@ -451,7 +462,7 @@ fn runAdd(allocator: std.mem.Allocator, argv: []const []const u8, options: agent
             agents.openPaneOnly(allocator, spawn_options) catch return agents.reportCurrentError(options.err);
         defer opened.deinit(allocator);
         pane_id = opened.pane_id;
-        opened.pane_id = try allocator.dupe(u8, "");
+        opened.pane_id = allocator.dupe(u8, "") catch return agents.exit_error;
     }
 
     if (json) {
@@ -523,7 +534,7 @@ fn runRemove(allocator: std.mem.Allocator, argv: []const []const u8, options: ag
     }
     const wanted = target orelse return usage(options.err, "worktree remove needs a path or branch");
     const io = agents.io() catch return agents.reportCurrentError(options.err);
-    var path = try allocator.dupe(u8, wanted);
+    var path = allocator.dupe(u8, wanted) catch return agents.exit_error;
     defer allocator.free(path);
     if (std.Io.Dir.cwd().statFile(io, wanted, .{})) |_| {} else |_| {
         // A branch name is resolved through the worktree list.
@@ -540,7 +551,7 @@ fn runRemove(allocator: std.mem.Allocator, argv: []const []const u8, options: ag
             return agents.reportCurrentError(options.err);
         };
         allocator.free(path);
-        path = try allocator.dupe(u8, found);
+        path = allocator.dupe(u8, found) catch return agents.exit_error;
     }
 
     worktreeRemove(allocator, path, force) catch return agents.reportCurrentError(options.err);

@@ -1203,33 +1203,36 @@ fn implicitIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }
 
-fn skeletonOptions(out: *std.Io.Writer) Options {
-    return .{ .io = implicitIo(), .out = out, .err = out };
-}
+const Exec = *const fn (std.mem.Allocator, []const []const u8, Options) u8;
 
-fn skeletonResult(code: u8) !void {
+fn skeletonRun(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer, exec: Exec) !void {
+    const io = implicitIo();
+    var err_buffer: [4096]u8 = undefined;
+    var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
+    defer err_writer.interface.flush() catch {};
+    const code = exec(allocator, args, .{ .io = io, .out = out, .err = &err_writer.interface });
     last_exit_code = code;
     if (code != exit_ok) return error.CommandFailed;
 }
 
 pub fn runState(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    return skeletonResult(execState(allocator, args, skeletonOptions(out)));
+    return skeletonRun(allocator, args, out, execState);
 }
 
 pub fn runActions(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    return skeletonResult(execActions(allocator, args, skeletonOptions(out)));
+    return skeletonRun(allocator, args, out, execActions);
 }
 
 pub fn runAction(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    return skeletonResult(execAction(allocator, args, skeletonOptions(out)));
+    return skeletonRun(allocator, args, out, execAction);
 }
 
 pub fn runConfig(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    return skeletonResult(execConfig(allocator, args, skeletonOptions(out)));
+    return skeletonRun(allocator, args, out, execConfig);
 }
 
 pub fn runAsk(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    return skeletonResult(execAsk(allocator, args, skeletonOptions(out)));
+    return skeletonRun(allocator, args, out, execAsk);
 }
 
 fn execAsk(allocator: std.mem.Allocator, argv: []const []const u8, options: Options) u8 {

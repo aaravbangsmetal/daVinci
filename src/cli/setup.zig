@@ -22,9 +22,19 @@ pub const Options = struct {
 
 const Harness = enum { claude, codex, opencode };
 
+var last_exit_code: u8 = exit_ok;
+
+pub fn lastExitCode() u8 {
+    return last_exit_code;
+}
+
 pub fn run(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    const opts: Options = .{ .io = agents.implicitIo(), .out = out, .err = out };
-    const code = runWith(allocator, args, opts);
+    const io = agents.implicitIo();
+    var err_buffer: [4096]u8 = undefined;
+    var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
+    defer err_writer.interface.flush() catch {};
+    const code = runWith(allocator, args, .{ .io = io, .out = out, .err = &err_writer.interface });
+    last_exit_code = code;
     if (code != exit_ok) return error.CommandFailed;
 }
 

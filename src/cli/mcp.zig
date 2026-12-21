@@ -423,3 +423,110 @@ test "unknown method is a json-rpc error and tools/call failure is a result" {
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"isError\":true") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"code\":-32700") != null);
 }
+
+test "scripted stdio session calls every tool against fake app and daemon" {
+    const pane_id = "11111111111111111111111111111111";
+    const app_steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "actions.list", .reply = .{ .result = "{\"actions\":[{\"id\":\"split-right\"}]}" } },
+        .{ .method = "config.schema", .reply = .{ .result = "{\"keys\":[{\"key\":\"appearance\"}]}" } },
+        .{ .method = "app.state", .reply = .{ .result = "{\"windows\":[],\"appearance\":\"dark\"}" } },
+        .{ .method = "actions.list", .reply = .{ .result = "{\"actions\":[]}" } },
+        .{ .method = "actions.invoke", .reply = .{ .result = "{\"ran\":true}" } },
+        .{ .method = "config.schema", .reply = .{ .result = "{\"keys\":[]}" } },
+        .{ .method = "ui.find", .reply = .{ .result = "{\"matches\":0}" } },
+        .{ .method = "pane.image", .reply = .{ .result = "{\"png_base64\":\"\",\"width\":1,\"height\":1}" } },
+    };
+    var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+    defer fake_app.deinit();
+    var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+    defer app_conn.deinit();
+
+    const FakeDaemon = @import("test-server.zig");
+    const windows = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ pane_id ++ "\",\"kind\":\"terminal\"}]}]}]}";
+    const pane_info = "{\"cwd\":\"/tmp\",\"name\":\"zsh\",\"executable\":\"/bin/zsh\",\"title\":\"shell\"}";
+    const steps = [_]FakeDaemon.Step{
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"22222222222222222222222222222222\",\"revision\":1}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"hello\",\"truncated\":false}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.wait", .reply = .{ .result = "{\"matched\":true}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"33333333333333333333333333333333\",\"revision\":1}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.info", .reply = .{ .result = pane_info } },
+        .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"44444444444444444444444444444444\",\"revision\":1}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.info", .reply = .{ .result = pane_info } },
+    };
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake_daemon = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake_daemon.deinit();
+
+    const input_text =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_state\",\"arguments\":{}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_actions\",\"arguments\":{}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_do\",\"arguments\":{\"action\":\"split-right\",\"pane\":\"" ++ pane_id ++ "\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_settings\",\"arguments\":{\"op\":\"schema\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_pane\",\"arguments\":{\"op\":\"split\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_send\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\",\"text\":\"hi\",\"submit\":true}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_read\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_wait\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\",\"kind\":\"prompt\",\"timeout_ms\":100}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_open\",\"arguments\":{\"url\":\"http://localhost:3000\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_agent_spawn\",\"arguments\":{\"agent\":\"claude\",\"task\":\"hi\",\"of\":\"" ++ pane_id ++ "\",\"direction\":\"right\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_agent_message\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\",\"text\":\"hi\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_agents\",\"arguments\":{}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_worktree\",\"arguments\":{\"op\":\"remove\",\"path\":\"/tmp/davinci-mcp-test-missing\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_find\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\",\"query\":\"hi\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_image\",\"arguments\":{\"pane\":\"" ++ pane_id ++ "\"}}}\n";
+
+    var in: std.Io.Reader = .fixed(input_text);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    serve(testing.allocator, &in, &out.writer, .{
+        .io = testing.io,
+        .connector = fake_daemon.connector(),
+        .app = &app_conn,
+        .pane = pane_id,
+    });
+
+    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, out.written(), "\n"), '\n');
+    const initialize_line = lines.next() orelse return error.TestExpectedResponse;
+    try testing.expect(std.mem.indexOf(u8, initialize_line, "\"protocolVersion\":\"2025-06-18\"") != null);
+    const tools_line = lines.next() orelse return error.TestExpectedResponse;
+    var tool_count: usize = 0;
+    var cursor = tools_line;
+    while (std.mem.indexOf(u8, cursor, "\"inputSchema\"")) |found| {
+        tool_count += 1;
+        cursor = cursor[found + "\"inputSchema\"".len ..];
+    }
+    try testing.expectEqual(@as(usize, 15), tool_count);
+    try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_pane\"") != null);
+    try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_settings\"") != null);
+
+    var calls: usize = 0;
+    while (lines.next()) |line| {
+        calls += 1;
+        try testing.expect(std.mem.indexOf(u8, line, "\"result\"") != null);
+        if (calls == 13) {
+            try testing.expect(std.mem.indexOf(u8, line, "\"isError\":true") != null);
+            try testing.expect(std.mem.indexOf(u8, line, "not_found") != null);
+        } else {
+            try testing.expect(std.mem.indexOf(u8, line, "\"isError\":true") == null);
+        }
+    }
+    try testing.expectEqual(@as(usize, 15), calls);
+    try testing.expectEqual(@as(usize, app_steps.len), fake_app.index);
+    try testing.expectEqual(@as(usize, steps.len), script.index);
+}

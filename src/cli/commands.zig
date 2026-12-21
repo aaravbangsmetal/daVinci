@@ -732,6 +732,15 @@ pub fn runStub(
         else => "command",
     };
     result catch |failure| {
+        if (failure == error.CommandFailed) {
+            return switch (command) {
+                .state, .actions, .action, .config, .ask => agent_commands.lastExitCode(),
+                .agent => agents.lastExitCode(),
+                .worktree => worktree.lastExitCode(),
+                .setup => setup.lastExitCode(),
+                else => exit_error,
+            };
+        }
         switch (failure) {
             error.NotImplemented => err.print("davinci: {s} is not implemented yet\n", .{name}) catch {},
             else => err.print("davinci: {s}: {s}\n", .{ name, @errorName(failure) }) catch {},

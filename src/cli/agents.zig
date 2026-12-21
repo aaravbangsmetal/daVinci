@@ -29,6 +29,12 @@ pub const exit_usage: u8 = 2;
 pub const exit_not_found: u8 = 3;
 pub const exit_timeout: u8 = 4;
 
+var last_exit_code: u8 = exit_ok;
+
+pub fn lastExitCode() u8 {
+    return last_exit_code;
+}
+
 var default_io: ?std.Io = null;
 var default_connector: ?connection.Connector = null;
 var state_dir_override: ?[]const u8 = null;
@@ -133,15 +139,15 @@ pub const AgentPane = struct {
     pane_id: []u8,
     name: []u8,
     program: []u8,
+    title: []u8,
     cwd: ?[]u8 = null,
-    title: ?[]u8 = null,
 
     pub fn deinit(self: *AgentPane, allocator: std.mem.Allocator) void {
         allocator.free(self.pane_id);
         allocator.free(self.name);
         allocator.free(self.program);
+        allocator.free(self.title);
         if (self.cwd) |cwd| allocator.free(cwd);
-        if (self.title) |title| allocator.free(title);
     }
 };
 
@@ -952,8 +958,8 @@ pub fn listWith(allocator: std.mem.Allocator, client: *connection.Client) ![]Age
                         .pane_id = try allocator.dupe(u8, pane_id),
                         .name = try allocator.dupe(u8, agent_name),
                         .program = try allocator.dupe(u8, program_text),
+                        .title = try allocator.dupe(u8, stringField(info, "title") orelse ""),
                         .cwd = if (stringField(info, "cwd")) |cwd| try allocator.dupe(u8, cwd) else null,
-                        .title = if (stringField(info, "title")) |title| try allocator.dupe(u8, title) else null,
                     });
                 }
             }
@@ -1012,7 +1018,12 @@ pub fn paneCwdFor(allocator: std.mem.Allocator, prefix: ?[]const u8) !?[]u8 {
 }
 
 pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, out: *std.Io.Writer) !void {
-    const code = run(allocator, argv, .{ .io = implicitIo(), .out = out, .err = out });
+    const runtime_io = implicitIo();
+    var err_buffer: [4096]u8 = undefined;
+    var err_writer = std.Io.File.stderr().writerStreaming(runtime_io, &err_buffer);
+    defer err_writer.interface.flush() catch {};
+    const code = run(allocator, argv, .{ .io = runtime_io, .out = out, .err = &err_writer.interface });
+    last_exit_code = code;
     if (code != exit_ok) return error.CommandFailed;
 }
 
@@ -1095,7 +1106,7 @@ fn runSpawn(allocator: std.mem.Allocator, argv: []const []const u8, options: Opt
     if (name == null and spawn_options.command == null) {
         return usageError(options.err, "agent spawn needs an agent name or --cmd");
     }
-    spawn_options.agent = name;
+    spawn_options.name = name;
 
     var worktree_path: ?[]u8 = null;
     defer if (worktree_path) |path| allocator.free(path);
@@ -1107,7 +1118,7 @@ fn runSpawn(allocator: std.mem.Allocator, argv: []const []const u8, options: Opt
             .of = spawn_options.of,
         }) catch return reportCurrentError(options.err);
         defer added.deinit(allocator);
-        worktree_path = try allocator.dupe(u8, added.path);
+        worktree_path = allocator.dupe(u8, added.path) catch return exit_error;
         spawn_options.cwd = worktree_path;
     }
 
@@ -1208,7 +1219,7 @@ fn runList(allocator: std.mem.Allocator, argv: []const []const u8, options: Opti
             pane.name,
             pane.program,
             pane.cwd orelse "",
-            pane.title orelse "",
+            pane.title,
         }) catch {};
     }
     return exit_ok;
@@ -1270,4 +1281,50 @@ fn tmpDirPath(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) ![]u8 {
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const length = try tmp.dir.realPath(testing.io, &buffer);
     return allocator.dupe(u8, buffer[0..length]);
+}
+
+test "spawn --cmd cat and message --wait against a scripted daemon" {
+    const FakeDaemon = @import("test-server.zig");
+    const windows = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"11111111111111111111111111111111\",\"kind\":\"terminal\"},{\"pane_id\":\"22222222222222222222222222222222\",\"kind\":\"terminal\"}]}]}]}";
+    const steps = [_]FakeDaemon.Step{
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.info", .reply = .{ .result = "{\"cwd\":\"/tmp\"}" } },
+        .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"22222222222222222222222222222222\",\"revision\":1}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"prompt$ \",\"truncated\":false}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"prompt$ \",\"truncated\":false}" } },
+        .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"prompt$ [from agent ] ping\\npong\\n\",\"truncated\":false}" } },
+    };
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake.deinit();
+    configure(testing.io, fake.connector());
+
+    var spawned = try spawn(testing.allocator, .{
+        .command = "cat",
+        .direction = "right",
+        .of = "11111111111111111111111111111111",
+    });
+    defer spawned.deinit(testing.allocator);
+    try testing.expectEqualStrings("22222222222222222222222222222222", spawned.pane_id);
+    try testing.expectEqualStrings("cat", spawned.command);
+
+    var sent = try message(testing.allocator, .{
+        .pane = "22222222222222222222222222222222",
+        .text = "ping",
+        .wait = true,
+        .quiet_ms = 0,
+        .timeout_ms = 2000,
+    });
+    defer sent.deinit(testing.allocator);
+    try testing.expect(sent.sent);
+    const reply = sent.reply orelse return error.TestExpectedReply;
+    try testing.expect(std.mem.startsWith(u8, reply, "[from "));
+    try testing.expect(std.mem.indexOf(u8, reply, "pong") != null);
+    try testing.expectEqual(@as(usize, steps.len), script.index);
 }
