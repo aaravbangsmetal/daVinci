@@ -38,7 +38,9 @@ public struct WorkspaceChrome: @unchecked Sendable {
     public var cardCloseScale: CGFloat
     /// The unfocused-pane veil colour: the window base tone.
     public var focusVeil: NSColor
-    /// The behind-window window-base material's alpha over `Surface.window`.
+    /// The alpha of the opaque window base laid over the full-window
+    /// behind-window material. The base tone is `focusVeil`'s colour, the same
+    /// `Surface.window` tone the gap shares.
     public var windowBaseAlpha: CGFloat
     /// A pane's paper. The focused pane uses the same paper; focus is the
     /// veil over the others.
@@ -154,7 +156,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
         structuralDuration: 0.24,
         cardCloseScale: 0.94,
         focusVeil: fallbackFocusVeil,
-        windowBaseAlpha: 0.15,
+        windowBaseAlpha: 0.90,
         panePaper: fallbackPanePaper,
         focusedPaper: fallbackFocusedPaper,
         paneTintAlpha: 0.74,
@@ -201,7 +203,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 if dark {
                     let base = NSColor.underPageBackgroundColor
-                    result = base.blended(withFraction: 0.17, of: .black) ?? base
+                    result = base.blended(withFraction: 0.47, of: .black) ?? base
                 } else if let selected = NSColor(cgColor: NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)?
                     .usingColorSpace(.sRGB),
                     let paper = NSColor(cgColor: NSColor.textBackgroundColor.cgColor)?
@@ -222,7 +224,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
             appearance.performAsCurrentDrawingAppearance {
                 let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 let base = NSColor(cgColor: fallbackWindowTone.cgColor) ?? fallbackWindowTone
-                result = dark ? base.withAlphaComponent(0.20) : base
+                result = dark ? base.withAlphaComponent(0.80) : base
             }
             return result
         }
@@ -240,7 +242,7 @@ public struct WorkspaceChrome: @unchecked Sendable {
                     return
                 }
                 let base = NSColor.underPageBackgroundColor
-                result = base.blended(withFraction: 0.22, of: .black) ?? base
+                result = base.blended(withFraction: 0.50, of: .black) ?? base
             }
             return result
         }
@@ -258,8 +260,8 @@ public struct WorkspaceChrome: @unchecked Sendable {
                     return
                 }
                 let base = NSColor.underPageBackgroundColor
-                    .blended(withFraction: 0.22, of: .black) ?? NSColor.underPageBackgroundColor
-                paper = base.blended(withFraction: 0.05, of: .black) ?? base
+                    .blended(withFraction: 0.50, of: .black) ?? NSColor.underPageBackgroundColor
+                paper = base.blended(withFraction: 0.10, of: .black) ?? base
             }
             return paper
         }
@@ -298,6 +300,7 @@ public struct WorkspacePaneEdgeStyle: @unchecked Sendable {
     public var width: CGFloat
     public var color: NSColor
     public var glassColor: NSColor
+    public var glassWidth: CGFloat
     public var increaseContrastWidth: CGFloat
     public var increaseContrastColor: NSColor
 
@@ -305,12 +308,14 @@ public struct WorkspacePaneEdgeStyle: @unchecked Sendable {
         width: CGFloat,
         color: NSColor,
         glassColor: NSColor,
+        glassWidth: CGFloat? = nil,
         increaseContrastWidth: CGFloat,
         increaseContrastColor: NSColor
     ) {
         self.width = width
         self.color = color
         self.glassColor = glassColor
+        self.glassWidth = glassWidth ?? width
         self.increaseContrastWidth = increaseContrastWidth
         self.increaseContrastColor = increaseContrastColor
     }
@@ -332,7 +337,7 @@ public struct WorkspacePaneEdgeStyle: @unchecked Sendable {
                 let base = NSColor(cgColor: WorkspaceChrome.fallbackWindowTone.cgColor)
                     ?? WorkspaceChrome.fallbackWindowTone
                 result = base.withAlphaComponent(1).blended(
-                    withFraction: dark ? 0.21 : 0.04,
+                    withFraction: dark ? 0.45 : 0.04,
                     of: .black
                 ) ?? base.withAlphaComponent(1)
             }
@@ -342,6 +347,7 @@ public struct WorkspacePaneEdgeStyle: @unchecked Sendable {
             width: 0.5,
             color: .separatorColor,
             glassColor: glass,
+            glassWidth: 1,
             increaseContrastWidth: 1,
             increaseContrastColor: strong
         )
@@ -378,7 +384,9 @@ public enum WorkspacePaneEdgeRenderer {
             let resolved = colour.usingColorSpace(.sRGB) ?? colour
             layer.borderColor = resolved.cgColor
         }
-        layer.borderWidth = increaseContrast ? style.increaseContrastWidth : style.width
+        layer.borderWidth = increaseContrast
+            ? style.increaseContrastWidth
+            : (glass ? style.glassWidth : style.width)
     }
 }
 

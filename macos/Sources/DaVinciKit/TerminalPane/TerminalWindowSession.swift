@@ -525,12 +525,13 @@ public final class TerminalWindowSession: NSObject {
         syncTheme()
     }
 
-    /// The window base is the opaque `Surface.window` fill, with the
-    /// behind-window material in the workspace adding its small tint above it.
+    /// The window stays clear so the workspace's behind-window material can
+    /// blur the desktop; the opaque `Surface.window` base is laid over that
+    /// material inside the workspace.
     private func applyWindowBase() {
         guard let window else { return }
         window.isOpaque = false
-        window.backgroundColor = DesignTokens.Surface.window
+        window.backgroundColor = .clear
     }
 
     /// Ask the coalescer to declare the current colours to the daemon.

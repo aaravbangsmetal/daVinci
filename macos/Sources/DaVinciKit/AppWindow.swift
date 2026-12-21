@@ -37,10 +37,12 @@ public enum AppWindow {
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.isMovableByWindowBackground = false
-        // The window fills with the gap surface so the behind-window material
-        // in the workspace only adds its small tint over an opaque base.
+        // The window itself stays clear so the behind-window material in the
+        // workspace can blur the desktop; the opaque `Surface.window` base is
+        // laid over that material inside the workspace. An opaque window
+        // background would stop the material from seeing the desktop at all.
         window.isOpaque = false
-        window.backgroundColor = DesignTokens.Surface.window
+        window.backgroundColor = .clear
         // The content view is full-size, so its minimum is the window minimum;
         // AppKit would otherwise add the toolbar height to a frame minimum.
         window.contentMinSize = DesignTokens.Size.windowMinimum

@@ -643,7 +643,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @discardableResult
     private func openWindow() -> NSWindow {
         let newWindow = AppWindow.make(version: version)
-        newWindow.backgroundColor = DesignTokens.Surface.window
+        newWindow.backgroundColor = .clear
         let hide = WindowHideDelegate()
         hide.onHide = { [weak self] _ in
             self?.windowMenuController?.refresh()
@@ -1136,9 +1136,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func apply(theme: SystemTheme, to window: NSWindow) {
-        // The window fills with the gap surface so a theme switch is one
-        // redraw rather than a flash between two colours.
-        window.backgroundColor = DesignTokens.Surface.window
+        // The window itself stays clear so the workspace's behind-window
+        // material can blur the desktop; the base colour lives in the
+        // workspace so a theme switch is one redraw.
+        window.backgroundColor = .clear
         window.contentView?.needsDisplay = true
         terminalSession?.apply(theme: theme)
     }

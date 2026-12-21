@@ -176,6 +176,10 @@ public final class SplitWorkspaceView: NSView {
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
+    /// The opaque `Surface.window` base laid over the full-window material.
+    /// The material blurs the desktop; the base at `windowBaseAlpha` leaves
+    /// only a faint 3–8 level shift of its light, never a sharp edge.
+    private let windowTint = NSView()
     /// A token fill behind the material for offscreen renders, where
     /// WindowServer cannot draw a material. `NSBox` draws it through the
     /// normal view tree, so `cacheDisplay` includes it too.
@@ -232,17 +236,21 @@ public final class SplitWorkspaceView: NSView {
         coalescer.send = { [weak self] size in
             self?.resizeSink?(size)
         }
+        // Mirrors `DesignTokens.Glass.windowSurfaceMaterial`: the material
+        // samples and blurs the desktop behind the window on every release.
         material.material = .headerView
         material.blendingMode = .behindWindow
         // The cards keep the same tone when the window is inactive, so the
         // window base must not fall back to the flat inactive fill either.
         material.state = .active
-        // The translucent `Surface.window` base sits under the material; the
-        // material at this alpha adds a little of its own tone while the gap
-        // keeps the token tone and passes only a faint share of the desktop.
-        material.alphaValue = WorkspaceChrome.current.windowBaseAlpha
+        material.alphaValue = 1
         material.autoresizingMask = [.width, .height]
+        windowTint.wantsLayer = true
+        windowTint.autoresizingMask = [.width, .height]
+        windowTint.setAccessibilityElement(false)
+        material.addSubview(windowTint)
         addSubview(material)
+        updateWindowBaseTint()
         zoomHost.isHidden = true
         // The host is placed by frame; a generated autoresizing constraint
         // from a zero-size view would pin the window to its current size.
@@ -301,7 +309,32 @@ public final class SplitWorkspaceView: NSView {
     public override func layout() {
         super.layout()
         material.frame = bounds
+        updateWindowBaseTint()
         updateFrames()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateWindowBaseTint()
+    }
+
+    /// The window base tone laid over the full-window material. It reads the
+    /// same `Surface.window` tone as the focus veil, so a theme or appearance
+    /// change reaches the gap and the cards together.
+    private func updateWindowBaseTint() {
+        windowTint.frame = material.bounds
+        let alpha = WorkspaceChrome.current.windowBaseAlpha
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let veil = WorkspaceChrome.current.focusVeil.usingColorSpace(.sRGB)
+                ?? WorkspaceChrome.current.focusVeil
+            let base = NSColor(
+                srgbRed: veil.redComponent,
+                green: veil.greenComponent,
+                blue: veil.blueComponent,
+                alpha: alpha
+            )
+            windowTint.layer?.backgroundColor = base.cgColor
+        }
     }
 
     public override func viewDidEndLiveResize() {
@@ -747,6 +780,7 @@ public final class SplitWorkspaceView: NSView {
         material.isHidden = color != nil
         guard let color else {
             windowBaseForCheck.removeFromSuperview()
+            updateWindowBaseTint()
             return
         }
         windowBaseForCheck.frame = bounds
@@ -774,6 +808,10 @@ public final class SplitWorkspaceView: NSView {
     /// Test access: the behind-window material's activity state. The cards
     /// and the gap keep one tone when the window resigns key.
     var windowBaseStateForCheck: NSVisualEffectView.State { material.state }
+    /// Test access: the full-window behind-window material and the opaque
+    /// base tint laid over it.
+    var windowBaseMaterialForCheck: NSVisualEffectView { material }
+    var windowBaseTintAlphaForCheck: CGFloat { windowTint.layer?.backgroundColor?.alpha ?? 0 }
 
     /// Test access: a split view's divider coordinate in its own bounds.
     func dividerPositionForCheck(_ split: WorkspaceID) -> CGFloat? {
