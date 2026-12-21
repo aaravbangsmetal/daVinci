@@ -461,23 +461,32 @@ enum LiveGlassChecks {
         }
         showBackdrop(.neutral)
         window.displayIfNeeded()
+        func isOnScreen() -> Bool {
+            (CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+            ) as? [[String: Any]] ?? []).contains {
+                ($0[kCGWindowNumber as String] as? Int) == window.windowNumber
+            }
+        }
+
+        // The worker can own the key window before it becomes main or appears
+        // in the window server list. Retry the actual capture preconditions.
         func bringToKey() -> Bool {
             for attempt in 0..<10 {
-                NSApp.activate(ignoringOtherApps: true)
+                if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
                 window.makeKeyAndOrderFront(nil)
+                window.makeMain()
                 showBackdrop(.neutral)
                 window.displayIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(attempt == 0 ? 0.5 : 0.35))
-                if window.isKeyWindow,
-                   NSApp.keyWindow === window,
-                   NSApp.isActive,
-                   NSRunningApplication.current.isActive {
+                if window.isKeyWindow, window.isMainWindow,
+                   NSApp.keyWindow === window, isOnScreen() {
                     return true
                 }
             }
             return false
         }
-        _ = bringToKey()
         defer {
             backdrop.window.orderOut(nil)
             backdrop.window.close()
@@ -487,19 +496,10 @@ enum LiveGlassChecks {
                 retainedWindows.append(window)
             }
         }
-        let onScreen = (CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements],
-            kCGNullWindowID
-        ) as? [[String: Any]] ?? []).contains {
-            ($0[kCGWindowNumber as String] as? Int) == window.windowNumber
-        }
-        guard window.isKeyWindow,
-              window.isMainWindow,
-              NSApp.keyWindow === window,
-              onScreen
-        else {
+        guard bringToKey() else {
+            let onScreen = isOnScreen()
             let front = NSWorkspace.shared.frontmostApplication
-            return .skipped("the app could not become the frontmost active key window (active \(NSApp.isActive), current \(NSRunningApplication.current.isActive), key \(window.isKeyWindow), main \(window.isMainWindow), onScreen \(onScreen), visible \(window.isVisible), front \(front?.localizedName ?? "-"))")
+            return .skipped("timed out waiting for an on-screen key and main window (active \(NSApp.isActive), current \(NSRunningApplication.current.isActive), key \(window.isKeyWindow), main \(window.isMainWindow), onScreen \(onScreen), visible \(window.isVisible), front \(front?.localizedName ?? "-"))")
         }
 
         guard let cardA = workspace.paneCard(idA),
@@ -976,13 +976,7 @@ enum LiveGlassChecks {
             stealerWindow?.orderOut(nil)
             stealerWindow?.close()
         }
-        let stillOnScreen = (CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly, .excludeDesktopElements],
-            kCGNullWindowID
-        ) as? [[String: Any]] ?? []).contains {
-            ($0[kCGWindowNumber as String] as? Int) == window.windowNumber
-        }
-        guard !window.isKeyWindow, !window.isMainWindow, stillOnScreen else {
+        guard !window.isKeyWindow, !window.isMainWindow, isOnScreen() else {
             return .skipped("the test window could not resign key and main status")
         }
         guard let nonKeyState = captureState(savesBackdrops: false) else {
