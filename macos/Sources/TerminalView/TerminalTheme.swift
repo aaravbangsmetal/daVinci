@@ -127,6 +127,43 @@ public enum TerminalLineHeight {
     }
 }
 
+/// The bounds of `terminal.font.thickness`, a percentage of the drawn ink.
+/// 100 keeps today's coverage exactly; lower values thin every face's strokes
+/// and higher values thicken them. The default is a little lighter.
+public enum TerminalFontThickness {
+    public static let minimumPercent: CGFloat = 60
+    public static let maximumPercent: CGFloat = 140
+    public static let neutralPercent: CGFloat = 100
+    /// Chosen from the `GlyphWeightChecks` ink histogram: Menlo Regular 12 pt
+    /// on the dark paper draws about 14% less ink than 100 while every stem
+    /// keeps a solid core.
+    public static let defaultPercent: CGFloat = 85
+
+    public static func clamped(_ percent: CGFloat) -> CGFloat {
+        guard percent.isFinite else { return defaultPercent }
+        return min(maximumPercent, max(minimumPercent, percent))
+    }
+
+    /// The coverage curve's bias: zero at 100, negative to thin and positive
+    /// to thicken. The shader and the CoreText path share this rule, so a
+    /// percentage draws the same weight through both renderers. The measured
+    /// mapping makes 60 and 140 land near 60% and 140% of the 100 ink while
+    /// keeping the default's 13.5% drop.
+    public static func bias(for percent: CGFloat) -> Float {
+        let clamped = clamped(percent)
+        let delta = (clamped - neutralPercent) / neutralPercent
+        return Float(delta * (0.8 + 3.6 * abs(delta)))
+    }
+
+    /// Reshape one sampled edge coverage with the bias. The quadratic window
+    /// fixes 0 and 1, so holes stay clear and solid stems stay solid while
+    /// the antialiased edge moves.
+    public static func coverage(_ coverage: Float, bias: Float) -> Float {
+        guard bias != 0 else { return coverage }
+        return min(1, max(0, coverage + bias * 4 * coverage * (1 - coverage)))
+    }
+}
+
 /// The two themes daVinci ships. They are original palettes: a warm daylight
 /// paper and a cool midnight ink, both checked for readable contrast.
 public enum TerminalThemeVariant: String, CaseIterable, Sendable {
