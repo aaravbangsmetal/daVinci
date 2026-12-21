@@ -2543,7 +2543,7 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
 
 ## D91 — Agents run agents through panes, and talk by typing
 
-**Proposed.**
+**Accepted 2026-12-21.**
 
 - **Spawn.** `davinci agent spawn` starts any configured agent (`agents.<name>.command`) or command in a split, tab or window, optionally in a new git worktree from `davinci worktree add`.
 - **Message.** A message to another agent is typed into its pane, prefixed with the sender's name and pane, followed by Enter. `--wait` returns the new output once the pane is quiet.
