@@ -112,7 +112,7 @@ const Run = struct {
 
 /// Spawns, collects all output, closes the PTY and reaps the child.
 pub fn runToExit(options: spawn_mod.Options, buf: []u8) !Run {
-        var diag: Diagnostic = .{ .step = undefined, .errno = .SUCCESS };
+    var diag: Diagnostic = .{ .step = undefined, .errno = .SUCCESS };
     var child = spawn(testing.allocator, options, &diag) catch |err| {
         // Errors raised before the launch leave the diagnostic untouched.
         if (diag.errno != .SUCCESS) {
