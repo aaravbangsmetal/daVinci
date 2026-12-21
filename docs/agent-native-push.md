@@ -835,8 +835,10 @@ agents.<name>.command
 P19.0 added every shared type and registration hook. Each check is registered
 in `DaVinciTestMain.swift` and currently prints `SKIP not implemented (P19.x)`.
 Registration files live under `macos/Sources/DaVinciKit/`; check files live
-under `macos/Sources/DaVinciTest/Agent/` unless the table names another path.
-`AgentHandlers.registerAll(_:)` calls the registration lines in task order.
+under `macos/Sources/DaVinciTest/Agent/` unless the table names another path
+(P19.9's check sits at `macos/Sources/DaVinciTest/AgentParityChecks.swift`,
+the path its task row owns). `AgentHandlers.registerAll(_:)` calls the
+registration lines in task order.
 
 | Task | Registration file (`enum`) | Check file (`type`) | Zig stub files | Token enum |
 |---|---|---|---|---|
@@ -849,7 +851,7 @@ under `macos/Sources/DaVinciTest/Agent/` unless the table names another path.
 | P19.6 | — | `AgentsChecks.swift` (`AgentsChecks`) | `src/cli/agents.zig`, `src/cli/worktree.zig` | — |
 | P19.7 | `Agent/Setup/SetupHandlers.swift` (`SetupHandlers`) | `SetupChecks.swift` (`SetupChecks`) | `src/cli/setup.zig` | — |
 | P19.8 | `Agent/Consent/ConsentHandlers.swift` (`ConsentHandlers`) | `ConsentChecks.swift` (`ConsentChecks`) | — | — |
-| P19.9 | — | `AgentParityChecks.swift` (`AgentParityChecks`) | — | — |
+| P19.9 | — | `macos/Sources/DaVinciTest/AgentParityChecks.swift` (`AgentParityChecks`) | — | — |
 | P19.10 | `Agent/Extras/ExtrasHandlers.swift` (`ExtrasHandlers`) | `AgentExtrasChecks.swift` (`AgentExtrasChecks`) | — | — |
 | P20.1 | `Agent/Ask/Instant/InstantCommandHandlers.swift` (`InstantCommandHandlers`) | `InstantCommandChecks.swift` (`InstantCommandChecks`) | — | — |
 | P20.2 | `Agent/Ask/Panel/AskPanelHandlers.swift` (`AskPanelHandlers`) | `AskPanelChecks.swift` (`AskPanelChecks`) | — | `DesignTokens.Ask` |
