@@ -990,6 +990,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         if config.ask.enabled, askStatusItem == nil {
             askStatusItem = AskStatusItem()
         }
+        LiveModeController.shared.apply(config)
     }
 
     /// The global keys live beside `config.toml`. Every change re-registers

@@ -10,6 +10,7 @@ struct AskPane: View {
             SettingsSection("Preview") {
                 SettingsRowLabel("Ask daVinci", detail: "Preview")
             }
+            LiveSettingsGroup(model: model)
         }
     }
 }
