@@ -78,6 +78,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         weight: TerminalFontWeight,
         face: String = "",
         lineHeightPercent: Double = 0,
+        thicknessPercent: Double = Double(TerminalFontThickness.defaultPercent),
         theme: TerminalThemeVariant
     ) {
         let family = fontFamily
@@ -88,7 +89,8 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
                 size: size,
                 weight: weight,
                 face: face,
-                lineHeightPercent: CGFloat(lineHeightPercent)
+                lineHeightPercent: CGFloat(lineHeightPercent),
+                thicknessPercent: CGFloat(thicknessPercent)
             )
         )
         surface.apply(theme: theme)

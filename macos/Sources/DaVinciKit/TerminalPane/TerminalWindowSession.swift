@@ -606,6 +606,7 @@ public final class TerminalWindowSession: NSObject {
                 weight: config.terminalFontWeight,
                 face: config.terminalFontStyle,
                 lineHeightPercent: config.terminalFontLineHeight,
+                thicknessPercent: config.terminalFontThickness,
                 theme: dark ? .dark : .light
             )
         } else {
