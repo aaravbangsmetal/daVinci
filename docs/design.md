@@ -648,8 +648,8 @@ divider. Choosing one writes `terminal.font.family`, clears
 | `SettingsTerminal.stylePopUpInset` | 5 | the pop-up leading padding that puts its title at 9 pt (9 − 4) |
 | `SettingsTerminal.stylePopUpTrailingInset` | 1.5 | the trailing padding that puts the chevron ink 8 pt from the box |
 | `SettingsTerminal.fieldBorderWidth` | 1 | a box's Increase Contrast edge; no border at rest |
-| `SettingsTerminal.thicknessSliderWidth` | 220 | the Thickness slider's width |
-| `SettingsTerminal.thicknessValueWidth` | 44 | the Thickness readout's trailing-aligned column |
+| `SettingsTerminal.thicknessSliderWidth` | 160 | the Thickness slider's width |
+| `SettingsTerminal.thicknessValueWidth` | 40 | the Thickness readout's trailing-aligned column |
 | `SettingsTerminal.previewRadius` | 10 | the preview paper's grouped-card radius |
 | `SettingsTerminal.previewBorder` | 1 | the preview's edge |
 | `SettingsTerminal.previewBorderAlpha` | 0.45 | the quiet edge, `separatorColor` at 45% |
