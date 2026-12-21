@@ -138,6 +138,12 @@ public enum MainMenuBuilder {
             #endif
         }
         #endif
+        let secureEntry = menu.addItem(
+            withTitle: "Secure Keyboard Entry",
+            action: #selector(AppDelegate.toggleSecureKeyboardEntry(_:)),
+            keyEquivalent: ""
+        )
+        secureEntry.target = commandTarget
         menu.addItem(.separator())
 
         let hide = menu.addItem(
