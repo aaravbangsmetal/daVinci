@@ -112,7 +112,14 @@ const Run = struct {
 
 /// Spawns, collects all output, closes the PTY and reaps the child.
 pub fn runToExit(options: spawn_mod.Options, buf: []u8) !Run {
-    var child = try spawn(testing.allocator, options, null);
+        var diag: Diagnostic = .{ .step = undefined, .errno = .SUCCESS };
+    var child = spawn(testing.allocator, options, &diag) catch |err| {
+        // Errors raised before the launch leave the diagnostic untouched.
+        if (diag.errno != .SUCCESS) {
+            std.debug.print("spawn failed at {t}: {t}\n", .{ diag.step, diag.errno });
+        }
+        return err;
+    };
     defer child.pty.close();
     const output = readAll(child.pty.master, buf) catch |err| {
         killAndReap(child.pid);
