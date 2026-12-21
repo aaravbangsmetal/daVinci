@@ -1028,6 +1028,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
     }
 
+    /// Open a new session in a local terminal window and run a command in it.
+    /// Settings' Set Up buttons use this; the Settings window is key when they
+    /// fire, so the action cannot borrow the key window's session.
+    public func runInNewPane(_ command: String) {
+        if window == nil, extraWindows.isEmpty { _ = openWindow() }
+        guard let host = terminalWindows.first(where: { sessionShown(in: $0) != nil }),
+              let session = sessionShown(in: host)
+        else { return }
+        let previous = session.selectedPaneView
+        session.newTab()
+        deliver(CustomShortcutText.command(command), to: session, from: previous, attempt: 0)
+        host.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     /// Open a pane, then type the command into it through the shell. The new
     /// pane arrives from the daemon a moment later; the command waits for the
     /// focused pane to become the new one so it can never run in the old one.
