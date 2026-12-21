@@ -510,14 +510,13 @@ final class AnalyzerSpeechSession: AppleSpeechSession, @unchecked Sendable {
             guard let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
                 return
             }
-            var consumed = false
+            let once = SpeechOnceFlag()
             var conversionError: NSError?
             let block: AVAudioConverterInputBlock = { _, status in
-                if consumed {
+                guard once.take() else {
                     status.pointee = .endOfStream
                     return nil
                 }
-                consumed = true
                 status.pointee = .haveData
                 return buffer
             }

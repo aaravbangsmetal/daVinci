@@ -140,6 +140,22 @@ public enum SpeechEngineFactory {
     }
 }
 
+/// One shot for an audio converter's input block. The block runs on the
+/// audio thread and may be asked for input more than once per conversion, so
+/// the first call supplies the buffer and every later call ends the stream.
+final class SpeechOnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var used = false
+
+    func take() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !used else { return false }
+        used = true
+        return true
+    }
+}
+
 /// Validates and completes a speech server URL.
 public enum SpeechEndpoint {
     public static func url(_ text: String, loopbackOnly: Bool) throws -> URL {
