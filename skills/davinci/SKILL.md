@@ -13,7 +13,7 @@ the app endpoint expose the same actions, panes and settings.
 - Prefer the daVinci MCP tools. Use the `davinci` CLI when MCP is not configured.
 - You are running in a pane: `DAVINCI_PANE` is your own pane ID.
 - Call `davinci_state` before acting, and read it again after changes.
-- `davinci_split` with no pane splits your own pane; `davinci_open` opens beside you.
+- `davinci_pane` with `op: "split"` and no pane splits your own pane; `davinci_open` opens beside you.
 - Never type into a pane you did not create without the person's go-ahead.
 - Check a pane's program before sending input (`davinci_state` or `davinci pane info`).
 - Message another agent with `davinci_agent_message`; it prefixes `[from name pane]`.
@@ -25,7 +25,7 @@ the app endpoint expose the same actions, panes and settings.
 
 ### Split and run tests
 
-MCP: `davinci_split` with `{}` (splits your pane), then `davinci_send` with
+MCP: `davinci_pane` with `{"op": "split"}` (splits your pane), then `davinci_send` with
 `{"pane": "<new pane>", "text": "make test", "submit": true}`.
 
 CLI:
@@ -51,7 +51,7 @@ davinci open http://localhost:3000
 
 ### Change a setting
 
-MCP: `davinci_config` with `{"op": "schema"}` to list keys, then
+MCP: `davinci_settings` with `{"op": "schema"}` to list keys, then
 `{"op": "set", "key": "pane.spacing", "value": "compact"}`. The app applies
 the change live. `{"op": "undo"}` restores the previous value.
 

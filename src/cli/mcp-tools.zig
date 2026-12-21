@@ -195,12 +195,8 @@ fn dispatch(state: *Call, tool: []const u8) ![]u8 {
     if (std.mem.eql(u8, tool, "davinci_state")) return toolState(state);
     if (std.mem.eql(u8, tool, "davinci_actions")) return toolActions(state);
     if (std.mem.eql(u8, tool, "davinci_do")) return toolDo(state);
-    if (std.mem.eql(u8, tool, "davinci_config")) return toolSettings(state);
-    if (std.mem.eql(u8, tool, "davinci_new")) return toolNew(state);
-    if (std.mem.eql(u8, tool, "davinci_split")) return toolSplit(state);
-    if (std.mem.eql(u8, tool, "davinci_close")) return toolClose(state);
-    if (std.mem.eql(u8, tool, "davinci_focus")) return toolFocus(state);
-    if (std.mem.eql(u8, tool, "davinci_undo")) return toolUndo(state);
+    if (std.mem.eql(u8, tool, "davinci_settings")) return toolSettings(state);
+    if (std.mem.eql(u8, tool, "davinci_pane")) return toolPane(state);
     if (std.mem.eql(u8, tool, "davinci_send")) return toolSend(state);
     if (std.mem.eql(u8, tool, "davinci_read")) return toolRead(state);
     if (std.mem.eql(u8, tool, "davinci_wait")) return toolWait(state);
@@ -373,20 +369,9 @@ fn toolSettings(state: *Call) ![]u8 {
     return state.fail("invalid_params", "op must be schema, get, set or undo");
 }
 
-fn toolNew(state: *Call) ![]u8 {
-    return toolPaneOp(state, "new");
-}
-fn toolSplit(state: *Call) ![]u8 {
-    return toolPaneOp(state, "split");
-}
-fn toolClose(state: *Call) ![]u8 {
-    return toolPaneOp(state, "close");
-}
-fn toolFocus(state: *Call) ![]u8 {
-    return toolPaneOp(state, "focus");
-}
-fn toolUndo(state: *Call) ![]u8 {
-    return toolPaneOp(state, "undo");
+fn toolPane(state: *Call) ![]u8 {
+    const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_pane needs op");
+    return toolPaneOp(state, op);
 }
 
 fn toolPaneOp(state: *Call, op: []const u8) ![]u8 {
@@ -938,36 +923,17 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
             try props.add("key", try typeValue(a, "string", "Setting key"), false);
         }
         try props.add("value", try anyValue(a, "Value to set"), false);
-        try list.append(a, .{ .name = "davinci_config", .description = "Settings as data: schema, get, set or undo", .schema = try props.finish() });
+        try list.append(a, .{ .name = "davinci_settings", .description = "Settings as data: schema, get, set or undo", .schema = try props.finish() });
     }
     {
         var props = Props.init(a);
-        try props.add("title", try typeValue(a, "string", "Window or tab title"), false);
-        try props.add("cwd", try typeValue(a, "string", "Working directory for the new pane"), false);
-        try props.add("command", try typeValue(a, "string", "Command to run in the new pane"), false);
-        try list.append(a, .{ .name = "davinci_new", .description = "Create a window, tab and terminal pane", .schema = try props.finish() });
-    }
-    {
-        var props = Props.init(a);
+        try props.add("op", try enumValue(a, "Operation", &pane_op_values), true);
         try props.add("pane", try typeValue(a, "string", "Target pane ID or prefix (default: your own pane)"), false);
         try props.add("direction", try enumValue(a, "Split direction", &direction_values), false);
         try props.add("cwd", try typeValue(a, "string", "Working directory for the new pane"), false);
         try props.add("command", try typeValue(a, "string", "Command to run in the new pane"), false);
-        try list.append(a, .{ .name = "davinci_split", .description = "Split a pane, by default the caller's own pane", .schema = try props.finish() });
-    }
-    {
-        var props = Props.init(a);
-        try props.add("pane", try typeValue(a, "string", "Target pane ID or prefix"), true);
-        try list.append(a, .{ .name = "davinci_close", .description = "Close a pane; undoable for 30 seconds", .schema = try props.finish() });
-    }
-    {
-        var props = Props.init(a);
-        try props.add("pane", try typeValue(a, "string", "Target pane ID or prefix"), true);
-        try list.append(a, .{ .name = "davinci_focus", .description = "Focus a pane", .schema = try props.finish() });
-    }
-    {
-        var props = Props.init(a);
-        try list.append(a, .{ .name = "davinci_undo", .description = "Restore the most recently closed pane", .schema = try props.finish() });
+        try props.add("title", try typeValue(a, "string", "Window or tab title"), false);
+        try list.append(a, .{ .name = "davinci_pane", .description = "The pane model: new, split, close, focus or undo", .schema = try props.finish() });
     }
     {
         var props = Props.init(a);
@@ -1119,9 +1085,9 @@ test "tools list has the documented tools and enum schemas" {
     defer parsed.deinit();
     const root = objectField(parsed.value).?;
     const tools = root.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 19), tools.len);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_config\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_split\"") != null);
+    try testing.expectEqual(@as(usize, 15), tools.len);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_settings\"") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"split-right\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"pane.spacing\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"claude\"") != null);
