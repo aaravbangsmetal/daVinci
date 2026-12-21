@@ -103,6 +103,7 @@ struct DaVinciTestMain {
 
         AccessibilityChecks.run(check)
         ConfigChecks.run(check)
+        TextThicknessChecks.run(check)
         PaneProgramChecks.run(check)
         PaneHeaderChecks.run(check)
         ThemeChecks.run(check)

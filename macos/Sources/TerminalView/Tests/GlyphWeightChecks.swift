@@ -112,18 +112,14 @@ enum GlyphWeightChecks {
         ] {
             histogramCheck(name: name, palette: palette, check: check)
         }
+        stemChecks(check)
     }
 
-    private static func histogramCheck(
-        name: String,
-        palette: TerminalPalette,
-        check: (String, Bool, String) -> Void
-    ) {
-        let font = TerminalFont()
-        let postScript = CTFontCopyPostScriptName(font.regular) as String
-        let metrics = TerminalMetrics(font: font, displayScale: scale)
-        let characters = Array(sample)
-        let cells = characters.map { TerminalCell(text: String($0)) }
+    private static func makeFrame(
+        text: String,
+        metrics: TerminalMetrics
+    ) -> (TerminalFrame, CGRect) {
+        let cells = text.map { TerminalCell(text: String($0)) }
         let frame = TerminalFrame(
             columns: cells.count,
             rows: 1,
@@ -139,7 +135,15 @@ enum GlyphWeightChecks {
             width: CGFloat(cells.count) * metrics.cellWidth,
             height: metrics.cellHeight
         )
+        return (frame, bounds)
+    }
 
+    private static func makeMetal(
+        font: TerminalFont,
+        palette: TerminalPalette,
+        sharing existing: MetalTerminalRenderer? = nil
+    ) -> MetalTerminalRenderer? {
+        let postScript = CTFontCopyPostScriptName(font.regular) as String
         let reference = CoreTextTerminalRenderer(
             font: font,
             palette: palette,
@@ -147,12 +151,45 @@ enum GlyphWeightChecks {
         )
         let catalog = FontCatalog(primaryFamily: postScript, size: size)
         let atlas = GlyphAtlas(rasterizer: CoreTextGlyphRasterizer(catalog: catalog))
-        guard let metal = MetalTerminalRenderer(
+        if let existing {
+            return MetalTerminalRenderer(
+                device: existing.device,
+                commandQueue: existing.commandQueue,
+                pipeline: existing.pipeline,
+                reference: reference,
+                catalog: catalog,
+                atlas: atlas,
+                pixelScale: scale
+            )
+        }
+        return MetalTerminalRenderer(
             reference: reference,
             catalog: catalog,
             atlas: atlas,
             pixelScale: scale
-        ) else {
+        )
+    }
+
+    private static func render(
+        _ metal: MetalTerminalRenderer,
+        font: TerminalFont,
+        frame: TerminalFrame,
+        bounds: CGRect
+    ) -> MetalBitmap? {
+        metal.planner.reference.setFont(font)
+        metal.planner.invalidate()
+        return metal.render(frame, in: bounds, pixelScale: scale)
+    }
+
+    private static func histogramCheck(
+        name: String,
+        palette: TerminalPalette,
+        check: (String, Bool, String) -> Void
+    ) {
+        let systemFont = TerminalFont()
+        let systemMetrics = TerminalMetrics(font: systemFont, displayScale: scale)
+        let (systemFrame, systemBounds) = makeFrame(text: sample, metrics: systemMetrics)
+        guard let metal = makeMetal(font: systemFont, palette: palette) else {
             check(
                 "glyph weight: offscreen Metal render",
                 true,
@@ -160,15 +197,21 @@ enum GlyphWeightChecks {
             )
             return
         }
-        guard let actual = metal.render(frame, in: bounds, pixelScale: scale) else {
+        let neutralSystem = TerminalFont(thicknessPercent: TerminalFontThickness.neutralPercent)
+        guard let actual = render(
+            metal,
+            font: neutralSystem,
+            frame: systemFrame,
+            bounds: systemBounds
+        ) else {
             check("glyph weight: offscreen Metal render", false, "render returned nil")
             return
         }
         guard let expected = nativeRender(
             text: sample,
-            font: font.regular,
+            font: neutralSystem.regular,
             palette: palette,
-            bounds: bounds
+            bounds: systemBounds
         ) else {
             check("glyph weight: native CoreText render", false, "context or line failed")
             return
@@ -205,12 +248,17 @@ enum GlyphWeightChecks {
                 "run the suite with UPDATE_GOLDENS=1"
             )
             if let metalGolden, let nativeGolden {
-                let metalStats = histogram(coverage(of: metalGolden, palette: palette))
+                check(
+                    "glyph weight: \(name) thickness 100 equals today's golden exactly",
+                    metalGolden.pixels == actual.pixels,
+                    "metal pixels differ from glyph-weight-metal-\(name)-2x.png"
+                )
                 let nativeStats = histogram(coverage(of: nativeGolden, palette: palette))
                 check(
-                    "glyph weight: \(name) committed PNGs match the current renders",
-                    within(metalStats, actualStats) && within(nativeStats, expectedStats),
-                    "metal \(metalStats) \(actualStats), native \(nativeStats) \(expectedStats)"
+                    "glyph weight: \(name) committed native golden matches",
+                    nativeGolden.pixels == expected.pixels
+                        || within(nativeStats, expectedStats),
+                    "native \(nativeStats) \(expectedStats)"
                 )
             }
         }
@@ -218,18 +266,18 @@ enum GlyphWeightChecks {
         let edgeDelta = relativeDelta(Double(actualStats.edge), Double(expectedStats.edge))
         let inkDelta = relativeDelta(actualStats.ink, expectedStats.ink)
         check(
-            "glyph weight: \(name) edge pixels are within 10% of native",
+            "glyph weight: \(name) 100 edge pixels are within 10% of native",
             edgeDelta <= 0.10,
             String(format: "metal %d native %d delta %.3f", actualStats.edge, expectedStats.edge, edgeDelta)
         )
         check(
-            "glyph weight: \(name) total ink is within 5% of native",
+            "glyph weight: \(name) 100 total ink is within 5% of native",
             inkDelta <= 0.05,
             String(format: "metal %.1f native %.1f delta %.3f", actualStats.ink, expectedStats.ink, inkDelta)
         )
         print(
             String(
-                format: "glyph weight \(name): edges metal=%d native=%d (%.3f), ink metal=%.1f native=%.1f (%.3f)",
+                format: "glyph weight \(name) at 100: edges metal=%d native=%d (%.3f), ink metal=%.1f native=%.1f (%.3f)",
                 actualStats.edge,
                 expectedStats.edge,
                 edgeDelta,
@@ -238,6 +286,302 @@ enum GlyphWeightChecks {
                 inkDelta
             )
         )
+
+        menloInkChecks(
+            name: name,
+            palette: palette,
+            sharing: metal,
+            goldens: goldens,
+            check: check
+        )
+    }
+
+    /// The app's default face is Menlo Regular 12 pt. Measure how thickness
+    /// changes its ink on the same sample line and keep the default within
+    /// the one-to-two-weight-steps-lighter band.
+    private static func menloInkChecks(
+        name: String,
+        palette: TerminalPalette,
+        sharing existing: MetalTerminalRenderer,
+        goldens: URL?,
+        check: (String, Bool, String) -> Void
+    ) {
+        let base = TerminalFont(family: TerminalFont.defaultFamily, size: size)
+        let metrics = TerminalMetrics(font: base, displayScale: scale)
+        let (frame, bounds) = makeFrame(text: sample, metrics: metrics)
+        guard let metal = makeMetal(font: base, palette: palette, sharing: existing) else {
+            check("glyph weight: \(name) Menlo Metal render", false, "renderer unavailable")
+            return
+        }
+        func renderAt(_ thickness: CGFloat) -> (font: TerminalFont, bitmap: MetalBitmap)? {
+            let font = TerminalFont(
+                family: TerminalFont.defaultFamily,
+                size: size,
+                thicknessPercent: thickness
+            )
+            guard let bitmap = render(metal, font: font, frame: frame, bounds: bounds) else {
+                return nil
+            }
+            return (font, bitmap)
+        }
+        let thicknesses: [(String, CGFloat)] = [
+            ("60", TerminalFontThickness.minimumPercent),
+            ("default", TerminalFontThickness.defaultPercent),
+            ("100", TerminalFontThickness.neutralPercent),
+            ("140", TerminalFontThickness.maximumPercent),
+        ]
+        var bitmaps: [String: MetalBitmap] = [:]
+        var fonts: [String: TerminalFont] = [:]
+        for (label, thickness) in thicknesses {
+            guard let rendered = renderAt(thickness) else {
+                check("glyph weight: \(name) Menlo \(label) render", false, "render returned nil")
+                return
+            }
+            bitmaps[label] = rendered.bitmap
+            fonts[label] = rendered.font
+        }
+        guard let ink60 = bitmaps["60"].map({ histogram(coverage(of: $0, palette: palette)).ink }),
+              let inkDefault = bitmaps["default"].map({ histogram(coverage(of: $0, palette: palette)).ink }),
+              let ink100 = bitmaps["100"].map({ histogram(coverage(of: $0, palette: palette)).ink }),
+              let ink140 = bitmaps["140"].map({ histogram(coverage(of: $0, palette: palette)).ink })
+        else { return }
+        let drop = (ink100 - inkDefault) / ink100
+        print(
+            String(
+                format: "glyph weight %@ Menlo 12: ink 60=%.1f default=%.1f (%.1f%% drop) 100=%.1f 140=%.1f",
+                name,
+                ink60,
+                inkDefault,
+                drop * 100,
+                ink100,
+                ink140
+            )
+        )
+        check(
+            "glyph weight: \(name) Menlo default drops 12 to 18 percent ink",
+            drop >= 0.12 && drop <= 0.18,
+            String(format: "%.1f%%", drop * 100)
+        )
+        check(
+            "glyph weight: \(name) Menlo thickness 60 100 140 orders the ink",
+            ink60 < ink100 * 0.82 && ink140 > ink100 * 1.18,
+            String(format: "60 %.1f, 100 %.1f, 140 %.1f", ink60, ink100, ink140)
+        )
+
+        guard let expected100 = nativeRender(
+            text: sample,
+            font: fonts["100"]?.regular ?? base.regular,
+            palette: palette,
+            bounds: bounds
+        ) else {
+            check("glyph weight: \(name) Menlo native render", false, "context or line failed")
+            return
+        }
+        let metal100 = histogram(coverage(of: bitmaps["100"]!, palette: palette))
+        let native100 = histogram(coverage(of: expected100, palette: palette))
+        check(
+            "glyph weight: \(name) Menlo thickness 100 matches native ink within 5%",
+            relativeDelta(metal100.ink, native100.ink) <= 0.05,
+            String(format: "metal %.1f native %.1f", metal100.ink, native100.ink)
+        )
+
+        // The CoreText path is the one a live pane draws through. It must
+        // reshape coverage the same way the shader does, not just at the
+        // centre line but at the glyph's outline and baseline.
+        if let core100 = renderCoreText(
+            font: fonts["100"]!,
+            palette: palette,
+            frame: frame,
+            bounds: bounds
+        ), let coreDefault = renderCoreText(
+            font: fonts["default"]!,
+            palette: palette,
+            frame: frame,
+            bounds: bounds
+        ) {
+            let coreCoverage100 = coverage(of: core100, palette: palette)
+            let coreCoverageDefault = coverage(of: coreDefault, palette: palette)
+            let coreInk100 = histogram(coreCoverage100).ink
+            let coreInkDefault = histogram(coreCoverageDefault).ink
+            let coreDrop = (coreInk100 - coreInkDefault) / coreInk100
+            print(
+                String(
+                    format: "glyph weight %@ Menlo CoreText 12: ink default=%.1f core100=%.1f (%.1f%% drop)",
+                    name,
+                    coreInkDefault,
+                    coreInk100,
+                    coreDrop * 100
+                )
+            )
+            check(
+                "glyph weight: \(name) CoreText thickness 100 matches Metal within 5%",
+                relativeDelta(coreInk100, ink100) <= 0.05,
+                String(format: "core %.1f metal %.1f", coreInk100, ink100)
+            )
+            check(
+                "glyph weight: \(name) CoreText default drops 12 to 18 percent ink",
+                coreDrop >= 0.12 && coreDrop <= 0.18,
+                String(format: "%.1f%%", coreDrop * 100)
+            )
+            check(
+                "glyph weight: \(name) CoreText and Metal default ink agree within 5%",
+                relativeDelta(coreInkDefault, inkDefault) <= 0.05,
+                String(format: "core %.1f metal %.1f", coreInkDefault, inkDefault)
+            )
+            let metalCoverageDefault = coverage(of: bitmaps["default"]!, palette: palette)
+            var totalDifference = 0.0
+            var inkPixels = 0
+            for index in coreCoverageDefault.indices {
+                let a = coreCoverageDefault[index]
+                let b = index < metalCoverageDefault.count ? metalCoverageDefault[index] : 0
+                if a > 0.05 || b > 0.05 {
+                    totalDifference += abs(a - b)
+                    inkPixels += 1
+                }
+            }
+            let meanShapeDifference = inkPixels > 0 ? totalDifference / Double(inkPixels) : 1
+            check(
+                "glyph weight: \(name) CoreText and Metal default glyph shapes agree",
+                meanShapeDifference < 0.08,
+                String(format: "mean coverage difference %.3f over %d ink pixels", meanShapeDifference, inkPixels)
+            )
+        } else {
+            check("glyph weight: \(name) CoreText thickness render", false, "render returned nil")
+        }
+
+        if ProcessInfo.processInfo.environment["UPDATE_GOLDENS"] == "1", let goldens {
+            let defaultURL = goldens.appendingPathComponent(
+                "glyph-weight-menlo-default-\(name)-2x.png"
+            )
+            let neutralURL = goldens.appendingPathComponent(
+                "glyph-weight-menlo-100-\(name)-2x.png"
+            )
+            let wrote = writePNG(bitmaps["default"]!, to: defaultURL)
+                && writePNG(bitmaps["100"]!, to: neutralURL)
+            check("glyph weight: \(name) Menlo goldens written", wrote, defaultURL.lastPathComponent)
+        }
+        if let goldens {
+            let defaultGolden = loadBitmap(
+                goldens.appendingPathComponent("glyph-weight-menlo-default-\(name)-2x.png")
+            )
+            let neutralGolden = loadBitmap(
+                goldens.appendingPathComponent("glyph-weight-menlo-100-\(name)-2x.png")
+            )
+            check(
+                "glyph weight: \(name) Menlo goldens decode",
+                defaultGolden != nil && neutralGolden != nil,
+                "run the suite with UPDATE_GOLDENS=1"
+            )
+            if let defaultGolden, let neutralGolden {
+                check(
+                    "glyph weight: \(name) Menlo default golden matches",
+                    defaultGolden.pixels == bitmaps["default"]!.pixels,
+                    ""
+                )
+                check(
+                    "glyph weight: \(name) Menlo 100 golden matches today's rendering",
+                    neutralGolden.pixels == bitmaps["100"]!.pixels,
+                    ""
+                )
+            }
+        }
+    }
+
+    /// At the default thickness every stem of l, i, | and 1 keeps a solid
+    /// core at 2x and a visible minimum at 1x.
+    private static func stemChecks(_ check: (String, Bool, String) -> Void) {
+        let stems = ["l", "i", "|", "1"]
+        guard let base = makeMetal(
+            font: TerminalFont(family: TerminalFont.defaultFamily, size: size),
+            palette: TerminalPalette.reference
+        ) else { return }
+        for pixelScale in [CGFloat(2), CGFloat(1)] {
+            let font = TerminalFont(
+                family: TerminalFont.defaultFamily,
+                size: size,
+                thicknessPercent: TerminalFontThickness.defaultPercent
+            )
+            let metrics = TerminalMetrics(font: font, displayScale: pixelScale)
+            let reference = CoreTextTerminalRenderer(
+                font: font,
+                palette: TerminalPalette.reference,
+                displayScale: pixelScale
+            )
+            let catalog = FontCatalog(
+                primaryFamily: CTFontCopyPostScriptName(font.regular) as String,
+                size: size
+            )
+            let atlas = GlyphAtlas(rasterizer: CoreTextGlyphRasterizer(catalog: catalog))
+            guard let metal = MetalTerminalRenderer(
+                device: base.device,
+                commandQueue: base.commandQueue,
+                pipeline: base.pipeline,
+                reference: reference,
+                catalog: catalog,
+                atlas: atlas,
+                pixelScale: pixelScale
+            ) else { continue }
+            for glyphText in stems {
+                let cells = [TerminalCell(text: glyphText)]
+                let frame = TerminalFrame(
+                    columns: 1,
+                    rows: 1,
+                    screenRows: [TerminalRow(cells: cells)],
+                    cursor: nil,
+                    defaultForeground: .defaultForeground,
+                    defaultBackground: .defaultBackground,
+                    images: []
+                )
+                let bounds = CGRect(
+                    x: 0,
+                    y: 0,
+                    width: metrics.cellWidth,
+                    height: metrics.cellHeight
+                )
+                guard let bitmap = metal.render(frame, in: bounds, pixelScale: pixelScale) else {
+                    check("glyph weight: \(glyphText) stem at \(Int(pixelScale))x renders", false, "")
+                    continue
+                }
+                let width = bitmap.width
+                let height = bitmap.height
+                let values = coverage(of: bitmap, palette: .reference)
+                var rowsWithInk: [Int] = []
+                for y in 0..<height {
+                    let row = Array(values[(y * width)..<((y + 1) * width)])
+                    if (row.max() ?? 0) > 0.25 { rowsWithInk.append(y) }
+                }
+                guard rowsWithInk.count >= 3 else {
+                    check("glyph weight: \(glyphText) stem at \(Int(pixelScale))x has ink", false, "")
+                    continue
+                }
+                // Use the middle half of the rows so the dot of i and the
+                // flags of 1 do not decide the stem.
+                let lower = rowsWithInk[rowsWithInk.count / 4]
+                let upper = rowsWithInk[(rowsWithInk.count * 3) / 4]
+                var minimumPeak = 1.0
+                var minimumSolid = Int.max
+                for y in lower...upper {
+                    let row = Array(values[(y * width)..<((y + 1) * width)])
+                    let peak = row.max() ?? 0
+                    minimumPeak = min(minimumPeak, peak)
+                    let solid = row.filter { $0 >= 0.9 }.count
+                    minimumSolid = min(minimumSolid, solid)
+                }
+                if pixelScale >= 2 {
+                    check(
+                        "glyph weight: \(glyphText) stem keeps one solid device pixel at 2x",
+                        minimumSolid >= 1 && minimumPeak >= 0.95,
+                        String(format: "solid %d peak %.3f", minimumSolid, minimumPeak)
+                    )
+                } else {
+                    check(
+                        "glyph weight: \(glyphText) stem stays visible at 1x",
+                        minimumPeak >= 0.35,
+                        String(format: "peak %.3f", minimumPeak)
+                    )
+                }
+            }
+        }
     }
 
     private struct Histogram {
@@ -278,6 +622,45 @@ enum GlyphWeightChecks {
     private static func within(_ first: Histogram, _ second: Histogram) -> Bool {
         relativeDelta(Double(first.edge), Double(second.edge)) <= 0.10
             && relativeDelta(first.ink, second.ink) <= 0.05
+    }
+
+    private static func renderCoreText(
+        font: TerminalFont,
+        palette: TerminalPalette,
+        frame: TerminalFrame,
+        bounds: CGRect
+    ) -> MetalBitmap? {
+        let renderer = CoreTextTerminalRenderer(
+            font: font,
+            palette: palette,
+            displayScale: scale
+        )
+        let width = max(1, Int((bounds.width * scale).rounded()))
+        let height = max(1, Int((bounds.height * scale).rounded()))
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue
+            | CGBitmapInfo.byteOrder32Little.rawValue
+        let created: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) else { return false }
+            context.setShouldAntialias(true)
+            context.setShouldSmoothFonts(false)
+            context.setAllowsFontSubpixelPositioning(false)
+            context.setAllowsFontSubpixelQuantization(false)
+            context.scaleBy(x: scale, y: scale)
+            renderer.draw(frame, in: context, bounds: bounds)
+            return true
+        }
+        guard created else { return nil }
+        return MetalBitmap(width: width, height: height, pixels: pixels)
     }
 
     // MARK: - Native CoreText
