@@ -616,7 +616,18 @@ publish in the drawn face's slant, plus every hundred along a variable face's
 weight axis, and shows the weight actually drawn. Choosing a weight that a face
 publishes selects that face; any other weight draws the nearest variable face
 at that weight. Choosing a style hands the weight back to the face. The
-preview draws with the same regular, bold and italic faces a pane builds.
+preview draws with the same regular, bold and italic faces a pane builds. The
+Weight picker lists only real faces, so a family with no face below Regular
+shows no lighter weight; a footnote under the columns, read from the family's
+name and upright faces, says so and points to Thickness when that is the case.
+
+The Thickness row sits directly under the columns, next to Weight. It is a
+native `NSSlider` from 60 to 140 with nine 10% tick marks, a whole-percentage
+readout and a Reset capsule that restores the default 85 and writes the key.
+It writes `terminal.font.thickness` and applies live; 100 keeps the face's own
+mask, lower values thin every face's strokes and higher values thicken them,
+while colour glyphs, box, block and procedural glyphs stay unchanged and bold
+keeps its contrast over regular.
 
 The Terminal font row is the same native menu picker as the cursor rows: its
 menu lists "SF Mono" (the system monospaced face, the empty family) and every
@@ -637,6 +648,8 @@ divider. Choosing one writes `terminal.font.family`, clears
 | `SettingsTerminal.stylePopUpInset` | 5 | the pop-up leading padding that puts its title at 9 pt (9 − 4) |
 | `SettingsTerminal.stylePopUpTrailingInset` | 1.5 | the trailing padding that puts the chevron ink 8 pt from the box |
 | `SettingsTerminal.fieldBorderWidth` | 1 | a box's Increase Contrast edge; no border at rest |
+| `SettingsTerminal.thicknessSliderWidth` | 220 | the Thickness slider's width |
+| `SettingsTerminal.thicknessValueWidth` | 44 | the Thickness readout's trailing-aligned column |
 | `SettingsTerminal.previewRadius` | 10 | the preview paper's grouped-card radius |
 | `SettingsTerminal.previewBorder` | 1 | the preview's edge |
 | `SettingsTerminal.previewBorderAlpha` | 0.45 | the quiet edge, `separatorColor` at 45% |
@@ -1269,8 +1282,14 @@ settles in about 0.4 s; the token is the pace people perceive.
   gamut. The renderer converts every draw colour with the same space; it is
   off by default and changes no palette value.
 - Glyphs rasterize with antialiasing and font smoothing off, so strokes are
-  never thickened; bold uses the family's real Bold face, never a synthetic
-  stroke.
+  never thickened by the rasterizer; bold uses the family's real Bold face,
+  never a synthetic stroke. `terminal.font.thickness` is a percentage of the
+  drawn ink from 60 through 140 (default 85; 100 is the face's own mask). Both
+  the Metal fragment shader and the CoreText draw path reshape only the
+  antialiased grayscale coverage with the same curve, which keeps 0 and 1
+  fixed, so solid stems stay solid and holes stay clear. Colour glyphs and box,
+  block, braille and powerline geometry do not change, and every face takes
+  the same curve, so bold keeps its contrast over regular.
 - 12 pt horizontal padding, 2 pt below the header, no card inset.
 - Selection is drawn **behind** the glyphs, with
   `selectedTextBackgroundColor` when the window is key and
@@ -1684,7 +1703,9 @@ or the empty pane paper while the first frame arrives.
   - Terminal: a Typography card with the native Terminal font menu picker; one
     row of four pop-up columns (Font style, Font size, Weight, Line height)
     with labels above and one 23 pt box height,
-    split by hairline dividers; and a three-line preview inset in the same
+    split by hairline dividers; a footnote under it when the family has no
+    face below Regular, built from the font; the Thickness row with its ticked
+    slider, percentage and Reset; and a three-line preview inset in the same
     card, three levels below the card tone in dark, in the effective palette,
     face, size and line height, updating live. Colors carries Improve text
     contrast, Use Display P3 colour space and Cursor colour. Cursor shows a

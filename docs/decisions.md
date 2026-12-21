@@ -2370,3 +2370,66 @@ below the new gap.
 
 **Revisit** if the owner wants the leak or dark tones moved again, or if a
 future system material changes the measured transmission at these alphas.
+
+## D95 — Text thickness, a little lighter by default
+
+**Accepted.** The owner asked for lighter terminal text and lower font weights
+while keeping Menlo as the default. Menlo ships only Regular (400) and Bold
+(700) faces, so the Weight picker keeps listing exactly those weights and
+`terminal.font.thickness` thins or thickens the strokes of every face instead
+of faking a lighter face.
+
+- **Key and range.** `terminal.font.thickness` is a percentage of the drawn
+  glyph ink from 60 through 140, default 85. Values outside the range clamp to
+  the nearest bound and a non-number is rejected on its line like every other
+  key. Settings › Terminal shows a native `NSSlider` with nine 10% tick marks,
+  a whole-percentage readout and a Reset capsule that restores the default;
+  changing it writes the key and applies live.
+- **Coverage, not colour.** The Metal fragment shader takes a coverage bias
+  uniform in the old `Uniforms.padding` slot and reshapes the sampled
+  grayscale coverage with `c + b · 4c(1 − c)`, clamped to 0–1. The quadratic
+  window fixes 0 and 1, so holes stay clear and solid stems stay solid while
+  the antialiased edge moves. The bias is zero at 100, so 100 reproduces
+  today's `bgra8Unorm` blend and goldens byte for byte. The bias maps the
+  percentage smoothly (`d · (0.8 + 3.6|d|)` for `d = (t − 100)/100`), chosen
+  so 60 and 140 land near 60% and 140% of the 100 ink while the default sits
+  at 13.5% less — measured, not a second hardcoded ink curve. Colour glyphs
+  keep their own branch and are unchanged. Box, block, braille and powerline
+  glyphs carry a new `fixedGeometry` instance flag, set from the shaped
+  glyph's source scalar, and skip the curve so their cell-exact geometry
+  stays. Every face gets the same bias, so bold keeps its contrast over
+  regular.
+- **Live CoreText path.** A pane draws through `CoreTextTerminalRenderer`.
+  When thickness is not 100, its glyphs are drawn from a bounded per-glyph
+  cache of CoreText coverage masks, each reshaped by the same
+  `TerminalFontThickness.coverage` rule and composited through the clip mask.
+  Procedural glyphs and line-box mapped box glyphs draw directly and are not
+  thinned. At 100 the original `CTFontDrawGlyphs` path runs unchanged. This
+  keeps the live pane's ink and glyph shapes within the test tolerance of the
+  Metal renderer.
+- **Defaults and measurement.** On the `GlyphWeightChecks` sample line at
+  2×, Menlo Regular 12 pt at 100 draws 2462.2 ink on the dark palette and
+  1920.3 on light; at the default 85 it draws 2128.9 dark and 1660.7 light,
+  a 13.5% drop in both. At 60 the ink is 1551.8 dark / 1210.9 light (about
+  63%) and at 140 it is 3409.9 / 2660.7 (about 138%). The live CoreText path
+  measures 2122.4 dark / 1662.2 light at the default and 2454.9 / 1921.9 at
+  100. Every stem of `l`, `i`, `|` and `1` keeps at least one solid device
+  pixel at 2× and at least 0.40 peak coverage at 1×.
+- **Weight list and footnote.** The Weight picker still derives its list from
+  the family's own faces (`TerminalFontFaces.weights`), so Menlo shows 400
+  and 700 and SF Mono shows its Light 300. Under the columns, a footnote
+  built from the font's family name and upright faces appears only when the
+  family has no face below Regular (for example "Menlo ships Regular and
+  Bold. Use Thickness for lighter text."), and is absent for SF Mono.
+- **Goldens.** The thickness-100 Metal and native goldens keep today's
+  rendering exactly; the light ones were stale from the earlier light text
+  softening and are refreshed to today's actual light render. New
+  `glyph-weight-menlo-{100,default}-{dark,light}-2x.png` goldens record the
+  before and after Menlo frames used for the PR crops.
+
+**Reason.** The face's own mask is the design; rescaling its coverage keeps
+the glyph shapes and solid cores, gives every family one honest lighter step,
+and leaves the Weight picker showing only faces the font really ships.
+
+**Revisit** if the owner wants a wider range, a different default, or the
+shader moves to linear-space blending with a target format change.
