@@ -1,0 +1,627 @@
+{
+  "keys" : [
+    {
+      "default" : "system",
+      "description" : "daVinci's own windows and menus; system follows macOS.",
+      "key" : "appearance",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    {
+      "default" : true,
+      "description" : "Restore each window's size and position from the last run.",
+      "key" : "window.restoreFrames",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "Menlo",
+      "description" : "The terminal font family; an empty string selects SF Mono.",
+      "key" : "terminal.font.family",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : 12,
+      "description" : "Terminal font size in points.",
+      "key" : "terminal.font.size",
+      "live" : true,
+      "max" : 72,
+      "min" : 8,
+      "personOnly" : false,
+      "type" : "double"
+    },
+    {
+      "default" : "",
+      "description" : "Terminal font weight from 1 through 1000; empty keeps the chosen face's own weight.",
+      "key" : "terminal.font.weight",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "A face of the family by PostScript name or style name.",
+      "key" : "terminal.font.style",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : 0,
+      "description" : "A percentage adjustment to the face's own line.",
+      "key" : "terminal.font.lineHeight",
+      "live" : true,
+      "max" : 100,
+      "min" : -20,
+      "personOnly" : false,
+      "type" : "double"
+    },
+    {
+      "default" : 85,
+      "description" : "A percentage of the drawn glyph ink, from 60 through 140.",
+      "key" : "terminal.font.thickness",
+      "live" : true,
+      "max" : 140,
+      "min" : 60,
+      "personOnly" : false,
+      "type" : "double"
+    },
+    {
+      "default" : "Daylight",
+      "description" : "The theme that paints the light appearance, by its theme name.",
+      "key" : "theme.light",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "Midnight",
+      "description" : "The theme that paints the dark appearance, by its theme name.",
+      "key" : "theme.dark",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : true,
+      "description" : "Save terminal text between runs so a pane can restore its screen and scrollback.",
+      "key" : "history.save",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Open a window when daVinci starts.",
+      "key" : "window.showOnLaunch",
+      "live" : false,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Copy text to the clipboard as soon as a mouse selection ends.",
+      "key" : "terminal.copyOnSelect",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Dim panes that do not have keyboard focus when two or more are visible.",
+      "key" : "pane.dimInactive",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : 0.45000000000000001,
+      "description" : "How far an inactive pane recedes, from 0 through 0.6.",
+      "key" : "pane.dimAmount",
+      "live" : true,
+      "max" : 0.59999999999999998,
+      "min" : 0,
+      "personOnly" : false,
+      "type" : "double"
+    },
+    {
+      "default" : "comfortable",
+      "description" : "Space between pane cards: comfortable or compact.",
+      "key" : "pane.spacing",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "comfortable",
+        "compact"
+      ]
+    },
+    {
+      "default" : true,
+      "description" : "Tint the window and Settings chrome with the active terminal theme's background.",
+      "key" : "window.tintWithTheme",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "glass",
+      "description" : "Draw pane paper as glass over the window material or as opaque paper.",
+      "key" : "pane.material",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "glass",
+        "paper"
+      ]
+    },
+    {
+      "default" : "focused",
+      "description" : "Show the pane header controls on the focused pane and hover, or on every pane.",
+      "key" : "pane.headerControls",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "focused",
+        "always"
+      ]
+    },
+    {
+      "default" : "text",
+      "description" : "Terminal cursor colour: the terminal text colour or the system accent colour.",
+      "key" : "terminal.cursor.color",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "text",
+        "accent"
+      ]
+    },
+    {
+      "default" : "block",
+      "description" : "Cursor shape: block, bar or underline.",
+      "key" : "terminal.cursor.style",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "block",
+        "bar",
+        "underline"
+      ]
+    },
+    {
+      "default" : "normal",
+      "description" : "Cursor blink speed: off, slow, normal or fast.",
+      "key" : "terminal.cursor.blink",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "off",
+        "slow",
+        "normal",
+        "fast"
+      ]
+    },
+    {
+      "default" : false,
+      "description" : "Draw the chosen cursor shape even when a program asks for another one.",
+      "key" : "terminal.cursor.forceStyle",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Lift terminal text that fails the readable-contrast floor against its own cell background.",
+      "key" : "terminal.colors.minimumContrast",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Interpret theme and program colours in Display P3 instead of sRGB.",
+      "key" : "terminal.colors.displayP3",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Hide the pointer while typing until the mouse moves.",
+      "key" : "terminal.mouse.hideWhileTyping",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "system",
+      "description" : "How ssh finds keys: system, none or custom.",
+      "key" : "ssh.agent",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "system",
+        "none",
+        "custom"
+      ]
+    },
+    {
+      "default" : "",
+      "description" : "An absolute socket path, used when ssh.agent is custom.",
+      "key" : "ssh.agentSocket",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : false,
+      "description" : "Show diagnostics in Settings > Developer.",
+      "key" : "developer.mode",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Let agents drive daVinci over the local app endpoint.",
+      "key" : "agent.endpoint",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "bool"
+    },
+    {
+      "default" : "bottom-right",
+      "description" : "Where an in-app toast sits.",
+      "key" : "notifications.position",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "enum",
+      "values" : [
+        "top-left",
+        "top-centre",
+        "top-right",
+        "bottom-left",
+        "bottom-centre",
+        "bottom-right"
+      ]
+    },
+    {
+      "default" : true,
+      "description" : "Master switch for program activity notifications.",
+      "key" : "notifications.system",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Master switch for program activity Dock badges.",
+      "key" : "notifications.badge",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Master switch for program activity sounds.",
+      "key" : "notifications.sound",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : 70,
+      "description" : "Sound volume for program activity sounds.",
+      "key" : "notifications.volume",
+      "live" : true,
+      "max" : 100,
+      "min" : 0,
+      "personOnly" : false,
+      "type" : "int"
+    },
+    {
+      "default" : false,
+      "description" : "Notify while a program reports working activity.",
+      "key" : "notifications.working.system",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Badge the Dock while a program reports working activity.",
+      "key" : "notifications.working.badge",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Play a sound while a program reports working activity.",
+      "key" : "notifications.working.sound",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "Glass",
+      "description" : "Sound name for working activity.",
+      "key" : "notifications.working.soundName",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : true,
+      "description" : "Notify while a program reports failed activity.",
+      "key" : "notifications.failed.system",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Badge the Dock while a program reports failed activity.",
+      "key" : "notifications.failed.badge",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Play a sound while a program reports failed activity.",
+      "key" : "notifications.failed.sound",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "Glass",
+      "description" : "Sound name for failed activity.",
+      "key" : "notifications.failed.soundName",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : true,
+      "description" : "Notify while a program reports done activity.",
+      "key" : "notifications.done.system",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Badge the Dock while a program reports done activity.",
+      "key" : "notifications.done.badge",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Play a sound while a program reports done activity.",
+      "key" : "notifications.done.sound",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "Glass",
+      "description" : "Sound name for done activity.",
+      "key" : "notifications.done.soundName",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : true,
+      "description" : "Show Ask daVinci's typed, spoken and on-screen features.",
+      "key" : "ask.enabled",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "bool"
+    },
+    {
+      "default" : "",
+      "description" : "Ask route such as codex, openai, anthropic, claude or local.",
+      "key" : "ask.brain",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Model name the chosen provider lists.",
+      "key" : "ask.model",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "ctrl+option+space",
+      "description" : "Hold to talk, tap to type.",
+      "key" : "ask.talkKey",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "off",
+      "description" : "How far Ask reaches beyond daVinci: off, background or drive.",
+      "key" : "ask.wholeMac",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "enum",
+      "values" : [
+        "off",
+        "background",
+        "drive"
+      ]
+    },
+    {
+      "default" : false,
+      "description" : "Show each step beside the companion's bubble.",
+      "key" : "ask.showSteps",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "The first-run welcome card has been shown.",
+      "key" : "ask.onboarded",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "",
+      "description" : "An OpenAI-compatible base URL for an API key or local server.",
+      "key" : "ask.baseURL",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Fast or balanced effort for the brain.",
+      "key" : "ask.thinking",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Speech engine name such as apple, local or cloud.",
+      "key" : "ask.voice.engine",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "BCP 47 language for speech recognition.",
+      "key" : "ask.voice.language",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "URL of a local speech server when that engine is chosen.",
+      "key" : "ask.voice.serverURL",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : false,
+      "description" : "Say Ask's replies aloud with the system voice.",
+      "key" : "ask.speakReplies",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Turn on Live mode, which sends voice and screen to the provider.",
+      "key" : "ask.live.enabled",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "bool"
+    },
+    {
+      "default" : "",
+      "description" : "Realtime provider for Live mode.",
+      "key" : "ask.live.provider",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Realtime model for Live mode.",
+      "key" : "ask.live.model",
+      "live" : true,
+      "personOnly" : true,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Answer card text size such as regular or large.",
+      "key" : "ask.answer.textSize",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Pointer colour name from the system colours.",
+      "key" : "ask.companion.color",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "",
+      "description" : "Companion pointer speed: fast, normal or off.",
+      "key" : "ask.companion.speed",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : 0,
+      "description" : "Extra seconds a companion bubble stays visible.",
+      "key" : "ask.bubble.dwell",
+      "live" : true,
+      "max" : 60,
+      "min" : 0,
+      "personOnly" : false,
+      "type" : "double"
+    },
+    {
+      "default" : "claude {task}",
+      "description" : "Command line for an agent; {task} is shell-quoted.",
+      "key" : "agents.claude.command",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "codex {task}",
+      "description" : "Command line for an agent; {task} is shell-quoted.",
+      "key" : "agents.codex.command",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : "opencode --prompt {task}",
+      "description" : "Command line for an agent; {task} is shell-quoted.",
+      "key" : "agents.opencode.command",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    }
+  ],
+  "version" : 1
+}

@@ -380,422 +380,67 @@ public enum ConfigLoader {
             let rawValue = String(line[line.index(after: equals)...])
             let value = stripComment(rawValue).trimmingCharacters(in: .whitespaces)
 
-            switch key {
-            case "appearance":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let mode = AppearanceMode(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "appearance must be \"system\", \"light\" or \"dark\""
-                    )
-                }
-                config.appearance = mode
-
-            case "window.restoreFrames":
-                config.restoreWindowFrames = try boolean(value, key: key, line: lineNumber)
-
-            case "terminal.font.family":
-                let family = try string(value, key: key, line: lineNumber)
-                guard family.utf8.count <= maxFontFamilyBytes else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.family is longer than \(maxFontFamilyBytes) bytes"
-                    )
-                }
-                guard !family.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.family contains a control character"
-                    )
-                }
-                config.terminalFontFamily = family
-
-            case "terminal.font.size":
-                guard let size = Double(value), size.isFinite, (8.0...72.0).contains(size) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.size must be a number from 8 through 72"
-                    )
-                }
-                config.terminalFontSize = size
-
-            case "terminal.font.weight":
-                config.terminalFontWeight = try fontWeight(value, key: key, line: lineNumber)
-
-            case "terminal.font.style":
-                let style = try string(value, key: key, line: lineNumber)
-                guard style.utf8.count <= maxFontFamilyBytes else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.style is longer than \(maxFontFamilyBytes) bytes"
-                    )
-                }
-                guard !style.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.style contains a control character"
-                    )
-                }
-                config.terminalFontStyle = style
-
-            case "terminal.font.lineHeight":
-                guard let percent = Double(value), percent.isFinite,
-                      (Double(TerminalLineHeight.minimumPercent)...Double(TerminalLineHeight.maximumPercent)).contains(percent)
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.lineHeight must be a number from -20 through 100"
-                    )
-                }
-                config.terminalFontLineHeight = percent
-
-            case "terminal.font.thickness":
-                guard let thickness = Double(value), thickness.isFinite else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.font.thickness must be a number from 60 through 140"
-                    )
-                }
-                config.terminalFontThickness = Double(
-                    TerminalFontThickness.clamped(CGFloat(thickness))
-                )
-
-            case "theme.light":
-                config.themeLight = try themeName(value, key: key, line: lineNumber)
-
-            case "theme.dark":
-                config.themeDark = try themeName(value, key: key, line: lineNumber)
-
-            case "history.save":
-                config.historySave = try boolean(value, key: key, line: lineNumber)
-
-            case "window.showOnLaunch":
-                config.showWindowOnLaunch = try boolean(value, key: key, line: lineNumber)
-
-            case "terminal.copyOnSelect":
-                config.copyOnSelect = try boolean(value, key: key, line: lineNumber)
-
-            case "pane.dimInactive":
-                config.paneDimInactive = try boolean(value, key: key, line: lineNumber)
-
-            case "pane.dimAmount":
-                guard let amount = Double(value), amount.isFinite,
-                      AppConfig.paneDimAmountRange.contains(amount)
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "pane.dimAmount must be a number from 0 through 0.6"
-                    )
-                }
-                config.paneDimAmount = amount
-
-            case "pane.spacing":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let spacing = PaneSpacing(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "pane.spacing must be \"comfortable\" or \"compact\""
-                    )
-                }
-                config.paneSpacing = spacing
-
-            case "window.tintWithTheme":
-                config.tintWithTheme = try boolean(value, key: key, line: lineNumber)
-
-            case "pane.material":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let material = PaneMaterial(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "pane.material must be \"glass\" or \"paper\""
-                    )
-                }
-                config.paneMaterial = material
-                sawPaneMaterial = true
-
-            case "pane.headerControls":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let mode = PaneHeaderControls(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "pane.headerControls must be \"focused\" or \"always\""
-                    )
-                }
-                config.paneHeaderControls = mode
-
-            case "pane.translucent":
+            if key == "pane.translucent" {
                 // The pre-v2 key. An explicit pane.material line always wins,
                 // in either order; existing files keep their meaning.
-                let translucent = try boolean(value, key: key, line: lineNumber)
+                let translucent = try booleanValue(value, key: key, line: lineNumber)
                 if !sawPaneMaterial {
                     config.paneMaterial = translucent ? .glass : .paper
                 }
-
-            case "terminal.cursor.color":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let mode = CursorColorMode(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.cursor.color must be \"text\" or \"accent\""
-                    )
-                }
-                config.cursorColor = mode
-
-            case "terminal.cursor.style":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let style = TerminalCursorStyle(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "terminal.cursor.style must be \"block\", \"bar\" or \"underline\""
-                    )
-                }
-                config.cursorStyle = style
-
-            case "terminal.cursor.blink":
-                // The old spelling is a boolean; the new one names a speed.
-                if value.hasPrefix("\"") {
-                    let name = try string(value, key: key, line: lineNumber)
-                    guard let speed = TerminalCursorBlinkSpeed(rawValue: name) else {
-                        throw ConfigError(
-                            line: lineNumber,
-                            reason: "terminal.cursor.blink must be \"off\", \"slow\", \"normal\" or \"fast\""
-                        )
-                    }
-                    config.cursorBlinkSpeed = speed
-                } else {
-                    config.cursorBlink = try boolean(value, key: key, line: lineNumber)
-                }
-
-            case "terminal.cursor.forceStyle":
-                config.cursorForceStyle = try boolean(value, key: key, line: lineNumber)
-
-            case "terminal.colors.minimumContrast":
-                config.minimumTextContrast = try boolean(value, key: key, line: lineNumber)
-
-            case "terminal.colors.displayP3":
-                config.displayP3 = try boolean(value, key: key, line: lineNumber)
-
-            case "terminal.mouse.hideWhileTyping":
-                config.hideMouseWhileTyping = try boolean(value, key: key, line: lineNumber)
-
-            case "ssh.agent":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let choice = SSHAgentChoice(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "ssh.agent must be \"system\", \"none\" or \"custom\""
-                    )
-                }
-                config.sshAgent = choice
-
-            case "ssh.agentSocket":
-                let path = try string(value, key: key, line: lineNumber)
-                guard path.isEmpty || SSHAgentEnvironment.isValidSocketPath(path) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "ssh.agentSocket must be an absolute socket path"
-                    )
-                }
-                config.sshAgentSocket = path
-
-            case "developer.mode":
-                config.developerMode = try boolean(value, key: key, line: lineNumber)
-
-            case "agent.endpoint":
-                config.agentEndpoint = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.enabled":
-                config.ask.enabled = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.brain":
-                config.ask.brain = try shortString(value, key: key, line: lineNumber, limit: 128)
-
-            case "ask.model":
-                config.ask.model = try shortString(value, key: key, line: lineNumber, limit: 256)
-
-            case "ask.talkKey":
-                config.ask.talkKey = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.wholeMac":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let mode = AskWholeMacMode(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "ask.wholeMac must be \"off\", \"background\" or \"drive\""
-                    )
-                }
-                config.ask.wholeMac = mode
-
-            case "ask.showSteps":
-                config.ask.showSteps = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.onboarded":
-                config.ask.onboarded = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.baseURL":
-                config.ask.baseURL = try shortString(value, key: key, line: lineNumber, limit: 2048)
-
-            case "ask.thinking":
-                config.ask.thinking = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.voice.engine":
-                config.ask.voiceEngine = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.voice.language":
-                config.ask.voiceLanguage = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.voice.serverURL":
-                config.ask.voiceServerURL = try shortString(value, key: key, line: lineNumber, limit: 2048)
-
-            case "ask.speakReplies":
-                config.ask.speakReplies = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.live.enabled":
-                config.ask.liveEnabled = try boolean(value, key: key, line: lineNumber)
-
-            case "ask.live.provider":
-                config.ask.liveProvider = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.live.model":
-                config.ask.liveModel = try shortString(value, key: key, line: lineNumber, limit: 256)
-
-            case "ask.answer.textSize":
-                config.ask.answerTextSize = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.companion.color":
-                config.ask.companionColor = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.companion.speed":
-                config.ask.companionSpeed = try shortString(value, key: key, line: lineNumber, limit: 64)
-
-            case "ask.bubble.dwell":
-                guard let dwell = Double(value), dwell.isFinite, (0.0...60.0).contains(dwell) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "ask.bubble.dwell must be a number from 0 through 60"
-                    )
-                }
-                config.ask.bubbleDwell = dwell
-
-            case "notifications.position":
-                let name = try string(value, key: key, line: lineNumber)
-                guard let position = ToastPosition(rawValue: name) else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "notifications.position must name a screen corner such as \"bottom-right\""
-                    )
-                }
-                config.notifications.position = position
-
-            case "notifications.system":
-                config.notifications.systemNotifications = try boolean(value, key: key, line: lineNumber)
-
-            case "notifications.badge":
-                config.notifications.dockBadge = try boolean(value, key: key, line: lineNumber)
-
-            case "notifications.sound":
-                config.notifications.sounds = try boolean(value, key: key, line: lineNumber)
-
-            case "notifications.volume":
-                guard let volume = Double(value), volume.isFinite,
-                      volume.rounded() == volume, (0...100).contains(volume)
-                else {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "notifications.volume must be a whole number from 0 through 100"
-                    )
-                }
-                config.notifications.setVolume(Int(volume))
-
-            default:
-                if let (state, channel) = Self.activityKey(key) {
-                    let enabled = try boolean(value, key: key, line: lineNumber)
-                    var channels = config.notifications.channels(for: state)
-                    channels.set(channel, to: enabled)
-                    config.notifications.setChannels(channels, for: state)
-                    break
-                }
-                if let state = Self.activitySoundKey(key) {
-                    let name = try string(value, key: key, line: lineNumber)
-                    var channels = config.notifications.channels(for: state)
-                    channels.soundName = name
-                    config.notifications.setChannels(channels, for: state)
-                    break
-                }
-                if key.hasPrefix("agents.") && key.hasSuffix(".command") {
-                    let name = String(
-                        key.dropFirst("agents.".count).dropLast(".command".count)
-                    )
-                    guard !name.isEmpty else {
-                        throw ConfigError(
-                            line: lineNumber,
-                            reason: "agents.<name>.command needs an agent name"
-                        )
-                    }
-                    let command = try string(value, key: key, line: lineNumber)
-                    guard !command.isEmpty else {
-                        throw ConfigError(
-                            line: lineNumber,
-                            reason: "\(key) must not be empty"
-                        )
-                    }
-                    config.agentCommands[name] = command
-                    break
-                }
-                guard key.hasPrefix("shortcut.") else {
-                    throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
-                }
-                let name = String(key.dropFirst("shortcut.".count))
-                guard let action = ShortcutAction(rawValue: name) else {
-                    throw ConfigError(line: lineNumber, reason: "unknown action \"\(name)\"")
-                }
-                let binding: ShortcutBinding?
-                do {
-                    binding = try ShortcutFile.binding(from: value)
-                } catch let error as ShortcutBindingError {
-                    throw ConfigError(
-                        line: lineNumber,
-                        reason: "shortcut.\(name) \(error.description)"
-                    )
-                }
-                let load = shortcuts.applying([
-                    ShortcutOverride(line: lineNumber, action: action, binding: binding)
-                ])
-                if let error = load.errors.first {
-                    throw ConfigError(line: lineNumber, reason: error.reason)
-                }
-                shortcuts = load.registry
+                continue
             }
+            if let entry = ConfigSchema.entry(for: key) {
+                try entry.apply(&config, value, key, lineNumber)
+                if key == "pane.material" { sawPaneMaterial = true }
+                continue
+            }
+            if key.hasPrefix("agents.") && key.hasSuffix(".command") {
+                let name = String(
+                    key.dropFirst("agents.".count).dropLast(".command".count)
+                )
+                guard !name.isEmpty else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "agents.<name>.command needs an agent name"
+                    )
+                }
+                let command = try stringValue(value, key: key, line: lineNumber)
+                guard !command.isEmpty else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "\(key) must not be empty"
+                    )
+                }
+                config.agentCommands[name] = command
+                continue
+            }
+            guard key.hasPrefix("shortcut.") else {
+                throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
+            }
+            let name = String(key.dropFirst("shortcut.".count))
+            guard let action = ShortcutAction(rawValue: name) else {
+                throw ConfigError(line: lineNumber, reason: "unknown action \"\(name)\"")
+            }
+            let binding: ShortcutBinding?
+            do {
+                binding = try ShortcutFile.binding(from: value)
+            } catch let error as ShortcutBindingError {
+                throw ConfigError(
+                    line: lineNumber,
+                    reason: "shortcut.\(name) \(error.description)"
+                )
+            }
+            let load = shortcuts.applying([
+                ShortcutOverride(line: lineNumber, action: action, binding: binding)
+            ])
+            if let error = load.errors.first {
+                throw ConfigError(line: lineNumber, reason: error.reason)
+            }
+            shortcuts = load.registry
         }
 
         config.shortcuts = shortcuts
         return config
-    }
-
-    /// `notifications.<state>.<channel>` keeps one table per state, as the
-    /// nested TOML spelling would in a full parser.
-    private static func activityKey(_ key: String) -> (ActivityState, ActivityChannel)? {
-        let parts = key.split(separator: ".").map(String.init)
-        guard parts.count == 3, parts[0] == "notifications",
-              let state = ActivityState(rawValue: parts[1])
-        else { return nil }
-        switch parts[2] {
-        case "system": return (state, .systemNotification)
-        case "badge": return (state, .dockBadge)
-        case "sound": return (state, .sound)
-        default: return nil
-        }
-    }
-
-    private static func activitySoundKey(_ key: String) -> ActivityState? {
-        let parts = key.split(separator: ".").map(String.init)
-        guard parts.count == 3, parts[0] == "notifications",
-              parts[2] == "soundName",
-              let state = ActivityState(rawValue: parts[1])
-        else { return nil }
-        return state
     }
 
     private static func isValidKey(_ key: String) -> Bool {
@@ -819,10 +464,10 @@ public enum ConfigLoader {
 
     /// A whole number from 1 through 1000, or a quoted string: empty for the
     /// face's own weight, or a name older files wrote.
-    private static func fontWeight(_ value: String, key: String, line: Int) throws -> TerminalFontWeight {
+    static func fontWeight(_ value: String, key: String, line: Int) throws -> TerminalFontWeight {
         let reason = "\(key) must be a whole number from 1 through 1000, or \"\""
         if value.hasPrefix("\"") {
-            let text = try string(value, key: key, line: line)
+            let text = try stringValue(value, key: key, line: line)
             if text.isEmpty { return .automatic }
             if let legacy = TerminalFontWeight(legacyName: text) { return legacy }
             throw ConfigError(line: line, reason: reason)
@@ -833,13 +478,13 @@ public enum ConfigLoader {
         return TerminalFontWeight(number)
     }
 
-    private static func shortString(
+    static func shortString(
         _ value: String,
         key: String,
         line: Int,
         limit: Int
     ) throws -> String {
-        let text = try string(value, key: key, line: line)
+        let text = try stringValue(value, key: key, line: line)
         guard text.utf8.count <= limit else {
             throw ConfigError(line: line, reason: "\(key) is longer than \(limit) bytes")
         }
@@ -850,7 +495,7 @@ public enum ConfigLoader {
         return text
     }
 
-    private static func boolean(_ value: String, key: String, line: Int) throws -> Bool {
+    static func booleanValue(_ value: String, key: String, line: Int) throws -> Bool {
         switch value {
         case "true": return true
         case "false": return false
@@ -859,7 +504,7 @@ public enum ConfigLoader {
         }
     }
 
-    private static func string(_ value: String, key: String, line: Int) throws -> String {
+    static func stringValue(_ value: String, key: String, line: Int) throws -> String {
         guard value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") else {
             throw ConfigError(line: line, reason: "\(key) must be a quoted string")
         }
@@ -890,24 +535,6 @@ public enum ConfigLoader {
             throw ConfigError(line: line, reason: "\(key) ends with an incomplete escape")
         }
         return result
-    }
-
-    /// A theme name is a display string, not a path. The file may name a
-    /// custom theme that is added later, so existence is checked when the
-    /// library loads, not here.
-    private static func themeName(_ value: String, key: String, line: Int) throws -> String {
-        let name = try string(value, key: key, line: line)
-        guard !name.isEmpty else {
-            throw ConfigError(line: line, reason: "\(key) must not be empty")
-        }
-        guard name.utf8.count <= 128 else {
-            throw ConfigError(line: line, reason: "\(key) is longer than 128 bytes")
-        }
-        guard !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
-        else {
-            throw ConfigError(line: line, reason: "\(key) contains a control character")
-        }
-        return name
     }
 
     private static func stripComment(_ value: String) -> String {
