@@ -37,10 +37,13 @@ public final class AskSession {
     /// Cancel the current request and release anything it holds.
     public func stop() {
         state = .stopped
+        AskPanelState.shared.noteStopped()
     }
 
     /// Open the typed Ask surface at the pointer. Wired to the `ask` action.
-    public func openTyped() {}
+    public func openTyped() {
+        AskPanelController.shared.openTyped()
+    }
 }
 
 /// One turn sent to a brain provider.

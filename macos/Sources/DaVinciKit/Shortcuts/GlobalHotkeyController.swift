@@ -7,8 +7,13 @@ import Carbon.HIToolbox
 /// public, needs no accessibility trust and leaves no event tap behind.
 @MainActor
 public final class GlobalHotkeyController {
+    /// The one controller the app registers hot keys through, so a second
+    /// Carbon handler cannot replace the first's callback.
+    public static let shared = GlobalHotkeyController()
+
     /// The four-character signature that marks our hot keys.
     private static let signature: OSType = 0x6461_5669
+    private static let holdID: UInt32 = UInt32.max
 
     /// Runs on the main thread from the Carbon event target, so it can hop
     /// into the main actor and perform the action.
@@ -16,6 +21,11 @@ public final class GlobalHotkeyController {
 
     public private(set) var registered: [GlobalShortcutAction: ShortcutBinding] = [:]
     public var onAction: ((GlobalShortcutAction) -> Void)?
+    /// A held key outside the global shortcuts, such as Ask's talk key. True
+    /// when the key went down and false when it came up.
+    public var onHold: ((Bool) -> Void)?
+
+    private var holdRef: EventHotKeyRef?
 
     private var refs: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
@@ -52,8 +62,33 @@ public final class GlobalHotkeyController {
         }
     }
 
+    /// Registers one press-and-release chord beside the global shortcuts.
+    /// Carbon reports both edges, so the caller can tell a hold from a tap.
+    @discardableResult
+    public func registerHold(_ binding: ShortcutBinding) -> Bool {
+        unregisterHold()
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(binding.key.keyCode),
+            Self.carbonModifiers(binding.modifiers),
+            EventHotKeyID(signature: Self.signature, id: Self.holdID),
+            GetApplicationEventTarget(),
+            0,
+            &ref
+        )
+        guard status == noErr, let ref else { return false }
+        holdRef = ref
+        return true
+    }
+
+    public func unregisterHold() {
+        if let holdRef { UnregisterEventHotKey(holdRef) }
+        holdRef = nil
+    }
+
     /// Gives every chord back to the system, such as at quit.
     public func stop() {
+        unregisterHold()
         unregisterAll()
     }
 
@@ -79,15 +114,21 @@ public final class GlobalHotkeyController {
 
     private func installHandler() {
         guard handler == nil else { return }
-        var spec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var specs = [
+            EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyPressed)
+            ),
+            EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyReleased)
+            ),
+        ]
         InstallEventHandler(
             GetApplicationEventTarget(),
             Self.callback,
-            1,
-            &spec,
+            specs.count,
+            &specs,
             nil,
             &handler
         )
@@ -106,13 +147,17 @@ public final class GlobalHotkeyController {
             &id
         )
         guard status == noErr else { return OSStatus(eventNotHandledErr) }
+        let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
         MainActor.assumeIsolated {
-            guard let controller = active,
-                  let action = controller.actionsByID[id.id]
-            else { return }
+            guard let controller = active else { return }
             // A Settings recorder owns the next chord; the system hot key
             // stays registered but does not fire while the recorder listens.
             guard !ShortcutRecordingSession.isActive else { return }
+            if id.id == GlobalHotkeyController.holdID, controller.holdRef != nil {
+                controller.onHold?(pressed)
+                return
+            }
+            guard pressed, let action = controller.actionsByID[id.id] else { return }
             controller.onAction?(action)
         }
         return noErr
