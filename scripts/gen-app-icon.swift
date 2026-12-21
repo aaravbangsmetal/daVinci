@@ -276,17 +276,29 @@ do {
 }
 writePNG(layerImage, to: assetsDirectory.appendingPathComponent("mark.png"))
 
+// Specializations, not a plain fill, keep the tile #FFFFFF and the mark
+// #2A2A2A in light, dark and tinted appearances; a plain fill or layer colour
+// would win and the system would derive a dark tile in dark mode.
+let tileFill = "{ \"solid\" : \"extended-srgb:1.00000,1.00000,1.00000,1.00000\" }"
+let markFill = "{ \"solid\" : \"extended-srgb:0.16471,0.16471,0.16471,1.00000\" }"
 let iconJSON = """
 {
-  "fill" : {
-    "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000"
-  },
+  "fill-specializations" : [
+    { "value" : \(tileFill) },
+    { "appearance" : "dark", "value" : \(tileFill) },
+    { "appearance" : "tinted", "value" : \(tileFill) }
+  ],
   "groups" : [
     {
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "mark.png"
+          "image-name" : "mark.png",
+          "fill-specializations" : [
+            { "value" : \(markFill) },
+            { "appearance" : "dark", "value" : \(markFill) },
+            { "appearance" : "tinted", "value" : \(markFill) }
+          ]
         }
       ]
     }
