@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Summarise an Animation Hitches trace of the daVinci app as frame times.
+
+Usage:
+  scripts/motion-trace-report <trace.trace> [--key LABEL@UPTIME_NS | --key LABEL:SECONDS]... [--json]
+  scripts/motion-trace-report --tables <dir> [--key ...]... [--json]
+
+With a .trace bundle it exports the tables it needs with `xcrun xctrace
+export` into <trace>.tables/. With --tables it reads XML files that were
+exported already: hitches.xml, hitches-frame-lifetimes.xml,
+device-display-info.xml and time-info.xml, named after their schema.
+
+Frames are the display swaps from hitches-frame-lifetimes; each one is shown
+at start + duration. The table is per display, not per process, so keep other
+windows still while recording. Frames closer together than 100 ms form a
+burst. Each --key LABEL@UPTIME_NS is a key press stamped with
+CLOCK_UPTIME_RAW, the clock behind mach_absolute_time; time-info gives the
+trace's epoch on that clock, so the press lands on the trace's own timeline.
+The report measures the largest burst that starts within 2 s after each press,
+over its first 0.5 s (the 240 ms structural spring plus settling, so a pane
+that keeps redrawing afterwards does not count), and prints the delay, which
+includes osascript delivering the key. --key LABEL:SECONDS gives a press in
+trace time instead, to read an older run again. Without --key every burst is
+listed. Inside a burst an interval longer than 1.5 refresh periods
+counts its missed vsyncs as dropped frames. Hitches are the ones Instruments
+reports for the process, matched to the burst they fall in.
+"""
+
+import json
+import os
+import statistics
+import subprocess
+import sys
+import xml.etree.ElementTree as ElementTree
+
+IDLE_GAP_NS = 100_000_000  # A pause this long between frames ends a burst.
+SEARCH_NS = 2_000_000_000  # How long after its key press an animation may start.
+ANIMATION_NS = 500_000_000  # The 240 ms structural spring plus settling; later redraws are not it.
+SCHEMAS = ("hitches", "hitches-frame-lifetimes", "device-display-info", "time-info")
+
+
+def die(message: str) -> "NoReturn":
+    print(f"motion-trace-report: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def export_tables(trace: str) -> str:
+    out = trace.rstrip("/") + ".tables"
+    os.makedirs(out, exist_ok=True)
+    for schema in SCHEMAS:
+        xpath = f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"]'
+        # xctrace sometimes fails an export with an internal error that a
+        # second attempt does not repeat.
+        for attempt in (1, 2):
+            with open(os.path.join(out, f"{schema}.xml"), "wb") as handle:
+                result = subprocess.run(
+                    ["xcrun", "xctrace", "export", "--input", trace, "--xpath", xpath],
+                    stdout=handle,
+                    stderr=subprocess.PIPE,
+                )
+            if result.returncode == 0:
+                break
+            if attempt == 2:
+                die(f"xctrace export {schema} failed: {result.stderr.decode().strip()}")
+    return out
+
+
+def load_table(path: str) -> list:
+    """Rows as {mnemonic: (text, fmt)}, with xctrace's id/ref sharing resolved."""
+    if not os.path.exists(path):
+        die(f"missing table {path}")
+    root = ElementTree.parse(path).getroot()
+    schema = root.find(".//schema")
+    if schema is None:
+        return []
+    columns = [col.findtext("mnemonic") for col in schema.findall("col")]
+    shared = {}
+    rows = []
+    for row in root.iter("row"):
+        values = {}
+        for column, cell in zip(columns, list(row)):
+            if "ref" in cell.attrib:
+                cell = shared.get(cell.attrib["ref"], cell)
+            elif "id" in cell.attrib:
+                shared[cell.attrib["id"]] = cell
+            if cell.tag == "sentinel":
+                values[column] = None
+            else:
+                values[column] = ((cell.text or "").strip(), cell.attrib.get("fmt", ""))
+            # Nested values (a process's pid) can be referenced later too.
+            for child in cell.iter():
+                if child is not cell and "id" in child.attrib:
+                    shared[child.attrib["id"]] = child
+        rows.append(values)
+    return rows
+
+
+def number(value) -> int:
+    return int(value[0]) if value and value[0] else 0
+
+
+def percentile(values: list, fraction: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    index = min(len(ordered) - 1, max(0, round(fraction * (len(ordered) - 1))))
+    return ordered[index]
+
+
+def ms(nanoseconds: float) -> float:
+    return round(nanoseconds / 1_000_000, 2)
+
+
+def report(tables: str, process: str, keys: list) -> dict:
+    display = load_table(os.path.join(tables, "device-display-info.xml"))
+    refresh = 60
+    display_name = "unknown display"
+    for row in display:
+        if row.get("is-main-display") and row["is-main-display"][0] == "1":
+            refresh = number(row.get("max-refresh-rate")) or refresh
+            display_name = row["device-name"][1] if row.get("device-name") else display_name
+    period = 1_000_000_000 / refresh
+
+    epoch_ns = None
+    needs_epoch = any(absolute for _, _, absolute in keys)
+    for row in load_table(os.path.join(tables, "time-info.xml")) if needs_epoch else []:
+        if row.get("mabs-epoch") and row.get("timebase-info"):
+            numer, _, denom = row["timebase-info"][1].partition("/")
+            epoch_ns = int(row["mabs-epoch"][0]) * int(numer) // int(denom or 1)
+    if needs_epoch and epoch_ns is None:
+        die("time-info has no run epoch; cannot place the key presses")
+    windows = [(label, at - epoch_ns if absolute else at) for label, at, absolute in keys]
+
+    frames = sorted(
+        number(row["start"]) + number(row["duration"])
+        for row in load_table(os.path.join(tables, "hitches-frame-lifetimes.xml"))
+        if row.get("start")
+    )
+    hitches = [
+        {
+            "at_ms": ms(number(row["start"])),
+            "duration_ms": ms(number(row["duration"])),
+            "issue": row["narrative-description"][0] if row.get("narrative-description") else "",
+        }
+        for row in load_table(os.path.join(tables, "hitches.xml"))
+        if row.get("process") and row["process"][1].startswith(f"{process} (")
+    ]
+
+    bursts = []
+    for shown in frames:
+        if bursts and shown - bursts[-1][-1] < IDLE_GAP_NS:
+            bursts[-1].append(shown)
+        else:
+            bursts.append([shown])
+    bursts = [b for b in bursts if len(b) >= 3]  # A lone redraw is not an animation.
+
+    if windows:
+        groups = []
+        for label, at in windows:
+            candidates = [b for b in bursts if at <= b[0] <= at + SEARCH_NS]
+            chosen = max(candidates, key=len) if candidates else []
+            chosen = [f for f in chosen if f - chosen[0] <= ANIMATION_NS]
+            groups.append((label, chosen, at))
+    else:
+        groups = [(f"burst {i + 1}", b, b[0]) for i, b in enumerate(bursts)]
+
+    summaries = []
+    for label, group, anchor in groups:
+        intervals = [b - a for a, b in zip(group, group[1:])]
+        if not intervals:
+            summaries.append({"label": label, "at_ms": ms(anchor), "frames": len(group)})
+            continue
+        dropped = sum(max(0, round(gap / period) - 1) for gap in intervals if gap > 1.5 * period)
+        start, end = group[0], group[-1]
+        inside = [h for h in hitches if start - IDLE_GAP_NS <= h["at_ms"] * 1_000_000 <= end]
+        summaries.append(
+            {
+                "label": label,
+                "at_ms": ms(anchor),
+                "starts_ms": ms(start),
+                "delay_ms": ms(start - anchor),
+                "span_ms": ms(end - start),
+                "frames": len(group),
+                "median_interval_ms": ms(statistics.median(intervals)),
+                "p95_interval_ms": ms(percentile(intervals, 0.95)),
+                "max_interval_ms": ms(max(intervals)),
+                "dropped_frames": dropped,
+                "hitches": len(inside),
+                "hitch_time_ms": round(sum(h["duration_ms"] for h in inside), 2),
+            }
+        )
+
+    return {
+        "display": display_name,
+        "refresh_hz": refresh,
+        "frame_budget_ms": ms(period),
+        "process": process,
+        "frames": len(frames),
+        "windows": summaries,
+        "hitches": hitches,
+    }
+
+
+def print_markdown(result: dict) -> None:
+    print(
+        f"{result['display']}, {result['refresh_hz']} Hz "
+        f"(budget {result['frame_budget_ms']} ms); process {result['process']}; "
+        f"{result['frames']} app frames"
+    )
+    print()
+    print("| action | key at | burst at | span | frames | median | p95 | max | dropped | hitches (time) |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for burst in result["windows"]:
+        if "span_ms" not in burst:
+            print(f"| {burst['label']} | {burst['at_ms'] / 1000:.3f} s | no burst | | {burst['frames']} | | | | | |")
+            continue
+        print(
+            f"| {burst['label']} | {burst['at_ms'] / 1000:.3f} s | {burst['starts_ms'] / 1000:.3f} s "
+            f"| {burst['span_ms']:.0f} ms | {burst['frames']} "
+            f"| {burst['median_interval_ms']:.2f} ms | {burst['p95_interval_ms']:.2f} ms "
+            f"| {burst['max_interval_ms']:.2f} ms | {burst['dropped_frames']} "
+            f"| {burst['hitches']} ({burst['hitch_time_ms']:.1f} ms) |"
+        )
+    print()
+    print(f"Hitches reported for {result['process']}: {len(result['hitches'])}")
+    for hitch in result["hitches"]:
+        issue = f" — {hitch['issue']}" if hitch["issue"] else ""
+        print(f"- {hitch['at_ms'] / 1000:.3f} s: {hitch['duration_ms']:.2f} ms{issue}")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    process = "daVinci"
+    as_json = False
+    tables = None
+    trace = None
+    keys = []
+    while args:
+        arg = args.pop(0)
+        if arg == "--process" and args:
+            process = args.pop(0)
+        elif arg == "--json":
+            as_json = True
+        elif arg == "--key" and args:
+            value = args.pop(0)
+            if "@" in value:
+                label, _, uptime = value.rpartition("@")
+                if not uptime.isdigit():
+                    die(f"--key wants LABEL@UPTIME_NS or LABEL:SECONDS, got {value}")
+                keys.append((label or "key", int(uptime), True))
+            else:
+                label, _, seconds = value.rpartition(":")
+                try:
+                    keys.append((label or "key", round(float(seconds) * 1_000_000_000), False))
+                except ValueError:
+                    die(f"--key wants LABEL@UPTIME_NS or LABEL:SECONDS, got {value}")
+        elif arg == "--tables" and args:
+            tables = args.pop(0)
+        elif arg in ("-h", "--help"):
+            print(__doc__.strip())
+            return
+        elif trace is None and not arg.startswith("-"):
+            trace = arg
+        else:
+            die(f"unknown argument {arg}")
+    if tables is None:
+        if trace is None:
+            die("usage: scripts/motion-trace-report <trace.trace> | --tables <dir>")
+        tables = export_tables(trace)
+    result = report(tables, process, keys)
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print_markdown(result)
+
+
+if __name__ == "__main__":
+    main()
