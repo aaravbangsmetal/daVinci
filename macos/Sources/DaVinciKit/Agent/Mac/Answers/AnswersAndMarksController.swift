@@ -261,6 +261,16 @@ public final class AnswersAndMarksController: NSObject, AskSurfaces {
         confirmations[id]?.question
     }
 
+    public func answerText(forID id: String) -> String? {
+        cards[id]?.markdown
+    }
+
+    public func currentSizeName(forID id: String) -> String? {
+        guard let card = cards[id] else { return nil }
+        let name = (card.sizeOverride ?? card.defaultSize).lowercased()
+        return ["small", "regular", "large", "xlarge"].contains(name) ? name : "regular"
+    }
+
     public var isFollowingMarksWindow: Bool { marks.isFollowingWindow }
 
     public func refreshMarksWindow() {
