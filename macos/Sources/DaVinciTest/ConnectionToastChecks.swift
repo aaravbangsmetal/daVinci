@@ -21,6 +21,7 @@ enum ConnectionToastChecks {
         stateChecks(check)
         stackingChecks(check)
         failureFlowChecks(check)
+        remoteDropChecks(check)
     }
 
     private static func appearanceChecks(_ check: (String, Bool) -> Void) {
@@ -488,6 +489,83 @@ enum ConnectionToastChecks {
         ConnectionToast.dismiss(host: "build-mac.local", in: anchor)
         _ = waitUntil { ConnectionToast.toasts(in: anchor).isEmpty }
         anchor.orderOut(nil)
+    }
+
+    private static func remoteDropChecks(_ check: (String, Bool) -> Void) {
+        guard let host = MachineHost(rawValue: "guest;invalid@build-mac.local") else {
+            check("toast drop: the test host parses", false)
+            return
+        }
+        guard let session = try? TerminalWindowSession(endpoint: .remote(host)) else {
+            check("toast drop: remote session initializes", false)
+            return
+        }
+        let window = anchorWindow()
+        session.attach(to: window)
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            ConnectionToast.dismiss(host: host.displayName, in: window)
+            _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
+            window.orderOut(nil)
+        }
+
+        var states: [MachineConnectionState] = []
+        session.onConnectionStateChange = { states.append($0) }
+
+        session.handleConnectionState(isConnected: true)
+        session.handleConnectionState(isConnected: false)
+
+        let dropToast = ConnectionToast.toasts(in: window).first
+        check(
+            "toast drop: established remote drop shows a failure toast in its window",
+            dropToast != nil
+                && dropToast?.host == host.displayName
+                && dropToast?.title == "Can't reach \(host.displayName)"
+                && dropToast?.showsRetry == true
+                && dropToast?.showsClose == true
+                && window.isVisible
+        )
+        check(
+            "toast drop: remote drop reports disconnected state once",
+            states == [.disconnected(reason: .network)]
+        )
+
+        // Recovery clears the failure toast and restores connected state.
+        session.handleConnectionState(isConnected: true)
+        _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
+        check(
+            "toast drop: recovery dismisses the toast and restores connected state",
+            ConnectionToast.toasts(in: window).isEmpty
+                && states.last == .connected
+        )
+
+        // Direct remote interruption normalises the SSH cause via connectionReason.
+        session.presentFailure(.interrupted(detail: "ssh: Connection refused"))
+        let reasonToast = ConnectionToast.toasts(in: window).first
+        check(
+            "toast drop: remote failure normalises the SSH reason",
+            reasonToast?.title == "Can't reach \(host.displayName)"
+                && reasonToast?.reason == "The connection was refused."
+        )
+
+        // Retry updates the toast in place to connecting without closing the window.
+        reasonToast?.performRetry()
+        check(
+            "toast drop: Retry turns the toast into connecting in place",
+            reasonToast?.isConnecting == true
+                && ConnectionToast.toasts(in: window).count == 1
+                && window.isVisible
+        )
+        _ = waitUntil(timeout: 8) {
+            ConnectionToast.toasts(in: window).contains {
+                $0.host == host.displayName && !$0.isConnecting
+            }
+        }
+        check(
+            "toast drop: a failed retry keeps the remote window open with a failure toast",
+            window.isVisible
+                && ConnectionToast.toasts(in: window).first?.title == "Can't reach \(host.displayName)"
+        )
     }
 
     private static func visibleBoundWindows(_ controller: MachineWorkspaceController) -> Int {

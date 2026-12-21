@@ -324,6 +324,18 @@ public final class TerminalWindowSession: NSObject {
     /// True after the daemon connection first reached ready, so a later drop
     /// is a change of state rather than the first attempt.
     private var didSeeConnected = false
+    /// True while a previously connected session is in a dropped state, so the
+    /// disconnect and recovery transitions are reported once each.
+    private var connectionDropped = false
+
+    private var sessionToastCause: ConnectionToastCause {
+        switch endpoint {
+        case .local:
+            return .session
+        case let .remote(host):
+            return .remoteHost(host.displayName)
+        }
+    }
 
     public init(
         endpoint: Endpoint = .local,
@@ -417,26 +429,40 @@ public final class TerminalWindowSession: NSObject {
     }
 
     /// Reachable from a test hook and from a remote connection failure. The
-    /// failure is a toast in this window; its action runs `start()` again.
+    /// failure is a toast in this window; its action runs `reconnect()`.
     /// A local service failure uses the owner's words for the background
-    /// service; every other case uses the failure's own title and action.
+    /// service; a remote failure uses the host failure toast and normalised
+    /// `connectionReason`; every other case uses the failure's own title and
+    /// action.
     public func presentFailure(_ failure: TerminalFailure) {
-        if endpoint == .local, failure.isServiceFailure {
-            presentSessionFailure(
-                title: "The background service is unreachable",
-                detail: failure.detail,
-                actionTitle: "Reconnect"
-            )
-        } else {
-            presentSessionFailure(
-                title: failure.title,
-                detail: failure.detail,
-                actionTitle: failure.actionTitle
-            )
+        switch endpoint {
+        case .local:
+            if failure.isServiceFailure {
+                presentSessionFailure(
+                    title: "The background service is unreachable",
+                    detail: failure.detail,
+                    actionTitle: "Reconnect"
+                )
+            } else {
+                presentSessionFailure(
+                    title: failure.title,
+                    detail: failure.detail,
+                    actionTitle: failure.actionTitle
+                )
+            }
+        case let .remote(host):
+            guard let window else { return }
+            ConnectionToast.showFailure(
+                host: host.displayName,
+                reason: failure.connectionReason(port: host.port),
+                in: window
+            ) { [weak self] in
+                self?.reconnect()
+            }
         }
     }
 
-    /// Every window-level failure is one toast for this session's cause.
+    /// Every local window-level failure is one toast for this session's cause.
     private func presentSessionFailure(
         title: String,
         detail: String,
@@ -455,38 +481,73 @@ public final class TerminalWindowSession: NSObject {
     }
 
     /// Retry from a toast: show progress at once, then run the same start path
-    /// that starts the daemon when it is not running.
+    /// that reconnects the local daemon or remote SSH bridge in place.
     private func reconnect() {
         guard !started else { return }
         if let window {
-            ConnectionToast.showConnecting(
-                title: "Reconnecting\u{2026}",
-                in: window,
-                cause: .session
-            )
+            switch endpoint {
+            case .local:
+                ConnectionToast.showConnecting(
+                    title: "Reconnecting\u{2026}",
+                    in: window,
+                    cause: .session
+                )
+            case let .remote(host):
+                ConnectionToast.showConnecting(
+                    host: host.displayName,
+                    in: window
+                )
+            }
         }
         start()
     }
 
     /// The C client reconnects on its own. A dropped connection still needs a
-    /// toast so the window never looks frozen, and it clears when a start
-    /// succeeds.
+    /// toast so the window never looks frozen, and it clears when the
+    /// connection recovers or a retry succeeds.
     private func checkSessionConnection() {
         guard isReady else { return }
-        let state = client.connectionState
-        if state == 1 {
+        handleConnectionState(isConnected: client.connectionState == 1)
+    }
+
+    /// Update toast and machine connection state from a live or simulated
+    /// transport state. Exposed for tests so post-connect drops can be checked
+    /// without a live SSH tunnel.
+    public func handleConnectionState(isConnected: Bool) {
+        if isConnected {
+            let recovered = connectionDropped
             didSeeConnected = true
+            connectionDropped = false
             if let window {
-                ConnectionToast.dismissConnecting(cause: .session, in: window)
+                if recovered {
+                    ConnectionToast.dismiss(cause: sessionToastCause, in: window)
+                } else {
+                    ConnectionToast.dismissConnecting(cause: sessionToastCause, in: window)
+                }
+            }
+            if recovered {
+                onConnectionStateChange?(.connected)
             }
             return
         }
         guard didSeeConnected else { return }
-        presentSessionFailure(
-            title: "The background service is unreachable",
-            detail: "The connection to the background service was lost.",
-            actionTitle: "Reconnect"
-        )
+        let firstDrop = !connectionDropped
+        connectionDropped = true
+        if firstDrop {
+            onConnectionStateChange?(.disconnected(reason: .network))
+        }
+        // Keep the active Retry spinner intact while a reconnect is in flight.
+        guard !started else { return }
+        switch endpoint {
+        case .local:
+            presentSessionFailure(
+                title: "The background service is unreachable",
+                detail: "The connection to the background service was lost.",
+                actionTitle: "Reconnect"
+            )
+        case .remote:
+            presentFailure(.interrupted(detail: "The SSH connection was lost."))
+        }
     }
 
     /// Apply the terminal font and palette from `config.toml` to every live
@@ -662,8 +723,9 @@ public final class TerminalWindowSession: NSObject {
             let reattached = didSeeConnected
             isReady = true
             didSeeConnected = true
+            connectionDropped = false
             if let window {
-                ConnectionToast.dismiss(cause: .session, in: window)
+                ConnectionToast.dismiss(cause: sessionToastCause, in: window)
             }
             if reattached {
                 // A restarted daemon keeps the layout but no viewer stream
@@ -685,11 +747,16 @@ public final class TerminalWindowSession: NSObject {
             if case .versionMismatch = failure {
                 // The machine answered; only the engine differs.
                 onConnectionStateChange?(.connected)
+                presentFailure(presented)
             } else {
                 onConnectionStateChange?(.disconnected(reason: .network))
-                onStartFailure?(presented)
+                if !isReady, endpoint != .local, onStartFailure != nil {
+                    onStartFailure?(presented)
+                } else {
+                    onStartFailure?(presented)
+                    presentFailure(presented)
+                }
             }
-            presentFailure(presented)
         }
     }
 
@@ -699,11 +766,19 @@ public final class TerminalWindowSession: NSObject {
         cancelConnectingToast()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.started, let window = self.window else { return }
-            ConnectionToast.showConnecting(
-                title: "Connecting\u{2026}",
-                in: window,
-                cause: .session
-            )
+            switch self.endpoint {
+            case .local:
+                ConnectionToast.showConnecting(
+                    title: "Connecting\u{2026}",
+                    in: window,
+                    cause: .session
+                )
+            case let .remote(host):
+                ConnectionToast.showConnecting(
+                    host: host.displayName,
+                    in: window
+                )
+            }
         }
         connectingToastWork = work
         DispatchQueue.main.asyncAfter(
