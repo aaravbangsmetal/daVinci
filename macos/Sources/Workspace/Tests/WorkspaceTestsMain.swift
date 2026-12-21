@@ -2544,7 +2544,7 @@ struct WorkspaceTestsMain {
                 && abs((veilTone?.redComponent ?? 1) - (baseTone?.redComponent ?? 0)) < 0.01
                 && abs((veilTone?.greenComponent ?? 1) - (baseTone?.greenComponent ?? 0)) < 0.01
                 && abs((veilTone?.blueComponent ?? 1) - (baseTone?.blueComponent ?? 0)) < 0.01
-                && abs((veilTone?.alphaComponent ?? 0) - 0.20) < 0.01
+                && abs((veilTone?.alphaComponent ?? 0) - 0.80) < 0.01
         )
         reporter.check(
             "focus: the top inset matches the side inset",
@@ -2601,7 +2601,7 @@ struct WorkspaceTestsMain {
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
             "chrome: a card draws one plain hairline at rest",
-            abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
+            abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.glassWidth) < 0.01
         )
         edgeView.appearance = NSAppearance(named: .darkAqua)
         WorkspaceMotion.increaseContrastOverride = false
@@ -2620,8 +2620,8 @@ struct WorkspaceTestsMain {
         let darkPaper = rgb(WorkspaceChrome.fallbackFocusedPaper, in: NSAppearance(named: .darkAqua)!)
         let darkDrop = darkGap.luminance - darkEdge.luminance
         reporter.check(
-            "chrome: the dark glass edge sits 6–10 levels below the gap and paper",
-            darkDrop >= 6 && darkDrop <= 10 && darkEdge.luminance < darkPaper.luminance,
+            "chrome: the dark glass edge sits 8–12 levels below the gap and paper",
+            darkDrop >= 8 && darkDrop <= 12 && darkEdge.luminance < darkPaper.luminance,
             "edge \(darkEdge.text) gap \(darkGap.text) drop \(darkDrop)"
         )
         let lightEdge = rgb(WorkspacePaneEdgeStyle.fallback.glassColor, in: NSAppearance(named: .aqua)!)
@@ -2653,8 +2653,8 @@ struct WorkspaceTestsMain {
         WorkspaceMotion.increaseContrastOverride = false
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
-            "chrome: the plain hairline returns at rest",
-            abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
+            "chrome: the glass hairline returns at rest",
+            abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.glassWidth) < 0.01
         )
 
         WorkspaceMotion.reduceMotionOverride = true

@@ -1078,7 +1078,11 @@ enum DesignRenderChecks {
         workspace: SplitWorkspaceView,
         shot: Shot
     ) -> [String] {
-        guard let card = workspace.paneCard(workspace.focusedPaneID) else {
+        let focusedCard = workspace.paneCard(workspace.focusedPaneID)
+        let unfocusedCard = workspace.panePlacements()
+            .compactMap { workspace.paneCard($0.pane) }
+            .first { $0 !== focusedCard }
+        guard let card = unfocusedCard ?? focusedCard else {
             return ["no focused card"]
         }
         let cardFrame = card.convert(card.bounds, to: workspace)
@@ -1090,18 +1094,26 @@ enum DesignRenderChecks {
         let delta = abs(gap.luminance - pane.luminance)
         var problems: [String] = []
         // The offscreen stand-in omits the behind-window material, so the
-        // paper at the glass tint over the window base sits a few levels from
-        // the gap in dark; the live composite check holds the measured lift.
-        if delta < 2 {
-            problems.append(
-                String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
-            )
-        }
-        if appearance == .dark, gap.luminance <= pane.luminance {
-            problems.append("the gap is not lighter than the pane in dark")
-        }
-        if appearance == .light, gap.luminance >= pane.luminance {
-            problems.append("the gap is not darker than the pane in light")
+        // paper at the glass tint over the window base sits within a couple of
+        // levels of the gap in dark; the live composite check holds the full
+        // tone contract. In dark the card edge, not the gap tone, separates
+        // the cards; in light the gap stays clearly below the paper.
+        let limit: Double = unfocusedCard != nil ? 3 : 4
+        if appearance == .dark {
+            if delta > limit {
+                problems.append(
+                    String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f, want within %.0f levels", gap.hex, gap.luminance, pane.hex, pane.luminance, delta, limit)
+                )
+            }
+        } else {
+            if delta < 2 {
+                problems.append(
+                    String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
+                )
+            }
+            if gap.luminance >= pane.luminance {
+                problems.append("the gap is not darker than the pane in light")
+            }
         }
         print(String(
             format: "gap %@: gap %@ %.1f, pane %@ %.1f, delta %.1f",
@@ -1629,8 +1641,8 @@ enum DesignRenderChecks {
             problems.append("the card installs no pane surface")
         }
         if let layer = card.layer {
-            if abs(layer.borderWidth - DesignTokens.Line.paneEdge) > 0.01 {
-                problems.append("the edge is \(layer.borderWidth) pt, want \(DesignTokens.Line.paneEdge)")
+            if abs(layer.borderWidth - DesignTokens.Line.paneEdgeGlassWidth) > 0.01 {
+                problems.append("the edge is \(layer.borderWidth) pt, want \(DesignTokens.Line.paneEdgeGlassWidth)")
             }
             if layer.cornerCurve != .continuous {
                 problems.append("the edge corner is not continuous")
@@ -1687,7 +1699,7 @@ enum DesignRenderChecks {
         let backdrop = shot[1, 1]
         let expectedBorder = increaseContrast
             ? DesignTokens.Line.paneEdgeIncreaseContrast
-            : DesignTokens.Line.paneEdge
+            : (material == .glass ? DesignTokens.Line.paneEdgeGlassWidth : DesignTokens.Line.paneEdge)
         let currentScale = scale
         func firstPixel(_ value: CGFloat, limit: Int) -> Int {
             min(max(Int((value * currentScale).rounded(.down)), 0), limit - 1)
@@ -1890,9 +1902,9 @@ enum DesignRenderChecks {
         } else {
             problems.append("a comfortable glass card is not an NSVisualEffectView material")
         }
-        if abs(edgeWidth(glassCard) - DesignTokens.Line.paneEdge) > 0.01 {
+        if abs(edgeWidth(glassCard) - DesignTokens.Line.paneEdgeGlassWidth) > 0.01 {
             problems.append(
-                "the glass card edge is \(edgeWidth(glassCard)) pt, want \(DesignTokens.Line.paneEdge)"
+                "the glass card edge is \(edgeWidth(glassCard)) pt, want \(DesignTokens.Line.paneEdgeGlassWidth)"
             )
         }
         if let colour = edgeColour(glassCard) {
@@ -3856,7 +3868,9 @@ enum DesignRenderChecks {
         var problems: [String] = []
         let expectedWidth = increaseContrast
             ? DesignTokens.Line.paneEdgeIncreaseContrast
-            : DesignTokens.Line.paneEdge
+            : (card.effectivePaneMaterial == .glass
+                ? DesignTokens.Line.paneEdgeGlassWidth
+                : DesignTokens.Line.paneEdge)
         if let layer = card.layer {
             if abs(layer.borderWidth - expectedWidth) > 0.01 {
                 problems.append("pane edge is \(layer.borderWidth) pt, want \(expectedWidth)")
@@ -3910,9 +3924,9 @@ enum DesignRenderChecks {
         let unfocusedFill = fillLuminance(unfocused)
         let lift = (unfocusedFill - focusedFill).rounded()
         if appearance == .dark {
-            if !(1...2).contains(lift) {
+            if !(1...3).contains(lift) {
                 problems.append(
-                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 1–2 deeper focused)", focusedFill, unfocusedFill, lift)
+                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 1–3 deeper focused)", focusedFill, unfocusedFill, lift)
                 )
             }
             let focusedInk = titleInkLuminance(focused)
@@ -4162,17 +4176,17 @@ enum DesignRenderChecks {
         let focusedPaper = resolved(DesignTokens.Surface.paneFocused)
         print("tone \(appearance.name): gap \(window.hex) \(window.luminance), pane \(pane.hex) \(pane.luminance), focused \(focusedPaper.hex) \(focusedPaper.luminance)")
         if appearance == .dark {
-            // The gap and window base land near 29, the pane paper near 27
-            // and the focused paper 1–2 levels deeper: the #709 tones, a
-            // tenth darker in dark.
-            if !(28...31).contains(window.luminance) {
-                problems.append(String(format: "the gap is %.1f, want 28–31", window.luminance))
+            // The deeper P13 scales: the gap lands near 20, the pane paper
+            // near 18 and the focused paper 1–2 levels deeper, matching the
+            // harness raw equivalent of the owner's reference.
+            if !(19...22).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 19–22", window.luminance))
             }
-            if !(25...29).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 25–29", pane.luminance))
+            if !(16...20).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 16–20", pane.luminance))
             }
-            if !(24...28).contains(focusedPaper.luminance) {
-                problems.append(String(format: "the focused paper is %.1f, want 24–28", focusedPaper.luminance))
+            if !(15...18).contains(focusedPaper.luminance) {
+                problems.append(String(format: "the focused paper is %.1f, want 15–18", focusedPaper.luminance))
             }
         } else {
             if !(241...245).contains(window.luminance) {

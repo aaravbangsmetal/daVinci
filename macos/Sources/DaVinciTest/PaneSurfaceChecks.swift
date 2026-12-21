@@ -39,9 +39,19 @@ enum PaneSurfaceChecks {
             frame: NSRect(x: 0, y: 0, width: 640, height: 400),
             splitLayout: SplitLayout(pane: .random())
         )
+        let base = workspace.windowBaseMaterialForCheck
         check(
             "window base keeps the active look",
             workspace.windowBaseStateForCheck == .active
+                && base.material == .headerView
+                && base.blendingMode == .behindWindow
+                && abs(base.alphaValue - 1) < 0.01
+        )
+        check(
+            "window base lays the opaque base over the blur",
+            abs(workspace.windowBaseTintAlphaForCheck - WorkspaceChrome.current.windowBaseAlpha) < 0.01
+                && WorkspaceChrome.current.windowBaseAlpha >= 0.85
+                && WorkspaceChrome.current.windowBaseAlpha < 1
         )
     }
 }

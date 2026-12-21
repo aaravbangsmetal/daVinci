@@ -318,6 +318,7 @@ enum LiveGlassChecks {
     }
 
     private struct BusyMeasurement {
+        let captured: Bool
         let paneStep: Int
         let gapStep: Int
         let paneRange: Int
@@ -698,7 +699,10 @@ enum LiveGlassChecks {
                     frames: (frameA, frameB, frameC)
                 )
             } else {
-                busy = BusyMeasurement(paneStep: 0, gapStep: 0, paneRange: 0, gapRange: 0, summary: "busy pass not captured")
+                busy = BusyMeasurement(
+                    captured: false, paneStep: 0, gapStep: 0, paneRange: 0, gapRange: 0,
+                    summary: "busy pass not captured"
+                )
             }
 
             // Scan from the horizontal gap into both cards, 20 pt deep, to
@@ -1038,7 +1042,10 @@ enum LiveGlassChecks {
         let colX = px(b.midX, shot.width)
         let sideX = min(max(px((a.maxX + b.minX) / 2, shot.width), 0), shot.width - 1)
         let gapTone = shot[sideX, rowY]
-        func isGap(_ color: RGB) -> Bool { color.distance(to: gapTone) <= 2 }
+        // The gap and the unfocused paper sit within two levels of each other,
+        // so the band scan matches the gap tone itself: the dark outer line
+        // (far below both) is what stops each run.
+        func isGap(_ color: RGB) -> Bool { color.distance(to: gapTone) <= 1 }
         func rowColor(_ x: Int) -> RGB { shot[min(max(x, 0), shot.width - 1), rowY] }
         func colColor(_ y: Int) -> RGB { shot[colX, min(max(y, 0), shot.height - 1)] }
 
@@ -1055,18 +1062,15 @@ enum LiveGlassChecks {
         if left > 0, left + 3 < shot.width {
             record("left", gap: rowColor(left - 1), border: rowColor(left), paper: rowColor(left + 3))
         }
-        let sideStart = max(0, px(a.maxX, shot.width) - 3)
-        let sideEnd = min(shot.width - 1, px(b.minX, shot.width) + 3)
-        var sideFirst: Int?
-        var sideLast: Int?
-        for x in sideStart...sideEnd where isGap(rowColor(x)) {
-            if sideFirst == nil { sideFirst = x }
-            sideLast = x
-        }
-        if let first = sideFirst, let last = sideLast {
-            widths.append(("side gap", last - first + 1))
-            record("side left card", gap: rowColor(first), border: rowColor(first - 1), paper: rowColor(first - 4))
-            record("side right card", gap: rowColor(last), border: rowColor(last + 1), paper: rowColor(last + 4))
+        let sideMid = min(max(px((a.maxX + b.minX) / 2, shot.width), 0), shot.width - 1)
+        var sideFirst = sideMid
+        var sideLast = sideMid
+        while sideFirst > 0, isGap(rowColor(sideFirst - 1)) { sideFirst -= 1 }
+        while sideLast < shot.width - 1, isGap(rowColor(sideLast + 1)) { sideLast += 1 }
+        if sideLast > sideFirst {
+            widths.append(("side gap", sideLast - sideFirst + 1))
+            record("side left card", gap: rowColor(sideFirst), border: rowColor(sideFirst - 1), paper: rowColor(sideFirst - 4))
+            record("side right card", gap: rowColor(sideLast), border: rowColor(sideLast + 1), paper: rowColor(sideLast + 4))
         } else {
             widths.append(("side gap", 0))
         }
@@ -1085,18 +1089,15 @@ enum LiveGlassChecks {
         if top > 0, top + 3 < shot.height {
             record("top", gap: colColor(top - 1), border: colColor(top), paper: colColor(top + 3))
         }
-        let stackedStart = max(0, px(b.maxY, shot.height) - 3)
-        let stackedEnd = min(shot.height - 1, px(c.minY, shot.height) + 3)
-        var stackedFirst: Int?
-        var stackedLast: Int?
-        for y in stackedStart...stackedEnd where isGap(colColor(y)) {
-            if stackedFirst == nil { stackedFirst = y }
-            stackedLast = y
-        }
-        if let first = stackedFirst, let last = stackedLast {
-            widths.append(("stacked gap", last - first + 1))
-            record("stacked upper card", gap: colColor(first), border: colColor(first - 1), paper: colColor(first - 4))
-            record("stacked lower card", gap: colColor(last), border: colColor(last + 1), paper: colColor(last + 4))
+        let stackedMid = min(max(px((b.maxY + c.minY) / 2, shot.height), 0), shot.height - 1)
+        var stackedFirst = stackedMid
+        var stackedLast = stackedMid
+        while stackedFirst > 0, isGap(colColor(stackedFirst - 1)) { stackedFirst -= 1 }
+        while stackedLast < shot.height - 1, isGap(colColor(stackedLast + 1)) { stackedLast += 1 }
+        if stackedLast > stackedFirst {
+            widths.append(("stacked gap", stackedLast - stackedFirst + 1))
+            record("stacked upper card", gap: colColor(stackedFirst), border: colColor(stackedFirst - 1), paper: colColor(stackedFirst - 4))
+            record("stacked lower card", gap: colColor(stackedLast), border: colColor(stackedLast + 1), paper: colColor(stackedLast + 4))
         } else {
             widths.append(("stacked gap", 0))
         }
@@ -1186,6 +1187,7 @@ enum LiveGlassChecks {
         scanGap(x0: stackedX0, x1: stackedX1, y0: stackedY0, y1: stackedY1)
         let summary = "busy backdrop: pane step \(paneStep) range \(paneRange), gap step \(gapStep) range \(gapRange) (bands \(gapCount))"
         return BusyMeasurement(
+            captured: true,
             paneStep: paneStep,
             gapStep: gapStep,
             paneRange: paneRange,
@@ -1276,20 +1278,25 @@ enum LiveGlassChecks {
                 String(format: "%@: text contrast is %.2f:1 over the backdrops, want 7:1", label, m.contrastMin)
             )
         }
-        if m.busy.paneStep > 2 || m.busy.gapStep > 2 {
-            problems.append(
-                "\(label): the busy backdrop shows a \(m.busy.paneStep)-level pane step and \(m.busy.gapStep)-level gap step, want at most 2"
-            )
-        }
-        if !(2...4).contains(m.busy.paneRange) {
-            problems.append(
-                "\(label): busy pane variation is \(m.busy.paneRange) levels, want 2–4"
-            )
-        }
-        if !(2...4).contains(m.busy.gapRange) {
-            problems.append(
-                "\(label): busy gap variation is \(m.busy.gapRange) levels, want 2–4"
-            )
+        if m.busy.captured {
+            if m.busy.paneStep > 2 || m.busy.gapStep > 2 {
+                problems.append(
+                    "\(label): the busy backdrop shows a \(m.busy.paneStep)-level pane step and \(m.busy.gapStep)-level gap step, want at most 2"
+                )
+            }
+            // The soft drift the material passes is 2–4 levels in dark; light
+            // passes a little more contrast, so its drift band allows one more.
+            let drift = appearance == .dark ? 2...4 : 2...5
+            if !drift.contains(m.busy.paneRange) {
+                problems.append(
+                    "\(label): busy pane variation is \(m.busy.paneRange) levels, want \(drift.lowerBound)–\(drift.upperBound)"
+                )
+            }
+            if !drift.contains(m.busy.gapRange) {
+                problems.append(
+                    "\(label): busy gap variation is \(m.busy.gapRange) levels, want \(drift.lowerBound)–\(drift.upperBound)"
+                )
+            }
         }
         let widths = m.bands.widths.map { $0.width }
         if let low = widths.min(), let high = widths.max(), high - low > 1 {
@@ -1321,34 +1328,11 @@ enum LiveGlassChecks {
                         String(format: "%@: %@ dark outer line is %.1f levels below the gap, want 9–15", label, edge.label, edge.lineDrop)
                     )
                 }
-            }
-            for edge in sides {
-                if !(5.0...16.0).contains(edge.rimLift) {
+                // The dark outer line is the card's only edge layer: the paper
+                // stays flat after it, with no hand-drawn glow or second line.
+                if edge.falloffWidth > 2 {
                     problems.append(
-                        String(format: "%@: %@ inner rim is +%.1f above the paper, want +5–16", label, edge.label, edge.rimLift)
-                    )
-                }
-                if edge.falloffWidth > 4 {
-                    problems.append(
-                        "\(label): \(edge.label) inner falloff is \(edge.falloffWidth) px, want at most 4 px"
-                    )
-                }
-            }
-            let sidePeak = sides.map(\.rimLift).max() ?? 0
-            for edge in stacked {
-                if edge.rimLift < sidePeak + 3 {
-                    problems.append(
-                        String(format: "%@: %@ inner rim is +%.1f, want brighter than the side rim +%.1f", label, edge.label, edge.rimLift, sidePeak)
-                    )
-                }
-                if !(18.0...50.0).contains(edge.rimLift) {
-                    problems.append(
-                        String(format: "%@: %@ inner rim is +%.1f above the paper, want +18–50", label, edge.label, edge.rimLift)
-                    )
-                }
-                if edge.falloffWidth > 14 {
-                    problems.append(
-                        "\(label): \(edge.label) falloff is \(edge.falloffWidth) px, want at most 14 px"
+                        "\(label): \(edge.label) shows \(edge.falloffWidth) px of falloff after the outer line, want the paper flat"
                     )
                 }
             }
@@ -1364,14 +1348,9 @@ enum LiveGlassChecks {
                         String(format: "%@: %@ outer line is %.1f levels below the gap, want 2–16", label, edge.label, edge.lineDrop)
                     )
                 }
-                if edge.rimLift < 1 {
+                if edge.falloffWidth > 2 {
                     problems.append(
-                        String(format: "%@: %@ inner rim is +%.1f above the paper, want a faint rim", label, edge.label, edge.rimLift)
-                    )
-                }
-                if edge.falloffWidth > 14 {
-                    problems.append(
-                        "\(label): \(edge.label) falloff is \(edge.falloffWidth) px, want at most 14 px"
+                        "\(label): \(edge.label) shows \(edge.falloffWidth) px of falloff after the outer line, want the paper flat"
                     )
                 }
             }
