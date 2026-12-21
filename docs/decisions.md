@@ -2632,3 +2632,22 @@ the agent-native push:
 - **Generation.** `scripts/gen-app-icon` renders the SVG with Core Graphics into a committed Icon Composer document (`brand/AppIcon.icon`), compiles it with `actool` into `brand/Assets.car` and `brand/AppIcon.icns` (all 1x and 2x sizes, 16 through 1024), and writes the site favicon. Xcode 26 or later is needed only to regenerate; `scripts/bundle` copies the committed files, so assembling a bundle needs only the Command Line Tools.
 - **Bundle.** `scripts/bundle` copies `Assets.car` and `AppIcon.icns` and writes `CFBundleIconName` and `CFBundleIconFile` as `AppIcon` for both profiles. The modern Icon Composer rendition avoids the grey compatibility plate macOS 26 and later draws behind legacy icons.
 - **In-app and site.** About, first run and Settings read `NSApp.applicationIconImage`, so they follow the bundle icon. The site uses the same artwork for its favicon (SVG with a PNG fallback) and its inline logo spots.
+
+## D102 — In-app speech model downloads (draft, not accepted)
+
+**Draft.** The preview installs Apple's on-device speech model through the
+system's own asset installer (`AssetInventory`) and leaves local speech servers
+to the person. Downloading a third-party speech model inside the app is not
+built. If it is added later:
+
+- **Source and integrity.** The app downloads only from the model's official
+  HTTPS source, verifies a pinned SHA-256 before use, and refuses redirects to
+  another host.
+- **Consent and licence.** The model's licence and size are shown before the
+  download; nothing is downloaded silently. The licence text and attribution
+  land in `THIRD_PARTY_NOTICES.md` and the decision is accepted before code.
+- **Storage and removal.** Models live under the app's Application Support
+  directory, bounded in size, with one control in Settings › Ask daVinci to
+  remove them. Audio never leaves the Mac on this route.
+- **Default stays local.** The person's own local speech server remains the
+  no-download option; Apple's system asset is the zero-setup default.
