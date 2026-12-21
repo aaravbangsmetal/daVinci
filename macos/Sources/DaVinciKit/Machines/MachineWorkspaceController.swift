@@ -57,6 +57,8 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     /// no window at all.
     public var windowSession: ((NSWindow) -> TerminalWindowSession?)?
     public var makeLocalWindow: (() -> NSWindow?)?
+    /// Open Settings on one section by its raw name, from the command palette.
+    public var openSettings: ((String) -> Void)?
     /// The live shortcut registry, so a rebuilt Sessions menu shows the chords
     /// a user recorded.
     public var shortcuts: ShortcutRegistry = .defaults
@@ -125,6 +127,7 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     public func sessions(for machine: MachineID) -> [MachineSessionSummary] {
         (windows[machine] ?? []).flatMap { window -> [MachineSessionSummary] in
             guard !connecting.contains(ObjectIdentifier(window)) else { return [] }
+            guard window.title != AskBrain.windowTitle else { return [] }
             guard let windowID = bindings[ObjectIdentifier(window)]?.window else { return [] }
             if let session = session(for: window), !session.sessionNames.isEmpty {
                 let selected = session.selectedTabIndex
@@ -446,7 +449,20 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             NSApp.activate()
             windowMenu?.refresh()
             return true
-        case .focusPane, .selectTab, .openDirectory, .runCommand:
+        case let .runCommand(name):
+            guard let action = ShortcutAction(rawValue: name) else { return false }
+            switch action {
+            case .ask:
+                AskSession.shared.openTyped()
+                return true
+            case .agentsSettings:
+                guard let openSettings else { return false }
+                openSettings("agents")
+                return true
+            default:
+                return false
+            }
+        case .focusPane, .selectTab, .openDirectory:
             return false
         }
     }

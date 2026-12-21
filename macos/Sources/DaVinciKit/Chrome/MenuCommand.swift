@@ -7,6 +7,8 @@ import Foundation
 public enum MenuCommand: String, CaseIterable, Sendable {
     case about
     case settings
+    case ask
+    case agentsSettings
     case checkForUpdates
     case showMainWindow
     case hide
@@ -143,7 +145,8 @@ public enum MenuValidation {
 
     public static func isEnabled(_ command: MenuCommand, in context: MenuContext) -> Bool {
         switch command {
-        case .about, .settings, .help, .keyboardShortcuts, .diagnostics, .finder,
+        case .about, .settings, .ask, .agentsSettings,
+             .help, .keyboardShortcuts, .diagnostics, .finder,
              .showMainWindow, .hide, .hideOthers, .showAll, .quit, .newWindow,
              .goToDirectory, .addRemoteHost,
              .toggleDimInactivePanes, .toggleGlassPanes, .togglePaneHeaderControls,

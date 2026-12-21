@@ -11,6 +11,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case terminal
     case shortcuts
     case notifications
+    case ask
+    case agents
     case developer
 
     var id: String { rawValue }
@@ -23,6 +25,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: "Terminal"
         case .shortcuts: "Shortcuts"
         case .notifications: "Notifications"
+        case .ask: "Ask daVinci"
+        case .agents: "Agents"
         case .machines: "Remote Hosts"
         case .developer: "Developer"
         }
@@ -43,6 +47,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: nil
         case .shortcuts: "command"
         case .notifications: "bell.badge.fill"
+        case .ask: "waveform"
+        case .agents: "person.2.wave.2"
         case .machines: "network"
         case .developer: "hammer.fill"
         }
@@ -63,6 +69,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .interface: .system(DesignTokens.Color.settingsTileIndigo)
         case .terminal: .graphite
         case .notifications: .system(DesignTokens.Color.settingsTileRed)
+        case .ask: .system(DesignTokens.Color.settingsTileOrange)
+        case .agents: .system(DesignTokens.Color.settingsTileGreen)
         case .developer: .system(DesignTokens.Color.settingsTileBlue)
         }
     }
@@ -89,6 +97,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: 10 / DesignTokens.Settings.tileSymbol
         case .shortcuts: 14 / DesignTokens.Settings.tileSymbol
         case .notifications: 12.5 / DesignTokens.Settings.tileSymbol
+        case .ask: 12 / DesignTokens.Settings.tileSymbol
+        case .agents: 9 / DesignTokens.Settings.tileSymbol
         case .developer: 11.5 / DesignTokens.Settings.tileSymbol
         }
     }
@@ -108,6 +118,9 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         // The 2× render put the bell 1 px right and 2 px low, and the
         // hammer's colour-style ink 1 px low; both correct by 0.5 pt.
         case .notifications: CGSize(width: -0.5, height: -0.5)
+        // The 2× render put the waveform a half point low.
+        case .ask: CGSize(width: 0, height: -0.5)
+        case .agents: .zero
         case .developer: CGSize(width: 0, height: -0.5)
         }
     }
@@ -137,6 +150,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             .notificationPosition, .notificationSystem, .notificationBadge,
             .notificationSounds, .notificationVolume,
         ]
+        case .ask, .agents: []
         case .shortcuts: []
         case .developer: [.developerMode]
         }
@@ -151,7 +165,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     static let groups: [[SettingsPane]] = [
         [.general, .machines],
         [.interface],
-        [.terminal, .shortcuts, .notifications],
+        [.terminal, .shortcuts, .notifications, .ask, .agents],
         [.developer],
     ]
 
@@ -175,6 +189,8 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             "dock", "sound", "volume", "working", "failed", "done",
             "permission", "system",
         ]
+        case .ask: ["ask", "davinci", "voice", "talk", "speech", "brain", "preview"]
+        case .agents: ["agents", "mcp", "setup", "harness", "skill", "preview"]
         case .machines: ["ssh", "remote", "machines", "host", "identity", "key", "connect", "agent"]
         case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug", "log"]
         }

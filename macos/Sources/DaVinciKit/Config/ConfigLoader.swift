@@ -172,6 +172,74 @@ public enum ConfigLoader {
     # notifications.done.sound = false
     # notifications.done.soundName = "Glass"
 
+    # ask.enabled: show Ask daVinci's typed, spoken and on-screen features (default true).
+    # ask.enabled = true
+
+    # ask.brain: Ask route such as "codex", "openai", "anthropic", "claude" or "local" (default "").
+    # ask.brain = ""
+
+    # ask.model: model name the chosen provider lists (default "").
+    # ask.model = ""
+
+    # ask.talkKey: hold to talk, tap to type (default "ctrl+option+space").
+    # ask.talkKey = "ctrl+option+space"
+
+    # ask.wholeMac: how far Ask reaches beyond daVinci: "off", "background" or "drive" (default "off").
+    # ask.wholeMac = "off"
+
+    # ask.showSteps: show each step beside the companion's bubble (default false).
+    # ask.showSteps = false
+
+    # ask.onboarded: the first-run welcome card has been shown (default false).
+    # ask.onboarded = false
+
+    # ask.baseURL: an OpenAI-compatible base URL for an API key or local server (default "").
+    # ask.baseURL = ""
+
+    # ask.thinking: "fast" or "balanced" for the brain's effort (default "").
+    # ask.thinking = ""
+
+    # ask.voice.engine: speech engine name such as "apple", "local" or "cloud" (default "").
+    # ask.voice.engine = ""
+
+    # ask.voice.language: BCP 47 language for speech recognition (default "").
+    # ask.voice.language = ""
+
+    # ask.voice.serverURL: URL of a local speech server when that engine is chosen (default "").
+    # ask.voice.serverURL = ""
+
+    # ask.speakReplies: say Ask's replies aloud with the system voice (default false).
+    # ask.speakReplies = false
+
+    # ask.live.enabled: turn on Live mode, which sends voice and screen to the provider (default false).
+    # ask.live.enabled = false
+
+    # ask.live.provider: realtime provider for Live mode (default "").
+    # ask.live.provider = ""
+
+    # ask.live.model: realtime model for Live mode (default "").
+    # ask.live.model = ""
+
+    # ask.answer.textSize: answer card text size such as "regular" or "large" (default "").
+    # ask.answer.textSize = ""
+
+    # ask.companion.color: pointer colour name from the system colours (default "").
+    # ask.companion.color = ""
+
+    # ask.companion.speed: companion pointer speed: "fast", "normal" or "off" (default "").
+    # ask.companion.speed = ""
+
+    # ask.bubble.dwell: extra seconds a companion bubble stays visible (default 0).
+    # ask.bubble.dwell = 0
+
+    # agent.endpoint: let agents drive daVinci over the local app endpoint (default true).
+    # agent.endpoint = true
+
+    # agents.<name>.command: command line for an agent; {task} is shell-quoted.
+    # agents.claude.command = "claude {task}"
+    # agents.codex.command = "codex {task}"
+    # agents.opencode.command = "opencode --prompt {task}"
+
     # Shortcuts are named actions, not key positions from one keyboard layout.
     # Write modifiers and the key that a US keyboard prints there; the binding
     # follows the physical key on every layout. Each action can be rebound once.
@@ -261,6 +329,8 @@ public enum ConfigLoader {
     # shortcut.settings-developer = "none"
     # shortcut.keyboard-shortcuts = "none"
     # shortcut.diagnostics = "none"
+    # shortcut.ask = "none"
+    # shortcut.agents-settings = "none"
 
     """ + "\n"
 
@@ -533,6 +603,82 @@ public enum ConfigLoader {
             case "developer.mode":
                 config.developerMode = try boolean(value, key: key, line: lineNumber)
 
+            case "agent.endpoint":
+                config.agentEndpoint = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.enabled":
+                config.ask.enabled = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.brain":
+                config.ask.brain = try shortString(value, key: key, line: lineNumber, limit: 128)
+
+            case "ask.model":
+                config.ask.model = try shortString(value, key: key, line: lineNumber, limit: 256)
+
+            case "ask.talkKey":
+                config.ask.talkKey = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.wholeMac":
+                let name = try string(value, key: key, line: lineNumber)
+                guard let mode = AskWholeMacMode(rawValue: name) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "ask.wholeMac must be \"off\", \"background\" or \"drive\""
+                    )
+                }
+                config.ask.wholeMac = mode
+
+            case "ask.showSteps":
+                config.ask.showSteps = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.onboarded":
+                config.ask.onboarded = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.baseURL":
+                config.ask.baseURL = try shortString(value, key: key, line: lineNumber, limit: 2048)
+
+            case "ask.thinking":
+                config.ask.thinking = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.voice.engine":
+                config.ask.voiceEngine = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.voice.language":
+                config.ask.voiceLanguage = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.voice.serverURL":
+                config.ask.voiceServerURL = try shortString(value, key: key, line: lineNumber, limit: 2048)
+
+            case "ask.speakReplies":
+                config.ask.speakReplies = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.live.enabled":
+                config.ask.liveEnabled = try boolean(value, key: key, line: lineNumber)
+
+            case "ask.live.provider":
+                config.ask.liveProvider = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.live.model":
+                config.ask.liveModel = try shortString(value, key: key, line: lineNumber, limit: 256)
+
+            case "ask.answer.textSize":
+                config.ask.answerTextSize = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.companion.color":
+                config.ask.companionColor = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.companion.speed":
+                config.ask.companionSpeed = try shortString(value, key: key, line: lineNumber, limit: 64)
+
+            case "ask.bubble.dwell":
+                guard let dwell = Double(value), dwell.isFinite, (0.0...60.0).contains(dwell) else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "ask.bubble.dwell must be a number from 0 through 60"
+                    )
+                }
+                config.ask.bubbleDwell = dwell
+
             case "notifications.position":
                 let name = try string(value, key: key, line: lineNumber)
                 guard let position = ToastPosition(rawValue: name) else {
@@ -576,6 +722,26 @@ public enum ConfigLoader {
                     var channels = config.notifications.channels(for: state)
                     channels.soundName = name
                     config.notifications.setChannels(channels, for: state)
+                    break
+                }
+                if key.hasPrefix("agents.") && key.hasSuffix(".command") {
+                    let name = String(
+                        key.dropFirst("agents.".count).dropLast(".command".count)
+                    )
+                    guard !name.isEmpty else {
+                        throw ConfigError(
+                            line: lineNumber,
+                            reason: "agents.<name>.command needs an agent name"
+                        )
+                    }
+                    let command = try string(value, key: key, line: lineNumber)
+                    guard !command.isEmpty else {
+                        throw ConfigError(
+                            line: lineNumber,
+                            reason: "\(key) must not be empty"
+                        )
+                    }
+                    config.agentCommands[name] = command
                     break
                 }
                 guard key.hasPrefix("shortcut.") else {
@@ -665,6 +831,23 @@ public enum ConfigLoader {
             throw ConfigError(line: line, reason: reason)
         }
         return TerminalFontWeight(number)
+    }
+
+    private static func shortString(
+        _ value: String,
+        key: String,
+        line: Int,
+        limit: Int
+    ) throws -> String {
+        let text = try string(value, key: key, line: line)
+        guard text.utf8.count <= limit else {
+            throw ConfigError(line: line, reason: "\(key) is longer than \(limit) bytes")
+        }
+        guard !text.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else {
+            throw ConfigError(line: line, reason: "\(key) contains a control character")
+        }
+        return text
     }
 
     private static func boolean(_ value: String, key: String, line: Int) throws -> Bool {

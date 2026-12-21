@@ -15,6 +15,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     case checkForUpdates = "check-for-updates"
     case settings = "settings"
     case commandPalette = "finder"
+    case ask = "ask"
     case showMainWindow = "show-main-window"
     case hide = "hide"
     case hideOthers = "hide-others"
@@ -99,6 +100,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     case settingsTerminal = "settings-terminal"
     case settingsShortcuts = "settings-shortcuts"
     case settingsNotifications = "settings-notifications"
+    case agentsSettings = "agents-settings"
     case settingsRemoteHosts = "settings-remote-hosts"
     case settingsDeveloper = "settings-developer"
 
@@ -143,6 +145,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .settingsTerminal: "terminal"
         case .settingsShortcuts: "shortcuts"
         case .settingsNotifications: "notifications"
+        case .agentsSettings: "agents"
         case .settingsRemoteHosts: "machines"
         case .settingsDeveloper: "developer"
         default: nil
@@ -171,7 +174,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
 
     public var group: Group {
         switch self {
-        case .about, .checkForUpdates, .settings, .commandPalette, .showMainWindow,
+        case .about, .checkForUpdates, .settings, .commandPalette, .ask, .showMainWindow,
              .hide, .hideOthers, .showAll, .quit,
              .help, .keyboardShortcuts, .diagnostics:
             .app
@@ -196,7 +199,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
             .find
         case .settingsServer, .settingsGeneral, .settingsInterface,
              .settingsTerminal, .settingsShortcuts, .settingsNotifications,
-             .settingsRemoteHosts, .settingsDeveloper:
+             .agentsSettings, .settingsRemoteHosts, .settingsDeveloper:
             .settings
         }
     }
@@ -207,6 +210,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .checkForUpdates: "Check for Updates\u{2026}"
         case .settings: "Settings\u{2026}"
         case .commandPalette: "Command Palette\u{2026}"
+        case .ask: "Ask daVinci\u{2026}"
         case .showMainWindow: "Show Main Window"
         case .hide: "Hide daVinci"
         case .hideOthers: "Hide Others"
@@ -279,6 +283,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .settingsTerminal: "Terminal"
         case .settingsShortcuts: "Shortcuts"
         case .settingsNotifications: "Notifications"
+        case .agentsSettings: "Agents Settings\u{2026}"
         case .settingsRemoteHosts: "Remote Hosts"
         case .settingsDeveloper: "Developer"
         case .addRemoteHost: "Add Remote Host\u{2026}"
@@ -294,6 +299,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .checkForUpdates: "Look for a newer daVinci now"
         case .settings: "Open the Settings window"
         case .commandPalette: "Search every pane, session, window, directory and command"
+        case .ask: "Type a request or command"
         case .showMainWindow: "Bring the main window forward"
         case .hide: "Hide every daVinci window"
         case .hideOthers: "Hide every other app"
@@ -360,6 +366,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .settingsTerminal: "Open Settings on Terminal"
         case .settingsShortcuts: "Open Settings on Shortcuts"
         case .settingsNotifications: "Open Settings on Notifications"
+        case .agentsSettings: "Open Settings on Agents"
         case .settingsRemoteHosts: "Open Settings on Remote Hosts"
         case .settingsDeveloper: "Open Settings on Developer"
         case .addRemoteHost: "Connect to a machine over SSH"
@@ -374,6 +381,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
     public var defaultBinding: ShortcutBinding? {
         switch self {
         case .about, .checkForUpdates, .showMainWindow, .showAll,
+             .ask, .agentsSettings,
              .zoomWindow, .bringAllToFront, .minimizeAllWindows,
              .renameSession, .firstSession, .lastSession,
              .splitLeft, .splitUp,

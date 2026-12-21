@@ -712,6 +712,16 @@ public enum DesignTokens {
         public static let matchBorderWidth: CGFloat = 0.5
     }
 
+    // MARK: Ask
+
+    /// Ask panel's own timing. P20.2 owns this enum; P20.5 reads it too.
+    public enum Ask {
+        /// A talk-key press shorter than this opens typed Ask; a longer press talks.
+        public static let tapThreshold: TimeInterval = 0.25
+        /// How long a partial transcript holds still before a speculative turn starts.
+        public static let partialSettle: TimeInterval = 0.35
+    }
+
     // MARK: Toast
 
     public enum Toast {
@@ -724,6 +734,16 @@ public enum DesignTokens {
         /// How long an ordinary connection may take before its progress toast
         /// appears. A fast start shows nothing.
         public static let connectingDelay: TimeInterval = 1
+    }
+
+    // MARK: Companion
+
+    /// The companion pointer and its bubble. P21.5 owns this enum.
+    public enum Companion {
+        /// Base time a bubble stays visible before it fades.
+        public static let bubbleBase: TimeInterval = 3
+        /// Extra time per word in the bubble.
+        public static let bubblePerWord: TimeInterval = 0.04
     }
 
     // MARK: Motion
@@ -1280,6 +1300,11 @@ public enum DesignTokens {
         public static let volumeSliderWidth: CGFloat = 150
         public static let volumeSliderHeight: CGFloat = 24
     }
+
+    // MARK: Answer cards
+
+    /// Answer card sizing and dwell. P21.7 owns this enum.
+    public enum AskCard {}
 
     // MARK: Helpers
 

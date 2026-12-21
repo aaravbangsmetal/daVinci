@@ -118,7 +118,15 @@ enum FinderChecks {
     private static func catalogChecks(_ check: (String, Bool) -> Void) {
         let items = FinderCommandCatalog.items
         check("finder: catalog covers every command", items.count == FinderCommand.allCases.count)
-        check("finder: every command has a shortcut", items.allSatisfy { $0.shortcut != nil })
+        check(
+            "finder: every command with a default binding has a shortcut",
+            items.allSatisfy { item in
+                guard case .runCommand(let name) = item.action,
+                      let action = ShortcutAction(rawValue: name)
+                else { return false }
+                return (item.shortcut != nil) == (action.defaultBinding != nil)
+            }
+        )
         check("finder: command ids are unique", Set(items.map(\.id)).count == items.count)
         check(
             "finder: finder command is Command-K",
@@ -129,6 +137,11 @@ enum FinderChecks {
             FinderCommand.finder.item.title == "Command Palette"
         )
         check("finder: new tab is Command-N", FinderCommand.newTab.item.shortcut?.display == "⌘N")
+        check(
+            "finder: ask and agents settings are command rows",
+            FinderCommand.ask.item.action == .runCommand("ask")
+                && FinderCommand.agentsSettings.item.action == .runCommand("agents-settings")
+        )
         check(
             "finder: split down is Shift-Command-D",
             FinderCommand.splitDown.item.shortcut?.display == "⇧⌘D"

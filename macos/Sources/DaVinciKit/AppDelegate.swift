@@ -27,6 +27,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var terminalSession: TerminalWindowSession?
     private var extraWindows: [NSWindow] = []
     private var extraSessions: [ObjectIdentifier: TerminalWindowSession] = [:]
+    private var askStatusItem: AskStatusItem?
     private var extraHideDelegates: [ObjectIdentifier: WindowHideDelegate] = [:]
     private var restoration: WindowRestorationController?
     private var firstRunGate = FirstRunGate()
@@ -106,6 +107,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return self.extraSessions[ObjectIdentifier(candidate)]
         }
         machines.makeLocalWindow = { [weak self] in self?.openWindow() }
+        machines.openSettings = { [weak self] section in self?.showSettings(section: section) }
         machines.shortcuts = configStore?.config.shortcuts ?? .defaults
         self.machines = machines
 
@@ -318,6 +320,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             showAbout()
         case .settings:
             showSettings(section: nil)
+        case .ask:
+            AskSession.shared.openTyped()
+        case .agentsSettings:
+            showSettings(section: ShortcutAction.agentsSettings.settingsSection)
         case .checkForUpdates:
             UpdateMenuController.shared.checkForUpdates(nil)
         case .showMainWindow:
@@ -773,6 +779,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .about: .about
         case .checkForUpdates: .checkForUpdates
         case .settings: .settings
+        case .ask: .ask
+        case .agentsSettings: .agentsSettings
         case .commandPalette: .finder
         case .showMainWindow: .showMainWindow
         case .hide: .hide
@@ -917,6 +925,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             FinderPanelController.shared.shortcuts = config.shortcuts
             self?.machines?.shortcuts = config.shortcuts
             self?.settingsModel?.applyExternal(config)
+            self?.startAgentFeatures(config)
             self?.reloadThemes()
             self?.applyChromeConfig(config)
         }
@@ -960,7 +969,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         )
         reloadThemes()
         applyShortcutPreferences(preferences.preferences)
+        startAgentFeatures(store.config)
         store.start()
+    }
+
+    /// Start the app-owned agent surfaces once each. Both keys are person-only
+    /// settings, so a reload is the only way they change while the app runs.
+    private func startAgentFeatures(_ config: AppConfig) {
+        if config.agentEndpoint {
+            AppEndpoint.start()
+        }
+        if config.ask.enabled, askStatusItem == nil {
+            askStatusItem = AskStatusItem()
+        }
     }
 
     /// The global keys live beside `config.toml`. Every change re-registers

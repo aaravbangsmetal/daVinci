@@ -287,8 +287,8 @@ glyph, as macOS's own settings icons do.
 | Token | Colour | Use |
 |---|---|---|
 | `Color.settingsSelection` | `NSColor.unemphasizedSelectedContentBackgroundColor` | the selected Settings row; quiet grey, never accent blue |
-| `Color.settingsTileGreen` | `NSColor.systemGreen` | a Settings activity state |
-| `Color.settingsTileOrange` | `NSColor.systemOrange` | a Settings activity state |
+| `Color.settingsTileGreen` | `NSColor.systemGreen` | the Agents family and a Settings activity state |
+| `Color.settingsTileOrange` | `NSColor.systemOrange` | the Ask daVinci family and a Settings activity state |
 | `Color.settingsTileGrey` | `systemGray` blended 11 % toward black | the neutral General and Shortcuts family, deep enough for the measured tile ramp |
 | `Color.settingsTileDark` | `NSColor(white: 0.13)` | the graphite Terminal family |
 | `Color.settingsTileBlue` | `NSColor.systemBlue` | the Remote Hosts and Developer family |
@@ -519,8 +519,10 @@ ink is centred on the tile and lands on whole pixels at 2×. The Interface tile
 carries the window split, the Terminal tile the `apple.terminal` outline with
 its light prompt on the dark screen, and the Developer tile the hammer in
 blue. The grey General and Shortcuts tiles, the blue Remote Hosts tile, the
-indigo Interface tile, the graphite Terminal tile, the red Notifications tile
-and the blue Developer tile complete the set.
+indigo Interface tile, the graphite Terminal tile, the red Notifications tile,
+the orange Ask daVinci tile with the `waveform` symbol, the green Agents tile
+with the `person.2.wave.2` symbol and the blue Developer tile complete the set.
+Both new pages open on a single Preview card until their tasks fill them in.
 
 Every bordered button and every hover affordance in Settings is a capsule or
 a circle, set once by the root's capsule border shape. A navigation row is
@@ -920,6 +922,31 @@ panel, the field capsule and the selected row stay concentric.
 | `FirstRun.buttonToHint` | 10 | button to the key hint |
 | `FirstRun.centerOffset` | 16 | the stack's optical centre above the middle |
 | `FirstRun.horizontalMargin` | 48 | minimum side margin in a narrow window |
+
+### Ask
+
+Tokens `DesignTokens.Ask` (P20.2) for the Ask talk key and partial speech.
+
+| Token | Value | Use |
+|---|---|---|
+| `Ask.tapThreshold` | 0.25 s | a talk-key press shorter than this opens typed Ask; a longer press talks |
+| `Ask.partialSettle` | 0.35 s | how long a partial transcript holds still before a speculative turn starts |
+
+### Companion
+
+Tokens `DesignTokens.Companion` (P21.5) for the companion pointer's bubble.
+
+| Token | Value | Use |
+|---|---|---|
+| `Companion.bubbleBase` | 3 s | base time a bubble stays visible before it fades |
+| `Companion.bubblePerWord` | 0.04 s | extra time per word in the bubble |
+
+### Answer cards
+
+Tokens `DesignTokens.AskCard` (P21.7) for answer cards. P21.7 adds its measurements and tokens here in the same change that uses them.
+
+| Token | Value | Use |
+|---|---|---|
 
 ### Toast
 
