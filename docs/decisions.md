@@ -2510,7 +2510,7 @@ and leaves the Weight picker showing only faces the font really ships.
 shader moves to linear-space blending with a target format change.
 ## D88 — Ship agent-native as a preview in one six-hour push
 
-**Proposed.** The owner wants agent control, Ask daVinci and whole-Mac control shipped very fast, as a free, open-source preview that draws contributors in, rather than polished over weeks. Milestone F is rebuilt as [the agent-native push](agent-native-push.md):
+**Accepted 2026-12-21.** The owner wants agent control, Ask daVinci and whole-Mac control shipped very fast, as a free, open-source preview that draws contributors in, rather than polished over weeks. Milestone F is rebuilt as [the agent-native push](agent-native-push.md):
 - contracts written up front;
 - a skeleton merged first;
 - 16 parallel tasks with exclusive paths, then 5 integration tasks and 2 fixers;
@@ -2521,7 +2521,7 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
 
 ## D89 — The Ask brain is a pane program, and Codex signs itself in
 
-**Proposed.** Supersedes the daemon-hosted brain adapter in the earlier plan.
+**Accepted 2026-12-21.** Supersedes the daemon-hosted brain adapter in the earlier plan.
 
 - **The relay.** The ChatGPT-plan brain is the person's own installed Codex, run as `codex app-server` by `davinci brain`, a pane program that the daemon starts in a hidden window. The relay passes JSON-RPC lines between Codex and the app over the app endpoint.
 - **Rules.**
@@ -2535,7 +2535,7 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
 
 ## D90 — The app endpoint reuses the daemon's frames on its own socket
 
-**Proposed.** Refines the app endpoint in [agents](agents.md#the-app-endpoint).
+**Accepted 2026-12-21.** Refines the app endpoint in [agents](agents.md#the-app-endpoint).
 
 - **The socket.** `app.sock`, in the daemon socket's `run` directory.
 - **The wire.** The same 24-byte frame header, handshake frames, control JSON rules and limits as the [protocol](protocol.md#app-endpoint).
@@ -2554,7 +2554,7 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
 
 ## D92 — Whole-Mac preview: Accessibility first, Drive opt-in, a rule-based gate
 
-**Proposed.** For the preview, whole-Mac requests act through the best path available:
+**Accepted 2026-12-21.** For the preview, whole-Mac requests act through the best path available:
 1. daVinci's own actions;
 2. the target app's Accessibility elements;
 3. app-targeted events;
@@ -2571,3 +2571,30 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
 - **Before acting.** Every acting step moves the companion first.
 - **Stop.** Esc twice, or the person's own input in Drive, stops everything and releases held keys and buttons.
 - **Later.** A decision model, per-app notes and drawing tools come after the preview.
+
+## D96 — Ask talks at the pointer, and everything it shows can be changed
+
+**Accepted 2026-12-21.** Ask has no fixed panel. It shows what it hears and says in a glass bubble beside the companion, writes answers in cards beside what they're about, draws marks on the target window, and asks for confirmation at the target. A menu bar status item holds Stop and the step list.
+
+- **Why.** The person's eyes are on the pointer and the target, not on the top of the screen. A card beside the thing it explains reads faster than a panel elsewhere.
+- **Full control.** Every card and mark has an id. The person, by voice, and the model, by `edit`, `move`, `pin` and `erase`, can resize, recolour (system colours only), move, pin or close it. Defaults are ordinary settings.
+- **Never restylable:** the confirmation card. A model must not be able to hide its own warning.
+- **Native.** Cards are non-activating `NSPanel`s with `GlassSurface`, tokens and AppKit controls; they are excluded from capture.
+
+## D97 — Speed comes from skipping, overlapping and streaming, not from extra models
+
+**Accepted 2026-12-21.** Nearly all of a request's delay is the model's time to first token, so Ask:
+1. runs instant commands, generated from the action catalog and config schema, with no model;
+2. starts a speculative turn on the stable partial transcript, running only `read` and `view` steps until the final text confirms it;
+3. parses steps from the streamed message text line by line, including on the Codex route;
+4. keeps provider connections warm, pre-starts the next Codex thread and keeps the fixed prompt prefix first so providers can cache it;
+5. uses no separate decision or grounding model: the gate is local rules, and targets are named elements found in the accessibility tree.
+
+Live mode, with a realtime model and the person's API key, is the opt-in route that acts while the person is still talking. Each run records key-up, first feedback, first action and done times, without content, so speed is measured and not assumed.
+
+## D98 — Every model route, Apple speech by default, setup in Settings
+
+**Accepted 2026-12-21.**
+- **Brains:** ChatGPT plan through the person's Codex; Claude through the person's Claude Code; OpenAI and Anthropic keys; any OpenAI-compatible provider or router at any HTTPS base URL with a key; local servers on loopback. Model lists always come from the provider.
+- **Voice:** Apple's on-device recognizer by default (`SpeechAnalyzer` on macOS 26 and later, `SFSpeechRecognizer` on-device before), with vocabulary hints read from the app. A local speech server or cloud speech with a key are options; a cloud engine is labelled as leaving the Mac. Downloading speech models inside the app needs its own decision and license notices.
+- **Setup:** a few native first-run cards appear only when a step needs them (microphone, picking a brain, other-app permissions). Everything else is in Settings › Ask daVinci and Settings › Agents. Secrets, sign-ins, Live mode and permissions are person-only: no agent or Ask step can read or change them.

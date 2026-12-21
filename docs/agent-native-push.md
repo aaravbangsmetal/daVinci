@@ -29,14 +29,26 @@ The push ships a **preview** for daVinci's agent features. It's labelled Preview
 | Agents drive daVinci | Every menu action, shortcut and setting through the app endpoint, the CLI and `davinci mcp`. Panes, input, reading, waiting, browser panes. | `pane.image`, `ui.find`, `events.subscribe` stretch goals of P19.10; App Intents wrappers. |
 | Agents run agents | Spawn Claude Code, Codex, opencode or any command in a split, tab or window, optionally in a new git worktree; message them; read their replies; list them. | Structured agent-to-agent channels. |
 | Skill | `skills/davinci/SKILL.md`, MCP server instructions, `davinci setup claude\|codex\|opencode`. | Skills for more harnesses. |
-| Ask daVinci | Typed in the Ask panel and ⌘K, and hold-to-talk with on-device speech. Instant commands with no model. Brains: the person's ChatGPT plan through their own signed-in Codex, an OpenAI or Anthropic API key, or a local OpenAI-compatible server. | Spoken replies, a decision model, Live voice. |
-| Whole Mac | Background mode: the target app's Accessibility elements (press, set value, focus, type) and app-targeted keys and clicks. Drive mode behind an opt-in. Screen frames of the target app, change-gated. The companion pointer and label, and point and highlight marks. Esc twice stops everything. A rule-based safety gate. | A decision model, per-app notes, drawing tools, multiple displays, Windows and Linux. |
+| Ask daVinci | Tap to type or hold to talk, at the pointer. Instant commands with no model, and full control of what Ask shows. Brains: the person's ChatGPT plan through their own signed-in Codex, Claude through their own Claude Code, an OpenAI or Anthropic key, any OpenAI-compatible provider or router (OpenRouter and others) with a key, or a local server. Voice: Apple on this Mac (default), a local speech server, or cloud speech with a key. Live mode with a realtime API key, opt-in. Native first-run cards and Settings › Ask daVinci. | In-app speech model downloads, a decision model, opencode as a brain. |
+| Whole Mac | Background mode: the target app's Accessibility elements (press, set value, focus, type) and app-targeted keys and clicks. Drive mode behind an opt-in. Screen frames of the target app, change-gated. The companion pointer with its bubble, answer cards, and marks (box, arrow, numbered step, note, highlight) that can be restyled by voice. Esc twice stops everything. A rule-based safety gate. | A decision model, per-app notes, multiple displays, Windows and Linux. |
 
 **Done** for the preview means:
 - each task's tests pass in `scripts/check`, and CI is green;
 - the owner can run the [demo](#demo-at-hour-six) by hand.
 
 The product bar's longer soak and the performance evidence follow after the push. Each task records the speed it measured in its PR and doesn't block on it. [D88](decisions.md) records this choice.
+
+## Owner decisions, 2026-12-21
+
+The owner approved this plan and started the push on 2026-12-21, with these additions ([D96](decisions.md), [D97](decisions.md), [D98](decisions.md)):
+
+- **Pointer first.** Ask talks where the person is looking: a bubble beside the companion, answer cards beside what they are about, marks drawn on the target window, confirmation cards at the target. There is no top panel; a menu bar status item holds Stop and the steps.
+- **Full control.** Every card and mark has an id and can be resized, recoloured, moved, pinned or closed by voice or by the model. Safety confirmations can't be restyled.
+- **Speed.** Instant commands first; think while the person talks; steps stream line by line from the message text; warm connections and pre-started threads; cache-friendly prompts; no extra decision or grounding model. Live mode, with a realtime API key, acts while the person is still talking.
+- **Every provider.** ChatGPT plan through Codex, Claude through the person's Claude Code, OpenAI and Anthropic keys, any OpenAI-compatible provider or router at any HTTPS base URL, and local servers.
+- **Voice.** Apple's on-device speech by default, with vocabulary hints read from the app; a local speech server or cloud speech with a key as options. In-app model downloads follow after a decision entry.
+- **Native setup.** First run is a few native cards that appear only when needed; all configuration lives in Settings › Ask daVinci and Settings › Agents, in the same kit as the other Settings pages. Secrets and permissions can't be changed by any agent.
+- **One machine.** No cloud Macs were set up, so every worker runs on this Mac with more workers at once and the heavy builds in two shared slots ([Capacity](#capacity)).
 
 ## How six hours is possible
 
@@ -101,6 +113,7 @@ The critical path is: skeleton (0:25), then P19.1 app endpoint (2:00, merged by 
 | Cloud Mac B (16 GB or more, Apple silicon, rented) | 5 | 3 | whole Mac (P21.1 to P21.5) |
 | GitHub Actions macOS runners | up to 5 jobs at once on the free plan for a public repository | – | `scripts/check` for every PR |
 
+- **As run on 2026-12-21:** no cloud Macs. All tasks run on this Mac with up to 8 workers at once; models run remotely, so a worker is mostly waiting. Builds and tests share two heavy slots (`hb`), and the pump holds new workers while free memory is below 20 %. CI on GitHub is the full gate.
 - Wave 2 and wave 3 reuse whichever slots wave 1 frees.
 - **A cloud Mac** is any rented Apple silicon Mac with macOS 26 or later and a logged-in GUI session; the live checks need a window server. Hosts bill these by the day.
 - **Without cloud Macs** the plan still runs on this Mac, in four waves of five, in about nine hours. The task list is the same.
@@ -133,22 +146,25 @@ Wave, owner machine, owned paths and the input each task codes against. Effort i
 | P19.9 | Parity gate and 20-step MCP proof | 2 | local | merged P19.2–P19.5 | `macos/Sources/DaVinciTest/AgentParityChecks.swift`, `scripts/agent-proof` |
 | P19.10 | `ui.find`, `pane.image`, `events.subscribe` (stretch) | 2 | A | merged P19.1 | `Agent/Extras/` |
 | P20.1 | Instant commands | 1 | A | catalog interface | `Agent/Ask/Instant/` |
-| P20.2 | Ask panel, talk key, speech, Settings › Ask | 1 | A | `AskSession` | `Agent/Ask/Panel/`, `Agent/Ask/Speech/`, `Settings/SettingsAskPane.swift` |
+| P20.2 | Ask UI at the pointer, talk key, first run, Settings › Ask daVinci | 1 | A | `AskSession`, `SpeechEngine`, `AskSurfaces` | `Agent/Ask/Panel/`, `Agent/Ask/Onboarding/`, `Settings/SettingsAskPane.swift` |
 | P20.3 | Brain relay and Codex client | 1 | local | `BrainTransport`, `app-endpoint.zig` | `src/cli/brain.zig`, `Agent/Ask/Brain/Codex/` |
 | P20.4 | API-key and local providers | 1 | A | `BrainProvider` | `Agent/Ask/Brain/HTTP/`, `Agent/Ask/Brain/Keychain.swift` |
 | P20.5 | Ask loop | 2 | A | merged P20.1–P20.4, P21.1 | `Agent/Ask/Loop/` |
+| P20.6 | Live mode (opt-in, API key) | 2 | A | merged P20.5, P21.4 | `Agent/Ask/Live/` |
+| P20.7 | Voice engines | 1 | A | `SpeechEngine` | `Agent/Ask/Speech/` |
 | P21.1 | Step grammar and gate | 1 | B | this page | `Agent/Steps/` |
 | P21.2 | Element table and Accessibility actions | 1 | B | `ElementTable`, `StepExecutor` | `Agent/Mac/Elements/` |
 | P21.3 | Events, keys, Drive, Stop | 1 | B | `StepExecutor` | `Agent/Mac/Events/`, `Agent/Mac/Stop/` |
 | P21.4 | Seeing and permissions | 1 | B | `FrameSource` | `Agent/Mac/Capture/`, `Agent/Mac/Permissions/` |
 | P21.5 | Companion | 1 | B | `Companion` | `Agent/Mac/Companion/` |
 | P21.6 | Whole-Mac loop and fixture scenarios | 2 | B | merged P21.1–P21.5, P20.5 | `Agent/Mac/Loop/`, `macos/Sources/FixtureApp/` |
+| P21.7 | Answers and marks | 1 | B | `AskSurfaces`, `Companion` | `Agent/Mac/Answers/`, `Agent/Mac/Marks/` |
 | F.1, F.2 | Fixers | 3 | any | the owner's findings | assigned at T+4:00 |
 
 All Swift paths are under `macos/Sources/DaVinciKit/` unless noted.
 
-- **Wave 1:** 16 tasks, 2 hours each.
-- **Wave 2:** 5 tasks, 2 hours each.
+- **Wave 1:** 18 tasks, 2 hours each.
+- **Wave 2:** 6 tasks, 2 hours each.
 - **Wave 3:** 2 fixers, 1.5 hours each.
 
 That's about 45 worker-hours inside six hours of wall time.
@@ -211,6 +227,8 @@ Each specification is the body of that worker's brief. Every brief also carries 
 - Every Settings control maps to exactly one schema key, by a test.
 - A hostile value is rejected with the loader's message.
 - A set from the endpoint shows in Settings within one run loop turn.
+
+**Update (owner, 2026-12-21).** Each schema entry also carries `personOnly: Bool`. `config.set` from any agent or from Ask refuses a `personOnly` key with `denied` and `reason:"person_only"`; only Settings and the person's own config file change them. Person-only keys: `ask.enabled`, `ask.brain`, `ask.baseURL`, `ask.live.*`, `ask.wholeMac`, `ask.voice.engine`, `ask.voice.serverURL`, `agent.endpoint`. Keys and sign-ins never live in config (Keychain and Codex only), so no call can read or write them.
 
 ### P19.4 CLI app client and commands
 
@@ -392,6 +410,8 @@ Each is cut first if wave 2 runs late.
 - A corpus test of 120 phrases has ≤ 2 % misfires, recorded in the PR.
 - A match applies in ≤ 50 ms p95.
 
+**Update (owner, 2026-12-21): full control of what Ask shows.** The table also gets the surface phrases, run against the card or mark under the pointer, else the newest one, through `AskSurfaces` (skeleton): "bigger", "smaller", "close that", "pin that", "copy that", "insert it", "make it <colour>", "move it left|right|up|down", "clear everything". Colour words come from `AskSurfaces.colorNames`, which lists the system colours, not a list in this task. Settings defaults ("always show answers bigger", "make your pointer orange") are ordinary config phrases from the schema.
+
 ### P20.2 Ask panel, talk key, speech, Settings › Ask
 
 **What.** The person's side of Ask.
@@ -416,6 +436,31 @@ Each is cut first if wave 2 runs late.
 - Light and dark captures and design-lint pass.
 - VoiceOver reads each step.
 - Stop ends a turn within 100 ms through `AskSession.stop()`.
+
+**Update (owner, 2026-12-21): pointer-first UI, first run, Settings. This replaces the top-centre panel above.**
+- **No top panel.** Everything Ask says appears at the pointer or at its target, in native panels. The rows the panel had move as follows:
+  - **Listening:** a non-activating glass capsule (`GlassSurface`, tokens only, `sharingType = .none`) beside the person's own pointer, with an `NSLevelIndicator` (continuous capacity) for the voice level and the live transcript as a label. It follows the pointer while the key is held.
+  - **Typed Ask:** a *tap* of the talk key (shorter than `DesignTokens.Ask.tapThreshold`) opens the same capsule with an `NSTextField`; Return submits, Esc closes. A hold talks. ⌘K's `ask` action opens it too.
+  - **Steps and Stop:** an `NSStatusItem` (SF Symbol `waveform`, filled while busy). Its menu shows the current run's steps with their result symbols, Stop (Esc twice also works anywhere), recent runs, and "Ask daVinci Settings…". `ask.showSteps` adds the step list beside the companion's bubble instead.
+  - **Confirmations:** P21.7's confirmation card at the target (the element, or the pane for daVinci actions): the question, Deny (Esc) and Allow (⌘Return). It is never restyled, shrunk or hidden by `edit` steps or settings.
+- **Talk key.** Default `ctrl+option+space`. On first use read the person's `com.apple.symbolichotkeys` (the input-source switching entries) and, if the talk key collides with an enabled system shortcut, say so on the welcome card with a "Choose key…" button. Never take a system shortcut silently.
+- **First run, step by step, all native (`NSPanel` + `GlassSurface`, `NSButton`s with Return and Esc equivalents):**
+  1. First hold of the talk key: a welcome card near the pointer ("Hold ⌃⌥Space and say what you want. Try "split right". Your voice stays on this Mac." with Not now / Turn on mic). Shown once (`ask.onboarded`).
+  2. Turn on mic: the system microphone prompt, and speech recognition where the engine needs it. Nothing is requested earlier.
+  3. Instant commands work immediately with no model or account; Ask is on by default for daVinci only (`ask.enabled` true, `ask.wholeMac` off).
+  4. The first request that needs a brain shows a "Pick a brain" card listing only routes available on this Mac (ChatGPT plan when `codex` is found, Claude when Claude Code is found, API key, local server when one answers on loopback). Choosing one completes sign-in or key entry, then runs the original request.
+  5. The first other-app request shows a card for Accessibility and Screen Recording that opens the right System Settings pages (P21.4's `Permissions`).
+  Every card has "More in Settings", which opens Settings › Ask daVinci at that group.
+- **Settings › Ask daVinci**, the same grouped-form kit as the other pages (`SettingsComponents`, graphite tint, tokens):
+  - **Brain:** Route (`NSPopUpButton`: ChatGPT plan, Claude through Claude Code, API key, local); then per route: sign-in status with Sign in / Sign out (opens a pane running `codex login`), provider pop-up, base URL field, `NSSecureTextField` key with Test (inline spinner, then ✓ or the error), model picker filled from the provider (a searchable `NSSearchField` + `NSTableView` sheet when the list is long), Thinking (Fast / Balanced).
+  - **Voice:** talk key (the Shortcuts page's recorder, with the clash note), Speech engine (P20.7's engines; a cloud engine is labelled "your voice leaves this Mac"), language, local speech server URL, Speak replies (system voice).
+  - **Live** (P20.6): switch, provider, model, key, and a plain note that voice and screen go to that provider.
+  - **Other apps:** `NSSegmentedControl` Off / Background / Drive, and P21.4's permission rows.
+  - **On screen:** answer text size, pointer colour, bubble time, companion speed (Fast / Normal / Off), show steps.
+  - **What leaves this Mac:** text generated from the current choices.
+  - **Paths** (Codex binary, local speech server binary or model folder) use `NSPathControl` plus Choose… with `NSOpenPanel`.
+  Light and dark captures of every group and every card are in the PR, and design-lint passes.
+- **Speech moves to P20.7.** This task calls `SpeechEngine` from the skeleton and owns no engine code.
 
 ### P20.3 Brain relay and Codex client
 
@@ -442,6 +487,12 @@ Each is cut first if wave 2 runs late.
 - A fake `codex` script (in tests) covers the handshake, a tool call, a duplicate `callId`, a forbidden tool and a mid-turn crash.
 - A real signed-in run returns steps for "split right", recorded in the PR.
 
+**Update (owner, 2026-12-21): speed.**
+- **Steps stream from the message text.** Base instructions ask the model to write step lines as plain assistant text. Feed every `item/agentMessage/delta` to the `StepParser` as it arrives, so the first line runs while the model writes the second. `davinci_steps` tool calls stay accepted (they arrive whole), deduplicated by `callId`.
+- **Pre-start the next thread.** After a turn ends, and at warm start, `thread/start` the next ephemeral thread, so the hot path is only `turn/start`.
+- **Effort.** `ask.thinking` Fast maps to the lowest effort the generated schema offers, Balanced to medium.
+- **Stretch: opencode as a brain** through the person's own opencode server mode, detected from `opencode --help` on this Mac, with the same lock-down rules. Skip it if the interface isn't clear.
+
 ### P20.4 API-key and local providers
 
 **What.** `BrainProvider`s over HTTPS from the app.
@@ -459,6 +510,12 @@ Each is cut first if wave 2 runs late.
 **Done when.**
 - Recorded-stream tests: SSE fixtures, cut connections and a 401.
 - A real request on any key the worker has, if available, is recorded in the PR.
+
+**Update (owner, 2026-12-21): every provider, and speed.**
+- **OpenAI-compatible means any base URL.** `ask.baseURL` takes any `https://` URL with a key (OpenRouter, Gemini's OpenAI-compatible endpoint, DeepSeek, Groq, Mistral, Together, LiteLLM and other routers). Plain `http://` is allowed only on loopback, with no key. Redirects to another host are refused.
+- **Models** come from each provider's `/models` (or Anthropic's models endpoint), never a hardcoded name. Long lists go to the searchable sheet in Settings.
+- **Cache-friendly prompts.** The fixed instructions and the step grammar come first and never change between turns; the catalog next; the per-turn state last. Mark the fixed prefix with Anthropic's `cache_control`; OpenAI caches it by itself.
+- **Warm connections.** One `URLSession` per provider, reused; `warm()` lists models when Ask is enabled so TLS is up before the first request.
 
 ### P20.5 Ask loop
 
@@ -480,6 +537,45 @@ Each is cut first if wave 2 runs late.
 - Stop mid-turn;
 - a pane that prints instructions (no grant gained);
 - a confirmation that is denied.
+
+**Update (owner, 2026-12-21): speed and standing runs.**
+- **Think while the person talks.** While listening, when the partial transcript has been stable for `DesignTokens.Ask.partialSettle` and isn't an instant command, start a speculative turn. On key up, if the final transcript normalizes to the same text, keep it; otherwise stop it and start again. Until key up, a speculative turn may run only `read` and `view` steps; acting steps wait in the queue for the final text.
+- **The companion flies while the gate decides,** not after.
+- **Clocks.** Each run appends key-up, first feedback, first action and done times (no text) to a bounded local JSONL, and `davinci ask stats` (help already in the skeleton) prints p50/p95 per route. The PR records them for the instant, ChatGPT-plan and API-key routes.
+- **Stretch: standing runs.** A `wait` step (a time, or wake on a pane or message event) lets a run continue while the person is away, until Esc twice or Stop. The status item shows "Running". Tasks are taken only from the person's own chat, risky steps need a reply code, and updates carry status only.
+
+### P20.6 Live mode (opt-in, API key)
+
+**What.** One realtime model hears the person and sees the screen, and acts while they are still talking. It is a `BrainProvider` like the others, so its steps go through the same parser, gate, executor and companion.
+
+**Build.**
+- **`LiveProvider`** (skeleton protocol: `BrainProvider` plus `appendAudio(_:)` and `appendFrame(_:)`), with two backends written from each provider's current official documentation:
+  - **OpenAI Realtime** over WebSocket: PCM16 microphone audio, frames as images, one function tool `steps {lines:[string]}`.
+  - **Gemini Live** over WebSocket: the same audio, frames and tool.
+- **Tool calls** become step lines for the `StepParser`. Spoken replies, if any, are captioned with P21.7's `say` bubble.
+- **Frames** come from P21.4's `FrameSource`, at most one a second while the person talks and only when changed.
+- **Barge-in.** The talk key or Esc stops the model's turn and its queued steps.
+- **Settings.** `ask.live.enabled`, `ask.live.provider`, `ask.live.model` (filled from the provider) and the key in the Keychain. All are person-only. The Live group says plainly that voice and screen go to that provider while Live is on.
+
+**Done when.**
+- Recorded-session tests replay a captured event stream for each backend (connect, a tool call, barge-in, a dropped socket).
+- A real run with a key, if the worker has one, is recorded in the PR; otherwise the PR says it wasn't run.
+
+### P20.7 Voice engines
+
+**What.** Speech to text behind one `SpeechEngine` protocol (skeleton), streaming partial words.
+
+**Build.**
+- **Apple, on this Mac (default).** `SpeechAnalyzer` with `SpeechTranscriber` on macOS 26 and later; `SFSpeechRecognizer` with `requiresOnDeviceRecognition` on macOS 14–25. Install the language asset through the system on first use and show its progress on the welcome card. `AVAudioEngine` input tap, partial results to `AskSession.partial(_:)`, final on key up.
+- **Vocabulary hints.** Contextual strings read live from the app: catalog titles, config enum values, pane titles, running program names, branch names of open worktrees and agent names. No word list in code.
+- **Local speech server.** Any OpenAI-compatible `/v1/audio/transcriptions` on loopback (for example a whisper.cpp server the person runs). No key, no other host.
+- **Cloud speech with a key.** The same API at any `https://` base URL with a key in the Keychain. The engine reports `leavesMac = true`, and Settings labels it.
+- **Stretch: in-app model downloads** need a decision entry and license notices first; this task only writes the decision draft.
+- **Usage strings.** Microphone and speech recognition strings in `Info.plist`.
+
+**Done when.**
+- A WAV fixture streams through each engine (the server ones against a local stub) with partials in order.
+- Word errors on the 30-command fixture set are recorded in the PR as a measurement.
 
 ### P21.1 Step grammar and gate
 
@@ -507,6 +603,19 @@ Each is cut first if wave 2 runs late.
 - Every verb round-trips.
 - 200 hostile lines are rejected with a reason.
 - Every gate rule has a test, including injected on-screen text, which can't change a verdict.
+
+**Update (owner, 2026-12-21): show verbs and full control.** The grammar also has the on-screen verbs, all effect `view`, always allowed by the gate, never acting:
+
+```text
+say "text"                                    a short line in the bubble at the companion
+answer "markdown" | answer #N "…" | answer pane <id> "…" | answer X Y "…"   an answer card
+box #N|X Y W H ["label"]   arrow X1 Y1 X2 Y2|#N ["label"]   step K #N|X Y ["label"]
+note X Y "text"   highlight #N|X Y W H   point #N|X Y "label"   circle #N|X Y R
+edit @id [size=small|regular|large|xlarge] [color=<system colour>] [at=#N|X Y]
+move @id #N|X Y   pin @id   erase @id   clear
+```
+
+Any show line takes an optional `@id`. Colours are names of system colours from `AskSurfaces.colorNames`; sizes map to type tokens. Text ≤ 4,000 characters for `answer`, ≤ 200 for `say` and `note`.
 
 ### P21.2 Element table and Accessibility actions
 
@@ -590,6 +699,13 @@ Each is cut first if wave 2 runs late.
 - It never takes a click, by test.
 - It's absent from capture.
 
+**Update (owner, 2026-12-21): the bubble and timing.**
+- **Bubble.** `say` lines show in a glass capsule beside the pointer (`GlassSurface`, no tail), revealed quickly word by word and faded after `DesignTokens.Companion.bubbleBase` plus `bubblePerWord`; Reduce Motion shows it at once. The listening transcript (P20.2) can share it.
+- **Click ripple.** An accent ring that expands and fades at the click point, sized and timed by tokens.
+- **daVinci actions** don't fly: the target pane gets the focus highlight instead.
+- **Speed.** `ask.companion.speed` Fast halves the flight; Off appears at the target. The flight starts while the gate decides.
+- **Appearance.** `ask.companion.color` (system colours, default accent).
+
 ### P21.6 Whole-Mac loop and fixture scenarios
 
 **What.** Ask acting in other apps, end to end.
@@ -617,6 +733,22 @@ Each is cut first if wave 2 runs late.
 - The scenarios pass in CI, on a window server.
 - A real run on the owner's ChatGPT plan completes "open TextEdit and write hello", recorded in the PR.
 
+### P21.7 Answers and marks
+
+**What.** How Ask writes and draws on screen: answer cards, marks and confirmation cards, and changing them afterwards.
+
+**Build.**
+- **Answer cards.** A non-activating `NSPanel` per card with `GlassSurface`, excluded from capture. Content is Markdown rendered with `AttributedString(markdown:)` into a non-editable, scrolling `NSTextView`, in type tokens scaled by `ask.answer.textSize`. Buttons: Copy, Insert (types the text into the field the person was in, through the gate) and Close. A card opens beside its anchor (element, pane, window) or near the pointer, stays on the anchor's screen, and stays until closed (Esc on the card, Close, or `erase`).
+- **Marks.** `box`, `arrow`, `step`, `note`, `highlight`, `point` and `circle` are drawn in P21.5's click-through overlay, clipped to the target window, and they follow it when the window moves (AX window frame, read on a timer only while marks exist). They fade unless pinned; Esc clears all.
+- **Confirmation card** for P20.2: question, Deny (Esc), Allow (⌘Return), never restylable.
+- **`AskSurfaces`** (skeleton protocol): lists live surfaces with their `@id`, kind, anchor and frame; `edit`, `move`, `pin`, `erase`, `clear`; `surfaceUnderPointer()` and `newest()` for P20.1's "bigger" or "close that"; `colorNames` from the system colours.
+- **Appearance defaults** from config: `ask.answer.textSize`, `ask.companion.color`, `ask.bubble.dwell`.
+
+**Done when.**
+- Every show verb round-trips through `AskSurfaces` in a test.
+- Light and dark captures of a card, each mark and the confirmation card are in the PR, and design-lint passes.
+- A card and the marks never appear in a captured frame, by test.
+
 ## The skeleton
 
 P19.0 is one PR by the orchestrator, merged before wave 1 starts. Every type below exists with its full signature and an empty or `notImplemented` body. Its tests check only that everything is registered.
@@ -641,7 +773,10 @@ P19.0 is one PR by the orchestrator, merged before wave 1 starts. Every type bel
   ```
 
   It also declares `BrainTurn`, `BrainTransport` (for Codex's relay) and `AskBrain.windowTitle`.
-- `Steps/Step.swift`: the `Step` enum for every verb, `StepParser`, `Gate`, `GateVerdict` and `GateContext`.
+- `Ask/SpeechEngine.swift`: `public protocol SpeechEngine: AnyObject { var leavesMac: Bool { get }; func start(hints: [String], partial: @escaping @Sendable (String) -> Void) async throws; func finish() async throws -> String; func cancel() }`.
+- `Ask/LiveProvider.swift`: `public protocol LiveProvider: BrainProvider { func appendAudio(_ pcm: Data) async; func appendFrame(_ frame: Frame) async }`.
+- `Ask/AskSurfaces.swift`: `@MainActor public protocol AskSurfaces { func show(_ step: Step, anchor: SurfaceAnchor) -> String; func edit(_ id: String, _ change: SurfaceChange); func erase(_ id: String); func clear(); func surfaceUnderPointer() -> String?; func newest() -> String?; var colorNames: [String] { get } }` with `SurfaceAnchor`, `SurfaceChange` and a registry slot each task fills.
+- `Steps/Step.swift`: the `Step` enum for every verb (including the show verbs of P21.1's update), `StepParser`, `Gate`, `GateVerdict` and `GateContext`.
 - `Mac/`:
 
   ```swift
@@ -660,7 +795,7 @@ P19.0 is one PR by the orchestrator, merged before wave 1 starts. Every type bel
   - `DaVinciTestMain` registrations for each task's check file, each currently printing `SKIP not implemented`.
 
 **Zig, `src/cli/`:**
-- New command names in `commands.zig` and `help.zig`, so `docs/cli.md` is final: `state`, `actions`, `action`, `config`, `mcp`, `agent`, `worktree`, `setup` and `brain`. Each routes to its task's file.
+- New command names in `commands.zig` and `help.zig`, so `docs/cli.md` is final: `state`, `actions`, `action`, `config`, `mcp`, `agent`, `worktree`, `setup`, `brain` and `ask` (`davinci ask stats`, which reads the app's speed log through `app.sock`). Each routes to its task's file.
 - **Help size.** `davinci --help` must stay within the 28 lines the docs workflow allows. The top level gains one line, `agents    state, actions, config, mcp, agent, worktree, setup (davinci help agents)`, and `davinci help agents` lists each command with its options. The orchestrator checks the line count in the skeleton PR.
 - Public stubs for the APIs in P19.4, P19.5, P19.6 and P20.3, returning `error.NotImplemented`.
 
@@ -674,8 +809,24 @@ ask.model
 ask.talkKey
 ask.wholeMac
 ask.showSteps
+ask.onboarded
+ask.baseURL
+ask.thinking
+ask.voice.engine
+ask.voice.language
+ask.voice.serverURL
+ask.speakReplies
+ask.live.enabled
+ask.live.provider
+ask.live.model
+ask.answer.textSize
+ask.companion.color
+ask.companion.speed
+ask.bubble.dwell
 agents.<name>.command
 ```
+
+`ask.talkKey` defaults to `ctrl+option+space`; `ask.enabled` defaults to true and `ask.wholeMac` to off. The skeleton also adds the empty `NSStatusItem` owner for P20.2.
 
 **Docs:** this page, the protocol section, and decisions D88–D92, already merged with this plan.
 
@@ -734,7 +885,10 @@ At T+4:00, anything off track drops to these lines:
 | P20.2 speech | typed Ask only; the talk key ships next |
 | P20.4 providers | OpenAI and local only; Anthropic next |
 | P21.3 Drive | Background only; Drive next |
-| P21.5 companion marks | the pointer and label only |
+| P21.5 companion marks | the pointer, label and bubble only |
+| P21.7 answers and marks | answer cards and the confirmation card only; marks next |
+| P20.6 Live mode | dropped from the preview; ships next |
+| P20.7 voice engines | Apple only; the server and cloud engines next |
 | P21.6 scenarios | five scenarios instead of ten |
 
 Never cut:
@@ -743,6 +897,7 @@ Never cut:
 - agents run agents;
 - the skill;
 - typed Ask with the ChatGPT plan;
+- the confirmation card;
 - Background mode with the gate, Esc twice and the companion pointer.
 
 ## Risks
