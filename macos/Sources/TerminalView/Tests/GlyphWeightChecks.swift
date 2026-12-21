@@ -232,6 +232,7 @@ enum GlyphWeightChecks {
             let nativeURL = directory.appendingPathComponent("glyph-weight-native-\(name)-2x.png")
             let wrote = writePNG(actual, to: metalURL)
                 && writePNG(expected, to: nativeURL)
+                && writeGoldenHost(in: directory)
             check("glyph weight: \(name) goldens written", wrote, "\(metalURL.lastPathComponent)")
         }
 
@@ -248,18 +249,24 @@ enum GlyphWeightChecks {
                 "run the suite with UPDATE_GOLDENS=1"
             )
             if let metalGolden, let nativeGolden {
-                check(
-                    "glyph weight: \(name) thickness 100 equals today's golden exactly",
-                    metalGolden.pixels == actual.pixels,
-                    "metal pixels differ from glyph-weight-metal-\(name)-2x.png"
-                )
                 let nativeStats = histogram(coverage(of: nativeGolden, palette: palette))
-                check(
-                    "glyph weight: \(name) committed native golden matches",
-                    nativeGolden.pixels == expected.pixels
-                        || within(nativeStats, expectedStats),
-                    "native \(nativeStats) \(expectedStats)"
-                )
+                let metalMatches = metalGolden.pixels == actual.pixels
+                let nativeMatches = nativeGolden.pixels == expected.pixels
+                    || within(nativeStats, expectedStats)
+                if !(metalMatches && nativeMatches), let reason = goldenHostSkip(in: directory) {
+                    print("skip: glyph weight: \(name) committed goldens: \(reason)")
+                } else {
+                    check(
+                        "glyph weight: \(name) thickness 100 equals today's golden exactly",
+                        metalMatches,
+                        "metal pixels differ from glyph-weight-metal-\(name)-2x.png"
+                    )
+                    check(
+                        "glyph weight: \(name) committed native golden matches",
+                        nativeMatches,
+                        "native \(nativeStats) \(expectedStats)"
+                    )
+                }
             }
         }
 
@@ -458,6 +465,7 @@ enum GlyphWeightChecks {
             )
             let wrote = writePNG(bitmaps["default"]!, to: defaultURL)
                 && writePNG(bitmaps["100"]!, to: neutralURL)
+                && writeGoldenHost(in: goldens)
             check("glyph weight: \(name) Menlo goldens written", wrote, defaultURL.lastPathComponent)
         }
         if let goldens {
@@ -473,16 +481,18 @@ enum GlyphWeightChecks {
                 "run the suite with UPDATE_GOLDENS=1"
             )
             if let defaultGolden, let neutralGolden {
-                check(
-                    "glyph weight: \(name) Menlo default golden matches",
-                    defaultGolden.pixels == bitmaps["default"]!.pixels,
-                    ""
-                )
-                check(
-                    "glyph weight: \(name) Menlo 100 golden matches today's rendering",
-                    neutralGolden.pixels == bitmaps["100"]!.pixels,
-                    ""
-                )
+                let defaultMatches = defaultGolden.pixels == bitmaps["default"]!.pixels
+                let neutralMatches = neutralGolden.pixels == bitmaps["100"]!.pixels
+                if !(defaultMatches && neutralMatches), let reason = goldenHostSkip(in: goldens) {
+                    print("skip: glyph weight: \(name) Menlo goldens: \(reason)")
+                } else {
+                    check("glyph weight: \(name) Menlo default golden matches", defaultMatches, "")
+                    check(
+                        "glyph weight: \(name) Menlo 100 golden matches today's rendering",
+                        neutralMatches,
+                        ""
+                    )
+                }
             }
         }
     }
@@ -714,6 +724,58 @@ enum GlyphWeightChecks {
 
     private static var goldensDetail: String {
         "missing the Renderer/Goldens directory beside the tests"
+    }
+
+    // MARK: - Golden host
+
+    /// What produced the committed glyph-weight PNGs. Exact pixels follow the
+    /// macOS rasterizer and the installed font files, so an exact mismatch is
+    /// only a failure on a host that matches this record.
+    private struct GoldenHost: Codable, Equatable {
+        var macOS: String
+        var systemFont: String
+        var menlo: String
+    }
+
+    private static let goldenHostFileName = "glyph-weight-host.json"
+
+    private static func fontDescription(_ font: CTFont) -> String {
+        let version = CTFontCopyName(font, kCTFontVersionNameKey) as String? ?? "unknown"
+        return "\(CTFontCopyPostScriptName(font) as String) \(version)"
+    }
+
+    private static func currentGoldenHost() -> GoldenHost {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return GoldenHost(
+            macOS: "\(os.majorVersion).\(os.minorVersion)",
+            systemFont: fontDescription(
+                TerminalFont(thicknessPercent: TerminalFontThickness.neutralPercent).regular
+            ),
+            menlo: fontDescription(TerminalFont(family: "Menlo", size: size).regular)
+        )
+    }
+
+    private static func recordedGoldenHost(in directory: URL) -> GoldenHost? {
+        let url = directory.appendingPathComponent(goldenHostFileName)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(GoldenHost.self, from: data)
+    }
+
+    private static func writeGoldenHost(in directory: URL) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(currentGoldenHost()) else { return false }
+        return (try? data.write(to: directory.appendingPathComponent(goldenHostFileName))) != nil
+    }
+
+    /// The reason to skip an exact golden mismatch, or nil when the mismatch
+    /// is a real failure: no record, or the host matches the record.
+    private static func goldenHostSkip(in directory: URL) -> String? {
+        let host = currentGoldenHost()
+        guard let recorded = recordedGoldenHost(in: directory), recorded != host else { return nil }
+        return "goldens recorded on macOS \(recorded.macOS) (\(recorded.systemFont), \(recorded.menlo)), "
+            + "host is macOS \(host.macOS) (\(host.systemFont), \(host.menlo)); "
+            + "run UPDATE_GOLDENS=1 on a matching host"
     }
 
     private static func goldenDirectory() -> URL? {
