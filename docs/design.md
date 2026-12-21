@@ -1941,7 +1941,7 @@ or the empty pane paper while the first frame arrives.
   close it.
 - Content is two columns with `About.width` (528) content width; the metrics
   are measured from the standard macOS About layout at 2×. The left column is
-  the bundle's generic app icon (`NSApp.applicationIconImage`) at
+  the bundle's app icon (`NSApp.applicationIconImage`) at
   `About.icon` (136), `About.leading` from the edge and vertically centred on
   the whole content. The right column starts `About.columnGap` after the icon
   and `About.top` below the window's top edge. It is left-aligned: the name in

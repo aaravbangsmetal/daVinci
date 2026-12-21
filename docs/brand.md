@@ -72,16 +72,28 @@ rename. If a rights holder objects, rename rather than argue.
 
 ## Icon
 
-The app ships macOS's generic application icon. The owner chose that the app
-has no custom icon ([D39](decisions.md#d39--no-custom-app-icon)), which
-supersedes the icon part of D34. `scripts/bundle` writes no `CFBundleIconName`
-or `CFBundleIconFile` and copies no `Assets.car` or `.icns`, so the system
-draws the generic icon for the bundle. In-app uses of
-`NSApp.applicationIconImage` show the same generic icon.
+The app icon is the owner's logo: a `#2A2A2A` crescent mark on a pure `#FFFFFF`
+tile in Apple's macOS app-icon grid. The mark sits at the reference placement:
+left 18.8 %, right inset 13.8 %, top 51.7 % and bottom inset 15.8 % of the
+tile, with no gradient, glow or border beyond what the system adds.
+[D101](decisions.md#d101--the-davinci-logo-is-the-app-icon) supersedes the
+generic icon of [D39](decisions.md#d39--no-custom-app-icon).
 
-There is no icon artwork in `brand/` or a separate icon pipeline. The site's
-wordmark and product illustration are inline SVG in `site/index.html`, so no
-image file is copied beside the page.
+`brand/daVinci-logo.svg` is the owner's source artwork, committed unchanged.
+`scripts/gen-app-icon` renders it with Core Graphics into
+`brand/AppIcon.icon` (an Icon Composer document), compiles that with `actool`
+into `brand/Assets.car` and `brand/AppIcon.icns` with every 1x and 2x size
+from 16 through 1024, and writes the site favicon. Regenerating needs Xcode 26
+or later for `actool` and `iconutil`; the generated files are committed, so
+`scripts/bundle` and CI need only the Command Line Tools.
+
+`scripts/bundle`, for release and development profiles alike, copies
+`Assets.car` and `AppIcon.icns` into `Contents/Resources` and writes
+`CFBundleIconName` and `CFBundleIconFile` as `AppIcon`. About, first run and
+Settings read `NSApp.applicationIconImage`, so they show the same icon. The
+site's wordmark and product illustration are inline SVG in `site/index.html`,
+using the same artwork, and `site/favicon.svg` with `site/favicon.png` are its
+favicons.
 
 ## Site
 

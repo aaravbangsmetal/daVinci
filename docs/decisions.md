@@ -2623,3 +2623,12 @@ the agent-native push:
   global AppKit screen points; the loop maps frame pixels first. Marks follow
   the focused window's Accessibility frame read on a timer only while any
   mark exists.
+
+## D101 — The daVinci logo is the app icon
+
+**Accepted 2026-12-21.** The owner's logo (`brand/daVinci-logo.svg`) is the app icon everywhere, in release and development bundles. It supersedes [D39](#d39--no-custom-app-icon).
+
+- **Artwork.** A `#2A2A2A` crescent mark on a `#FFFFFF` tile in Apple's macOS app-icon grid. The mark sits at the reference placement: left 18.8 %, right inset 13.8 %, top 51.7 % and bottom inset 15.8 % of the tile. No gradient, glow or border is added.
+- **Generation.** `scripts/gen-app-icon` renders the SVG with Core Graphics into a committed Icon Composer document (`brand/AppIcon.icon`), compiles it with `actool` into `brand/Assets.car` and `brand/AppIcon.icns` (all 1x and 2x sizes, 16 through 1024), and writes the site favicon. Xcode 26 or later is needed only to regenerate; `scripts/bundle` copies the committed files, so assembling a bundle needs only the Command Line Tools.
+- **Bundle.** `scripts/bundle` copies `Assets.car` and `AppIcon.icns` and writes `CFBundleIconName` and `CFBundleIconFile` as `AppIcon` for both profiles. The modern Icon Composer rendition avoids the grey compatibility plate macOS 26 and later draws behind legacy icons.
+- **In-app and site.** About, first run and Settings read `NSApp.applicationIconImage`, so they follow the bundle icon. The site uses the same artwork for its favicon (SVG with a PNG fallback) and its inline logo spots.
