@@ -7,5 +7,7 @@ original; see [brand](../docs/brand.md).
 
 The page is source-controlled so the words and layout are reviewed with the
 code. Hosting the domain is part of P16.4, not this task. The wordmark and the
-product illustration are inline SVG, so the page needs no image file beside it.
-The links point at the repository and its docs; update them if the project moves.
+product illustration are the daVinci logo as inline SVG; `favicon.svg` and its
+`favicon.png` fallback carry the same artwork and are generated from
+`brand/daVinci-logo.svg` by `scripts/gen-app-icon`. The links point at the
+repository and its docs; update them if the project moves.
