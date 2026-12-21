@@ -127,7 +127,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             .restoreWindowFrames,
         ]
         case .terminal: [
-            .fontFamily, .fontStyle, .fontSize, .fontLineHeight,
+            .fontFamily, .fontStyle, .fontSize, .fontLineHeight, .fontThickness,
             .copyOnSelect, .saveHistory, .cursorColor, .cursorStyle,
             .cursorBlink, .cursorForceStyle, .minimumContrast, .displayP3,
             .hidePointerWhileTyping,
@@ -164,6 +164,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             ["window", "restore", "position", "size", "appearance", "tint", "theme", "spacing", "dim"]
         case .terminal: [
             "family", "size", "line", "height", "monospaced", "weight", "text",
+            "thickness", "stroke", "lighter",
             "cursor", "selection", "history", "scrollback", "contrast", "display", "p3",
         ]
         case .shortcuts:
@@ -205,6 +206,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case fontStyle
     case fontSize
     case fontLineHeight
+    case fontThickness
     case copyOnSelect
     case saveHistory
     case cursorColor
@@ -237,6 +239,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .fontStyle: ["font", "style", "face", "weight", "regular", "bold"]
         case .fontSize: ["font", "size", "points", "text"]
         case .fontLineHeight: ["line", "height", "spacing", "leading", "rows"]
+        case .fontThickness: ["thickness", "stroke", "weight", "lighter", "ink", "text"]
         case .copyOnSelect: ["copy", "selection", "clipboard"]
         case .saveHistory: ["save", "history", "scrollback", "restore"]
         case .cursorColor: ["cursor", "colour", "color", "accent", "text"]

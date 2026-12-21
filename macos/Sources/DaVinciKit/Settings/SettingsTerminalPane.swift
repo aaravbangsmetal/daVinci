@@ -21,8 +21,9 @@ struct TerminalPane: View {
     private var showsStyle: Bool { filter.shows(.fontStyle) }
     private var showsSize: Bool { filter.shows(.fontSize) }
     private var showsLineHeight: Bool { filter.shows(.fontLineHeight) }
+    private var showsThickness: Bool { filter.shows(.fontThickness) }
     private var showsTypography: Bool {
-        showsFamily || showsStyle || showsSize || showsLineHeight
+        showsFamily || showsStyle || showsSize || showsLineHeight || showsThickness
     }
     private var showsColor: Bool { filter.shows(.cursorColor) }
     private var showsContrast: Bool { filter.shows(.minimumContrast) }
@@ -57,6 +58,18 @@ struct TerminalPane: View {
                     }
                     if showsStyle || showsSize || showsLineHeight {
                         terminalColumns
+                            .settingsRowChrome()
+                        if let note = TerminalWeightNote.text(for: terminalFont) {
+                            Text(note)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .settingsRowChrome(twoLine: true)
+                        }
+                    }
+                    if showsThickness {
+                        thicknessRow
                             .settingsRowChrome()
                     }
                     TerminalPreview(
@@ -259,6 +272,53 @@ struct TerminalPane: View {
         }
     }
 
+    private var thicknessRow: some View {
+        SettingsControlRow(title: "Thickness") {
+            HStack(spacing: DesignTokens.Space.m) {
+                TerminalThicknessSlider(value: thicknessBinding)
+                    .frame(
+                        width: DesignTokens.SettingsTerminal.thicknessSliderWidth,
+                        height: DesignTokens.SettingsTerminal.controlHeight
+                    )
+                Text("\(Int(model.fontThickness.rounded()))%")
+                    .font(.body)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(
+                        width: DesignTokens.SettingsTerminal.thicknessValueWidth,
+                        alignment: .trailing
+                    )
+                    .accessibilityLabel(
+                        "Thickness \(Int(model.fontThickness.rounded())) percent"
+                    )
+                Button("Reset") {
+                    model.resetFontThickness()
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .disabled(
+                    abs(model.fontThickness - Double(TerminalFontThickness.defaultPercent)) < 0.001
+                )
+                .accessibilityLabel("Reset thickness to default")
+            }
+        }
+    }
+
+    private var thicknessBinding: Binding<Double> {
+        Binding(
+            get: { model.fontThickness },
+            set: { value in
+                let rounded = min(
+                    max(value.rounded(), Double(TerminalFontThickness.minimumPercent)),
+                    Double(TerminalFontThickness.maximumPercent)
+                )
+                guard rounded != model.fontThickness else { return }
+                model.fontThickness = rounded
+                model.commitFontThickness()
+            }
+        )
+    }
+
     private var columnDivider: some View {
         Divider()
             .frame(maxHeight: .infinity)
@@ -406,10 +466,78 @@ struct TerminalPane: View {
     }
 }
 
+/// The footnote under the Weight picker. It is built from the family name
+/// and upright faces the font itself reports, and appears only when the
+/// family has no face below Regular to choose.
+enum TerminalWeightNote {
+    static func text(for font: TerminalFont) -> String? {
+        let upright = font.faces
+            .filter { !$0.italic }
+            .sorted { $0.weight < $1.weight }
+        guard !upright.isEmpty,
+              !upright.contains(where: { $0.weight < TerminalFontFaces.normalWeight })
+        else { return nil }
+        let names = upright.map(\.styleName).filter { !$0.isEmpty }
+        guard !names.isEmpty else { return nil }
+        let family = CTFontCopyFamilyName(font.regular) as String
+        let list = ListFormatter.localizedString(byJoining: names)
+        return "\(family) ships \(list). Use Thickness for lighter text."
+    }
+}
+
+/// The Thickness control: a native `NSSlider` with tick marks, so AppKit
+/// draws the track, knob and ticks and VoiceOver reads a real slider.
+private struct TerminalThicknessSlider: NSViewRepresentable {
+    @Binding var value: Double
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(value: $value)
+    }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let minimum = Double(TerminalFontThickness.minimumPercent)
+        let maximum = Double(TerminalFontThickness.maximumPercent)
+        let slider = NSSlider(
+            value: value,
+            minValue: minimum,
+            maxValue: maximum,
+            target: context.coordinator,
+            action: #selector(Coordinator.changed(_:))
+        )
+        slider.isContinuous = true
+        slider.numberOfTickMarks = Int(((maximum - minimum) / 10).rounded()) + 1
+        slider.tickMarkPosition = .below
+        slider.allowsTickMarkValuesOnly = false
+        slider.setAccessibilityLabel("Thickness")
+        slider.setAccessibilityMinValue(minimum)
+        slider.setAccessibilityMaxValue(maximum)
+        return slider
+    }
+
+    func updateNSView(_ slider: NSSlider, context: Context) {
+        if abs(slider.doubleValue - value) > 0.5 {
+            slider.doubleValue = value
+        }
+        context.coordinator.value = $value
+    }
+
+    @MainActor
+    final class Coordinator {
+        var value: Binding<Double>
+
+        init(value: Binding<Double>) {
+            self.value = value
+        }
+
+        @objc func changed(_ sender: NSSlider) {
+            value.wrappedValue = sender.doubleValue.rounded()
+        }
+    }
+}
+
 /// One font choice. The empty family is the system monospaced face, which the
 /// terminal calls "SF Mono"; every other entry is a named fixed-pitch family.
-public struct TerminalFontChoice: Identifiable, Equatable, Sendable {
-    public let name: String
+public struct TerminalFontChoice: Identifiable, Equatable, Sendable {    public let name: String
     public let family: String
     /// A configured family that is not installed, offered last so the
     /// setting is never silently replaced.

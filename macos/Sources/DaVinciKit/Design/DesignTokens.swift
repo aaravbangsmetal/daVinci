@@ -1176,6 +1176,11 @@ public enum DesignTokens {
         /// The extra leading a positive line-height setting adds between the
         /// preview's three lines, as a share of the font size.
         public static let previewLineHeightShare: CGFloat = 0.2
+        /// The Thickness row's slider and readout. The slider leaves the row
+        /// label and the trailing controls room; the readout keeps its width
+        /// so the reset button does not move as the percentage changes.
+        public static let thicknessSliderWidth: CGFloat = 220
+        public static let thicknessValueWidth: CGFloat = 44
         /// The cursor preview's one line, and its drawing inset. The cursor's
         /// shape, size and colour come from the terminal's own geometry and
         /// palette, so no preview-only drawing sizes live here.
