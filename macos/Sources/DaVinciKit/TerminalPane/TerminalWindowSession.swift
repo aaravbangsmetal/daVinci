@@ -382,6 +382,7 @@ public final class TerminalWindowSession: NSObject {
 
     public func attach(to window: NSWindow) {
         self.window = window
+        AgentWindowRegistry.shared.register(session: self, window: window)
         containerView.autoresizingMask = [.width, .height]
         window.contentView = containerView
         let bounds = containerView.bounds
@@ -1257,7 +1258,11 @@ public final class TerminalWindowSession: NSObject {
     }
 
     @objc private func shortcutFired(_ notification: Notification) {
-        guard window?.isKeyWindow == true,
+        // An agent invoke addresses one session explicitly; a keyboard chord
+        // applies only to the key window.
+        let agentTarget = notification.userInfo?["agentTarget"] as? ObjectIdentifier
+        if let agentTarget, agentTarget != ObjectIdentifier(self) { return }
+        guard window?.isKeyWindow == true || agentTarget != nil,
               let action = notification.object as? ShortcutAction
         else { return }
         switch action {
@@ -1313,7 +1318,9 @@ public final class TerminalWindowSession: NSObject {
     }
 
     @objc private func menuCommandFired(_ notification: Notification) {
-        guard window?.isKeyWindow == true,
+        let agentTarget = notification.userInfo?["agentTarget"] as? ObjectIdentifier
+        if let agentTarget, agentTarget != ObjectIdentifier(self) { return }
+        guard window?.isKeyWindow == true || agentTarget != nil,
               let raw = notification.object as? String,
               let command = MenuCommand(rawValue: raw),
               let workspace = selectedWorkspaceView
@@ -2275,5 +2282,53 @@ private final class PaneContentView: NSView {
         for subview in subviews {
             subview.frame = bounds
         }
+    }
+}
+
+// MARK: - Agent calls (P19.2 / P19.8)
+
+public extension TerminalWindowSession {
+    /// The daemon window ID this app window mirrors, once known.
+    var agentWindowID: String? { daemonWindowID }
+
+    /// The zoomed pane, when the selected tab is showing one pane alone.
+    var agentZoomedPaneID: String? {
+        guard let workspace = selectedWorkspaceView, workspace.splitLayout.zoomed else {
+            return nil
+        }
+        return selectedPaneID
+    }
+
+    /// Whether this session shows `paneID` in one of its tabs.
+    func ownsAgentPane(_ paneID: String) -> Bool {
+        tabs.contains { $0.paneIDs.contains(paneID) }
+    }
+
+    /// Live title, directory and program for one pane. Never terminal text.
+    func agentPaneDetails(paneID: String) -> AgentPaneDetails? {
+        guard let tab = tabs.first(where: { $0.paneIDs.contains(paneID) }) else { return nil }
+        let header = paneHeader(tabID: tab.daemonTabID, paneID: paneID)
+        let info = paneInfo[paneID]
+        let program = info.flatMap {
+            programNamer.displayName(for: $0, readsFiles: endpoint == .local)
+        }
+        return AgentPaneDetails(
+            title: header.title,
+            cwd: info?.cwd ?? tab.tab.title.directory,
+            program: program
+        )
+    }
+
+    /// The pane kind the daemon model reports. The app's terminal panes are
+    /// the ones this session mirrors.
+    func agentPaneKind(paneID: String) -> String {
+        ownsAgentPane(paneID) ? "terminal" : "browser"
+    }
+
+    /// The program running in a pane's foreground, when the poll has an
+    /// answer. Used by consent to name a destructive target.
+    func agentProgramName(paneID: String) -> String? {
+        guard let info = paneInfo[paneID] else { return nil }
+        return programNamer.displayName(for: info, readsFiles: endpoint == .local)
     }
 }
