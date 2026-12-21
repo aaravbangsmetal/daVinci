@@ -160,12 +160,8 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 | `davinci_state` | The window tree, panes, programs, focus and UI state |
 | `davinci_actions` | List actions, with whether each can run now |
 | `davinci_do` | Run an action exactly as its menu item does |
-| `davinci_config` | Settings as data: schema, get, set or undo |
-| `davinci_new` | Create a window, tab and terminal pane |
-| `davinci_split` | Split a pane, by default the caller's own pane |
-| `davinci_close` | Close a pane; undoable for 30 seconds |
-| `davinci_focus` | Focus a pane |
-| `davinci_undo` | Restore the most recently closed pane |
+| `davinci_settings` | Settings as data: schema, get, set or undo |
+| `davinci_pane` | The pane model: new, split, close, focus or undo |
 | `davinci_send` | Terminal input; submit adds Enter |
 | `davinci_read` | Terminal text from the screen or history |
 | `davinci_wait` | Wait for a prompt, text, exit or quiet output |

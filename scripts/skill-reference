@@ -48,9 +48,8 @@ fi
 
 out="$temp_dir/section.md"
 {
-  printf '### CLI\n\n```text\n'
-  cat "$help_file"
-  printf '```\n\n### MCP tools\n\n| Tool | Does |\n|---|---|\n'
+  help_body=$(cat "$help_file")
+  printf '### CLI\n\n```text\n%s\n```\n\n### MCP tools\n\n| Tool | Does |\n|---|---|\n' "$help_body"
   python3 - "$tools_file" <<'PY'
 import json, sys
 raw = open(sys.argv[1]).read().strip().splitlines()
