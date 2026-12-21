@@ -2598,3 +2598,28 @@ Live mode, with a realtime model and the person's API key, is the opt-in route t
 - **Brains:** ChatGPT plan through the person's Codex; Claude through the person's Claude Code; OpenAI and Anthropic keys; any OpenAI-compatible provider or router at any HTTPS base URL with a key; local servers on loopback. Model lists always come from the provider.
 - **Voice:** Apple's on-device recognizer by default (`SpeechAnalyzer` on macOS 26 and later, `SFSpeechRecognizer` on-device before), with vocabulary hints read from the app. A local speech server or cloud speech with a key are options; a cloud engine is labelled as leaving the Mac. Downloading speech models inside the app needs its own decision and license notices.
 - **Setup:** a few native first-run cards appear only when a step needs them (microphone, picking a brain, other-app permissions). Everything else is in Settings › Ask daVinci and Settings › Agents. Secrets, sign-ins, Live mode and permissions are person-only: no agent or Ask step can read or change them.
+
+## D99 — Steps, companion and marks: preview choices
+
+**Accepted 2026-12-21.** The whole-Mac preview keeps to these choices inside
+the agent-native push:
+
+- **Drive-only steps** are `hold mouse`, `release mouse` and `move X Y`, the
+  lines the grammar marks Drive only. Clicks, drags and scrolls can also post
+  to the target app in Background; the gate denies the three Drive-only steps
+  while Drive is off.
+- **Strict step values** are checked in the parser when the turn supplies a
+  frame or an element table. With neither, coordinates must be finite and
+  non-negative and `#N` must be a positive index; the gate never reads
+  on-screen words as permission.
+- **Ask settings** are read by a small live watcher in the companion and
+  answers code (`ask.companion.*`, `ask.answer.textSize`, `ask.bubble.dwell`),
+  because the shell's one `ConfigStore` is private to the app delegate.
+- **Insert** runs the gate with the target context; the person's click on the
+  Insert button is the confirmation, and a denied answer is never typed.
+- **Confirmation cards** are immune to `edit`, `move`, `pin`, `erase`, `clear`
+  and text-size changes, so a model cannot restyle or hide its own warning.
+- **Screen coordinates.** `AskSurfaces` anchors, card frames and marks are in
+  global AppKit screen points; the loop maps frame pixels first. Marks follow
+  the focused window's Accessibility frame read on a timer only while any
+  mark exists.
