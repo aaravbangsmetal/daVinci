@@ -70,6 +70,17 @@ pub const RunOptions = struct {
 
 pub const Command = union(enum) {
     help,
+    help_agents,
+    state: []const []const u8,
+    actions: []const []const u8,
+    action: []const []const u8,
+    config: []const []const u8,
+    mcp: []const []const u8,
+    agent: []const []const u8,
+    worktree: []const []const u8,
+    setup: []const []const u8,
+    brain: []const []const u8,
+    ask: []const []const u8,
     new: NewOptions,
     ls,
     attach: struct { pane: []const u8 },
@@ -151,6 +162,11 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             continue;
         }
         if (std.mem.eql(u8, token, "--help") or std.mem.eql(u8, token, "-h") or std.mem.eql(u8, token, "help")) {
+            if (std.mem.eql(u8, token, "help") and index + 1 < args.len and
+                std.mem.eql(u8, args[index + 1], "agents"))
+            {
+                return .{ .command = .help_agents, .json = json, .on = on };
+            }
             return .{ .command = .help, .json = json, .on = on };
         }
         if (std.mem.startsWith(u8, token, "-")) return error.UnknownOption;
@@ -161,6 +177,37 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
 
     const command = name orelse return .{ .command = .help, .json = json, .on = on };
     var cursor: Cursor = .{ .args = args, .index = index };
+
+    if (std.mem.eql(u8, command, "state")) {
+        return .{ .command = .{ .state = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "actions")) {
+        return .{ .command = .{ .actions = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "action")) {
+        return .{ .command = .{ .action = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "config")) {
+        return .{ .command = .{ .config = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "mcp")) {
+        return .{ .command = .{ .mcp = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "agent")) {
+        return .{ .command = .{ .agent = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "worktree")) {
+        return .{ .command = .{ .worktree = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "setup")) {
+        return .{ .command = .{ .setup = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "brain")) {
+        return .{ .command = .{ .brain = cursor.rest() }, .json = json, .on = on };
+    }
+    if (std.mem.eql(u8, command, "ask")) {
+        return .{ .command = .{ .ask = cursor.rest() }, .json = json, .on = on };
+    }
 
     if (std.mem.eql(u8, command, "new")) {
         var options: NewOptions = .{};

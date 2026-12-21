@@ -22,6 +22,7 @@ pub const text =
     \\  stop                Stop the daemon and all sessions
     \\  doctor              Check the app's privacy identity and descriptions
     \\  version             Show the release version and build
+    \\  agents              state, actions, config, mcp, agent, worktree, setup (davinci help agents)
     \\  help                Show this help
     \\
     \\IDs accept a short hexadecimal prefix. Options:
@@ -35,6 +36,52 @@ pub const text =
 
 pub fn write(writer: *std.Io.Writer) !void {
     try writer.writeAll(text);
+}
+
+pub const agents_text =
+    \\daVinci agent commands.
+    \\
+    \\Usage: davinci <command> [options]
+    \\Commands:
+    \\  state [--json]                          what is open and focused
+    \\  actions [--group g] [--query q] [--json]
+    \\                                          every action and whether it can run now
+    \\  action <id> [--pane p] [k=v ...]        run one action
+    \\  config schema|get [key]|set <key> <value>|undo [--json]
+    \\                                          settings as data
+    \\  mcp [--json]                            an MCP server over stdio
+    \\  agent spawn <name|--cmd c> [--task t] [--split right|down|left|up]
+    \\        [--of pane] [--tab|--window] [--cwd dir] [--title t]
+    \\        [--worktree branch [--base ref]]
+    \\  agent send <pane> <text> [--wait] [--quiet ms] [--timeout ms]
+    \\  agent list
+    \\                                          run other agents in panes and talk to them
+    \\  worktree add <branch> [--base ref] [--path dir]
+    \\        [--open split|tab|window] [--agent name [--task t]]
+    \\  worktree list [--json]
+    \\  worktree remove <path|branch> [--force]
+    \\                                          git worktrees, each opened in a pane
+    \\  setup claude|codex|opencode [--apply] [--force]
+    \\                                          add daVinci's MCP server and skill to a harness
+    \\  brain --provider codex                  the Ask brain relay (started by the app)
+    \\  ask stats [--json]                      Ask timing statistics
+    \\
+    \\Options:
+    \\  --json                                  Machine-readable output
+    \\Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
+;
+
+pub fn writeAgents(writer: *std.Io.Writer) !void {
+    try writer.writeAll(agents_text);
+}
+
+test "agents help lists the new commands" {
+    for ([_][]const u8{
+        "state",    "actions", "action", "config", "mcp", "agent",
+        "worktree", "setup",   "brain",  "ask",
+    }) |name| {
+        try std.testing.expect(std.mem.indexOf(u8, agents_text, name) != null);
+    }
 }
 
 test "help stays one screen" {

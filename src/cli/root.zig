@@ -19,6 +19,14 @@ pub const remote = @import("remote.zig");
 pub const shell = @import("shell.zig");
 pub const run_many = @import("run-many.zig");
 pub const run_local = @import("run-local.zig");
+pub const app_endpoint = @import("app-endpoint.zig");
+pub const agent_commands = @import("agent-commands.zig");
+pub const mcp = @import("mcp.zig");
+pub const mcp_tools = @import("mcp-tools.zig");
+pub const agents = @import("agents.zig");
+pub const worktree = @import("worktree.zig");
+pub const setup = @import("setup.zig");
+pub const brain = @import("brain.zig");
 
 pub const run = @import("run.zig").run;
 pub const Options = @import("run.zig").Options;
@@ -43,4 +51,12 @@ test {
     _ = @import("screen.zig");
     _ = @import("term.zig");
     _ = @import("chord.zig");
+    _ = @import("app-endpoint.zig");
+    _ = @import("agent-commands.zig");
+    _ = @import("mcp.zig");
+    _ = @import("mcp-tools.zig");
+    _ = @import("agents.zig");
+    _ = @import("worktree.zig");
+    _ = @import("setup.zig");
+    _ = @import("brain.zig");
 }

@@ -11,6 +11,12 @@ const client = @import("client");
 const key_mod = @import("key.zig");
 const scripting = @import("scripting.zig");
 const run_local = @import("run-local.zig");
+const agent_commands = @import("agent-commands.zig");
+const mcp = @import("mcp.zig");
+const agents = @import("agents.zig");
+const worktree = @import("worktree.zig");
+const setup = @import("setup.zig");
+const brain = @import("brain.zig");
 
 pub const exit_ok: u8 = 0;
 pub const exit_error: u8 = 1;
@@ -43,6 +49,8 @@ pub const Runner = struct {
     pub fn execute(self: *Runner, command: args.Command) u8 {
         switch (command) {
             .help => help.write(self.out) catch {},
+            .help_agents => help.writeAgents(self.out) catch {},
+            .state, .actions, .action, .config, .mcp, .agent, .worktree, .setup, .brain, .ask => return runStub(self.allocator, command, self.out, self.err),
             .new => |options| return self.createWindow(options, null),
             .ls => return self.list(),
             .attach => |value| return self.attach(value.pane),
@@ -686,6 +694,51 @@ fn exitForCode(code: ?protocol.control.ErrorCode) u8 {
         .invalid_request, .invalid_params, .unknown_method => exit_usage,
         else => exit_error,
     };
+}
+
+/// Run one of the new agent commands before any daemon connection. Each task
+/// fills its own file; until then the stub returns `error.NotImplemented` and
+/// the command prints a clear message and exits with the error code.
+pub fn runStub(
+    allocator: std.mem.Allocator,
+    command: args.Command,
+    out: *std.Io.Writer,
+    err: *std.Io.Writer,
+) u8 {
+    const result: anyerror!void = switch (command) {
+        .state => |rest| agent_commands.runState(allocator, rest, out),
+        .actions => |rest| agent_commands.runActions(allocator, rest, out),
+        .action => |rest| agent_commands.runAction(allocator, rest, out),
+        .config => |rest| agent_commands.runConfig(allocator, rest, out),
+        .ask => |rest| agent_commands.runAsk(allocator, rest, out),
+        .mcp => |rest| mcp.run(allocator, rest, out),
+        .agent => |rest| agents.runCommand(allocator, rest, out),
+        .worktree => |rest| worktree.runCommand(allocator, rest, out),
+        .setup => |rest| setup.run(allocator, rest, out),
+        .brain => |rest| brain.run(allocator, rest, out),
+        else => return exit_ok,
+    };
+    const name = switch (command) {
+        .state => "state",
+        .actions => "actions",
+        .action => "action",
+        .config => "config",
+        .ask => "ask",
+        .mcp => "mcp",
+        .agent => "agent",
+        .worktree => "worktree",
+        .setup => "setup",
+        .brain => "brain",
+        else => "command",
+    };
+    result catch |failure| {
+        switch (failure) {
+            error.NotImplemented => err.print("davinci: {s} is not implemented yet\n", .{name}) catch {},
+            else => err.print("davinci: {s}: {s}\n", .{ name, @errorName(failure) }) catch {},
+        }
+        return exit_error;
+    };
+    return exit_ok;
 }
 
 pub fn transportExit(failure: connection.Error) u8 {

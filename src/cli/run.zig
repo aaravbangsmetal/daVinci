@@ -44,6 +44,11 @@ pub fn run(
         return commands.exit_ok;
     }
 
+    if (std.meta.activeTag(parsed.command) == .help_agents) {
+        help.writeAgents(out) catch {};
+        return commands.exit_ok;
+    }
+
     if (std.meta.activeTag(parsed.command) == .version) {
         version.write(out, parsed.json) catch {
             err.print("davinci: out of memory\n", .{}) catch {};
@@ -91,6 +96,13 @@ pub fn run(
             .bundle_path = parsed.command.doctor.bundle_path,
             .json = parsed.json,
         }, out, err);
+    }
+
+    // The agent-facing commands reach the app endpoint or the daemon through
+    // their own clients, so a stub returns before this daemon connection.
+    switch (parsed.command) {
+        .state, .actions, .action, .config, .mcp, .agent, .worktree, .setup, .brain, .ask => return commands.runStub(allocator, parsed.command, out, err),
+        else => {},
     }
 
     // A wait request keeps the connection open until its own deadline, so the

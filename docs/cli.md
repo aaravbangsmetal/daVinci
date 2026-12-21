@@ -32,6 +32,7 @@ Commands:
   stop                Stop the daemon and all sessions
   doctor              Check the app's privacy identity and descriptions
   version             Show the release version and build
+  agents              state, actions, config, mcp, agent, worktree, setup (davinci help agents)
   help                Show this help
 
 IDs accept a short hexadecimal prefix. Options:
