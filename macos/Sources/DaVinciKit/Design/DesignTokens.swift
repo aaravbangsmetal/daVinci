@@ -736,16 +736,6 @@ public enum DesignTokens {
         public static let connectingDelay: TimeInterval = 1
     }
 
-    // MARK: Companion
-
-    /// The companion pointer and its bubble. P21.5 owns this enum.
-    public enum Companion {
-        /// Base time a bubble stays visible before it fades.
-        public static let bubbleBase: TimeInterval = 3
-        /// Extra time per word in the bubble.
-        public static let bubblePerWord: TimeInterval = 0.04
-    }
-
     // MARK: Motion
 
     public struct Motion: Sendable {
@@ -1162,6 +1152,16 @@ public enum DesignTokens {
                 )
             }
         }
+    }
+
+    // MARK: Companion
+
+    /// The companion pointer and its bubble. P21.5 owns this enum.
+    public enum Companion {
+        /// Base time a bubble stays visible before it fades.
+        public static let bubbleBase: TimeInterval = 3
+        /// Extra time per word in the bubble.
+        public static let bubblePerWord: TimeInterval = 0.04
     }
 
     // MARK: Settings — Terminal

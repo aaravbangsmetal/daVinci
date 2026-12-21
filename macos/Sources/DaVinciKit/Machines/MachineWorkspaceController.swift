@@ -457,7 +457,7 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
                 return true
             case .agentsSettings:
                 guard let openSettings else { return false }
-                openSettings("agents")
+                openSettings(SettingsPane.agents.rawValue)
                 return true
             default:
                 return false
