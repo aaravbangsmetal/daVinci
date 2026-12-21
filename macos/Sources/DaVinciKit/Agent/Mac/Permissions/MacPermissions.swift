@@ -177,16 +177,28 @@ public enum MacPermissionsConfig {
         return base.appendingPathComponent(folder).appendingPathComponent("config")
     }
 
-    public static func wholeMacEnabled() -> Bool {
-        guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return false }
+    /// The value of `ask.wholeMac`: `off`, `background` or `drive`.
+    public static func wholeMacMode() -> String {
+        guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return "off" }
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.hasPrefix("#"), let range = trimmed.range(of: "=") else { continue }
             let key = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
             guard key == wholeMacKey else { continue }
-            let value = trimmed[range.upperBound...].trimmingCharacters(in: .whitespaces).lowercased()
-            return value == "on" || value == "true" || value == "1"
+            return trimmed[range.upperBound...]
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                .lowercased()
         }
-        return false
+        return "off"
+    }
+
+    public static func wholeMacEnabled() -> Bool {
+        let value = wholeMacMode()
+        return value == "on" || value == "background" || value == "drive" || value == "true" || value == "1"
+    }
+
+    public static func driveEnabled() -> Bool {
+        wholeMacMode() == "drive"
     }
 }
