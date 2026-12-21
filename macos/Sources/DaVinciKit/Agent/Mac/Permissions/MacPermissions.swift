@@ -170,11 +170,7 @@ public enum MacPermissionsConfig {
         if let override = ProcessInfo.processInfo.environment["DAVINCI_CONFIG"], !override.isEmpty {
             return URL(fileURLWithPath: override)
         }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        let profile = ProcessInfo.processInfo.environment["DAVINCI_PROFILE"].flatMap { $0.isEmpty ? nil : $0 }
-        let folder = profile.map { "daVinci \($0)" } ?? "daVinci"
-        return base.appendingPathComponent(folder).appendingPathComponent("config")
+        return ConfigFile.defaultURL()
     }
 
     /// The value of `ask.wholeMac`: `off`, `background` or `drive`.

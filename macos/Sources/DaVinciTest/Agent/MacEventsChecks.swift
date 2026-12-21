@@ -68,7 +68,7 @@ enum MacEventsChecks {
         var chars = [UniChar](repeating: 0, count: 64)
         var actual = 0
         chars.withUnsafeMutableBufferPointer { buffer in
-            _ = event.keyboardGetUnicodeString(
+            event.keyboardGetUnicodeString(
                 maxStringLength: 64,
                 actualStringLength: &actual,
                 unicodeString: buffer.baseAddress
@@ -476,6 +476,15 @@ enum MacEventsChecks {
         check(
             "stop: the watcher's Drive state toggles",
             driveOn && !watcher.isDriveActive
+        )
+
+        let switchFired = DispatchSemaphore(value: 0)
+        let token = StopSwitch.shared.addHandler { switchFired.signal() }
+        StopSwitch.shared.trip()
+        StopSwitch.shared.removeHandler(token)
+        check(
+            "stop: StopSwitch.trip reaches registered handlers",
+            switchFired.wait(timeout: .now() + 1) == .success
         )
     }
 }

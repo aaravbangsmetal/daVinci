@@ -65,7 +65,7 @@ public final class MacElementTableService: @unchecked Sendable {
 
     // MARK: - Reading
 
-    public func snapshot(pid: pid_t) async throws -> [MacElement] {
+    public func snapshotElements(pid: pid_t) async throws -> [MacElement] {
         let backend = self.backend
         return await run {
             guard let application = backend.application(pid: pid) else {
@@ -79,7 +79,7 @@ public final class MacElementTableService: @unchecked Sendable {
     }
 
     public func snapshot(pid: pid_t, mapping: MacFrameMapping) async -> (elements: [MacElement], rows: [String]) {
-        let elements = (try? await snapshot(pid: pid)) ?? []
+        let elements = (try? await snapshotElements(pid: pid)) ?? []
         return (elements, MacElementRow.lines(for: elements, mapping: mapping))
     }
 
@@ -116,7 +116,7 @@ public final class MacElementTableService: @unchecked Sendable {
             case .failure(let result):
                 return result
             case .success(let binding):
-                guard binding.node.axSet(kAXFocusedAttribute, kCFBooleanTrue) else { return .unsupported }
+                guard binding.node.axSet(kAXFocusedAttribute, true) else { return .unsupported }
                 return .ok
             }
         }
@@ -129,7 +129,7 @@ public final class MacElementTableService: @unchecked Sendable {
             case .failure(let result):
                 return result
             case .success(let binding):
-                guard binding.node.axSet(kAXFocusedAttribute, kCFBooleanTrue) else {
+                guard binding.node.axSet(kAXFocusedAttribute, true) else {
                     return .unsupported
                 }
                 let oldValue = MacAXValue.string(binding.node.axValue(kAXValueAttribute))
@@ -205,5 +205,22 @@ public final class MacElementTableService: @unchecked Sendable {
             && abs(old.frame.minY - new.frame.minY) <= frameTolerance
             && abs(old.frame.width - new.frame.width) <= frameTolerance
             && abs(old.frame.height - new.frame.height) <= frameTolerance
+    }
+}
+
+extension MacElementTableService: ElementTable {
+    public func snapshot(pid: pid_t) async throws -> [Element] {
+        let elements = try await snapshotElements(pid: pid)
+        return elements.map { element in
+            Element(
+                index: element.number,
+                role: element.role,
+                name: element.name,
+                value: element.value,
+                frame: element.frame,
+                actions: element.actions,
+                isSecure: false
+            )
+        }
     }
 }

@@ -337,13 +337,13 @@ enum FrameSourceChecks {
     private static func sourceChecks(_ check: (String, Bool) -> Void) {
         let source = MacFrameSource()
         source.publish(frame(sequence: 1))
-        let immediate = waitAsync { await source.latest(after: nil, timeout: .milliseconds(20)) } ?? nil
+        let immediate = waitAsync { await source.latestCaptured(after: nil, timeout: .milliseconds(20)) } ?? nil
         check(
             "capture: latest(after: nil) returns the newest frame",
             immediate?.sequence == 1 && source.latestFrame?.sequence == 1
         )
 
-        let timedOut = waitAsync { await source.latest(after: 1, timeout: .milliseconds(60)) } ?? nil
+        let timedOut = waitAsync { await source.latestCaptured(after: 1, timeout: .milliseconds(60)) } ?? nil
         check(
             "capture: latest(after:) waits and returns nil when no frame changes in time",
             timedOut == nil
@@ -352,7 +352,7 @@ enum FrameSourceChecks {
         let semaphore = DispatchSemaphore(value: 0)
         let box = Box<MacFrame?>()
         Task.detached {
-            let frame = await source.latest(after: 1, timeout: .seconds(1))
+            let frame = await source.latestCaptured(after: 1, timeout: .seconds(1))
             box.set(frame)
             semaphore.signal()
         }
@@ -363,7 +363,7 @@ enum FrameSourceChecks {
             "capture: latest(after:) returns the next changed frame as soon as it is published",
             woke && (box.get() ?? nil)?.sequence == 2
         )
-        let older = waitAsync { await source.latest(after: 1, timeout: .milliseconds(20)) } ?? nil
+        let older = waitAsync { await source.latestCaptured(after: 1, timeout: .milliseconds(20)) } ?? nil
         check(
             "capture: latest(after: 1) returns the newest frame with a higher sequence",
             older?.sequence == 2
@@ -372,7 +372,7 @@ enum FrameSourceChecks {
         let cancelSemaphore = DispatchSemaphore(value: 0)
         let cancelBox = Box<MacFrame?>()
         let task = Task.detached {
-            let frame = await source.latest(after: 2, timeout: .seconds(5))
+            let frame = await source.latestCaptured(after: 2, timeout: .seconds(5))
             cancelBox.set(frame)
             cancelSemaphore.signal()
         }
@@ -384,6 +384,31 @@ enum FrameSourceChecks {
         check(
             "capture: a cancelled waiter returns nil promptly",
             cancelled && (cancelBox.get() ?? nil) == nil && cancelElapsed < 0.5
+        )
+
+        let mapped = MacFrame(
+            sequence: 10,
+            timestamp: 1234,
+            imageData: Data([1, 2, 3]),
+            pixelSize: CGSize(width: 640, height: 320),
+            changedRect: CGRect(x: 1, y: 2, width: 3, height: 4),
+            mapping: MacFrameMapping(
+                frameSize: CGSize(width: 640, height: 320),
+                contentRect: CGRect(x: 10, y: 20, width: 320, height: 160)
+            )
+        )
+        let protocolSource = MacFrameSource()
+        protocolSource.publish(mapped)
+        let viaProtocol = waitAsync {
+            await (protocolSource as any FrameSource).latest(after: nil, timeout: .milliseconds(30))
+        } ?? nil
+        check(
+            "capture: conforms to FrameSource with the frame mapping as origin and scale",
+            viaProtocol?.sequence == 10
+                && viaProtocol?.data == mapped.imageData
+                && viaProtocol?.changedRect == mapped.changedRect
+                && viaProtocol?.mapping.origin == CGPoint(x: 10, y: 20)
+                && viaProtocol?.mapping.scale == 2
         )
     }
 
@@ -544,10 +569,10 @@ enum FrameSourceChecks {
         )
 
         let path = NSTemporaryDirectory() + "davinci-permissions-\(UUID().uuidString).conf"
-        try? "ask.wholeMac = on\n".write(toFile: path, atomically: true, encoding: .utf8)
+        try? "ask.wholeMac = \"background\"\n".write(toFile: path, atomically: true, encoding: .utf8)
         setenv("DAVINCI_CONFIG", path, 1)
         let on = MacPermissionsConfig.wholeMacEnabled()
-        try? "ask.wholeMac = off\n".write(toFile: path, atomically: true, encoding: .utf8)
+        try? "ask.wholeMac = \"off\"\n".write(toFile: path, atomically: true, encoding: .utf8)
         let off = MacPermissionsConfig.wholeMacEnabled()
         unsetenv("DAVINCI_CONFIG")
         try? FileManager.default.removeItem(atPath: path)

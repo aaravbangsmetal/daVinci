@@ -13,6 +13,7 @@ enum ElementTableChecks {
         secureChecks(check)
         limitChecks(check)
         actionChecks(check)
+        stepExecutorChecks(check)
         asyncChecks(check)
         fixtureChecks(check)
     }
@@ -388,8 +389,10 @@ enum ElementTableChecks {
         var fallbackResult: MacActionResult?
         var postedAfterType: Int?
         var snapshotted: [MacElement] = []
+        var protocolElements: [Element] = []
         Task {
-            _ = try? await service.snapshot(pid: 42)
+            _ = try? await service.snapshotElements(pid: 42)
+            protocolElements = (try? await (service as any ElementTable).snapshot(pid: 42)) ?? []
             pressResult = await service.press(number: 1, pid: 42)
             focusResult = await service.focus(number: 2, pid: 42)
             typeResult = await service.type(number: 2, text: "Ada", pid: 42)
@@ -411,7 +414,7 @@ enum ElementTableChecks {
             stubborn.acceptsValue = false
             let stubbornWindow = FakeNode(role: "AXWindow", children: [stubborn])
             backend.application = application(focused: stubbornWindow)
-            _ = try? await service.snapshot(pid: 43)
+            _ = try? await service.snapshotElements(pid: 43)
             fallbackResult = await service.type(number: 1, text: "hello", pid: 43)
             semaphore.signal()
         }
@@ -459,6 +462,150 @@ enum ElementTableChecks {
         check(
             "elements: the cached snapshot keeps the table that was shown",
             snapshotted.contains(where: { $0.name == "Send" })
+        )
+        check(
+            "elements: conforms to ElementTable and maps index, role, name and frame",
+            protocolElements.contains {
+                $0.index == 1 && $0.role == "button" && $0.name == "Send"
+                    && $0.frame == CGRect(x: 10, y: 20, width: 80, height: 30)
+            }
+        )
+    }
+
+    // MARK: - Step executor
+
+    private final class RecordingSink: MacEventSink, @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [(event: CGEvent, pid: pid_t?)] = []
+
+        func post(_ event: CGEvent, to pid: pid_t?) {
+            lock.lock()
+            items.append((event, pid))
+            lock.unlock()
+        }
+
+        var posted: [(event: CGEvent, pid: pid_t?)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    private static func stepExecutorChecks(_ check: (String, Bool) -> Void) {
+        let button = FakeNode(
+            role: "AXButton",
+            title: "Send",
+            frame: CGRect(x: 10, y: 20, width: 80, height: 30),
+            actions: [kAXPressAction]
+        )
+        let field = FakeNode(
+            role: "AXTextField",
+            title: "Name",
+            value: "",
+            frame: CGRect(x: 10, y: 60, width: 200, height: 24)
+        )
+        let window = FakeNode(role: "AXWindow", children: [button, field])
+        let backend = FakeBackend()
+        backend.application = application(focused: window)
+        let service = MacElementTableService(backend: backend)
+        let sink = RecordingSink()
+        let layout = MacKeyboardLayout(
+            unmodified: ["a": .init(keyCode: 0, needsShift: false)],
+            shifted: [:]
+        )
+        let poster = MacEventPoster(sink: sink, layout: { layout })
+        let executor = MacStepExecutor(pid: 42, mode: .background, table: service, poster: poster)
+        let mapping = FrameMapping(origin: CGPoint(x: 10, y: 20), scale: 2)
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var results: [String: StepOutcome] = [:]
+        var clickPoint: CGPoint?
+        var clickPid: pid_t?
+        var keyFlags: CGEventFlags?
+        var heldAfterHold = 0
+        var heldAfterRelease = 0
+        var stopOutcome: StepOutcome?
+        var stopElapsed: TimeInterval = 1
+
+        Task {
+            _ = try? await service.snapshotElements(pid: 42)
+            results["press"] = await executor.run(.press(element: 1), mapping: mapping)
+            results["focus"] = await executor.run(.focus(element: 2), mapping: mapping)
+            results["type"] = await executor.run(.typeInto(element: 2, text: "Ada"), mapping: mapping)
+            results["click"] = await executor.run(.click(CGPoint(x: 100, y: 60)), mapping: mapping)
+            if let item = sink.posted.last {
+                clickPoint = item.event.location
+                clickPid = item.pid
+            }
+            results["key"] = await executor.run(.key("cmd+a"), mapping: mapping)
+            keyFlags = sink.posted.last?.event.flags
+            results["move"] = await executor.run(.movePointer(CGPoint(x: 10, y: 10)), mapping: mapping)
+
+            var moved = CGRect(x: 40, y: 20, width: 80, height: 30)
+            button.attributes["AXFrame"] = AXValueCreate(.cgRect, &moved)
+            results["stale"] = await executor.run(.press(element: 1), mapping: mapping)
+
+            executor.configure(pid: 42, mode: .drive)
+            results["hold"] = await executor.run(.holdMouse, mapping: mapping)
+            heldAfterHold = poster.heldMouseCount
+            executor.releaseAll()
+            heldAfterRelease = poster.heldMouseCount
+            results["release"] = await executor.run(.releaseMouse, mapping: mapping)
+
+            let waiter = Task {
+                await executor.run(.wait(milliseconds: 500), mapping: mapping)
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+            let start = ProcessInfo.processInfo.systemUptime
+            MacStopCenter.shared.trip()
+            stopOutcome = await waiter.value
+            stopElapsed = ProcessInfo.processInfo.systemUptime - start
+            semaphore.signal()
+        }
+        while semaphore.wait(timeout: .now()) == .timedOut {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+
+        check(
+            "steps: StepExecutor runs press, focus and type through the table",
+            results["press"] == StepOutcome(status: .ok)
+                && results["focus"] == StepOutcome(status: .ok)
+                && results["type"] == StepOutcome(status: .ok)
+                && (field.attributes[kAXValueAttribute] as? String) == "Ada"
+        )
+        check(
+            "steps: StepExecutor maps frame points through FrameMapping and posts to the pid",
+            results["click"] == StepOutcome(status: .ok)
+                && abs((clickPoint?.x ?? 0) - 60) < 0.6
+                && abs((clickPoint?.y ?? 0) - 50) < 0.6
+                && clickPid == 42
+        )
+        check(
+            "steps: StepExecutor posts chords with layout key codes",
+            results["key"] == StepOutcome(status: .ok)
+                && keyFlags?.contains(.maskCommand) == true
+        )
+        check(
+            "steps: StepExecutor refuses Drive steps in Background",
+            results["move"]?.status == .denied && results["move"]?.detail == "drive_required"
+        )
+        check(
+            "steps: StepExecutor returns staleTarget when the element moved",
+            results["stale"]?.status == .staleTarget
+        )
+        check(
+            "steps: StepExecutor holds and releases the mouse in Drive",
+            results["hold"] == StepOutcome(status: .ok)
+                && heldAfterHold == 1 && heldAfterRelease == 0
+                && results["release"]?.status == .failed
+        )
+        check(
+            "steps: the stop switch ends a running wait within 100 ms",
+            stopOutcome?.status == .stopped && stopElapsed < 0.1
+        )
+        check(
+            "steps: an unknown app name fails cleanly",
+            MacStepExecutor.applicationURL(named: "daVinci-no-such-app-xyz") == nil
         )
     }
 

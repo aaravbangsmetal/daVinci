@@ -75,7 +75,7 @@ public final class MacFrameSource: @unchecked Sendable {
 
     /// Returns the newest frame newer than `sequence`, or waits for the next
     /// changed frame up to `timeout`.
-    public func latest(after sequence: UInt64?, timeout: Duration) async -> MacFrame? {
+    public func latestCaptured(after sequence: UInt64?, timeout: Duration) async -> MacFrame? {
         if let immediate = immediateLatest(after: sequence) {
             return immediate
         }
@@ -123,5 +123,21 @@ public final class MacFrameSource: @unchecked Sendable {
             let waiter = lock.withLock { $0.waiters.removeValue(forKey: id) }
             waiter?.resume(returning: nil)
         }
+    }
+}
+
+extension MacFrameSource: FrameSource {
+    /// The skeleton's `FrameSource` face over the same change-gated stream.
+    public func latest(after seq: UInt64?, timeout: Duration) async -> Frame? {
+        guard let frame = await latestCaptured(after: seq, timeout: timeout) else { return nil }
+        return Frame(
+            sequence: frame.sequence,
+            timestamp: Date(timeIntervalSince1970: frame.timestamp),
+            data: frame.imageData,
+            pixelSize: frame.pixelSize,
+            changedRect: frame.changedRect,
+            mapping: frame.mapping.screenMapping,
+            appName: nil
+        )
     }
 }

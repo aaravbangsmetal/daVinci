@@ -20,6 +20,12 @@ public struct MacFrameMapping: Equatable, Sendable {
 
     public static let unit = MacFrameMapping(frameSize: CGSize(width: 1, height: 1), contentRect: CGRect(x: 0, y: 0, width: 1, height: 1))
 
+    /// The skeleton's uniform mapping for the same frame.
+    public var screenMapping: FrameMapping {
+        let scale = pixelScale.width > 0 ? pixelScale.width : pixelScale.height
+        return FrameMapping(origin: contentRect.origin, scale: scale > 0 ? scale : 1)
+    }
+
     private var scaleX: CGFloat {
         frameSize.width > 0 ? contentRect.width / frameSize.width : 1
     }

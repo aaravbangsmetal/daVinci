@@ -29,7 +29,7 @@ public final class MacStopCenter: @unchecked Sendable {
         guard first else { return }
         addReleaser { MacEventPoster.shared.releaseAll() }
         MacStopWatcher.shared.setHandler { reason in
-            MacStopCenter.shared.trip(reason)
+            StopSwitch.shared.trip(reason)
         }
         _ = MacStopWatcher.shared.start()
     }
