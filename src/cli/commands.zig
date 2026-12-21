@@ -50,7 +50,7 @@ pub const Runner = struct {
         switch (command) {
             .help => help.write(self.out) catch {},
             .help_agents => help.writeAgents(self.out) catch {},
-            .state, .actions, .action, .config, .mcp, .agent, .worktree, .setup, .brain, .ask => return runStub(self.allocator, command, self.out, self.err),
+            .state, .actions, .action, .config, .mcp, .agent, .worktree, .setup, .brain, .ask => return runStub(self.allocator, command, self.out, self.err, std.Io.Threaded.global_single_threaded.io()),
             .new => |options| return self.createWindow(options, null),
             .ls => return self.list(),
             .attach => |value| return self.attach(value.pane),
@@ -704,7 +704,11 @@ pub fn runStub(
     command: args.Command,
     out: *std.Io.Writer,
     err: *std.Io.Writer,
+    io: std.Io,
 ) u8 {
+    // Process-spawning commands (git, a harness CLI) need the main I/O.
+    agent_commands.setRuntimeIo(io);
+    agents.setRuntimeIo(io);
     const result: anyerror!void = switch (command) {
         .state => |rest| agent_commands.runState(allocator, rest, out),
         .actions => |rest| agent_commands.runActions(allocator, rest, out),

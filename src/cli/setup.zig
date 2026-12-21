@@ -29,7 +29,7 @@ pub fn lastExitCode() u8 {
 }
 
 pub fn run(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer) !void {
-    const io = agents.implicitIo();
+    const io = agents.configuredIo();
     var err_buffer: [4096]u8 = undefined;
     var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
     defer err_writer.interface.flush() catch {};
@@ -103,7 +103,9 @@ fn homeDir(allocator: std.mem.Allocator, options: Options) ![]u8 {
 
 fn executablePath(allocator: std.mem.Allocator, options: Options) ![]u8 {
     if (options.executable) |exe| return allocator.dupe(u8, exe);
-    return std.process.currentPathAlloc(options.io, allocator);
+    const path = try std.process.executablePathAlloc(options.io, allocator);
+    defer allocator.free(path);
+    return allocator.dupe(u8, path);
 }
 
 fn locateSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
@@ -116,7 +118,7 @@ fn locateSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
     if (std.Io.Dir.cwd().statFile(options.io, cwd_path, .{})) |_| {
         return allocator.dupe(u8, cwd_path);
     } else |_| {}
-    if (std.process.currentPathAlloc(options.io, allocator)) |exe| {
+    if (std.process.executablePathAlloc(options.io, allocator)) |exe| {
         defer allocator.free(exe);
         const dir = std.fs.path.dirname(exe) orelse "";
         const candidates = [_][]const u8{

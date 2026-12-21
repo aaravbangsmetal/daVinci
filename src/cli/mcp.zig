@@ -57,7 +57,7 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.
     for (args) |token| {
         if (!std.mem.eql(u8, token, "--json")) return error.Usage;
     }
-    const configured = std.Io.Threaded.global_single_threaded.io();
+    const configured = agents.configuredIo();
     var in_buffer: [16 * 1024]u8 = undefined;
     var in_reader = std.Io.File.stdin().readerStreaming(configured, &in_buffer);
     serve(allocator, &in_reader.interface, out, .{ .io = configured });

@@ -1203,10 +1203,16 @@ fn implicitIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }
 
+var runtime_io: ?std.Io = null;
+
+pub fn setRuntimeIo(io: std.Io) void {
+    runtime_io = io;
+}
+
 const Exec = *const fn (std.mem.Allocator, []const []const u8, Options) u8;
 
 fn skeletonRun(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.Writer, exec: Exec) !void {
-    const io = implicitIo();
+    const io = runtime_io orelse implicitIo();
     var err_buffer: [4096]u8 = undefined;
     var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
     defer err_writer.interface.flush() catch {};

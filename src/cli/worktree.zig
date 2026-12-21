@@ -347,7 +347,7 @@ pub fn lastExitCode() u8 {
 }
 
 pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, out: *std.Io.Writer) !void {
-    const io = agents.implicitIo();
+    const io = agents.configuredIo();
     var err_buffer: [4096]u8 = undefined;
     var err_writer = std.Io.File.stderr().writerStreaming(io, &err_buffer);
     defer err_writer.interface.flush() catch {};

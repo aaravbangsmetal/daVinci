@@ -62,6 +62,16 @@ pub fn io() !std.Io {
     return default_io orelse error.NotConfigured;
 }
 
+/// The CLI's real I/O, which can spawn processes such as git; tests set their
+/// own through `configure`. Falls back to the single-threaded instance.
+pub fn configuredIo() std.Io {
+    return default_io orelse implicitIo();
+}
+
+pub fn setRuntimeIo(io_arg: std.Io) void {
+    default_io = io_arg;
+}
+
 pub fn lastErrorCode() []const u8 {
     return last_code_buffer[0..last_code_len];
 }
@@ -1018,7 +1028,7 @@ pub fn paneCwdFor(allocator: std.mem.Allocator, prefix: ?[]const u8) !?[]u8 {
 }
 
 pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, out: *std.Io.Writer) !void {
-    const runtime_io = implicitIo();
+    const runtime_io = configuredIo();
     var err_buffer: [4096]u8 = undefined;
     var err_writer = std.Io.File.stderr().writerStreaming(runtime_io, &err_buffer);
     defer err_writer.interface.flush() catch {};
