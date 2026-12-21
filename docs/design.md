@@ -4,7 +4,7 @@ The UI contract for the macOS app: surfaces, metrics, type, materials and
 motion. A UI change that does not follow it is not ready. The values live in
 [`DesignTokens.swift`](../macos/Sources/DaVinciKit/Design/DesignTokens.swift);
 [`scripts/design-lint`](../scripts/design-lint) enforces the banned patterns.
-The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78–D82, D84–D87.
+The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78–D82, D84–D87, D93, D94.
 
 ## 1. Rules
 
@@ -19,24 +19,27 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
 3. **No magic numbers.** Font size, spacing, radius, height, alpha and colour
    come from `DesignTokens.swift`. If a value is missing, add a token and a
    line here in the same PR.
-4. **Comfortable pane cards are paper over the system behind-window material.**
-   The window's own background is the `Surface.window` base at
-   `Surface.windowAlpha` (0.98), so a faint share of the desktop's light reaches
-   the gap and the panes without making anything behind the window legible. On
-   every release each comfortable card's surface is an `NSVisualEffectView`
-   with `Glass.paneSurfaceMaterial`, blending `.behindWindow` and pinned
-   `.active`, so the card keeps its tone when the window resigns key. The
-   header and body sit in the card above its paper layer at
-   `Surface.paneGlassTint` (0.90); the terminal clears its own paper so nothing
-   is painted twice. The card draws one quiet hairline at `Line.paneEdge`
-   (0.5 pt, one device pixel at 2×): `Line.paneEdgeGlassColor`, the opaque
-   `Surface.window` tone blended toward black by `Line.paneEdgeGlassDarkBlend`
-   (0.21) in dark and `Line.paneEdgeGlassLightBlend` (0.04) in light. AppKit
-   draws the material; the card adds no gradient, rim, glow, highlight or
-   second line. The paper stays flat to within 2 levels up to the border, the
-   border sits 6–10 levels below the gap in dark and a quiet grey a few levels
-   below it in light, and the pane and gap shift 3–6 levels over a black and a
-   white backdrop (D87, D93).
+4. **Comfortable pane cards are frosted paper over the system behind-window
+   material.** The window itself is clear so the behind-window material can
+   blur the desktop; the opaque `Surface.window` base is laid over that
+   material inside the workspace at `Surface.windowBaseAlpha` (0.90). The
+   desktop reaches the gap and the panes only through the blur, never
+   unblurred: over a high-contrast backdrop nothing behind is legible and the
+   window shows a soft 2–4 level drift. On every release each comfortable
+   card's surface is an `NSVisualEffectView` with `Glass.paneSurfaceMaterial`,
+   blending `.behindWindow` and pinned `.active`, so the card keeps its tone
+   when the window resigns key. The header and body sit in the card above its
+   paper layer at `Surface.paneGlassTint` (0.92); the terminal clears its own
+   paper so nothing is painted twice. The card draws one dark outer line at
+   `Line.paneEdgeGlassWidth` (1 pt, two device pixels at 2×): in dark the
+   opaque `Surface.window` tone blended toward black by
+   `Line.paneEdgeGlassDarkBlend` (0.45), which lands 14–18 levels below the gap
+   on the owner's profile, and in light the same tone blended by
+   `Line.paneEdgeGlassLightBlend` (0.04) at the same width. AppKit draws the
+   material; the card adds no gradient, inner rim, glow, highlight or second
+   line (the light inner rim is a tracked follow-up). The paper stays flat to
+   within 2 levels up to the border, and the pane and gap shift 3–8 levels over
+   a black and a white backdrop (D87, D93, D94).
    **Paper** is the opaque alternative. In Paper, Reduce Transparency and
    Increase Contrast the card uses opaque paper and at most one plain
    `separatorColor` hairline (`Line.paneEdge`), wider and stronger under
@@ -61,11 +64,13 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
    Glass is never a sibling behind floating content. Comfortable pane cards are
    the one content-layer material: on every release they use the system
    behind-window `NSVisualEffectView` material with their paper layer and
-   header and body above it (rule 4, D87), so the card keeps its tone, the paper
-   stays flat to its quiet border and the measured backdrop leak stays 3–6
-   levels while text keeps at least 7:1 over black and white. Never add layers
-   on top of the card's material. Floating overlays and surfaces below macOS 26
-   use `NSVisualEffectView` with a semantic material.
+   header and body above it (rule 4, D87, D94), so the card keeps its tone, the
+   paper stays flat to its dark outer line and the measured backdrop leak is
+   3–8 levels while text keeps at least 7:1 over black and white. The window's
+   own base is the same behind-window material under an opaque `Surface.window`
+   tint, so the desktop reaches the gap only blurred. Never add layers on top of
+   the card's material. Floating overlays and surfaces below macOS 26 use
+   `NSVisualEffectView` with a semantic material.
    The pane header controls are plain buttons on the pane paper, not glass and
    not a capsule.
 9. **No decorative colour.** Colour comes from the accent, the Settings
@@ -89,14 +94,16 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
     buttons stay where AppKit puts them; an empty unified toolbar places them
     and the panes adapt to their measured frame.
 14. **Focus is always visible.** In dark the focused paper is
-    `Surface.paneFocused`, the pane paper shaded deeper by `Focus.shadeDark`;
-    in light it is the clean system paper (`Focus.shadeLight` 0). When two or
-    more panes are visible, unfocused panes carry `Focus.veil` at
-    `Focus.inactiveDim` (setting "Dim inactive panes", on by default; dark
-    keeps `Focus.veilDarkShare` of it), so they read lighter in dark and greyer
-    in light: the focused pane is the deepest in dark (1–2 levels) and the
-    brightest in light (4–6 levels). Their cursor is a hollow block. A single pane and the focused pane
-    never dim. When the window isn't key, every cursor is hollow.
+   `Surface.paneFocused`, the pane paper shaded deeper by `Focus.shadeDark`
+   (0.10); in light it is the clean system paper (`Focus.shadeLight` 0). When
+   two or more panes are visible, unfocused panes carry `Focus.veil` at
+   `Focus.inactiveDim` (setting "Dim inactive panes", on by default; dark
+   keeps `Focus.veilDarkShare` 0.80 of it, so Increase Contrast and Paper keep
+   the same focus step as Glass), so they read lighter in dark and greyer in
+   light: the focused pane is the deepest in dark (1–3 levels) and the
+   brightest in light (4–6 levels). Their cursor is a hollow block. A single
+   pane and the focused pane never dim. When the window isn't key, every
+   cursor is hollow.
 15. **Menus and the catalogue own commands.** Every real command has a menu
     item and a shortcut-catalogue entry. Defaults are unique. A recorded
     binding wins and the menu shows the live chord; an unbound action shows
@@ -115,50 +122,50 @@ the accent and key-window state apply without a token per appearance.
 
 | Token | Colour | Use |
 |---|---|---|
-| `Surface.window` | dark: `NSColor.underPageBackgroundColor` stepped 27% toward black by `Tone.darkGapBlend`; light: the selected-content grey lifted 66% toward the system paper, at `Surface.windowAlpha` | the window base and the gap between panes; it is the tone the behind-window material resolves to |
-| `Surface.windowAlpha` | 0.98 | the window base's own alpha over the desktop, so the gap and the panes shift 3–6 levels between a black and a white backdrop without making anything behind legible |
-| `Surface.windowBaseAlpha` | 0.15 | the behind-window material's alpha over the `Surface.window` window base; adds its faint tone while the gap keeps the token tone and passes only a faint share of the desktop |
-| `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 30% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
+| `Surface.window` | dark: `NSColor.underPageBackgroundColor` stepped 47% toward black by `Tone.darkGapBlend`; light: the selected-content grey lifted 66% toward the system paper, at `Surface.windowAlpha` | the opaque window base and the gap between panes; it is the tone the behind-window material resolves to |
+| `Surface.windowAlpha` | 1.0 | the window base's own alpha: the base is opaque so the desktop never reaches the window unblurred |
+| `Surface.windowBaseAlpha` | 0.90 | the alpha of the opaque `Surface.window` base laid over the full-window behind-window material; tunnels the blurred desktop to a 3–8 level black-to-white shift and a 2–4 level drift |
+| `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
-| `Surface.paneGlassTint` | 0.90 | the paper alpha over the behind-window pane material on every release; hides the material's edge and passes the 3–6 level backdrop leak; glyphs stay opaque |
+| `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
 A comfortable Glass card's header and body sit above its paper layer at
-`Surface.paneGlassTint` (0.90) over the system behind-window material
-`Glass.paneSurfaceMaterial`. The paper carries the card's tone and hides the
-material's edge; the material passes the desktop's light at a measured 3–6
-levels between a black and a white backdrop without making anything behind
-legible, and the tone holds when the window resigns key (D87). Below macOS 26
-the same material, paper and border apply; there is no separate pre-26 card
-path. In Paper, Reduce Transparency and Increase Contrast the card is opaque
-paper with the plain `separatorColor` hairline. The window behind the panes
-and the gap is the `Surface.window` base at `Surface.windowAlpha` (0.98), with
-the behind-window material at `Surface.windowBaseAlpha` (0.15) above it. 0.90
-keeps the default text above 7:1 over both the darkest and the brightest
-backdrop in the live composite (12.0:1 dark, 11.2:1 light), and the paper over
-the token window base keeps it at 12.6:1 dark and 11.6:1 light in the offscreen
-render. The
-terminal's own palette still supplies cell colours, but the paper follows the
-focus rules in the Panes recipe; the card sets it through
-`TerminalView.surfaceColor`.
+`Surface.paneGlassTint` (0.92) over the system behind-window material
+`Glass.paneSurfaceMaterial`. The paper carries the card's tone; the material
+passes the desktop's light at a measured 3–8 levels between a black and a white
+backdrop without making anything behind legible, and the tone holds when the
+window resigns key (D87, D94). Below macOS 26 the same material, paper and
+border apply; there is no separate pre-26 card path. In Paper, Reduce
+Transparency and Increase Contrast the card is opaque paper with the plain
+`separatorColor` hairline. The window itself is clear; its base is the
+full-window behind-window material with the opaque `Surface.window` tone laid
+over it at `Surface.windowBaseAlpha` (0.90), so the desktop never reaches the
+gap unblurred. 0.92 keeps the default text above 7:1 over both the darkest and
+the brightest backdrop in the live composite (13.0:1 dark, 11.2:1 light), and
+the paper over the token window base keeps it at 13.5:1 dark and 11.6:1 light
+in the offscreen render. The terminal's own palette still supplies cell
+colours, but the paper follows the focus rules in the Panes recipe; the card
+sets it through `TerminalView.surfaceColor`.
 
 ### Tone
 
 The pane paper is the system text background in light, and the system
-under-page background stepped 30 % toward black in dark
+under-page background stepped 50 % toward black in dark
 (`Tone.darkSurfaceBlend`). The dark gap has its own smaller step,
-`Tone.darkGapBlend` (27 %), so it sits 3–5 levels above the unfocused paper
-instead of reading greyish. In light the window base lifts 66 % of the way
-from the selected-content grey toward the system paper, so the gap sits
-clearly below the panes, while the paper, the accent and the system label
-colours stay put. The terminal's own selection and ANSI palette keep one
-measured scale so terminal content stays legible on the paper.
+`Tone.darkGapBlend` (47 %), so it sits within two levels of the unfocused
+paper: the dark outer line and the focus shade separate the cards, not the gap
+tone. In light the window base lifts 66 % of the way from the selected-content
+grey toward the system paper, so the gap sits clearly below the panes, while
+the paper, the accent and the system label colours stay put. The terminal's
+own selection and ANSI palette keep one measured scale so terminal content
+stays legible on the paper.
 
 | Token | Value | Use |
 |---|---|---|
-| `Tone.panePaper` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor`, 30% toward black | the one paper the chrome and the terminal share |
-| `Tone.darkSurfaceBlend` | 0.30 | the dark appearance's step toward black for the pane paper and the terminal paper |
-| `Tone.darkGapBlend` | 0.27 | the dark appearance's smaller step toward black for the gap and window base, so the gap sits 3–5 levels above the unfocused paper |
+| `Tone.panePaper` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor`, 50% toward black | the one paper the chrome and the terminal share |
+| `Tone.darkSurfaceBlend` | 0.50 | the dark appearance's step toward black for the pane paper and the terminal paper |
+| `Tone.darkGapBlend` | 0.47 | the dark appearance's smaller step toward black for the gap and window base, so the gap stays within two levels of the unfocused paper |
 | `Tone.darkModeScale` | 0.9 | the fraction the dark selection and ANSI palette keep after the step toward black |
 | `Tone.darkened` | dynamic | resolves a semantic colour at the scale in dark only, for overlays and the terminal hover preview |
 | `Tone.minimumTextContrast` | 4.5 | the AA floor the dark ANSI palette keeps against the paper |
@@ -186,61 +193,66 @@ Never paint a black veil over text to deepen it; the paper itself is the tone.
 Glass is the functional layer. A comfortable pane card is the system
 behind-window material with its paper tint on every release. Neither the card
 nor a floating surface uses a hand-drawn rim, glow, gradient or second line.
+The window itself is a full-window behind-window material with the opaque
+`Surface.window` tone laid over it at `Surface.windowBaseAlpha` (0.90).
 
 | Token | Value | Use |
 |---|---|---|
 | `Glass.fallbackMaterial` | `NSVisualEffectView.Material.popover` | the pre-26 material behind floating overlays |
-| `Glass.paneSurfaceMaterial` | `NSVisualEffectView.Material.headerView` | the comfortable Glass card's behind-window material on every release: it samples behind the window, adds no edge of its own and keeps the measured tones and 3–6 leak at `Surface.paneGlassTint` |
+| `Glass.windowSurfaceMaterial` | `NSVisualEffectView.Material.headerView` | the full-window behind-window material under the `Surface.window` tint; it blurs the desktop into the gap's and the panes' soft drift |
+| `Glass.paneSurfaceMaterial` | `NSVisualEffectView.Material.headerView` | the comfortable Glass card's behind-window material on every release: it samples behind the window, adds no edge of its own and keeps the measured tones and 3–8 leak at `Surface.paneGlassTint` |
 | `Glass.paneFallbackMaterial` | `NSVisualEffectView.Material.underWindowBackground` | the behind-window material for non-card fallbacks; the Settings sidebar's material view reads the same token |
 | `Glass.sidebarMaterial` | `NSVisualEffectView.Material.sidebar` | every sidebar column, blending `.behindWindow` so the desktop shows through in light and dark |
 
 A comfortable card's surface is the system behind-window material on every
 release, blending `.behindWindow` and pinned `.active`. AppKit draws the
-material; the card draws its one quiet hairline at `Line.paneEdge` and no
-gradient, rim, glow, highlight or second line. The measured alternatives for
-the card on macOS 26 and later were the system `NSGlassEffectView`: its clear
-style drew a bright rim inside the card and a soft falloff about 8 px wide into
-the paper, and in light its own near-opaque white body passed only about a
-sixth of the window's backdrop. Keeping the paper opaque enough to flatten that
-rim (0.96) closed the leak to under a level, and raising the glass tint could
-not both hold the dark tones and pass the leak band; `.regular` glass
-measured the same dark rim and added light halo and corner differences. The
-behind-window material has no edge, carries the measured tones and passes the
-leak band, so the comfortable card uses it with the quiet border (D87).
+material; the card draws its one dark outer line at `Line.paneEdgeGlassWidth`
+(1 pt, two device pixels at 2×) and no gradient, rim, glow, highlight or
+second line. The measured alternatives for the card on macOS 26 and later are
+the system `NSGlassEffectView`: its clear glass drew a bright rim inside the
+card only on the top and bottom edges, no side rim, and widened the side and
+stacked gap bands from 12 px to 19 and 15 px; in light its near-opaque white
+body also passed only about a sixth of the window's backdrop, and `.regular`
+glass measured the same dark rim with an extra light halo. The behind-window
+material has no edge, keeps the six equal bands and passes the leak band, so
+the comfortable card uses it with the dark outer line (D87, D94).
 
 The live composite on macOS 27.2 at 2× measures, key and non-key identical:
-dark unfocused 28, focused 26 (a 1–2 level step), gap and window edge 31, and
-border 22 (9 levels below the gap); light unfocused 250, focused 255 (a 4–6
-level step), gap and window edge 244, and border 236 (8 levels below the gap).
-Over a black and a white backdrop the panes shift 5 levels in dark and 3–5 in
-light (inside the 3–6 band), the gap shifts 4 dark and 5 light, the default
-text keeps at least 12.0:1 dark and 11.2:1 light over both backdrops, and the
-busy backdrop shows a maximum adjacent step of 1 level inside every pane body.
-Every corner notch matches the gap within 0 levels, and header control glyphs
-peak at 152 dark and 255 light. The six visible backdrop bands — left, right,
-top and bottom window edge, side gap and stacked gap — measure 12 device px
-each at 2× in Glass and in Paper, so all six are equal. The owner's profile (Rain Barrel, Apricot Haze,
+dark unfocused 19, focused 17 (a 2-level step), gap and window edge 20, and the
+dark outer line 8 (12 levels below the gap, two device pixels wide); light
+unfocused 250, focused 255 (a 4–6 level step), gap and window edge 244, and the
+line 236 (8 levels below the gap, two pixels wide). Over a black and a white
+backdrop the panes shift 4 levels in dark and 3–4 in light (inside the 3–8
+band), the gap shifts 5 in both, the default text keeps at least 13.0:1 dark
+and 11.2:1 light over both backdrops, and the busy backdrop shows a maximum
+adjacent step of 1 level inside every pane and gap with a soft 4-level drift
+in the panes and a 2-level drift in the gap (4 and 2 in light). Every corner
+notch matches the gap within 0 levels, and header control glyphs peak at 148
+dark and 255 light. The six visible backdrop bands — left, right, top and
+bottom window edge, side gap and stacked gap — measure 12 device px each at 2×
+in Glass and in Paper, so all six are equal; the gap bands are measured
+between the dark outer lines. The owner's profile (Rain Barrel, Apricot Haze,
 dim amount 0, Glass, comfortable spacing) measures the same dark tones.
 
 The offscreen render (`davinci-app-test --design`) paints the paper layer over
-the token window base. In dark the window base is `#1D1D1D` (29 levels), the
-unfocused paper `#1B1B1B` (27) and the focused paper `#1A1A1A` (26); the
-rendered Glass fills are 26 focused and 28 unfocused, a 2-level step. In light
+the token window base. In dark the window base is `#141414` (20 levels), the
+unfocused paper `#121212` (18) and the focused paper `#101010` (16); the
+rendered Glass fills are 16 focused and 19 unfocused, a 3-level step. In light
 the window base is `#F3F3F3` (243) and the paper `#FFFFFF`; the rendered Glass
-fills are 254 focused and 248 unfocused, a 6-level step. The Glass hairline is
-`#161616` (22) in dark against `#1A1A1A` paper and `#1D1D1D` backdrop (4 and 7
-levels) and `#ECECEC` (236) in light against `#F8F8F8` (248) and `#F3F3F3`
-(243) (12 and 7 levels). The Paper hairline is `#303030` (48) in dark against
-`#1A1A1A` paper and `#1D1D1D` backdrop (22 and 19 levels), and `#E6E6E6` (230)
-in light against `#FFFFFF` and `#F3F3F3` (24 and 13 levels).
-With Increase Contrast the hairline is 1 pt (2 px at 2×) in `#5C5C5C` /
-`#B6B6B6`: 65 and 63 levels from paper and backdrop in dark, 71 and 61 in
-light.
+fills are 254 focused and 249 unfocused, a 5-level step. The Glass outer line
+is `#080808` (8) in dark against `#131313` paper and `#141414` backdrop (11 and
+12 levels) and `#ECECEC` (236) in light against `#FEFEFE` paper and `#F3F3F3`
+backdrop (18 and 7 levels), two pixels wide at 2×. The Paper hairline is
+`#272727` (39) in dark against `#101010` paper and `#141414` backdrop (23 and
+19 levels), and `#E6E6E6` (230) in light against `#FFFFFF` and `#F3F3F3` (25
+and 13 levels). With Increase Contrast the hairline is 1 pt (2 px at 2×) in
+`#545454` / `#B6B6B6`: 68 and 64 levels from paper and backdrop in dark, 72
+and 61 in light.
 
 The paper alpha over a black and a white backdrop in the fallback stand-in
-shifts 25 levels (`#171717` / `#303030` dark, `#E6E6E6` / `#FFFFFF` light);
-over the token window base the default text keeps 12.6:1 dark and 11.6:1
-light. The live composite above is the proof of the 3–6 band over black and
+shifts 20 levels (`#0E0E0E` / `#222222` dark, `#EBEBEB` / `#FFFFFF` light);
+over the token window base the default text keeps 13.5:1 dark and 11.6:1
+light. The live composite above is the proof of the 3–8 band over black and
 white. The first text line's glyph top is 3 pt into its cell, so it sits about
 45 pt below the pane top with the 40 pt header in the live window and the
 offscreen fixture.
@@ -459,16 +471,17 @@ The row, search and toolbar values are in `DesignTokens.Settings`.
 | `Settings.hoverAlphaDark` / `Light` | 0.016 / 0.028 | hover overlay |
 
 The shell tones derive from the effective terminal palette background
-(`TerminalTheme.palette(for:)`): `darkContentBlacken` (0.50) makes the content
-base, then `darkSidebarLift` (0.017), `darkCardLift` (0.030),
-`darkSearchLift` (0.070), `darkFieldLift` (0.085) and `darkControlLift` (0.079)
-lift the sidebar, card, search, field and controls. Light mirrors the system
-grouped look from the light palette background with `lightContentBlacken`
-(0.045), `lightSidebarBlacken` (0.085), `lightCardLift` (0.85),
-`lightSearchBlacken` (0.060), `lightFieldBlacken` (0.030) and
-`lightControlBlacken` (0.080). In dark this lands the content at `#0c0c0c`,
-the sidebar at `#111111` and the card at `#141414`, one level below the
-sampled native tones after the 30% dark step.
+(`TerminalTheme.palette(for:)`): `darkContentBlacken` (0.22, lowered from 0.50
+for the deeper P13 terminal paper) makes the content base, then
+`darkSidebarLift` (0.017), `darkCardLift` (0.030), `darkSearchLift` (0.070),
+`darkFieldLift` (0.085) and `darkControlLift` (0.079) lift the sidebar, card,
+search, field and controls. Light mirrors the system grouped look from the
+light palette background with `lightContentBlacken` (0.045),
+`lightSidebarBlacken` (0.085), `lightCardLift` (0.85), `lightSearchBlacken`
+(0.060), `lightFieldBlacken` (0.030) and `lightControlBlacken` (0.080). In
+dark this keeps the content at `#0c0c0c`, the sidebar at `#111111`, the card at
+`#141414` and the search field at 31, the same measured Settings tones as
+before P13.
 The card's native grouped fill composites over the derived base; the sampled
 result stays within three levels of the card tone.
 
@@ -712,26 +725,28 @@ row.
 There is no separate focus-edge token. Focus comes from the focused card's
 shaded paper and the veil over the others; the edge never uses the accent.
 
-Every comfortable card draws one hairline at `Line.paneEdge` (0.5 pt): the
-quiet dark `Line.paneEdgeGlassColor` in Glass and `separatorColor` in Paper.
-Increase Contrast forces Paper and widens it to
+Every comfortable card draws one outer line: in Glass at
+`Line.paneEdgeGlassWidth` (1 pt, two device pixels at 2×) in the quiet dark
+`Line.paneEdgeGlassColor`, in Paper at `Line.paneEdge` (0.5 pt) in
+`separatorColor`. Increase Contrast forces Paper and widens the line to
 `Line.paneEdgeIncreaseContrast` (1 pt, 2 pixels at 2×) in
-`Line.paneEdgeIncreaseContrastColor` (`#5E5E5E` dark, `#B6B6B6` light,
-measured in the same 3-pane render). Compact cards draw no edge of their own.
+`Line.paneEdgeIncreaseContrastColor` (measured `#545454` dark, `#B6B6B6`
+light). Compact cards draw no edge of their own.
 
 | Token | Value | Use |
 |---|---|---|
-| `Line.paneEdgeGlassDarkBlend` | 0.21 | how far the dark Glass border blends the opaque `Surface.window` tone toward black, landing it 6–10 levels below the gap |
+| `Line.paneEdgeGlassWidth` | 1 | the Glass card's dark outer line width: two device pixels at 2× |
+| `Line.paneEdgeGlassDarkBlend` | 0.45 | how far the dark Glass outer line blends the opaque `Surface.window` tone toward black, landing it 14–18 levels below the gap on the owner's profile |
 | `Line.paneEdgeGlassLightBlend` | 0.04 | the same blend in light, a quiet grey a few levels below the gap |
-| `Line.paneEdgeGlassColor` | dynamic: opaque `Surface.window` blended toward black by `paneEdgeGlassDarkBlend` / `paneEdgeGlassLightBlend` | the Glass card's quiet border |
+| `Line.paneEdgeGlassColor` | dynamic: opaque `Surface.window` blended toward black by `paneEdgeGlassDarkBlend` / `paneEdgeGlassLightBlend` | the Glass card's dark outer line |
 
 ### Focus
 
 | Token | Value | Use |
 |---|---|---|
 | `Focus.inactiveDim` | 0.45 | veil alpha over an unfocused pane; the default `pane.dimAmount`, landing the unfocused paper 4–6 levels below the focused paper in light |
-| `Focus.veilDarkShare` | 0.20 | the share of the veil alpha dark keeps, so the unfocused paper stays just above the focused shade |
-| `Focus.shadeDark` | 0.05 | how far the focused paper moves toward black in dark; with the paper layer and the glass tint step the live focused pane is 1–2 levels deeper than the unfocused one |
+| `Focus.veilDarkShare` | 0.80 | the share of the veil alpha dark keeps, lifting the unfocused paper one level toward the window base so Paper and Increase Contrast keep the same focus step as Glass |
+| `Focus.shadeDark` | 0.10 | how far the focused paper moves toward black in dark; the live focused pane is 1–3 levels deeper than the unfocused one |
 | `Focus.shadeLight` | 0 | the light focused paper is the clean system paper; the unfocused veil makes the 4–6 level step instead |
 | `Focus.veil` | `Surface.window` (dark: at `Focus.veilDarkShare` alpha; light: opaque) | the dimming layer over unfocused content and header; the window base tone, matching the gap |
 
@@ -973,13 +988,16 @@ settles in about 0.4 s; the token is the pace people perceive.
   (`AppleActionOnDoubleClick`: Maximize → zoom, Minimize → miniaturize, Do
   Nothing → nothing). Pane zoom lives on the header's Zoom control, its
   context menu and View › Zoom Pane.
-- Window base: the window's own background is the opaque `Surface.window`
-  base so no desktop shows through the gap. An `NSVisualEffectView` with
-  material `.windowBackground`, blending `.behindWindow` and state `.active`
-  fills the content behind the split tree at `Surface.windowBaseAlpha` (0.15),
-  adding only its faint tone. Its measured tone is `Surface.window`. The
-  window keeps `isOpaque = false` for its rounded chrome. Reduce Transparency
-  is handled by the system.
+- Window base: the window itself stays clear so the behind-window material can
+  sample and blur the desktop; an opaque window background would stop the
+  material from seeing the desktop at all. The opaque `Surface.window` base is
+  laid over the full-window `NSVisualEffectView` (material
+  `.headerView`, blending `.behindWindow`, state `.active`, full alpha) inside
+  the workspace at `Surface.windowBaseAlpha` (0.90). The desktop therefore
+  reaches the gap only blurred: the gap shifts 5 levels between a black and a
+  white backdrop and drifts 2 levels over a busy one, with no legible edge.
+  The window keeps `isOpaque = false` for its rounded chrome. Reduce
+  Transparency is handled by the system.
 - Pane materials and the window base are pinned `.active`, so terminal content
   keeps the same tone when the window resigns key. Only AppKit's own window
   buttons and title treatment dim. Card body tone stays within 2 levels active
@@ -1019,46 +1037,47 @@ settles in about 0.4 s; the token is the pace people perceive.
   surface is the system behind-window `NSVisualEffectView` through
   `GlassSurface`: `Glass.paneSurfaceMaterial`, blending `.behindWindow` and
   pinned `.active`, with the card's header and body above one paper layer at
-  `Surface.paneGlassTint` (0.90). The material has no edge of its own; the
+  `Surface.paneGlassTint` (0.92). The material has no edge of its own; the
   paper carries the card's tone and stays flat to within 2 levels up to the
-  quiet border. Over a black and a white backdrop the pane shifts 5 levels in
-  dark and 3–5 in light (inside the 3–6 band), the gap shifts 4 dark and 5
-  light, the default text keeps at least 12.0:1 dark and 11.2:1 light over
-  both, and a busy backdrop shows a maximum adjacent step of 1 level inside
-  the card. In Paper,
-  Reduce Transparency and Increase Contrast the card is opaque paper at
-  `Surface.pane` with at most one plain `separatorColor` hairline. Compact
-  cards are square and draw no edge of their own, so the split view's one
-  divider is never doubled. No hand-drawn glass, gradient, rim, highlight,
-  shadow or second line exists.
+  dark outer line. Over a black and a white backdrop the pane shifts 3–4
+  levels in dark and 3–4 in light (inside the 3–8 band), the gap shifts 5 in
+  both, the default text keeps at least 13.0:1 dark and 11.2:1 light over both,
+  and a busy backdrop shows a maximum adjacent step of 1 level inside the card
+  with a soft 4-level drift. In Paper, Reduce Transparency and Increase
+  Contrast the card is opaque paper at `Surface.pane` with at most one plain
+  `separatorColor` hairline. Compact cards are square and draw no edge of
+  their own, so the split view's one divider is never doubled. No hand-drawn
+  glass, gradient, rim, highlight, shadow or second line exists.
 - The focused card paints `Surface.paneFocused`; the unfocused cards paint
   `Surface.pane` and carry `Focus.veil` (the window base tone, at
-  `Focus.veilDarkShare` alpha in dark) at `Focus.inactiveDim` when two or more
-  panes are visible and Dim inactive panes is on. In dark the focused paper is
-  shaded deeper by `Focus.shadeDark`, so the rendered body is 1–2 levels deeper
-  than the unfocused one; in light the focused paper is the clean system paper
-  and the unfocused veil greys it by 4–6 levels, so the focused pane is the
-  deepest in dark and the brightest in light, and its text a little brighter.
-  The live composite keeps the gap and window edge 3–5 levels above the
-  unfocused paper in dark and 4–6 levels below it in light. A single pane and
-  the focused pane never dim.
+  `Focus.veilDarkShare` 0.80 alpha in dark) at `Focus.inactiveDim` when two or
+  more panes are visible and Dim inactive panes is on. In dark the focused
+  paper is shaded deeper by `Focus.shadeDark` (0.10), so the rendered body is
+  1–3 levels deeper than the unfocused one; in light the focused paper is the
+  clean system paper and the unfocused veil greys it by 4–6 levels, so the
+  focused pane is the deepest in dark and the brightest in light, and its text
+  a little brighter. In dark the gap sits within 3 levels of the unfocused
+  paper (the dark outer line and focus shade separate the cards); in light it
+  sits 4–6 levels below it. A single pane and the focused pane never dim.
 - Comfortable outer gap `Space.paneGap` (6) on all four sides; the gap
   between cards is the same value. Compact (`pane.spacing = compact`) sets
   `Space.paneGapCompact` (0): there is no outer inset or backdrop gap, and
   adjacent cards meet the split view's one `Line.compactDivider`
   device-pixel `separatorColor` hairline. Full screen keeps the same spacing.
-- Every comfortable card draws one hairline at `Line.paneEdge` (0.5 pt, one
-  device pixel at 2×) on its clipped continuous-corner layer, in both focus
-  states, dark and light at 1× and 2×: `Line.paneEdgeGlassColor` in Glass —
-  `Surface.window` blended 21% toward black in dark (measured `#161616`, 22,
-  nine levels below the gap and six below the unfocused paper) and 4% toward
-  black in light (measured `#ECECEC`, 236, eight levels below the gap) — and
-  `separatorColor` in Paper. With Increase Contrast the card falls back to
-  opaque Paper and the hairline is `Line.paneEdgeIncreaseContrast` (1 pt) in
-  the stronger `Line.paneEdgeIncreaseContrastColor`. Compact cards draw no
-  edge of their own, including with Increase Contrast, so the split view's one
-  divider line is never doubled. There is no accent focus edge and no gradient
-  layer on any card.
+- Every comfortable card draws one outer line on its clipped continuous-corner
+  layer, in both focus states, dark and light at 1× and 2×: in Glass at
+  `Line.paneEdgeGlassWidth` (1 pt, two device pixels at 2×) in
+  `Line.paneEdgeGlassColor` — the opaque `Surface.window` tone blended 45%
+  toward black in dark (measured `#080808`, 12 levels below the gap and 11
+  below the unfocused paper, 14–18 levels on the owner's capture) and 4%
+  toward black in light (measured `#ECECEC`, 236, 8 levels below the gap) —
+  and in Paper at `Line.paneEdge` (0.5 pt) in `separatorColor`. With Increase
+  Contrast the card falls back to opaque Paper and the line is
+  `Line.paneEdgeIncreaseContrast` (1 pt) in the stronger
+  `Line.paneEdgeIncreaseContrastColor`. Compact cards draw no edge of their
+  own, including with Increase Contrast, so the split view's one divider line
+  is never doubled. There is no accent focus edge and no gradient, rim or
+  second line on any card; the faint light inner rim is a tracked follow-up.
 - Corners follow rule 5, with continuous curve. Compact cards are square
   (radius 0) so the inner corners meet the line edge to edge, and the
   window's own corner clips the square outer corners concentrically.
@@ -1946,10 +1965,11 @@ Every UI change is checked in:
   pane card (with its header), the find bar, the palette, the rename sheet,
   the session rename panel beside the quick-connect panel and the Settings
   shell offscreen at 2× and asserts:
-  - the gap and the pane differ by at least 3 luminance levels in light and
-    dark, with the gap lighter in dark and darker in light;
+  - the gap and the unfocused pane stay within 3 luminance levels in dark (the
+    dark outer line and focus shade separate the cards) and the gap is darker
+    than the pane by at least 2 levels in light;
   - the focused card draws `Surface.paneFocused` and the unfocused card draws
-    `Surface.pane`; in dark the rendered focused fill is 1–2 levels deeper and
+    `Surface.pane`; in dark the rendered focused fill is 1–3 levels deeper and
     its title ink at least 10 levels brighter, and in light the focused fill is
     4–6 levels brighter with the unfocused title at less contrast; Increase
     Contrast keeps the step at least as strong;
@@ -1980,20 +2000,21 @@ Every UI change is checked in:
     replaces is caught;
   - a comfortable Glass card installs the behind-window
     `NSVisualEffectView` with `Glass.paneSurfaceMaterial` in the `.active`
-    state, its paper at `Surface.paneGlassTint` (0.90), one quiet
-    `Line.paneEdgeGlassColor` hairline at `Line.paneEdge` and no gradient
-    layer; its clipped rounded shape is what makes every gap band equal; Paper
-    installs no material and uses opaque paper with the `separatorColor`
-    hairline; Increase Contrast and Reduce Transparency force opaque Paper;
-    compact keeps the material with no edge;
-  - the live composite checks that every pane and the gap pass 3–6 levels
+    state, its paper at `Surface.paneGlassTint` (0.92), one dark outer line at
+    `Line.paneEdgeGlassWidth` (1 pt) in `Line.paneEdgeGlassColor` and no
+    gradient layer; its clipped rounded shape is what makes every gap band
+    equal; Paper installs no material and uses opaque paper with the
+    `separatorColor` hairline at `Line.paneEdge`; Increase Contrast and Reduce
+    Transparency force opaque Paper; compact keeps the material with no edge;
+  - the live composite checks that every pane and the gap pass 3–8 levels
     between black and white, nothing behind is legible (busy backdrop max
-    adjacent step at most 2), default text stays at or above 7:1 over both
-    backdrops, the six gap bands match within 1 px in Glass and Paper, the
-    border sits 6–10 levels below the gap in dark and a few levels below in
-    light, the paper deviates from flat for at most 2 px at the horizontal
-    gap, Paper cards stay opaque, and key and non-key tones differ by at most
-    2;
+    adjacent step at most 2, with a soft 2–4 level drift in dark and 2–5 in
+    light), default text stays at or above 7:1 over both backdrops, the six
+    gap bands match within 1 px in Glass and Paper, the dark outer line is two
+    pixels wide and sits 9–15 harness levels (14–18 on the owner's profile
+    capture) below the gap in dark with flat paper after it, the line is 2–16
+    levels below the gap in light, Paper cards stay opaque, and key and
+    non-key tones differ by at most 2;
   - Settings uses the 220 pt sidebar, 32 pt rows, 20 pt tiles, the unified
     toolbar's Back/Forward group, the live Server status row, and the grey
     `Color.settingsSelection` with no accent hue.
@@ -2009,19 +2030,20 @@ Every UI change is checked in:
     `live-backdrop-{black,white,busy}-{light,dark}.png` and fails when a pane
     or gap tone differs by more than 2 levels between key and non-key, a
     corner pixel between cards differs from the gap by more than 2 levels, or
-    the dark horizontal gap scan has a rim above 90, a glow wider than 8 px or
-    a glow above paper + 15. The dark unfocused paper is 27–29, the focused
-    paper 26–28 and the gap and window edge 30–32, with the gap 3–5 levels above
-    the unfocused paper; the dark focus step is 1–2 levels, and the light focus
-    step is 4–6 levels with the gap at 241–245. It runs the default profile and
-    the owner's profile (Rain Barrel, Apricot Haze, dim amount 0, Glass,
+    the dark outer line does not stop the paper flat. The dark unfocused
+    paper is 18–22 on the harness scale (the raw equivalent of the owner's
+    reference), the focused paper 1–3 levels deeper, and the gap and window
+    edge within 3 levels of the unfocused paper; the light focus step is 4–6
+    levels with the gap at 241–245. It runs the default profile and the
+    owner's profile (Rain Barrel, Apricot Haze, dim amount 0, Glass,
     comfortable spacing, controls on the focused pane); the owner-profile dark
     capture is written as `live-owner-composite-dark.png` and
     `live-owner-nonkey-dark.png`. Over the black and white backdrop the pane
     and gap pixels must differ by at most 6 levels in both appearances; the
     measured build differs by 0. On macOS 27 it measures in key / non-key
-    windows: dark unfocused 28 / 28, focused 26 / 26, gap and window edge
-    31 / 31, horizontal rim 39–40 with a 0 px glow and 140–160 control glyphs;
+    windows: dark unfocused 19 / 19, focused 17 / 17, gap and window edge
+    20 / 20, the dark outer line 8 (2 px, 12 levels below the gap) and 140–160
+    control glyphs;
     light focused 255 / 255, unfocused 250 / 250, gap 244 / 244, with every
     corner matching the gap. Where no window server
     or active GUI session exists it prints a skip with the reason.

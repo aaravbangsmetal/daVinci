@@ -2371,6 +2371,81 @@ below the new gap.
 **Revisit** if the owner wants the leak or dark tones moved again, or if a
 future system material changes the measured transmission at these alphas.
 
+## D94 — A frosted window and a glass card edge
+
+**Accepted.** The owner asked for the window background to be frosted rather
+than transparent, for the dark window to be about a tenth darker again and for
+comfortable Glass cards to read as glassy panes with a visible edge (#713).
+The window base is now opaque in its own colour and the desktop reaches the
+gap and the panes only through the behind-window material; the dark tones move
+to the reference's depth; and every comfortable Glass card carries a 2 px dark
+outer line at 2×.
+
+- **Frosted window.** `Surface.windowAlpha` is 1.0 and the window itself is
+  clear (`AppWindow`, `AppDelegate`, `TerminalWindowSession`): an opaque
+  window background stops a behind-window material from seeing the desktop at
+  all. `SplitWorkspaceView` fills its bounds with a full-alpha behind-window
+  material (`Glass.windowSurfaceMaterial`, `.headerView`, pinned `.active`)
+  and lays the opaque `Surface.window` tone over it at
+  `Surface.windowBaseAlpha` (0.90). Only the blurred desktop reaches the gap:
+  the live black-to-white shift is 5 levels, the busy-backdrop drift is 2
+  levels in the gap and 4 in the panes, and the maximum adjacent step is 1
+  level, so nothing behind is legible. The panes use the same pattern with
+  `Surface.paneGlassTint` raised to 0.92: their black-to-white shift is 3–4
+  levels in dark and 3–4 in light, inside the 3–8 band, and default text keeps
+  13.0:1 dark and 11.2:1 light over both backdrops.
+- **Darker dark.** `Tone.darkSurfaceBlend` moves from 0.30 to 0.50 and
+  `Tone.darkGapBlend` from 0.27 to 0.47, both still derived from the system
+  `underPageBackgroundColor`. The dark tokens resolve to window `#141414`
+  (20), pane `#121212` (18) and focused `#101010` (16). On the owner's profile
+  the live composite measures unfocused 19, focused 17 (a 2-level step) and
+  gap and window edge 20 — within three levels of the unfocused paper, so the
+  dark outer line and the focus shade separate the cards rather than the gap
+  tone. `Focus.shadeDark` rises from 0.05 to 0.10 and `Focus.veilDarkShare`
+  from 0.20 to 0.80 so Paper and Increase Contrast keep the same 3-level
+  focus step as Glass. The Settings shell tones stay at their measured 14 / 18
+  / 21 / 31 through `Settings.Surface.darkContentBlacken` (0.22), so Settings
+  does not change. Light tokens and live tones are unchanged: unfocused 250,
+  focused 255, gap 244.
+- **Glass card edge.** The system `NSGlassEffectView` was re-measured for the
+  comfortable card: its clear glass lit only the top and bottom edges, drew no
+  side rim, and widened the side and stacked gap bands from 12 px to 19 and
+  15 px; `.regular` glass added a light halo. The behind-window material is
+  kept. `Line.paneEdgeGlassWidth` (1 pt, two device pixels at 2×) widens the
+  `applyPaneEdge` line and `Line.paneEdgeGlassDarkBlend` rises from 0.21 to
+  0.45, derived from the darker `Surface.window`: the live dark line measures
+  `#080808` (8) against gap 20 and paper 19 / 17 — 12 levels below the gap,
+  two pixels wide, with paper flat after it. Light keeps the quiet line at the
+  same width, `#ECECEC` (236) against gap 244 and paper 250 / 255. The
+  reference's faint light inner rim is not drawn by hand: no gradient, rim,
+  glow or second layer is added; the inner rim is a follow-up.
+- **Kept.** The six gap bands measure 12 device px each at 2× in Glass and
+  Paper, measured between the dark outer lines; key and non-key windows differ
+  by 0 levels; corners match the gap; Paper, Reduce Transparency and Increase
+  Contrast stay opaque with their edges; compact spacing keeps its one
+  `separatorColor` divider and draws no rim.
+- **Checks.** `LiveGlassChecks` retargets the leak band to 3–8, the dark tones
+  to the harness raw band 18–22 unfocused with a 1–3 focus step and the gap
+  within 3 levels, the edge scans to a 2 px outer line 9–15 harness levels
+  below the gap with flat paper after it, and the busy-backdrop soft drift.
+  `DesignRenderChecks` moves the dark token bands to 19–22 for the gap, 16–20
+  for the pane and 15–18 for the focused paper, allows a 1–3 dark focus step
+  and checks the glass line width. `WindowsChecks`, `PaneSurfaceChecks` and
+  `WorkspaceTestsMain` check the clear window, the full-window material and
+  base tint, and the glass line. All design render checks pass.
+
+**Reason.** An opaque window background hid the desktop from the material
+entirely, and a translucent window background let it through unblurred. A
+clear window with the opaque base laid over the full-window behind-window
+material gives the frosted glass look: only blurred, tamed light. The deeper
+`Tone` blends bring the dark tones to the reference's depth while staying
+derived from system colours, and widening the existing `applyPaneEdge` line is
+the one system-safe way to make the card edge read without hand-drawn layers.
+
+**Revisit** if the owner wants the faint light inner rim on the cards (a
+follow-up issue is open), if AppKit exposes a system glass edge that keeps the
+six equal bands, or if the measured dark tones need to move again.
+
 ## D95 — Text thickness, a little lighter by default
 
 **Accepted.** The owner asked for lighter terminal text and lower font weights
