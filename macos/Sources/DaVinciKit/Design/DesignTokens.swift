@@ -53,7 +53,7 @@ public enum DesignTokens {
         /// faint share of the backdrop reach the gap and the panes: the live
         /// composite shifts 3–6 levels between a black and a white backdrop
         /// without making anything behind legible.
-        public static let windowAlpha: CGFloat = 0.98
+        public static let windowAlpha: CGFloat = 1.0
         /// The share of the system paper mixed into the selected-content grey
         /// for the light gap: 66 % lands the gap at the measured 243 against
         /// the white pane paper.
@@ -61,7 +61,7 @@ public enum DesignTokens {
         /// The alpha of the behind-window material over the `Surface.window`
         /// base, so the gap takes the token tone while a little of the system
         /// material's tone stays visible.
-        public static let windowBaseAlpha: CGFloat = 0.15
+        public static let windowBaseAlpha: CGFloat = 0.12
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
@@ -81,7 +81,7 @@ public enum DesignTokens {
         /// between a black and a white backdrop without making anything
         /// behind legible. It keeps default text above 7:1 over both
         /// backdrops; the measurement is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.90
+        public static let paneGlassTint: CGFloat = 0.85
     }
 
     /// Glass is the functional layer. A comfortable pane card is the system

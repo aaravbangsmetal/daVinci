@@ -232,7 +232,7 @@ public final class SplitWorkspaceView: NSView {
         coalescer.send = { [weak self] size in
             self?.resizeSink?(size)
         }
-        material.material = .windowBackground
+        material.material = .headerView
         material.blendingMode = .behindWindow
         // The cards keep the same tone when the window is inactive, so the
         // window base must not fall back to the flat inactive fill either.

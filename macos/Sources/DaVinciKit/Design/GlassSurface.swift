@@ -54,6 +54,18 @@ public enum GlassSurface {
     /// share the split view's one divider, so they keep the same material
     /// with no edge of their own.
     public static func makePane(cornerRadius: CGFloat) -> WorkspacePaneSurface {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !forcesFallback {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = cornerRadius
+            glass.style = .clear
+            glass.tintColor = DesignTokens.Surface.pane.withAlphaComponent(0.60)
+            glass.setAccessibilityElement(false)
+            return WorkspacePaneSurface(view: glass, updateCornerRadius: { [weak glass] radius in
+                glass?.cornerRadius = radius
+            })
+        }
+        #endif
         let material = NSVisualEffectView()
         material.material = DesignRules.paneSurfaceMaterial
         material.blendingMode = .behindWindow
