@@ -229,8 +229,13 @@ for font in \
   cp "$source" "$fonts_dir/$font"
 done
 
-# The app ships no custom icon: macOS draws its generic application icon for
-# the bundle (D39). No icon key and no compiled icon resource is written.
+# Every bundle carries the same app icon (D101). brand/ holds the compiled
+# icon, so assembling a bundle needs no Xcode; Info.plist names it below.
+for icon_file in Assets.car AppIcon.icns; do
+  icon_source="$root/brand/$icon_file"
+  [ -f "$icon_source" ] || die "missing app icon resource: $icon_source"
+  cp "$icon_source" "$bundle/Contents/Resources/$icon_file"
+done
 
 plist="$bundle/Contents/Info.plist"
 {
@@ -242,6 +247,8 @@ plist="$bundle/Contents/Info.plist"
   printf '\t<key>CFBundleDisplayName</key><string>%s</string>\n' "$(xml_escape "$name")"
   printf '\t<key>CFBundleExecutable</key><string>%s</string>\n' "$(xml_escape "$exe")"
   printf '\t<key>CFBundleIdentifier</key><string>%s</string>\n' "$(xml_escape "$bundle_id")"
+  printf '\t<key>CFBundleIconFile</key><string>AppIcon</string>\n'
+  printf '\t<key>CFBundleIconName</key><string>AppIcon</string>\n'
   printf '\t<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n'
   printf '\t<key>CFBundleName</key><string>%s</string>\n' "$(xml_escape "$name")"
   printf '\t<key>CFBundlePackageType</key><string>APPL</string>\n'

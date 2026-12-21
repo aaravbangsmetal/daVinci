@@ -52,16 +52,24 @@ plutil -extract LSApplicationCategoryType raw -o - "$plist" >/dev/null ||
 if plutil -extract LSEnvironment xml1 -o - "$plist" >/dev/null 2>&1; then
   fail "release bundle leaks a dev environment"
 fi
-# The app ships no custom icon: macOS draws its generic application icon.
-# The bundle must carry no icon key and no compiled icon resource.
-! plutil -extract CFBundleIconName raw -o - "$plist" >/dev/null 2>&1 ||
-  fail "bundle sets an icon name"
-! plutil -extract CFBundleIconFile raw -o - "$plist" >/dev/null 2>&1 ||
-  fail "bundle sets an icon file"
-[ ! -e "$bundle/Contents/Resources/Assets.car" ] ||
-  fail "bundle has an Assets.car"
-[ ! -e "$bundle/Contents/Resources/AppIcon.icns" ] ||
-  fail "bundle has an AppIcon.icns"
+# Every bundle carries the daVinci logo as its icon (D101), in the modern
+# Icon Composer form and with every 1x/2x size from 16 through 1024.
+[ "$(plutil -extract CFBundleIconName raw -o - "$plist")" = AppIcon ] ||
+  fail "bundle has no icon name"
+[ "$(plutil -extract CFBundleIconFile raw -o - "$plist")" = AppIcon ] ||
+  fail "bundle has no icon file"
+[ -s "$bundle/Contents/Resources/Assets.car" ] ||
+  fail "bundle has no Assets.car"
+[ -s "$bundle/Contents/Resources/AppIcon.icns" ] ||
+  fail "bundle has no AppIcon.icns"
+iconset="$tmp/icon.iconset"
+iconutil -c iconset -o "$iconset" "$bundle/Contents/Resources/AppIcon.icns" >/dev/null 2>&1 ||
+  fail "AppIcon.icns is not a valid icon"
+for size in 16x16 16x16@2x 32x32 32x32@2x 128x128 128x128@2x 256x256 256x256@2x 512x512 512x512@2x; do
+  [ -s "$iconset/icon_$size.png" ] || fail "AppIcon.icns is missing $size"
+done
+swift "$here/icon-check.swift" "$iconset/icon_512x512@2x.png" ||
+  fail "icon rendering check failed"
 [ -f "$bundle/Contents/Resources/LICENSE" ] || fail "LICENSE is missing"
 [ -f "$bundle/Contents/Resources/THIRD_PARTY_NOTICES.md" ] || fail "notices are missing"
 agent="$bundle/Contents/Library/LaunchAgents/com.davinci.app.agent.plist"
