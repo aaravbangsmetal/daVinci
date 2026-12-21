@@ -2598,3 +2598,14 @@ Live mode, with a realtime model and the person's API key, is the opt-in route t
 - **Brains:** ChatGPT plan through the person's Codex; Claude through the person's Claude Code; OpenAI and Anthropic keys; any OpenAI-compatible provider or router at any HTTPS base URL with a key; local servers on loopback. Model lists always come from the provider.
 - **Voice:** Apple's on-device recognizer by default (`SpeechAnalyzer` on macOS 26 and later, `SFSpeechRecognizer` on-device before), with vocabulary hints read from the app. A local speech server or cloud speech with a key are options; a cloud engine is labelled as leaving the Mac. Downloading speech models inside the app needs its own decision and license notices.
 - **Setup:** a few native first-run cards appear only when a step needs them (microphone, picking a brain, other-app permissions). Everything else is in Settings › Ask daVinci and Settings › Agents. Secrets, sign-ins, Live mode and permissions are person-only: no agent or Ask step can read or change them.
+
+## Secure Keyboard Entry (#471)
+
+Proposed. The app menu controls a session-only request. The checkmark records
+the user's choice. Paused means focus is outside an active terminal, and
+Unavailable means acquisition failed. This leaves persistent defaults undecided.
+
+One app-level controller balances successful Carbon requests across all windows.
+It releases its own request on focus loss, app deactivation, opt-out or quit.
+A global probe cannot establish ownership. This control stays person-only
+because an agent must not change the user's keyboard protection.

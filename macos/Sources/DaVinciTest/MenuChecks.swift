@@ -7,6 +7,7 @@ import Input
 enum MenuChecks {
     static func run(_ check: (String, Bool) -> Void) {
         structureChecks(check)
+        secureEntryChecks(check)
         findChecks(check)
         bindingChecks(check)
         liveMenuChecks(check)
@@ -14,6 +15,46 @@ enum MenuChecks {
         keyEquivalentChecks(check)
         symbolChecks(check)
         clipboardChecks(check)
+    }
+
+    private static func secureEntryChecks(_ check: (String, Bool) -> Void) {
+        var calls: [Bool] = []
+        var succeeds = true
+        let entry = SecureKeyboardEntry { enable in
+            calls.append(enable)
+            return succeeds
+        }
+        func focus(_ terminal: Bool, active: Bool = true, enabled: Bool = true) {
+            entry.update(requested: enabled, active: active, terminalFocused: terminal)
+        }
+        focus(true, enabled: false)
+        focus(false)
+        check("secure entry: waits for terminal focus", calls.isEmpty && !entry.held)
+        focus(true)
+        focus(true)
+        check("secure entry: one request across terminal windows", calls == [true] && entry.held)
+        focus(false)
+        focus(true)
+        focus(true, active: false)
+        check("secure entry: releases for browser and deactivation", calls == [true, false, true, false])
+        focus(true)
+        focus(true, enabled: false)
+        check("secure entry: disabling balances reactivation", calls == [true, false, true, false, true, false] && !entry.held)
+
+        calls.removeAll()
+        succeeds = false
+        focus(true)
+        focus(true)
+        focus(false)
+        check("secure entry: failed acquisition owes no release", calls == [true] && !entry.held)
+        succeeds = true
+        focus(true)
+        succeeds = false
+        focus(false)
+        check("secure entry: failed release retains ownership", entry.held)
+        succeeds = true
+        focus(false, active: false, enabled: false)
+        check("secure entry: shutdown retries an outstanding release", !entry.held && calls == [true, true, false, false])
     }
 
     // MARK: - Structure
@@ -36,7 +77,7 @@ enum MenuChecks {
             "menu: the app menu lists the standard items in order",
             itemTitles(menu.items[0].submenu) == [
                 "About daVinci", "Check for Updates\u{2026}", "Settings\u{2026}",
-                "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
+                "Secure Keyboard Entry", "Secure Keyboard Entry", "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
             ]
         )
         let settings = menu.items[0].submenu?.items.first { $0.title == "Settings\u{2026}" }
