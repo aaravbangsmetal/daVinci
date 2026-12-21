@@ -1,0 +1,339 @@
+#!/bin/sh
+# Drive a 20-step session through `davinci mcp` against the built dev app.
+#
+# Usage: scripts/agent-proof
+#
+# Launches zig-out/dev/<DAVINCI_DEV_APP_NAME>.app in a fresh temporary state
+# directory (never the release, owner's dev or batch profile state), drives
+# one MCP session through split, echo, find, settings, open, agents, worktrees
+# and close/undo, and prints each step's time. On CI, or when no window server
+# is available, it prints a SKIP line and exits 0. Nothing is left running.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+app_name=${DAVINCI_DEV_APP_NAME:-"daVinci Dev"}
+bundle="$root/zig-out/dev/$app_name.app"
+cli="$root/zig-out/bin/davinci"
+if [ ! -d "$bundle" ]; then
+  bundle_count=0
+  bundle_single=
+  for candidate in "$root"/zig-out/dev/*.app; do
+    [ -d "$candidate" ] || continue
+    bundle_count=$((bundle_count + 1))
+    bundle_single=$candidate
+  done
+  if [ "$bundle_count" -eq 1 ]; then
+    bundle=$bundle_single
+    app_name=${bundle_single##*/}
+    app_name=${app_name%.app}
+  fi
+fi
+
+skip() {
+  printf 'agent-proof: SKIP %s\n' "$*"
+  exit 0
+}
+
+fail() {
+  printf 'agent-proof: FAIL %s\n' "$*" >&2
+  if [ "${DAVINCI_AGENT_PROOF_DEBUG:-0}" = 1 ]; then
+    [ -n "${log:-}" ] && [ -f "$log" ] && tail -n 30 "$log" >&2 || true
+    [ -n "${mcp_err:-}" ] && [ -f "$mcp_err" ] && tail -n 30 "$mcp_err" >&2 || true
+  fi
+  exit 1
+}
+
+[ -x "$cli" ] || skip "davinci CLI is not built (run zig build)"
+[ -d "$bundle" ] || skip "dev bundle is missing (run scripts/dev --no-launch)"
+source_bundle=$bundle
+
+manager=$(launchctl managername 2>/dev/null || true)
+[ "$manager" = "Aqua" ] || skip "no window server session ($manager)"
+
+work=$(mktemp -d "/private/tmp/dvp.XXXXXX")
+state="$work/state"
+repo="$work/repo"
+log="$work/app.log"
+mcp_out="$work/mcp.out"
+mcp_err="$work/mcp.err"
+nonce="proof$$"
+branch="davinci-proof-$nonce"
+app_pid=
+mcp_pid=
+
+cleanup() {
+  trap - EXIT INT TERM
+  exec 3>&- 2>/dev/null || true
+  [ -n "${mcp_pid:-}" ] && kill "$mcp_pid" 2>/dev/null || true
+  [ -n "${app_pid:-}" ] && kill "$app_pid" 2>/dev/null || true
+  sleep 0.2 2>/dev/null || true
+  for pid in $(pgrep -f "$bundle/Contents/" 2>/dev/null || true); do
+    [ "$pid" = "$$" ] && continue
+    [ -n "${mcp_pid:-}" ] && [ "$pid" = "$mcp_pid" ] && continue
+    kill "$pid" 2>/dev/null || true
+  done
+  sleep 0.2 2>/dev/null || true
+  for pid in $(pgrep -f "$bundle/Contents/" 2>/dev/null || true); do
+    [ "$pid" = "$$" ] && continue
+    kill -9 "$pid" 2>/dev/null || true
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT INT TERM
+
+# Run a private copy so another worker's isolated launch cannot see or stop
+# this app, and so the built bundle in zig-out is never touched.
+bundle="$work/AgentProof.app"
+ditto "$source_bundle" "$bundle" 2>/dev/null || cp -R "$source_bundle" "$bundle"
+exe_name=$(plutil -extract CFBundleExecutable raw "$bundle/Contents/Info.plist" 2>/dev/null || true)
+[ -n "$exe_name" ] || fail "the dev bundle has no executable name"
+exe="$bundle/Contents/MacOS/$exe_name"
+[ -x "$exe" ] || fail "the dev bundle executable is missing"
+
+mkdir -p "$state/run" "$repo"
+chmod 700 "$state" "$state/run" 2>/dev/null || true
+
+# A small repository for the worktree add and remove steps.
+git init -q "$repo"
+git -C "$repo" -c user.name="proof" -c user.email="proof@example.invalid" \
+  commit --allow-empty -q -m "proof"
+
+export DAVINCI_PROFILE=dev
+export DAVINCI_STATE_DIR="$state"
+export DAVINCI_SOCKET="$state/run/davincid.sock"
+export DAVINCI_DEV_APP_NAME="$app_name"
+export DAVINCI_DEV_BUNDLE_ID="${DAVINCI_DEV_BUNDLE_ID:-com.davinci.app.dev}"
+unset DAVINCI_APP_SOCKET
+app_sock="$state/run/app.sock"
+
+me=$(id -un 2>/dev/null || printf 'user')
+env -i \
+  HOME="$HOME" USER="$me" LOGNAME="$me" SHELL="${SHELL:-/bin/zsh}" \
+  TMPDIR="${TMPDIR:-/tmp/}" LANG="${LANG:-en_US.UTF-8}" \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+  DAVINCI_PROFILE=dev DAVINCI_STATE_DIR="$state" DAVINCI_SOCKET="$DAVINCI_SOCKET" \
+  DAVINCI_DEV_APP_NAME="$app_name" DAVINCI_DEV_BUNDLE_ID="$DAVINCI_DEV_BUNDLE_ID" \
+  "$exe" -ApplePersistenceIgnoreState YES -davinci.firstRun.completed YES >>"$log" 2>&1 &
+app_pid=$!
+
+wait_count=0
+while [ "$wait_count" -lt 100 ]; do
+  kill -0 "$app_pid" 2>/dev/null || break
+  if [ -S "$app_sock" ] && [ -S "$DAVINCI_SOCKET" ]; then break; fi
+  sleep 0.2
+  wait_count=$((wait_count + 1))
+done
+if [ ! -S "$app_sock" ] || [ ! -S "$DAVINCI_SOCKET" ]; then
+  if [ -n "${CI:-}" ]; then skip "the app could not start on this runner"; fi
+  fail "the dev app did not open its sockets"
+fi
+export DAVINCI_APP_SOCKET="$app_sock"
+
+state_json=
+wait_count=0
+while [ "$wait_count" -lt 100 ]; do
+  state_json=$("$cli" state --json 2>/dev/null || true)
+  case "$state_json" in
+    *'"focused_pane"'*) break ;;
+  esac
+  if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+  sleep 0.2
+  wait_count=$((wait_count + 1))
+done
+initial_pane=$(printf '%s' "$state_json" | sed -n 's/.*"focused_pane":"\([0-9a-f][0-9a-f]*\)".*/\1/p' | head -n 1)
+if [ -z "$initial_pane" ]; then
+  if [ -n "${CI:-}" ]; then skip "no window server or session on this runner"; fi
+  fail "the dev app did not open a pane"
+fi
+
+mkfifo "$work/in"
+(
+  cd "$repo" || exit 1
+  exec env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp/}" LANG="${LANG:-en_US.UTF-8}" \
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    DAVINCI_STATE_DIR="$state" \
+    DAVINCI_SOCKET="$DAVINCI_SOCKET" DAVINCI_APP_SOCKET="$DAVINCI_APP_SOCKET" \
+    DAVINCI_PANE="$initial_pane" "$cli" mcp
+) <"$work/in" >"$mcp_out" 2>"$mcp_err" &
+mcp_pid=$!
+exec 3>"$work/in"
+
+now_ms() {
+  perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'
+}
+
+step_id=0
+step_count=0
+response=
+last_label=
+
+require_success() {
+  case "$response" in
+    *'"isError":true'* | *'"error":{"code"'*)
+      fail "$last_label returned an error"
+      ;;
+  esac
+}
+
+require_text() {
+  case "$response" in
+    *"$1"*) ;;
+    *) fail "$last_label did not contain the expected result" ;;
+  esac
+}
+
+extract_string() {
+  printf '%s' "$response" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -n 1
+}
+
+extract_number() {
+  printf '%s' "$response" | sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" | head -n 1
+}
+
+call_step() {
+  label=$1
+  method=$2
+  params=$3
+  step_count=$((step_count + 1))
+  step_id=$((step_id + 1))
+  last_label="step $step_count ($label)"
+  start=$(now_ms)
+  printf '{"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}\n' \
+    "$step_id" "$method" "$params" >&3
+  waited=0
+  response=
+  while [ "$waited" -lt 600 ]; do
+    response=$(grep -F "\"id\":$step_id," "$mcp_out" 2>/dev/null | head -n 1 || true)
+    [ -n "$response" ] && break
+    if ! kill -0 "$mcp_pid" 2>/dev/null; then break; fi
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+  end=$(now_ms)
+  elapsed=$((end - start))
+  if [ -z "$response" ]; then
+    printf 'step %2d  %-28s %6d ms  FAIL\n' "$step_count" "$label" "$elapsed"
+    fail "$last_label got no response from davinci mcp"
+  fi
+  printf 'step %2d  %-28s %6d ms  ok\n' "$step_count" "$label" "$elapsed"
+}
+
+tool_step() {
+  call_step "$1" "tools/call" \
+    "{\"name\":\"$2\",\"arguments\":$3}"
+}
+
+call_step "initialize" "initialize" \
+  '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-proof","version":"1"}}'
+require_success
+require_text '"name":"davinci"'
+
+call_step "tools/list" "tools/list" '{}'
+require_success
+require_text '"davinci_do"'
+require_text '"davinci_find"'
+
+tool_step "state" "davinci_state" '{}'
+require_success
+require_text '"focused_pane"'
+
+tool_step "configure cat" "davinci_settings" \
+  '{"op":"set","key":"agents.cat.command","value":"cat"}'
+require_success
+require_text '"applied":true'
+
+tool_step "echo in own pane" "davinci_send" \
+  "{\"pane\":\"$initial_pane\",\"text\":\"cd $repo && echo DAVINCI_PROOF_$nonce\",\"submit\":true}"
+require_success
+
+tool_step "wait for echo" "davinci_wait" \
+  "{\"pane\":\"$initial_pane\",\"kind\":\"text\",\"text\":\"DAVINCI_PROOF_$nonce\",\"timeout_ms\":8000}"
+require_success
+require_text '"matched":true'
+
+tool_step "read echo back" "davinci_read" \
+  "{\"pane\":\"$initial_pane\",\"source\":\"screen\"}"
+require_success
+require_text "DAVINCI_PROOF_$nonce"
+
+tool_step "find in own pane" "davinci_find" \
+  "{\"pane\":\"$initial_pane\",\"query\":\"DAVINCI_PROOF_$nonce\"}"
+require_success
+found=$(extract_number matches)
+case "$found" in
+  ''|0) fail "$last_label found no match" ;;
+esac
+
+tool_step "split" "davinci_pane" \
+  "{\"op\":\"split\",\"pane\":\"$initial_pane\",\"direction\":\"right\"}"
+require_success
+split_pane=$(extract_string pane_id)
+[ -n "$split_pane" ] || fail "$last_label did not return a pane id"
+[ "$split_pane" != "$initial_pane" ] || fail "$last_label returned the same pane"
+
+tool_step "read font size" "davinci_settings" \
+  '{"op":"get","key":"terminal.font.size"}'
+require_success
+require_text '"terminal.font.size"'
+
+tool_step "change font size" "davinci_settings" \
+  '{"op":"set","key":"terminal.font.size","value":13}'
+require_success
+require_text '"applied":true'
+
+tool_step "undo font size" "davinci_settings" \
+  '{"op":"undo"}'
+require_success
+require_text '"key":"terminal.font.size"'
+require_text '"value":12'
+
+tool_step "open a page" "davinci_open" \
+  "{\"url\":\"http://127.0.0.1:9/\",\"pane\":\"$initial_pane\",\"direction\":\"down\"}"
+require_success
+require_text '"pane_id"'
+
+tool_step "spawn cat agent" "davinci_agent_spawn" \
+  "{\"agent\":\"cat\",\"of\":\"$initial_pane\",\"direction\":\"left\"}"
+require_success
+cat_pane=$(extract_string pane_id)
+[ -n "$cat_pane" ] || fail "$last_label did not return a pane id"
+require_text '"command":"cat"'
+
+tool_step "message cat agent" "davinci_agent_message" \
+  "{\"pane\":\"$cat_pane\",\"text\":\"hello-$nonce\",\"wait\":true,\"timeout_ms\":8000}"
+require_success
+require_text '"sent":true'
+
+tool_step "add worktree" "davinci_worktree" \
+  "{\"op\":\"add\",\"branch\":\"$branch\"}"
+require_success
+worktree_path=$(extract_string path)
+[ -n "$worktree_path" ] || fail "$last_label did not return a worktree path"
+require_text "\"branch\":\"$branch\""
+
+tool_step "remove worktree" "davinci_worktree" \
+  "{\"op\":\"remove\",\"path\":\"$worktree_path\"}"
+require_success
+require_text '"removed":true'
+
+tool_step "close split pane" "davinci_pane" \
+  "{\"op\":\"close\",\"pane\":\"$split_pane\"}"
+require_success
+require_text '"revision"'
+
+tool_step "undo close" "davinci_pane" \
+  '{"op":"undo"}'
+require_success
+require_text '"kind":"pane"'
+require_text '"restored_id"'
+
+tool_step "final state" "davinci_state" '{}'
+require_success
+require_text '"windows"'
+
+[ "$step_count" -eq 20 ] || fail "expected 20 steps, ran $step_count"
+printf 'agent-proof: PASS 20 steps\n'
+exit 0
