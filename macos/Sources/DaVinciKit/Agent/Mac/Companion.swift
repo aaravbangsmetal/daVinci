@@ -18,19 +18,22 @@ public struct CompanionMark: Equatable, Sendable {
     public var rect: CGRect
     public var label: String?
     public var colorName: String?
+    public var number: Int?
 
     public init(
         id: String = "",
         kind: Kind,
         rect: CGRect,
         label: String? = nil,
-        colorName: String? = nil
+        colorName: String? = nil,
+        number: Int? = nil
     ) {
         self.id = id
         self.kind = kind
         self.rect = rect
         self.label = label
         self.colorName = colorName
+        self.number = number
     }
 }
 
