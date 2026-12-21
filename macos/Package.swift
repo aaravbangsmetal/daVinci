@@ -68,9 +68,15 @@ let package = Package(
             path: "Sources/DaVinci",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
+        .target(
+            name: "FixtureApp",
+            dependencies: ["DaVinciKit"],
+            path: "Sources/FixtureApp",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
         .executableTarget(
             name: "DaVinciTest",
-            dependencies: ["CDavinci", "DaVinciKit", "BrowserPane", "Workspace"],
+            dependencies: ["CDavinci", "DaVinciKit", "BrowserPane", "Workspace", "FixtureApp"],
             path: "Sources/DaVinciTest",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
