@@ -45,5 +45,5 @@ public protocol AskSurfaces {
 /// The one live surface owner. P21.7 registers its implementation at launch.
 @MainActor
 public enum AskSurfaceRegistry {
-    public static var current: (any AskSurfaces)?
+    public static var current: (any AskSurfaces)? = AnswersAndMarksController.shared
 }
