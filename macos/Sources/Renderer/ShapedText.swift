@@ -7,12 +7,22 @@ public struct ShapedGlyph: Equatable, Sendable {
     public let name: String
     public let position: CGPoint
     public let advance: CGSize
+    /// A box, block, braille or powerline cluster whose geometry stays exact
+    /// and is never thinned by `terminal.font.thickness`.
+    public let isProcedural: Bool
 
-    public init(glyph: CGGlyph, name: String, position: CGPoint, advance: CGSize) {
+    public init(
+        glyph: CGGlyph,
+        name: String,
+        position: CGPoint,
+        advance: CGSize,
+        isProcedural: Bool = false
+    ) {
         self.glyph = glyph
         self.name = name
         self.position = position
         self.advance = advance
+        self.isProcedural = isProcedural
     }
 }
 
@@ -110,16 +120,26 @@ extension FontCatalog {
         var glyphs = [CGGlyph](repeating: 0, count: count)
         var positions = [CGPoint](repeating: .zero, count: count)
         var advances = [CGSize](repeating: .zero, count: count)
+        var indices = [CFIndex](repeating: 0, count: count)
         let range = CFRange(location: 0, length: count)
         if count > 0 {
             CTRunGetGlyphs(run, range, &glyphs)
             CTRunGetPositions(run, range, &positions)
             CTRunGetAdvances(run, range, &advances)
+            CTRunGetStringIndices(run, range, &indices)
         }
 
         let attributes = CTRunGetAttributes(run) as NSDictionary
         let runFont = attributes[kCTFontAttributeName].map { $0 as! CTFont } ?? fallbackFace.font
         let runName = CTFontCopyPostScriptName(runFont) as String
+        var proceduralOffsets = Set<Int>()
+        var utf16Offset = 0
+        for scalar in text.unicodeScalars {
+            if ProceduralGlyph.forScalar(scalar) != nil {
+                proceduralOffsets.insert(utf16Offset)
+            }
+            utf16Offset += String(scalar).utf16.count
+        }
 
         var shaped: [ShapedGlyph] = []
         shaped.reserveCapacity(count)
@@ -130,7 +150,8 @@ extension FontCatalog {
                     glyph: glyphs[index],
                     name: name ?? "g\(glyphs[index])",
                     position: positions[index],
-                    advance: advances[index]
+                    advance: advances[index],
+                    isProcedural: proceduralOffsets.contains(Int(indices[index]))
                 )
             )
         }

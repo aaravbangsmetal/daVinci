@@ -194,7 +194,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `pane.undo` | `{closed_id?: id}` | `{restored_id: id, kind: CloseKind, revision}` |
 | `pane.resize` | `{pane_id: id, view_size: ViewSize}` | `{}` |
 | `pane.read` | `{pane_id: id, source: ReadSource, limit_bytes?: u32}` | `{text: string, truncated: bool}` |
-| `pane.info` | `{pane_id: id}` | `{name?: string, executable?: string, cwd?: string, title?: string, progress?: {state: string, percent?: integer}}` |
+| `pane.info` | `{pane_id: id}` | `{name?: string, executable?: string, cwd?: string, title?: string, progress?: {state: string, percent?: integer}, bell_count?: u64, exit?: ExitStatus}` |
 | `pane.send` | `{pane_id: id, text?: string, key?: Key}` | `{}` |
 | `pane.wait` | `{pane_id: id, kind: WaitKind, text?: string, timeout_ms: u32}` | `{matched: bool, exit?: ExitStatus}` |
 | `pane.attach` | `{pane_id: id, view_size: ViewSize, subscription?: SubscriptionOptions}` | `{stream_id: u64, epoch: u32, output_window_bytes?: u32}` |
@@ -229,6 +229,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 - `pane.resize` requests a terminal size subject to the daemon's size policy. `ViewSize` uses 2–2,000 columns and 1–1,000 rows. A zero `cell_w` or `cell_h` means that pixel dimension is unknown.
 - `pane.read` returns bounded plain text from the requested source. When `limit_bytes` is present, it caps the decoded text length. Every response must also fit the encoded control payload limit. Clip on UTF-8 character boundaries and set `truncated` if bytes from the selected source were omitted. A client with the pending parameters can check the result against its request limit.
 - `pane.info` reports what runs in a terminal pane, for titles. `name` is the foreground process group leader's name, `executable` its absolute executable path and `cwd` its absolute working directory, each read from the OS when the request arrives. `title` is the latest title set with OSC 0 or 2 while the current foreground process group was in the foreground. The daemon records the foreground process group of the PTY when it applies the title; when the foreground group changes and the new group sets no title, `title` is omitted. So a shell's title returns when a program exits, and a program's title never sticks to the prompt after it exits. `progress` is the program's progress report from OSC 9;4. Its `state` is one of `normal`, `error`, `indeterminate` or `paused`; `percent` is 0–100 and is present when the program supplied one. It is reported only while the process group that set it is in the foreground. It is cleared by `OSC 9;4;0`, by a full reset, or when that group leaves the foreground. Every field is optional: a field the daemon cannot read, such as a leader that exited or changed during the lookup, is omitted rather than guessed. Names and titles are bounded like titles, and paths like paths. All fields are untrusted program-controlled data; clients display them as text and never execute or log them. A browser pane returns `unsupported`. An older daemon returns `unsupported` for the method, and a client then falls back to the tab title.
+- On daemons that report pane activity, `bell_count` starts at zero and saturates at the unsigned 64-bit limit. It counts BEL effects delivered by the authoritative terminal's bounded effect queue, independent of foreground program ownership and terminal resets. A client can use its first sample as a baseline and coalesce any positive change into one attention notification per poll. `exit` is absent until the pane's direct child is reaped and the daemon has drained its output. The normalized status then stays readable for the lifetime of that pane. A repeated poll does not represent another exit. Missing fields on older peers mean that no corresponding activity is reported. These fields are observations only and must never elicit terminal replies or be logged.
 - `pane.send` requires exactly one of `text` (committed literal text) and `key` (a key event). `Key` uses the P3.2 `KEY` event fields, with no padding or explicit text length. Absent key text is empty. Key text is at most 65,535 bytes. The v0 schema checks numeric widths without assigning action values, key codes or flag bits. P5.7 owns semantic validation before encoding against authoritative terminal modes. Success means the input was accepted for queuing, subject to the input budget and ordering rules.
 - `pane.wait` requires nonempty `text` for a literal text match and forbids `text` for `exit` and `prompt`. `timeout_ms` bounds an asynchronous wait. Zero checks once. Expiry returns `matched: false` with no `exit`. A matched `exit` wait returns `exit`, and all other waits omit it. The client checks this against its pending wait kind.
 - `pane.attach` creates a terminal subscription and uses the ordering in [Attach](#attach). Its `stream_id` is nonzero and scoped to the connection. `pane.detach` ends the subscription named by that connection's `stream_id`. Equal engine build IDs are required for attach. Plain-text read remains available on mismatch.
@@ -271,6 +272,56 @@ For example, this `pane.close` request can receive either response below, depend
 ```json
 {"request_id":0,"error":{"code":"revision_conflict","message":"The layout changed."}}
 ```
+
+## App endpoint
+
+The app serves the calls only it can answer on a second socket, `app.sock`, in the same `run` directory as the daemon socket ([agents](agents.md#the-app-endpoint), [D90](decisions.md)). It exists only while the app runs. It uses this page's frame header and the `HELLO`, `WELCOME`, `REQUEST`, `RESPONSE`, `EVENT` and `RESYNC` frames with the same control JSON rules, limits and error codes. Other frame types close the connection.
+
+- **Peers.** The socket is mode 0600 in a 0700 directory, and every peer must have the app's uid (`getpeereid`).
+- **Handshake.** `HELLO {versions: [0], client_kind: "cli" | "mcp" | "brain" | "test", agent_name?: string, pane?: id}` gets `WELCOME {version: 0, app_build: string, limits: {frame_payload_bytes, control_json_depth, queued_events}}`. `agent_name` and `pane` name the calling agent for consent and the activity display.
+- **Events.** Subscriptions queue at most `queued_events` (256) events per connection. An overrun sends `RESYNC {reason: "overrun"}` and ends the subscription (rule 4).
+- **More error codes:**
+  - `app_not_ready`: the app is still launching;
+  - `denied`: the consent gate refused, with `reason`, for example `needs_grant` or `needs_person`;
+  - `cancelled`: Stop ended the call.
+
+  A client that can't connect reports `app_not_running`.
+
+### App methods
+
+| Method | Params | Result | Effect |
+|---|---|---|---|
+| `app.ping` | `{}` | `{}` | read |
+| `app.state` | `{}` | `{key_window?: id, windows: [AppWindowState], focused_pane?: id, appearance: "light" \| "dark", font_size: number, open_ui?: string}` | read |
+| `actions.list` | `{group?: string, query?: string, pane?: id}` | `{actions: [ActionEntry]}` | read |
+| `actions.invoke` | `{action: string, pane?: id, params?: object}` | `{ran: bool, focused_pane?: id}` | the action's own effect |
+| `config.schema` | `{}` | `{keys: [ConfigKey]}` | read |
+| `config.get` | `{keys?: [string]}` | `{values: object}` | read |
+| `config.set` | `{key: string, value: JSON}` | `{key, value, previous, applied: bool}` | change |
+| `config.undo` | `{}` | `{key, value}` | change |
+| `ask.submit` | `{text: string}` | `{session: u64}` | as its steps |
+| `ask.stop` | `{}` | `{}` | view |
+| `brain.write` | `{line: string}` | `{}` | from a `brain` client only |
+| `ui.find` | `{pane: id, query: string}` | `{matches: u32, current?: u32}` | read of content |
+| `pane.image` | `{pane: id, max_edge?: u32}` | `{png_base64: string, width: u32, height: u32}` | read of content |
+| `events.subscribe` | `{kinds: [string]}` | `{subscription: u64}` | read |
+
+The rows from `ui.find` down are stretch goals (P19.10) and answer `unknown_method` until built.
+
+| Event (`EVENT.kind`) | Data |
+|---|---|
+| `brain.line` | `{line: string}`, sent to the app by the relay |
+| `brain.closed` | `{reason: string}` |
+| `focus` | `{pane: id}` |
+| `action` | `{action: string, pane?: id, by?: string}` |
+| `config` | `{key: string}` |
+
+| Type | Shape |
+|---|---|
+| `AppWindowState` | `{window_id: id, title: string, tabs: [{tab_id: id, title: string, panes: [AppPaneState]}], zoomed_pane?: id}` |
+| `AppPaneState` | `{pane_id: id, kind: PaneKind, title: string, cwd?: string, program?: string, focused: bool}` |
+| `ActionEntry` | `{id: string, title: string, group: string, effect: string, params: [{name, type, required}], available: bool, shortcut?: string}` |
+| `ConfigKey` | `{key: string, type: "bool" \| "int" \| "double" \| "string" \| "enum", values?: [string], min?: number, max?: number, default: JSON, live: bool, description: string}` |
 
 ## Limits
 

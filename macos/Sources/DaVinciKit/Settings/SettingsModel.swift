@@ -33,6 +33,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var fontWeight: TerminalFontWeight
     @Published public var fontStyle: String
     @Published public var fontLineHeight: Double
+    @Published public var fontThickness: Double
     @Published public var themeLight: String
     @Published public var themeDark: String
     @Published public var appearance: AppearanceMode
@@ -99,6 +100,7 @@ public final class SettingsModel: ObservableObject {
         self.fontWeight = config.terminalFontWeight
         self.fontStyle = config.terminalFontStyle
         self.fontLineHeight = config.terminalFontLineHeight
+        self.fontThickness = config.terminalFontThickness
         self.themeLight = config.themeLight
         self.themeDark = config.themeDark
         self.appearance = config.appearance
@@ -140,6 +142,9 @@ public final class SettingsModel: ObservableObject {
         if fontStyle == previous.terminalFontStyle { fontStyle = next.terminalFontStyle }
         if fontLineHeight == previous.terminalFontLineHeight {
             fontLineHeight = next.terminalFontLineHeight
+        }
+        if fontThickness == previous.terminalFontThickness {
+            fontThickness = next.terminalFontThickness
         }
         if themeLight == previous.themeLight { themeLight = next.themeLight }
         if themeDark == previous.themeDark { themeDark = next.themeDark }
@@ -275,6 +280,32 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.terminalFontLineHeight = percent
         save([.number("terminal.font.lineHeight", percent)], updated: updated)
+    }
+
+    /// Saves `terminal.font.thickness`. Values outside 60–140 clamp to the
+    /// nearest bound, matching the config loader.
+    public func commitFontThickness() {
+        let percent = fontThickness
+        guard percent.isFinite else {
+            saveError = "terminal.font.thickness must be a number from 60 through 140"
+            fontThickness = lastSaved.terminalFontThickness
+            return
+        }
+        let clamped = min(
+            max(percent, Double(TerminalFontThickness.minimumPercent)),
+            Double(TerminalFontThickness.maximumPercent)
+        )
+        if clamped != percent { fontThickness = clamped }
+        guard clamped != lastSaved.terminalFontThickness else { return }
+        var updated = lastSaved
+        updated.terminalFontThickness = clamped
+        save([.number("terminal.font.thickness", clamped)], updated: updated)
+    }
+
+    /// Restores the shipped default thickness and writes it.
+    public func resetFontThickness() {
+        fontThickness = Double(TerminalFontThickness.defaultPercent)
+        commitFontThickness()
     }
 
     public func commitThemeLight() {
@@ -631,6 +662,7 @@ public final class SettingsModel: ObservableObject {
                     self.fontWeight = previous.terminalFontWeight
                     self.fontStyle = previous.terminalFontStyle
                     self.fontLineHeight = previous.terminalFontLineHeight
+                    self.fontThickness = previous.terminalFontThickness
                     self.themeLight = previous.themeLight
                     self.themeDark = previous.themeDark
                     self.appearance = previous.appearance

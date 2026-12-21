@@ -20,11 +20,13 @@ public enum DesignTokens {
     public enum Surface {
         /// The window behind the pane cards and the gap between them. In dark
         /// the system's under-page background is stepped toward black by
-        /// `Tone.darkGapBlend`, so the gap sits just above the unfocused paper;
-        /// in light the selected-content grey is lifted toward the system paper
-        /// by `windowLightLift`, so the gap sits clearly below the panes. Both
+        /// `Tone.darkGapBlend`, so the gap sits within a level of the unfocused
+        /// paper and the card edge separates the cards; in light the
+        /// selected-content grey is lifted toward the system paper by
+        /// `windowLightLift`, so the gap sits clearly below the panes. Both
         /// are semantic colours, so Increase Contrast and the appearance apply
-        /// without a fixed value.
+        /// without a fixed value. The colour is opaque; the desktop reaches it
+        /// only through the behind-window material under it.
         public static var window: NSColor {
             NSColor(name: nil) { appearance in
                 var result = NSColor.windowBackgroundColor
@@ -44,21 +46,29 @@ public enum DesignTokens {
                         result = selected.blended(withFraction: windowLightLift, of: paper) ?? selected
                     }
                 }
-                return result
+                return result.withAlphaComponent(windowAlpha)
             }
         }
+        /// The window base's own alpha. The base is opaque in its colour so
+        /// the desktop never reaches the window unblurred: it passes only
+        /// through the behind-window material, where black and white differ by
+        /// 3–8 levels and nothing behind is legible.
+        public static let windowAlpha: CGFloat = 1.0
         /// The share of the system paper mixed into the selected-content grey
         /// for the light gap: 66 % lands the gap at the measured 243 against
         /// the white pane paper.
         private static let windowLightLift: CGFloat = 0.66
-        /// The alpha of the behind-window material over the window's
-        /// `Surface.window` base, so the gap takes the token tone while a
-        /// little of the system material's wallpaper tint stays visible.
-        public static let windowBaseAlpha: CGFloat = 0.15
+        /// The alpha of the opaque `Surface.window` base laid over the
+        /// full-window behind-window material. The material blurs the desktop;
+        /// the base at 0.90 tames its light to a 3–8 level black-to-white
+        /// shift and a soft 2–4 level drift across the window while keeping
+        /// the gap within three levels of the unfocused pane.
+        public static let windowBaseAlpha: CGFloat = 0.90
         /// A pane's paper when it is not focused, and the base of Paper. It is
-        /// the system paper in light and `Tone.panePaper`, the system paper
-        /// stepped toward black by `Tone.darkSurfaceBlend`, in dark, so the
-        /// terminal paper and the card report one tone.
+        /// the system paper in light and `Tone.panePaper`, the system
+        /// under-page background stepped toward black by
+        /// `Tone.darkSurfaceBlend`, in dark, so the terminal paper and the
+        /// card report one tone.
         public static var pane: NSColor { Tone.panePaper }
         /// The focused pane's paper: the pane paper shaded by `Focus.shadeDark`
         /// in dark, and the clean pane paper in light where the unfocused panes
@@ -67,46 +77,40 @@ public enum DesignTokens {
         public static var paneFocused: NSColor { Focus.shadedPaper }
         /// Panels and popovers.
         public static var overlay: NSColor { Tone.darkened(.windowBackgroundColor) }
-        /// The pane paper's alpha inside the glass card. The behind-window
-        /// material supplies the rim-free surface and the backdrop shift; this
-        /// tint keeps the paper and text legible. 0.80 is 10 % more translucent
-        /// than the previous 0.90 and still keeps the default text above 7:1
-        /// over the darkest and the brightest test backdrop; the measurement
-        /// is in `docs/design.md`.
-        public static let paneGlassTint: CGFloat = 0.80
+        /// The card paper's alpha over the behind-window pane material. The
+        /// paper carries the card's tone and keeps the desktop to a 3–8 level
+        /// shift between black and white without making anything behind
+        /// legible. It keeps default text above 7:1 over both backdrops; the
+        /// measurement is in `docs/design.md`.
+        public static let paneGlassTint: CGFloat = 0.92
     }
 
-    /// Glass is the functional layer. On macOS 26 and later a comfortable
-    /// pane card is the system `NSGlassEffectView`; below macOS 26 the same
-    /// surfaces use these semantic materials. Compact cards share the split
-    /// view's one divider and draw no edge of their own.
+    /// Glass is the functional layer. A comfortable pane card is the system
+    /// behind-window material with its paper tint, on every release; compact
+    /// cards share the split view's one divider and draw no edge of their own.
     public enum Glass {
         /// Floating overlays that sit over the app's content.
         public static var fallbackMaterial: NSVisualEffectView.Material { .popover }
-        /// The pane card's behind-window material below macOS 26 and in the
-        /// pre-26 fallback. It samples the desktop behind the window like the
-        /// window base does, so the card keeps a steady tone and shows the
-        /// backdrop through its paper. On macOS 26 and later a comfortable
-        /// card uses the system `NSGlassEffectView` instead, and the owner
-        /// accepts the system's non-key behaviour (D80).
+        /// The full-window behind-window material under the `Surface.window`
+        /// base tint. It blurs the desktop into the soft drift the gap and the
+        /// panes share; the base laid over it at `Surface.windowBaseAlpha`
+        /// keeps the desktop to 3–8 levels between black and white. The
+        /// workspace mirrors this choice for the standalone build.
+        public static var windowSurfaceMaterial: NSVisualEffectView.Material { .headerView }
+        /// The comfortable pane card's behind-window material on every release.
+        /// It samples the desktop behind the window and adds no edge of its
+        /// own, so the paper stays flat to the card's quiet border and the
+        /// panes pass only a faint share of the backdrop. `.headerView` keeps
+        /// the measured pane tones at `Surface.paneGlassTint` and the leak
+        /// inside the 3–8 band; D87 and D94 record the measured alternatives.
+        public static var paneSurfaceMaterial: NSVisualEffectView.Material { .headerView }
+        /// The behind-window material for non-card fallbacks. The Settings
+        /// sidebar's material view reads it through the same token.
         public static var paneFallbackMaterial: NSVisualEffectView.Material { .underWindowBackground }
         /// Every sidebar column. It blends behind the window, so the desktop
         /// shows through as it does in the system's own sidebars, in light and
         /// dark.
         public static var sidebarMaterial: NSVisualEffectView.Material { .sidebar }
-
-        /// The paper tint alpha of the system glass card on macOS 26 and
-        /// later. Clear glass with this tint carries the paper in both
-        /// appearances: the live dark composite measures 34 unfocused and 32
-        /// focused against the 36 gap, and light measures 252 unfocused and
-        /// 255 focused against the 244 gap. Measured in `docs/design.md` and
-        /// D82.
-        public static let paneTintAlpha: CGFloat = 0.49
-        /// How much the focused card's system glass tint moves the alpha. Both
-        /// styles darken as the tint alpha rises, so the focused step adds this
-        /// to render the focused card 1–2 levels darker. Measured in
-        /// `docs/design.md` and D80.
-        public static let paneFocusTintAlphaStep: CGFloat = 0.03
     }
 
     /// The system fills for pointer states. They differ from the pane paper in
@@ -374,10 +378,38 @@ public enum DesignTokens {
     // MARK: Lines and alpha
 
     public enum Line {
-        /// The 0.5 pt `separatorColor` hairline a comfortable pane card draws
-        /// below macOS 26 and in Paper; the Settings mini-window previews and
-        /// tile art use the same width.
+        /// The 0.5 pt hairline a comfortable pane card draws: the quiet dark
+        /// glass edge in Glass and the `separatorColor` edge in Paper. At 2×
+        /// it is one device pixel. The Settings mini-window previews and tile
+        /// art use the same width.
         public static let paneEdge: CGFloat = 0.5
+        /// The Glass card's dark outer line: 1 pt, two device pixels at 2×,
+        /// so the border still reads as a fine line against the deeper paper.
+        /// Paper, compact cards and Increase Contrast keep `paneEdge`.
+        public static let paneEdgeGlassWidth: CGFloat = 1
+        /// How far the Glass card's dark outer line blends the window base
+        /// tone toward black in dark and light. The dark line lands 14–18
+        /// levels below the gap on the owner's profile; the light border stays
+        /// a quiet grey a few levels below the gap. Both are derived from
+        /// `Surface.window`, never fixed.
+        public static let paneEdgeGlassDarkBlend: CGFloat = 0.45
+        public static let paneEdgeGlassLightBlend: CGFloat = 0.04
+        /// The Glass card's quiet border: the opaque `Surface.window` tone
+        /// blended toward black for the appearance.
+        public static var paneEdgeGlassColor: NSColor {
+            NSColor(name: nil) { appearance in
+                var result = NSColor.separatorColor
+                appearance.performAsCurrentDrawingAppearance {
+                    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    let base = NSColor(cgColor: Surface.window.cgColor)?.usingColorSpace(.sRGB)
+                        ?? Surface.window
+                    let blend = dark ? paneEdgeGlassDarkBlend : paneEdgeGlassLightBlend
+                    result = base.withAlphaComponent(1).blended(withFraction: blend, of: .black)
+                        ?? base.withAlphaComponent(1)
+                }
+                return result
+            }
+        }
         /// The compact pane divider: one device pixel in `separatorColor`,
         /// AppKit's thin split-view divider look. The split view draws it
         /// between flush panes with no backdrop gap.
@@ -411,19 +443,19 @@ public enum DesignTokens {
 
     public enum Focus {
         /// The veil over an unfocused pane. In light it lands the unfocused
-        /// paper 3–4 levels below the white focused paper; in dark the veil
+        /// paper 4–6 levels below the white focused paper; in dark the veil
         /// keeps `veilDarkShare` of it so the unfocused paper stays just
         /// above the focused shade and the dim amount still moves it.
-        public static let inactiveDim: CGFloat = 0.30
+        public static let inactiveDim: CGFloat = 0.45
         /// The share of the dim veil dark keeps. The focused paper's own
-        /// shade marks focus in dark, so the veil there is only the quiet
-        /// lift toward the window base.
-        public static let veilDarkShare: CGFloat = 0.20
-        /// How far the focused paper moves toward black in dark. 2 % keeps the
-        /// focused paper strictly deeper than the pane paper; with the glass
-        /// tint step the live composite lands 1–2 levels deeper than the
+        /// shade marks focus in dark; the veil lifts the unfocused paper one
+        /// level toward the window base so Increase Contrast, which forces
+        /// Paper, keeps the same focus step the Glass card draws.
+        public static let veilDarkShare: CGFloat = 0.80
+        /// How far the focused paper moves toward black in dark. With the
+        /// glass tint step the live composite lands 1–3 levels deeper than the
         /// unfocused paper.
-        public static let shadeDark: CGFloat = 0.02
+        public static let shadeDark: CGFloat = 0.10
         /// Light focus is carried by the veil over the unfocused panes; the
         /// focused pane stays the clean, bright paper, so it is never shaded.
         /// Kept as a zero token so the two appearances read side by side.
@@ -980,8 +1012,11 @@ public enum DesignTokens {
         public static let hoverAlphaLight: CGFloat = 0.028
         /// The shell tones as fractions of the palette background. Dark darkens
         /// the background for the content base and lifts each surface from it;
-        /// light mirrors the system light grouped look.
-        public static let darkContentBlacken: CGFloat = 0.50
+        /// light mirrors the system light grouped look. The terminal paper sits
+        /// deeper for the window's frost, so dark takes only 22 % here to keep
+        /// the Settings content, sidebar, card and search tones at their
+        /// measured 14 / 18 / 21 / 31.
+        public static let darkContentBlacken: CGFloat = 0.22
         public static let darkSidebarLift: CGFloat = 0.017
         public static let darkCardLift: CGFloat = 0.030
         public static let darkSearchLift: CGFloat = 0.070
@@ -1157,6 +1192,11 @@ public enum DesignTokens {
         /// The extra leading a positive line-height setting adds between the
         /// preview's three lines, as a share of the font size.
         public static let previewLineHeightShare: CGFloat = 0.2
+        /// The Thickness row's slider and readout. The slider leaves the row
+        /// label and the trailing controls room; the readout keeps its width
+        /// so the reset button does not move as the percentage changes.
+        public static let thicknessSliderWidth: CGFloat = 160
+        public static let thicknessValueWidth: CGFloat = 40
         /// The cursor preview's one line, and its drawing inset. The cursor's
         /// shape, size and colour come from the terminal's own geometry and
         /// palette, so no preview-only drawing sizes live here.
@@ -1243,22 +1283,24 @@ public enum DesignTokens {
 
     // MARK: Helpers
 
-    /// One plain `separatorColor` hairline around a comfortable pane card,
-    /// wider and stronger with Increase Contrast. Pass `showsEdge` false in
-    /// compact spacing, where the split view draws the one divider between
-    /// flush panes, and on macOS 26 and later where system glass draws its own
-    /// edge.
+    /// One plain hairline around a comfortable pane card: the quiet dark
+    /// `paneEdgeGlassColor` in Glass and `separatorColor` in Paper, wider and
+    /// stronger with Increase Contrast. Pass `showsEdge` false in compact
+    /// spacing, where the split view draws the one divider between flush
+    /// panes.
     @MainActor
     public static func applyPaneEdge(
         to view: NSView,
         showsEdge: Bool = true,
-        increaseContrast: Bool = false
+        increaseContrast: Bool = false,
+        glass: Bool = false
     ) {
         WorkspacePaneEdgeRenderer.apply(
             to: view,
             style: edgeStyle,
             showsEdge: showsEdge,
-            increaseContrast: increaseContrast
+            increaseContrast: increaseContrast,
+            glass: glass
         )
     }
 
@@ -1266,6 +1308,8 @@ public enum DesignTokens {
         WorkspacePaneEdgeStyle(
             width: Line.paneEdge,
             color: .separatorColor,
+            glassColor: Line.paneEdgeGlassColor,
+            glassWidth: Line.paneEdgeGlassWidth,
             increaseContrastWidth: Line.paneEdgeIncreaseContrast,
             increaseContrastColor: Line.paneEdgeIncreaseContrastColor
         )

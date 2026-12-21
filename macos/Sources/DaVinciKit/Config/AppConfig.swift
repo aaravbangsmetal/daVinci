@@ -89,6 +89,9 @@ public struct AppConfig: Equatable, Sendable {
     public var terminalFontStyle: String
     /// A percentage adjustment to the face's own line, −20 through +100.
     public var terminalFontLineHeight: Double
+    /// A percentage of the drawn glyph ink, 60 through 140. 100 keeps the
+    /// face's own mask; the default draws a little lighter.
+    public var terminalFontThickness: Double
     /// The theme that paints the light appearance. A custom theme name is
     /// resolved against the themes directory; a missing name falls back to
     /// the shipped Daylight palette.
@@ -145,6 +148,7 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: .automatic,
         terminalFontStyle: "",
         terminalFontLineHeight: 0,
+        terminalFontThickness: Double(TerminalFontThickness.defaultPercent),
         themeLight: BuiltInThemes.defaultLightName,
         themeDark: BuiltInThemes.defaultDarkName,
         historySave: true,
@@ -178,6 +182,7 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontWeight: TerminalFontWeight = .automatic,
         terminalFontStyle: String = "",
         terminalFontLineHeight: Double = 0,
+        terminalFontThickness: Double = Double(TerminalFontThickness.defaultPercent),
         themeLight: String = BuiltInThemes.defaultLightName,
         themeDark: String = BuiltInThemes.defaultDarkName,
         historySave: Bool = true,
@@ -209,6 +214,7 @@ public struct AppConfig: Equatable, Sendable {
         self.terminalFontWeight = terminalFontWeight
         self.terminalFontStyle = terminalFontStyle
         self.terminalFontLineHeight = terminalFontLineHeight
+        self.terminalFontThickness = terminalFontThickness
         self.themeLight = themeLight
         self.themeDark = themeDark
         self.historySave = historySave

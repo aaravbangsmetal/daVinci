@@ -463,7 +463,20 @@ enum WindowsChecks {
     private static func windowChromeChecks(_ check: (String, Bool) -> Void) {
         let window = AppWindow.make(version: "9.9.9")
         check("windows: the window is not opaque", !window.isOpaque)
-        check("windows: the window background is clear", window.backgroundColor == .clear)
+        check(
+            "windows: the window background is clear so the material sees the desktop",
+            window.backgroundColor == .clear
+        )
+        var surface: NSColor?
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            surface = DesignTokens.Surface.window.usingColorSpace(.sRGB)
+        }
+        check(
+            "windows: the Surface.window base is opaque in its own colour",
+            surface != nil
+                && abs(surface!.alphaComponent - DesignTokens.Surface.windowAlpha) < 0.01
+                && abs(surface!.alphaComponent - 1) < 0.01
+        )
 
         let leading = WorkspaceID(high: 0, low: 1)
         var layout = SplitLayout(pane: leading)
@@ -483,6 +496,15 @@ enum WindowsChecks {
         for pane in layout.paneIDs {
             workspace.setContentView(NSView(), for: pane)
         }
+        let baseMaterial = workspace.windowBaseMaterialForCheck
+        check(
+            "windows: the window base is a full blur under an opaque base tint",
+            baseMaterial.material == .headerView
+                && baseMaterial.blendingMode == .behindWindow
+                && baseMaterial.state == .active
+                && abs(baseMaterial.alphaValue - 1) < 0.01
+                && abs(workspace.windowBaseTintAlphaForCheck - WorkspaceChrome.current.windowBaseAlpha) < 0.01
+        )
         window.setContentSize(NSSize(width: 1000, height: 600))
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         window.contentView = workspace
@@ -582,7 +604,7 @@ enum WindowsChecks {
         }
 
         let material = workspace.subviews.compactMap { $0 as? NSVisualEffectView }.first {
-            $0.material == .windowBackground
+            $0.material == DesignTokens.Glass.windowSurfaceMaterial
                 && $0.blendingMode == .behindWindow
                 && $0.state == .active
         }

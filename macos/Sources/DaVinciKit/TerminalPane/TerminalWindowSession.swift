@@ -59,10 +59,11 @@ public enum TerminalDaemonLocator {
         return nil
     }
 
-    /// Starts the daemon and waits briefly for its socket. The daemon owns the
-    /// child process; this app never waits for it after launch.
+    /// Starts the daemon unless one answers at `path`, then waits briefly for
+    /// it to listen. The daemon owns the child process; this app never waits
+    /// for it after launch.
     public static func ensureDaemon(at path: String) throws {
-        if FileManager.default.fileExists(atPath: path) { return }
+        guard shouldStartDaemon(after: probe(path)) else { return }
         guard let executable = daemonExecutable() else { throw LocatorError.daemonMissing }
 
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -86,12 +87,63 @@ public enum TerminalDaemonLocator {
         )
         try process.run()
 
+        // A stale socket file stays until the new daemon replaces it, so only
+        // an accepted connection means the daemon is ready.
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return }
+            if probe(path) == .listening { return }
             usleep(50_000)
         }
         throw LocatorError.startTimeout
+    }
+
+    /// What a connection attempt to the daemon socket found.
+    enum SocketProbe: Equatable, Sendable {
+        case listening
+        case missing
+        /// The file exists but nothing accepts on it: a daemon that exited
+        /// without removing its socket left it behind.
+        case stale
+        /// Any other failure, such as a path too long for a socket address or
+        /// a file the app may not open.
+        case unreachable
+    }
+
+    /// A missing or stale socket needs a daemon. A new daemon takes the
+    /// runtime lock and replaces a stale socket itself, the same way
+    /// `davincid bridge` starts one. Any other failure is left for the
+    /// client's own connect to report.
+    static func shouldStartDaemon(after probe: SocketProbe) -> Bool {
+        switch probe {
+        case .missing, .stale: true
+        case .listening, .unreachable: false
+        }
+    }
+
+    /// Connects to `path` once and closes the connection straight away.
+    static func probe(_ path: String) -> SocketProbe {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard !bytes.isEmpty, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            return .unreachable
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return .unreachable }
+        defer { close(fd) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        if result == 0 { return .listening }
+        switch errno {
+        case ENOENT: return .missing
+        case ECONNREFUSED: return .stale
+        default: return .unreachable
+        }
     }
 
     /// The daemon's environment reaches every pane, so it must not carry the
@@ -473,8 +525,9 @@ public final class TerminalWindowSession: NSObject {
         syncTheme()
     }
 
-    /// The window base is the behind-window material in the workspace, so the
-    /// window itself stays clear even when the app applies a theme colour.
+    /// The window stays clear so the workspace's behind-window material can
+    /// blur the desktop; the opaque `Surface.window` base is laid over that
+    /// material inside the workspace.
     private func applyWindowBase() {
         guard let window else { return }
         window.isOpaque = false
@@ -554,6 +607,7 @@ public final class TerminalWindowSession: NSObject {
                 weight: config.terminalFontWeight,
                 face: config.terminalFontStyle,
                 lineHeightPercent: config.terminalFontLineHeight,
+                thicknessPercent: config.terminalFontThickness,
                 theme: dark ? .dark : .light
             )
         } else {
@@ -1907,9 +1961,12 @@ public final class TerminalWindowSession: NSObject {
                 if case .status(DAVINCI_NOT_CONNECTED.rawValue) = error {
                     // A retry reuses the SSH connection the client already owns.
                 } else {
-                    return .failure(.unreachable(describeRemote(error)))
+                    return .failure(.unreachable(describeRemote(error, diagnostic: client.remoteDiagnostic())))
                 }
             } catch {
+                if let diagnostic = client.remoteDiagnostic(), !diagnostic.text.isEmpty {
+                    return .failure(.unreachable(diagnostic.text))
+                }
                 return .failure(.unreachable("The SSH transport could not start."))
             }
         }
@@ -1919,13 +1976,18 @@ public final class TerminalWindowSession: NSObject {
             do {
                 list = try client.request(method: "window.list")
             } catch let error as DavinciClientError {
-                if isRemote { return .failure(.unreachable(describeRemote(error))) }
+                if isRemote {
+                    return .failure(.unreachable(describeRemote(error, diagnostic: client.remoteDiagnostic())))
+                }
                 if case let .daemon(code, _) = error, code == "unsupported" {
                     return .failure(.unsupported(describe(error)))
                 }
                 return .failure(.daemon(describe(error)))
             } catch {
                 if isRemote {
+                    if let diagnostic = client.remoteDiagnostic(), !diagnostic.text.isEmpty {
+                        return .failure(.unreachable(diagnostic.text))
+                    }
                     return .failure(.unreachable("The machine did not answer the daemon request."))
                 }
                 return .failure(.daemon("The daemon did not answer window.list."))
@@ -2027,10 +2089,16 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    /// Remote failures name the cause without repeating the host, which is
-    /// already in the window title. The transport keeps host-key and auth
-    /// details; the window only needs to say what to check.
-    nonisolated private static func describeRemote(_ error: DavinciClientError) -> String {
+    /// Remote failures prefer the sanitized SSH stderr diagnostic when one was
+    /// captured, and fall back to status sentences otherwise. The host name is
+    /// omitted because the window title or toast already carries it.
+    nonisolated private static func describeRemote(
+        _ error: DavinciClientError,
+        diagnostic: RemoteDiagnostic? = nil
+    ) -> String {
+        if let diagnostic, !diagnostic.text.isEmpty {
+            return diagnostic.text
+        }
         switch error {
         case .status(DAVINCI_INVALID_ARGUMENT.rawValue):
             return "The machine name is not a valid SSH destination."

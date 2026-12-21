@@ -78,6 +78,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         weight: TerminalFontWeight,
         face: String = "",
         lineHeightPercent: Double = 0,
+        thicknessPercent: Double = Double(TerminalFontThickness.defaultPercent),
         theme: TerminalThemeVariant
     ) {
         let family = fontFamily
@@ -88,7 +89,8 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
                 size: size,
                 weight: weight,
                 face: face,
-                lineHeightPercent: CGFloat(lineHeightPercent)
+                lineHeightPercent: CGFloat(lineHeightPercent),
+                thicknessPercent: CGFloat(thicknessPercent)
             )
         )
         surface.apply(theme: theme)
@@ -106,6 +108,9 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public func begin(streamID: UInt64) {
         self.streamID = streamID
+        isStreamLive = false
+        reportedFocus = false
+        pasteInFlight = false
         resetInteraction()
         // A new view starts with a new mirror, which has no title yet.
         updateProgramTitle([])
@@ -160,11 +165,83 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeWindowKeyState()
         guard let window, window !== focusedWindow else { return }
         focusedWindow = window
         if window.firstResponder == nil || window.firstResponder === window {
             window.makeFirstResponder(self)
         }
+    }
+
+    // MARK: - Focus reports
+
+    /// The program sees this pane as focused only while its card has the
+    /// workspace focus, its window is key and its tab is showing.
+    private var isCardFocused = false
+    private var isWindowKey = false
+    /// False until the stream delivers a frame. Focus sent before the attach
+    /// reply has no stream to go to and would be lost.
+    private var isStreamLive = false
+    /// The state this stream last reported. It starts as unfocused, so a pane
+    /// opened in the background reports nothing.
+    private var reportedFocus = false
+    /// True between the first and last chunk of a paste. Large pastes are sent
+    /// over several timer ticks, and the daemon rejects any other input on the
+    /// stream until the last chunk arrives, so a focus change waits for it.
+    private var pasteInFlight = false
+    private weak var keyObservedWindow: NSWindow?
+
+    func streamDidBecomeLive() {
+        guard !isStreamLive else { return }
+        isStreamLive = true
+        reportFocusIfChanged()
+    }
+
+    private func reportFocusIfChanged() {
+        guard streamID != 0, isStreamLive, !pasteInFlight else { return }
+        let focused = isCardFocused && isWindowKey && !isHiddenOrHasHiddenAncestor
+        guard focused != reportedFocus else { return }
+        // No error is shown, because the user did not act on this pane. Only a
+        // report the client accepted counts, so a failed one is tried again.
+        guard (try? client.sendFocus(streamID: streamID, focused: focused)) != nil else { return }
+        reportedFocus = focused
+    }
+
+    private func observeWindowKeyState() {
+        let center = NotificationCenter.default
+        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+        if let observed = keyObservedWindow {
+            for name in names { center.removeObserver(self, name: name, object: observed) }
+        }
+        keyObservedWindow = window
+        // A split removes the pane and adds it back in one step. Keeping the
+        // last state while it has no window avoids a false lost/gained pair.
+        guard let window else { return }
+        for name in names {
+            center.addObserver(
+                self,
+                selector: #selector(windowKeyStateChanged),
+                name: name,
+                object: window
+            )
+        }
+        isWindowKey = window.isKeyWindow
+        reportFocusIfChanged()
+    }
+
+    @objc private func windowKeyStateChanged(_ notification: Notification) {
+        isWindowKey = notification.name == NSWindow.didBecomeKeyNotification
+        reportFocusIfChanged()
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        reportFocusIfChanged()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        reportFocusIfChanged()
     }
 
     // MARK: - Clipboard
@@ -560,6 +637,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         guard streamID != 0 else { return }
         lastPasteChunkCount += 1
         surface.noteInputActivity()
+        pasteInFlight = !chunk.isLast
         do {
             try client.sendPaste(
                 streamID: streamID,
@@ -568,10 +646,14 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
                 isLast: chunk.isLast
             )
         } catch let error as DavinciClientError {
+            pasteInFlight = false
             onError?(error)
         } catch {
+            pasteInFlight = false
             onError?(.status(DAVINCI_NOT_CONNECTED.rawValue))
         }
+        // A focus change held back during the paste is reported now.
+        if !pasteInFlight { reportFocusIfChanged() }
     }
 
     // MARK: - TerminalFrameSource
@@ -582,6 +664,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         else { return nil }
         dirtyRows = acquired.1
         apply(frame: acquired.0)
+        streamDidBecomeLive()
         if let title = client.programTitleBytes(streamID: streamID) {
             updateProgramTitle(title)
         }
@@ -672,6 +755,8 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
 extension TerminalPaneView: WorkspacePaneFocusable {
     public func workspacePaneFocusChanged(_ focused: Bool) {
         surface.isCursorFocused = focused
+        isCardFocused = focused
+        reportFocusIfChanged()
     }
 
     /// The card draws the paper for the whole card; the grid stays clear so
@@ -721,20 +806,19 @@ extension WorkspaceChrome {
             panePaper: tokens.Surface.pane,
             focusedPaper: tokens.Surface.paneFocused,
             paneTintAlpha: tokens.Surface.paneGlassTint,
-            paneGlassTintAlpha: tokens.Glass.paneTintAlpha,
-            paneGlassFocusTintStep: tokens.Glass.paneFocusTintAlphaStep,
-            makePaneSurface: { content, radius, tint in
-                GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+            makePaneSurface: { radius in
+                GlassSurface.makePane(cornerRadius: radius)
             },
             headerControlHover: tokens.Fill.headerControlHover,
             headerControlPressed: tokens.Fill.headerControlPressed,
             headerControlHoverIncreaseContrast: tokens.Fill.headerControlHoverIncreaseContrast,
             headerControlPressedIncreaseContrast: tokens.Fill.headerControlPressedIncreaseContrast,
-            applyEdge: { view, draws, increaseContrast in
+            applyEdge: { view, draws, increaseContrast, glass in
                 tokens.applyPaneEdge(
                     to: view,
                     showsEdge: draws,
-                    increaseContrast: increaseContrast
+                    increaseContrast: increaseContrast,
+                    glass: glass
                 )
             }
         )

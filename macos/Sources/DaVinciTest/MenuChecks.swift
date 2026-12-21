@@ -1,5 +1,5 @@
 import AppKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
 import Input
 
@@ -10,6 +10,7 @@ enum MenuChecks {
         findChecks(check)
         bindingChecks(check)
         liveMenuChecks(check)
+        activeWindowChecks(check)
         keyEquivalentChecks(check)
         symbolChecks(check)
         clipboardChecks(check)
@@ -305,6 +306,160 @@ enum MenuChecks {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
         return condition()
+    }
+
+    // MARK: - Key-window routing
+
+    private static func activeWindowChecks(_ check: (String, Bool) -> Void) {
+        guard let daemon = try? TemporaryDaemon() else {
+            check("menu: key-window test peer starts", false)
+            return
+        }
+        defer { daemon.stop() }
+        guard let session = try? TerminalWindowSession(socketPath: daemon.path) else {
+            check("menu: key-window test session allocates", false)
+            return
+        }
+
+        let previousKey = NSApp.keyWindow
+        let window = AppWindow.make(version: "test")
+        window.isReleasedWhenClosed = false
+        session.attach(to: window)
+        let delegate = AppDelegate(window: window, terminalSession: session)
+        defer {
+            window.orderOut(nil)
+            previousKey?.makeKeyAndOrderFront(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        session.start()
+        let ready = waitUntil {
+            NSApp.keyWindow === window && session.isReady
+                && session.tabCount == 1 && session.selectedPaneView != nil
+        }
+        check("menu: terminal window is key and ready", ready)
+        guard ready else { return }
+
+        func item(_ command: MenuCommand) -> NSMenuItem {
+            let item = NSMenuItem(title: command.rawValue, action: nil, keyEquivalent: "")
+            item.representedObject = command.rawValue
+            return item
+        }
+        func perform(_ command: MenuCommand) {
+            delegate.performMenuCommand(item(command))
+        }
+        let scoped: [MenuCommand] = [
+            .newSession, .newTab, .closeSession, .closeTab, .renameSession, .goToDirectory,
+            .nextTab, .previousTab, .firstSession, .lastSession, .reopen,
+            .splitRight, .splitDown, .splitLeft, .splitUp, .closePane,
+            .focusLeft, .focusRight, .focusUp, .focusDown,
+            .focusNextPane, .focusPreviousPane,
+            .resizeLeft, .resizeRight, .resizeUp, .resizeDown,
+            .zoomPane, .equalizePanes, .find,
+            .scrollToTop, .scrollToBottom, .scrollPageUp, .scrollPageDown,
+        ]
+        check(
+            "menu: key terminal enables session and pane commands",
+            scoped.allSatisfy { delegate.validateMenuItem(item($0)) }
+        )
+        perform(.newSession)
+        let twoTabs = waitUntil {
+            session.tabCount == 2 && daemon.tabCount() == 2
+                && session.selectedPaneView != nil
+        }
+        check("menu: New Session reaches the key terminal", twoTabs)
+        guard twoTabs else { return }
+
+        perform(.firstSession)
+        check("menu: First Session selects the first tab", session.selectedTabIndex == 0)
+        perform(.nextTab)
+        check("menu: Next Session selects the second tab", session.selectedTabIndex == 1)
+        perform(.previousTab)
+        check("menu: Previous Session selects the first tab", session.selectedTabIndex == 0)
+
+        // Use the real Settings controller with a scratch config; do not
+        // start the application's config store, launch agent or hotkeys.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-menu-focus-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.toml")
+        _ = ConfigWriter.write([], to: url)
+        let settings = SettingsWindowController(model: SettingsModel(url: url, config: .default))
+        defer { settings.window?.orderOut(nil) }
+        settings.show()
+        let settingsKey = waitUntil {
+            settings.window != nil && NSApp.keyWindow === settings.window
+        }
+        check("menu: Settings takes key status", settingsKey)
+        guard settingsKey else { return }
+
+        check(
+            "menu: Settings disables every scoped session and pane command",
+            scoped.allSatisfy { !delegate.validateMenuItem(item($0)) }
+        )
+        check(
+            "menu: Settings leaves global and window commands enabled",
+            [MenuCommand.newWindow, .settings, .help, .closeWindow].allSatisfy {
+                delegate.validateMenuItem(item($0))
+            }
+        )
+
+        let tabsBefore = daemon.tabIDs()
+        let panesBefore = daemon.panes
+        let selectedBefore = session.selectedTabIndex
+        let zoomBefore = session.selectedWorkspaceView?.splitLayout.zoomed
+        // Invoke the action directly as well as validating it. An action
+        // delivered with stale menu state must not reach the background tab.
+        perform(.nextTab)
+        check("menu: direct Next Session cannot change background selection",
+              session.selectedTabIndex == selectedBefore)
+        perform(.lastSession)
+        check("menu: direct Last Session cannot change background selection",
+              session.selectedTabIndex == selectedBefore)
+        let windowsBeforeDirectory = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
+        perform(.goToDirectory)
+        let directoryPanelOpened = waitUntil(timeout: 0.5) {
+            Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) }) != windowsBeforeDirectory
+                || NSApp.keyWindow !== settings.window
+        }
+        check("menu: direct Go to Directory cannot open a panel without a terminal", !directoryPanelOpened)
+        if directoryPanelOpened {
+            // Avoid leaving a modal panel behind if the regression returns.
+            for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) where panel.isVisible {
+                panel.cancel(nil)
+            }
+            return
+        }
+        perform(.newSession)
+        perform(.closeSession)
+        perform(.splitRight)
+        perform(.closePane)
+        perform(.zoomPane)
+        let mutated = waitUntil(timeout: 0.5) {
+            daemon.tabIDs() != tabsBefore || daemon.panes != panesBefore
+                || session.tabCount != tabsBefore.count
+                || session.selectedTabIndex != selectedBefore
+                || session.selectedWorkspaceView?.splitLayout.zoomed != zoomBefore
+        }
+        check("menu: direct commands leave background tabs and panes unchanged", !mutated)
+
+        settings.window?.orderOut(nil)
+        window.makeKeyAndOrderFront(nil)
+        let terminalKey = waitUntil { NSApp.keyWindow === window }
+        check("menu: terminal regains key status", terminalKey)
+        guard terminalKey else { return }
+        check(
+            "menu: returning to terminal re-enables scoped commands",
+            scoped.allSatisfy { delegate.validateMenuItem(item($0)) }
+        )
+        perform(.lastSession)
+        check("menu: Last Session works after focus returns", session.selectedTabIndex == 1)
+        perform(.closeSession)
+        check(
+            "menu: Close Session works after focus returns",
+            waitUntil { session.tabCount == 1 && daemon.tabCount() == 1 }
+        )
     }
 
     // MARK: - Key equivalents

@@ -41,6 +41,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         super.init()
     }
 
+    /// Construct the menu router around an existing window/session without
+    /// starting app-wide services, as the menu integration checks do.
+    convenience init(window: NSWindow, terminalSession: TerminalWindowSession) {
+        self.init()
+        self.window = window
+        self.terminalSession = terminalSession
+    }
+
     public func applicationWillFinishLaunching(_ notification: Notification) {
         MainMenuBuilder.install(into: NSApplication.shared, delegate: self)
     }
@@ -262,6 +270,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
         let context = menuContext
         menuItem.state = MenuValidation.isChecked(command, in: context) ? .on : .off
+        if command == .goToDirectory && activeTerminalSession == nil { return false }
         return MenuValidation.isEnabled(command, in: context)
     }
 
@@ -273,15 +282,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private var activeTerminalSession: TerminalWindowSession? {
-        if let key = NSApp.keyWindow {
-            if let remote = machines?.session(for: key) {
-                return remote
-            }
-            if let local = extraSessions[ObjectIdentifier(key)] {
-                return local
-            }
-        }
-        return terminalSession
+        // Settings, sheets and other non-terminal windows must not borrow
+        // the primary session. The same lookup drives validation and actions.
+        guard let key = NSApp.keyWindow, key.attachedSheet == nil else { return nil }
+        return sessionShown(in: key)
     }
 
     private var allSessions: [TerminalWindowSession] {
@@ -411,11 +415,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
              .focusLeft, .focusRight, .focusUp, .focusDown,
              .focusNextPane, .focusPreviousPane,
              .resizeLeft, .resizeRight, .resizeUp, .resizeDown:
+            guard activeTerminalSession != nil else { return }
             NotificationCenter.default.post(
                 name: .davinciShortcutAction,
                 object: workspaceAction(for: command)
             )
         case .zoomPane, .equalizePanes:
+            guard activeTerminalSession != nil else { return }
             NotificationCenter.default.post(
                 name: .davinciMenuCommand, object: command.rawValue
             )
@@ -507,12 +513,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func newSession() {
-        if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-            firstRun.start()
-        } else if let session = activeTerminalSession {
-            session.newTab()
+        guard let session = activeTerminalSession else { return }
+        if session.firstRunView.isShowing {
+            session.firstRunView.start()
         } else {
-            openWindow()
+            session.newTab()
         }
     }
 
@@ -613,17 +618,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func goToDirectory() {
+        // The open panel becomes key itself; remember the initiating session
+        // instead of consulting the key window when the user confirms.
+        guard let targetWindow = NSApp.keyWindow,
+              let targetSession = activeTerminalSession
+        else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Open"
-        panel.begin { [weak self] response in
+        panel.begin { [weak self, weak targetWindow, weak targetSession] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            if let session = self.activeTerminalSession {
+            if let session = targetSession, let window = targetWindow,
+               self.sessionShown(in: window) === session
+            {
                 session.newTab(directory: url.path)
-            } else {
-                self.openWindow()
             }
         }
     }
@@ -633,7 +643,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @discardableResult
     private func openWindow() -> NSWindow {
         let newWindow = AppWindow.make(version: version)
-        newWindow.backgroundColor = DesignTokens.Surface.window
+        newWindow.backgroundColor = .clear
         let hide = WindowHideDelegate()
         hide.onHide = { [weak self] _ in
             self?.windowMenuController?.refresh()
@@ -1126,9 +1136,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func apply(theme: SystemTheme, to window: NSWindow) {
-        // The window fills with the gap surface so a theme switch is one
-        // redraw rather than a flash between two colours.
-        window.backgroundColor = DesignTokens.Surface.window
+        // The window itself stays clear so the workspace's behind-window
+        // material can blur the desktop; the base colour lives in the
+        // workspace so a theme switch is one redraw.
+        window.backgroundColor = .clear
         window.contentView?.needsDisplay = true
         terminalSession?.apply(theme: theme)
     }

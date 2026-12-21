@@ -95,6 +95,7 @@ allowlisted vector into the shell.
 | Source | Variables |
 |---|---|
 | daVinci sets | `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET` |
+| daVinci sets for a bundled zsh pane | `ZDOTDIR` points to `Contents/Resources/shell/zsh`; its wrappers source the user's startup files and restore the user's `ZDOTDIR` |
 | the account record (`getpwuid`), never the environment | `HOME`, `USER`, `LOGNAME`, `SHELL` |
 | a fixed value | `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, launchd's default user path. The login shell's own startup (`/etc/zprofile` runs `path_helper`, then the user's rc files) builds the rest, as it does for every login shell on macOS |
 | the daemon's environment, only when present and well-formed | `LANG`, `LC_ALL`, every `LC_*`, `TZ`; `TMPDIR` and `SSH_AUTH_SOCK` only when absolute |
@@ -151,17 +152,19 @@ Agents and Ask daVinci use the same actions as the person. Design: [agents](agen
 
 ```text
  agent (any MCP client) ── stdio ── davinci mcp ─┬─ daemon socket ── window model, panes, text
-                                                 └─ app endpoint ─── actions, settings, UI state
- Ask (app) ── request events ── davincid ── pipes ── brain adapter (child, person's own model)
+                                                 └─ app.sock ─────── actions, settings, UI state
+ Ask (app) ◀── app.sock ── davinci brain (pane program) ── stdio ── codex app-server (person's own)
+ Ask (app) ── HTTPS or loopback ── API-key or local model
 ```
 
 | State | Owner |
 |---|---|
-| Action registry, app endpoint, Ask panel, microphone, on-device speech | app |
-| Brain adapter process and its stream, relayed without being read or logged | daemon |
+| Action catalog, app endpoint, Ask panel, microphone, on-device speech, element table, capture, events, companion | app |
+| The brain relay and its Codex child, as an ordinary pane program | daemon, as for any pane |
 | Grants for the current agent session | the endpoint that enforces them |
 
-The app endpoint is the app's own Unix socket, not a relay through the daemon, so the daemon never waits for a client and a remote daemon can't reach local app actions.
+- **The app endpoint** is the app's own Unix socket (`app.sock`, beside the daemon's), not a relay through the daemon. The daemon never waits for a client, and a remote daemon can't reach local app actions ([D90](decisions.md)).
+- **The brain relay** is a pane program, so the daemon still owns every child process and never sees the brain's traffic ([D89](decisions.md)).
 
 ## Browser boundary
 

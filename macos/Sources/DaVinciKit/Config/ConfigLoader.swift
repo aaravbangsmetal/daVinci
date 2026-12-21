@@ -55,6 +55,11 @@ public enum ConfigLoader {
     # A percentage adjustment to the face's own line, from -20 through 100
     # (default 0). Positive opens each row; the program is told the new rows.
     # terminal.font.lineHeight = 0
+
+    # A percentage of the drawn glyph ink, from 60 through 140 (default 85).
+    # 100 keeps today's rendering; lower values thin every face's strokes and
+    # higher values thicken them. Bold stays bold and colour glyphs never move.
+    # terminal.font.thickness = 85
     # The terminal theme that paints each appearance, by its theme name. A
     # custom theme file in the themes folder joins the appearance its
     # background matches. Absent values use Daylight and Midnight.
@@ -375,6 +380,17 @@ public enum ConfigLoader {
                     )
                 }
                 config.terminalFontLineHeight = percent
+
+            case "terminal.font.thickness":
+                guard let thickness = Double(value), thickness.isFinite else {
+                    throw ConfigError(
+                        line: lineNumber,
+                        reason: "terminal.font.thickness must be a number from 60 through 140"
+                    )
+                }
+                config.terminalFontThickness = Double(
+                    TerminalFontThickness.clamped(CGFloat(thickness))
+                )
 
             case "theme.light":
                 config.themeLight = try themeName(value, key: key, line: lineNumber)

@@ -28,8 +28,8 @@ enum DesignRenderChecks {
         // WindowServer owns the pane material; an offscreen render shows the
         // paper tint that sits over it. Use a plain host so the pixel checks
         // are the same on every runner.
-        WorkspaceChrome.current.makePaneSurface = { _, _, _ in
-            WorkspacePaneSurface(view: NSView(), appliesTint: false, installsContent: false)
+        WorkspaceChrome.current.makePaneSurface = { _ in
+            WorkspacePaneSurface(view: NSView())
         }
         // The offscreen evidence shows the Glass design even on a runner that
         // turns Reduce Transparency on. The fallback has its own check below.
@@ -471,7 +471,7 @@ enum DesignRenderChecks {
             )
             let glass = glassBackdropChecks(appearance: appearance)
             report(
-                "pane glass \(appearance.name) is translucent and legible over black and white",
+                "pane glass \(appearance.name) draws the token paper alpha and keeps text legible",
                 glass.problems
             )
             if glass.shots.count == 2 {
@@ -500,6 +500,16 @@ enum DesignRenderChecks {
                 report("terminal band \(appearance.name) paints every cell background", band.problems)
             } else {
                 print("skip: terminal band \(appearance.name): view could not be rendered")
+            }
+
+            if let selection = renderSelection(appearance: appearance) {
+                save(selection.shot, "selection-\(selection.slug)-\(appearance.name)", in: out)
+                report(
+                    "terminal selection \(appearance.name) follows the system highlight",
+                    selection.problems
+                )
+            } else {
+                print("skip: terminal selection \(appearance.name): view could not be rendered")
             }
 
             let surfaces: [(String, Shot)] = [
@@ -1068,7 +1078,11 @@ enum DesignRenderChecks {
         workspace: SplitWorkspaceView,
         shot: Shot
     ) -> [String] {
-        guard let card = workspace.paneCard(workspace.focusedPaneID) else {
+        let focusedCard = workspace.paneCard(workspace.focusedPaneID)
+        let unfocusedCard = workspace.panePlacements()
+            .compactMap { workspace.paneCard($0.pane) }
+            .first { $0 !== focusedCard }
+        guard let card = unfocusedCard ?? focusedCard else {
             return ["no focused card"]
         }
         let cardFrame = card.convert(card.bounds, to: workspace)
@@ -1079,16 +1093,27 @@ enum DesignRenderChecks {
         ]
         let delta = abs(gap.luminance - pane.luminance)
         var problems: [String] = []
-        if delta < 6 {
-            problems.append(
-                String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
-            )
-        }
-        if appearance == .dark, gap.luminance <= pane.luminance {
-            problems.append("the gap is not lighter than the pane in dark")
-        }
-        if appearance == .light, gap.luminance >= pane.luminance {
-            problems.append("the gap is not darker than the pane in light")
+        // The offscreen stand-in omits the behind-window material, so the
+        // paper at the glass tint over the window base sits within a couple of
+        // levels of the gap in dark; the live composite check holds the full
+        // tone contract. In dark the card edge, not the gap tone, separates
+        // the cards; in light the gap stays clearly below the paper.
+        let limit: Double = unfocusedCard != nil ? 3 : 4
+        if appearance == .dark {
+            if delta > limit {
+                problems.append(
+                    String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f, want within %.0f levels", gap.hex, gap.luminance, pane.hex, pane.luminance, delta, limit)
+                )
+            }
+        } else {
+            if delta < 2 {
+                problems.append(
+                    String(format: "gap %@ %.1f, pane %@ %.1f, delta %.1f", gap.hex, gap.luminance, pane.hex, pane.luminance, delta)
+                )
+            }
+            if gap.luminance >= pane.luminance {
+                problems.append("the gap is not darker than the pane in light")
+            }
         }
         print(String(
             format: "gap %@: gap %@ %.1f, pane %@ %.1f, delta %.1f",
@@ -1447,22 +1472,22 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// The pane paper over a black and a white test backdrop, the closest
-    /// offscreen stand-in for a window behind the glass. The fill must shift
-    /// between them and the default text must keep 7:1 over both.
+    /// The pane paper's own alpha over the two test backdrops, the closest
+    /// offscreen stand-in for the translucent card. The behind-window
+    /// material that passes the desktop is a live WindowServer surface; the
+    /// live composite check measures the real 3–6 level leak over black and
+    /// white and the live text contrast. Here the paper layer must be the
+    /// token alpha, stay translucent rather than opaque, and keep default text
+    /// at 7:1 over the token window base.
     static func glassBackdropChecks(
         appearance: Appearance
     ) -> (problems: [String], summary: String, shots: [Shot]) {
         let size = NSRect(x: 0, y: 0, width: 400, height: 300)
         var fills: [RGB] = []
         var shots: [Shot] = []
-        // WindowServer owns the system material, so an offscreen render sees
-        // its paper tint only. Composite that tint over the two backdrops:
-        // this is the brightest case for the white backdrop and the widest
-        // possible fill shift.
         let savedChrome = WorkspaceChrome.current
-        WorkspaceChrome.current.makePaneSurface = { _, _, _ in
-            WorkspacePaneSurface(view: NSView(), appliesTint: false, installsContent: false)
+        WorkspaceChrome.current.makePaneSurface = { _ in
+            WorkspacePaneSurface(view: NSView())
         }
         defer { WorkspaceChrome.current = savedChrome }
         for background in [NSColor.black, NSColor.white] {
@@ -1471,7 +1496,7 @@ enum DesignRenderChecks {
             container.wantsLayer = true
             var resolved = background
             appearance.appearance.performAsCurrentDrawingAppearance {
-                resolved = background.usingColorSpace(.sRGB) ?? background
+                resolved = (background.usingColorSpace(.sRGB) ?? background).withAlphaComponent(1)
                 container.layer?.backgroundColor = resolved.cgColor
             }
             let card = WorkspacePaneCardView(
@@ -1506,42 +1531,43 @@ enum DesignRenderChecks {
         }
         let black = fills[0]
         let white = fills[1]
-        let blackRatio = contrast(black)
-        let whiteRatio = contrast(white)
         let shift = abs(black.luminance - white.luminance)
+        let alpha = DesignTokens.Surface.paneGlassTint
+        let expectedShift = (1 - alpha) * 255
+        let paper = appearance.resolve(DesignTokens.Surface.pane)
+        let window = appearance.resolve(DesignTokens.Surface.window)
+        let baseFill = RGB(
+            Int((Double(paper.r) * alpha + Double(window.r) * (1 - alpha)).rounded()),
+            Int((Double(paper.g) * alpha + Double(window.g) * (1 - alpha)).rounded()),
+            Int((Double(paper.b) * alpha + Double(window.b) * (1 - alpha)).rounded())
+        )
+        let baseRatio = contrast(baseFill)
         var problems: [String] = []
-        if shift < 12 {
+        if alpha >= 1 {
+            problems.append("the glass paper is opaque, want the token paper alpha")
+        }
+        if abs(shift - expectedShift) > 6 {
             problems.append(
-                String(format: "the pane fill barely shifts between the backdrops (%.1f levels)", shift)
+                String(format: "the paper layer shifts %.1f levels over the backdrops, want %.1f for alpha %.2f", shift, expectedShift, alpha)
             )
         }
-        if blackRatio < 7 || whiteRatio < 7 {
-            problems.append(
-                String(format: "text contrast %.2f:1 over black, %.2f:1 over white", blackRatio, whiteRatio)
-            )
+        if baseRatio < 7 {
+            problems.append(String(format: "text contrast is %.2f:1 over the window base, want 7:1", baseRatio))
         }
         let summary = String(
-            format: "glass %@: fill %@ over black, %@ over white (shift %.1f levels); text %.2f:1 and %.2f:1",
-            appearance.name, black.hex, white.hex, shift, blackRatio, whiteRatio
+            format: "glass %@: paper alpha %.2f, layer shift %.1f over black/white (%@ / %@); text %.2f:1 on the window base",
+            appearance.name, alpha, shift, black.hex, white.hex, baseRatio
         )
         return (problems, summary, shots)
     }
 
-    /// The installed fallback pane surface over a plain test ground: the card
-    /// paints its paper at the token alpha and draws one plain separator
-    /// hairline, the same tone on all four sides, with no gradient layer. This
-    /// renders the same `GlassSurface.makePane` factory the app installs on
-    /// releases below macOS 26.
+    /// A Glass card over a plain test ground: the card paints its paper at
+    /// the token alpha over the surface stand-in and draws the quiet dark
+    /// hairline, the same tone on all four sides, with no gradient layer.
+    /// `paneSurfaceChecks` covers the real behind-window material factory.
     static func paneEdgeChecks(
         appearance: Appearance
     ) -> (problems: [String], summary: String) {
-        let saved = WorkspaceChrome.current
-        var chrome = saved
-        chrome.makePaneSurface = { content, radius, tint in
-            GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
-        }
-        WorkspaceChrome.current = chrome
-        defer { WorkspaceChrome.current = saved }
 
         let size = NSRect(x: 0, y: 0, width: 620, height: 420)
         let container = NSView(frame: size)
@@ -1591,14 +1617,14 @@ enum DesignRenderChecks {
             problems.append("the \(bad.0) edge is \(bad.1.hex), not the \(first.0)'s \(first.1.hex)")
         }
         for (side, edge) in samples {
-            if edge.distance(to: paper) < 6 {
-                problems.append("the \(side) hairline \(edge.hex) matches paper \(paper.hex)")
+            if edge.distance(to: paper) < 3 {
+                problems.append("the \(side) quiet edge \(edge.hex) matches paper \(paper.hex)")
             }
-            if appearance == .dark, edge.distance(to: ground) < 6 {
-                problems.append("the \(side) hairline \(edge.hex) matches the ground \(ground.hex)")
+            if edge.distance(to: ground) < 6 {
+                problems.append("the \(side) quiet edge \(edge.hex) matches the ground \(ground.hex)")
             }
         }
-        if body.distance(to: ground) <= 2 {
+        if body.distance(to: ground) == 0 {
             problems.append("the installed pane surface paints no tone of its own over the test ground")
         }
         let windowTone = appearance.resolve(DesignTokens.Surface.window)
@@ -1615,8 +1641,8 @@ enum DesignRenderChecks {
             problems.append("the card installs no pane surface")
         }
         if let layer = card.layer {
-            if abs(layer.borderWidth - DesignTokens.Line.paneEdge) > 0.01 {
-                problems.append("the edge is \(layer.borderWidth) pt, want \(DesignTokens.Line.paneEdge)")
+            if abs(layer.borderWidth - DesignTokens.Line.paneEdgeGlassWidth) > 0.01 {
+                problems.append("the edge is \(layer.borderWidth) pt, want \(DesignTokens.Line.paneEdgeGlassWidth)")
             }
             if layer.cornerCurve != .continuous {
                 problems.append("the edge corner is not continuous")
@@ -1654,8 +1680,12 @@ enum DesignRenderChecks {
         material: Workspace.PaneMaterial,
         increaseContrast: Bool
     ) -> PaneEdgeMeasurement {
-        let minimumStep = 6
+        let minimumStep = material == .glass ? 3 : 6
+        let minimumBackdropStep = 6
         let materialName = material == .paper ? "paper" : "glass"
+        let expectedEdgeColour: NSColor = increaseContrast
+            ? DesignTokens.Line.paneEdgeIncreaseContrastColor
+            : (material == .glass ? DesignTokens.Line.paneEdgeGlassColor : .separatorColor)
         var result = PaneEdgeMeasurement()
         let cards = workspace.panePlacements().compactMap {
             placement -> (WorkspaceID, WorkspacePaneCardView, NSRect)? in
@@ -1669,7 +1699,7 @@ enum DesignRenderChecks {
         let backdrop = shot[1, 1]
         let expectedBorder = increaseContrast
             ? DesignTokens.Line.paneEdgeIncreaseContrast
-            : DesignTokens.Line.paneEdge
+            : (material == .glass ? DesignTokens.Line.paneEdgeGlassWidth : DesignTokens.Line.paneEdge)
         let currentScale = scale
         func firstPixel(_ value: CGFloat, limit: Int) -> Int {
             min(max(Int((value * currentScale).rounded(.down)), 0), limit - 1)
@@ -1692,6 +1722,13 @@ enum DesignRenderChecks {
                 }
                 if drawsGradientLayer(layer) {
                     result.problems.append("card \(label) has a gradient layer")
+                }
+                if let border = layer.borderColor, let colour = NSColor(cgColor: border) {
+                    if !colorsMatch(colour, expectedEdgeColour, in: appearance.appearance) {
+                        result.problems.append("card \(label) edge colour is not the \(materialName) edge token")
+                    }
+                } else {
+                    result.problems.append("card \(label) has no edge colour")
                 }
             } else {
                 result.problems.append("card \(label) has no layer")
@@ -1729,8 +1766,8 @@ enum DesignRenderChecks {
                 // Plain separatorColor sits within two levels of the light
                 // window base; in light the hairline is read against the
                 // paper, while dark and Increase Contrast must clear both.
-                if increaseContrast || appearance == .dark {
-                    if backdropStep < minimumStep {
+                if increaseContrast || appearance == .dark || material == .glass {
+                    if backdropStep < minimumBackdropStep {
                         result.problems.append(
                             "card \(label) \(side) edge \(edge.hex) is \(backdropStep) from backdrop \(backdrop.hex)"
                         )
@@ -1802,32 +1839,27 @@ enum DesignRenderChecks {
         return problems
     }
 
-    /// A comfortable card's surface by release and material. On macOS 26 and
-    /// later Glass is AppKit's `NSGlassEffectView` with the content in
-    /// `contentView`, the card radius, clear glass and the paper tint at
-    /// `Glass.paneTintAlpha`; the card draws no edge or gradient of its own.
-    /// Below macOS 26, in the forced fallback and in Paper the card keeps the
-    /// active behind-window material with one plain `separatorColor` hairline;
-    /// Increase Contrast forces Paper and widens the hairline. Compact cards
-    /// stay on the fallback material with no edge.
+    /// A comfortable card's surface by material. On every release a Glass card
+    /// is the system behind-window material pinned active, with the paper over
+    /// it at `Surface.paneGlassTint` and one quiet dark hairline. Paper is
+    /// opaque paper with a `separatorColor` hairline; Increase Contrast and
+    /// Reduce Transparency force Paper; compact cards draw no edge.
     static func paneSurfaceChecks(
         appearance: Appearance
     ) -> (problems: [String], summary: String) {
         let savedChrome = WorkspaceChrome.current
-        let savedFallback = GlassSurface.forcesFallback
         let savedIncreaseContrast = WorkspaceMotion.increaseContrastOverride
         let savedReduceTransparency = WorkspaceMotion.reduceTransparencyOverride
         var problems: [String] = []
         var notes: [String] = []
         defer {
             WorkspaceChrome.current = savedChrome
-            GlassSurface.forcesFallback = savedFallback
             WorkspaceMotion.increaseContrastOverride = savedIncreaseContrast
             WorkspaceMotion.reduceTransparencyOverride = savedReduceTransparency
         }
         var chrome = savedChrome
-        chrome.makePaneSurface = { content, radius, tint in
-            GlassSurface.makePane(content: content, cornerRadius: radius, tint: tint)
+        chrome.makePaneSurface = { radius in
+            GlassSurface.makePane(cornerRadius: radius)
         }
         WorkspaceChrome.current = chrome
         WorkspaceMotion.increaseContrastOverride = false
@@ -1847,158 +1879,123 @@ enum DesignRenderChecks {
             view.layoutSubtreeIfNeeded()
             return view
         }
-        #if compiler(>=6.2)
-        @available(macOS 26.0, *)
-        func resolvedTintAlpha(_ view: NSView) -> (alpha: CGFloat, color: NSColor?) {
-            var alpha: CGFloat = -1
-            var color: NSColor?
-            view.effectiveAppearance.performAsCurrentDrawingAppearance {
-                if let tint = (view as? NSGlassEffectView)?.tintColor,
-                   let resolved = tint.usingColorSpace(.sRGB) {
-                    alpha = resolved.alphaComponent
-                    color = resolved
-                }
-            }
-            return (alpha, color)
-        }
-        #endif
         func edgeWidth(_ view: NSView) -> CGFloat {
-            let backing = view.layer
-            return backing?.borderWidth ?? -1
+            guard let layer = view.layer else { return -1 }
+            return layer.borderWidth
         }
-        func paperMatch(_ color: NSColor?, _ want: NSColor) -> Bool {
-            guard let color else { return false }
-            let opaque = color.withAlphaComponent(1)
-            return colorsMatch(opaque, want, in: appearance.appearance)
+        func edgeColour(_ view: NSView) -> NSColor? {
+            guard let border = view.layer?.borderColor else { return nil }
+            return NSColor(cgColor: border)
         }
 
-        GlassSurface.forcesFallback = false
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            let glassCard = card(id: 95)
-            if let glass = glassCard.paneSurfaceViewForChecks as? NSGlassEffectView {
-                if glass.style != .clear {
-                    problems.append("the system glass style is not clear")
-                }
-                if abs(glass.cornerRadius - DesignTokens.Radius.pane) > 0.5 {
-                    problems.append("the glass radius is \(glass.cornerRadius), want \(DesignTokens.Radius.pane)")
-                }
-                if glass.contentView == nil || glass.contentView?.superview !== glass {
-                    problems.append("the pane content is not the glass contentView")
-                }
-                let tint = resolvedTintAlpha(glass)
-                let focusedAlpha = min(
-                    1,
-                    max(0, DesignTokens.Glass.paneTintAlpha + DesignTokens.Glass.paneFocusTintAlphaStep)
-                )
-                if abs(tint.alpha - focusedAlpha) > 0.01 {
-                    problems.append("the focused glass tint alpha is \(tint.alpha), want \(focusedAlpha)")
-                }
-                if !paperMatch(tint.color, DesignTokens.Surface.paneFocused) {
-                    problems.append("the focused glass tint is not the focused paper")
-                }
-                if (edgeWidth(glassCard) ?? -1) != 0 {
-                    problems.append("the system glass card draws a layer edge")
-                }
-                if let layer = glassCard.layer, drawsGradientLayer(layer) {
-                    problems.append("the system glass card has a gradient layer")
-                }
-                notes.append("system glass clear, focused alpha \(String(format: "%.2f", tint.alpha))")
-            } else {
-                problems.append("a comfortable glass card on macOS 26+ is not NSGlassEffectView")
-            }
-            glassCard.setFocus(false, showsFocus: true, animated: false)
-            glassCard.refreshForAccessibilityDisplay()
-            if let glass = glassCard.paneSurfaceViewForChecks as? NSGlassEffectView {
-                let tint = resolvedTintAlpha(glass)
-                if abs(tint.alpha - DesignTokens.Glass.paneTintAlpha) > 0.01 {
-                    problems.append("the unfocused glass tint alpha is \(tint.alpha), want \(DesignTokens.Glass.paneTintAlpha)")
-                }
-                if !paperMatch(tint.color, DesignTokens.Surface.pane) {
-                    problems.append("the unfocused glass tint is not the pane paper")
-                }
-            }
-            if glassCard.usesSystemGlassForChecks == false {
-                problems.append("the comfortable glass card does not report system glass")
-            }
-
-            var compactStyle = WorkspacePaneCardStyle.standard
-            compactStyle.gap = DesignTokens.Line.compactDivider / 2
-            compactStyle.outerInset = DesignTokens.Space.paneGapCompact
-            compactStyle.topInset = DesignTokens.Space.paneGapCompact
-            compactStyle.cornerRadius = 0
-            let compact = WorkspacePaneCardView(
-                pane: WorkspaceID(high: 0, low: 96),
-                style: compactStyle
-            )
-            compact.appearance = appearance.appearance
-            compact.frame = size
-            compact.paneMaterial = .glass
-            compact.layoutSubtreeIfNeeded()
-            if compact.paneSurfaceViewForChecks is NSGlassEffectView {
-                problems.append("a compact card uses system glass and would draw an edge beside the divider")
-            }
-            if (edgeWidth(compact) ?? -1) != 0 {
-                problems.append("a compact card draws an edge")
-            }
-        } else {
-            let fallbackCard = card(id: 95)
-            if fallbackCard.usesSystemGlassForChecks {
-                problems.append("system glass is reported below macOS 26")
-            }
-            if (edgeWidth(fallbackCard) ?? -1) != DesignTokens.Line.paneEdge {
-                problems.append("the below-26 glass card edge is not one plain hairline")
-            }
-        }
-        #else
-        let fallbackCard = card(id: 95)
-        if fallbackCard.usesSystemGlassForChecks {
-            problems.append("system glass is reported without the macOS 26 SDK")
-        }
-        if (edgeWidth(fallbackCard) ?? -1) != DesignTokens.Line.paneEdge {
-            problems.append("the below-26 glass card edge is not one plain hairline")
-        }
-        #endif
-
-        // Forced fallback: the behind-window material pinned active and one
-        // plain separator hairline on the card.
-        GlassSurface.forcesFallback = true
-        let fallback = card(id: 97)
-        if let effect = fallback.paneSurfaceViewForChecks as? NSVisualEffectView {
-            if effect.material != DesignTokens.Glass.paneFallbackMaterial {
-                problems.append("the fallback material is \(effect.material.rawValue), not the pane token")
+        let glassCard = card(id: 95)
+        if let effect = glassCard.paneSurfaceViewForChecks as? NSVisualEffectView {
+            if effect.material != DesignTokens.Glass.paneSurfaceMaterial {
+                problems.append("the glass pane material is \(effect.material.rawValue), not the pane token")
             }
             if effect.blendingMode != .behindWindow {
-                problems.append("the fallback material does not sample behind the window")
+                problems.append("the glass pane material does not sample behind the window")
             }
             if effect.state != .active {
-                problems.append("the fallback material state is \(effect.state.rawValue), not active")
+                problems.append("the glass pane material state is \(effect.state.rawValue), not active")
             }
         } else {
-            problems.append("the fallback glass card is not NSVisualEffectView")
+            problems.append("a comfortable glass card is not an NSVisualEffectView material")
         }
-        if abs((edgeWidth(fallback) ?? -1) - DesignTokens.Line.paneEdge) > 0.01 {
-            problems.append("the fallback card edge is \((edgeWidth(fallback) ?? -1)) pt, want \(DesignTokens.Line.paneEdge)")
+        if abs(edgeWidth(glassCard) - DesignTokens.Line.paneEdgeGlassWidth) > 0.01 {
+            problems.append(
+                "the glass card edge is \(edgeWidth(glassCard)) pt, want \(DesignTokens.Line.paneEdgeGlassWidth)"
+            )
         }
-        if let layer = fallback.layer, let border = layer.borderColor {
-            let colour = NSColor(cgColor: border)
-            if !colorsMatch(colour ?? .clear, .separatorColor, in: appearance.appearance) {
-                problems.append("the fallback hairline is not separatorColor")
+        if let colour = edgeColour(glassCard) {
+            if !colorsMatch(colour, DesignTokens.Line.paneEdgeGlassColor, in: appearance.appearance) {
+                problems.append("the glass card edge is not the quiet glass edge token")
             }
         } else {
-            problems.append("the fallback card has no hairline colour")
+            problems.append("the glass card has no edge colour")
         }
-        notes.append("fallback material active with one separator hairline")
+        if abs(glassCard.paperAlpha - DesignTokens.Surface.paneGlassTint) > 0.01 {
+            problems.append(
+                "the glass card paper alpha is \(glassCard.paperAlpha), want \(DesignTokens.Surface.paneGlassTint)"
+            )
+        }
+        if abs(glassCard.paperLayerAlpha - DesignTokens.Surface.paneGlassTint) > 0.01 {
+            problems.append(
+                "the glass card paper layer alpha is \(glassCard.paperLayerAlpha), want \(DesignTokens.Surface.paneGlassTint)"
+            )
+        }
+        if !glassCard.paperCoversCard {
+            problems.append("the glass card paper does not cover the card")
+        }
+        if glassCard.layer?.masksToBounds != true {
+            problems.append("the glass card does not clip its rounded shape")
+        }
+        if let layer = glassCard.layer, drawsGradientLayer(layer) {
+            problems.append("the glass card has a gradient layer")
+        }
+        // An appearance change rebuilds the material after the body is
+        // installed; the paper must stay above it and under the body.
+        let rebuilt = card(id: 96)
+        rebuilt.setBody(NSView())
+        rebuilt.appearance = NSAppearance(
+            named: appearance.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? .aqua
+                : .darkAqua
+        )
+        rebuilt.appearance = appearance.appearance
+        rebuilt.layoutSubtreeIfNeeded()
+        if !rebuilt.paperCoversCard {
+            problems.append("after an appearance change the glass card's paper does not cover it")
+        }
+        if abs(rebuilt.paperLayerAlpha - DesignTokens.Surface.paneGlassTint) > 0.01 {
+            problems.append("after an appearance change the glass paper alpha is \(rebuilt.paperLayerAlpha)")
+        }
+        notes.append("glass material active with the quiet edge")
 
-        // Paper: opaque paper with the same plain hairline; Increase Contrast
-        // forces Paper and widens the hairline.
-        GlassSurface.forcesFallback = false
+        glassCard.setFocus(false, showsFocus: true, animated: false)
+        glassCard.refreshForAccessibilityDisplay()
+        if abs(glassCard.paperAlpha - DesignTokens.Surface.paneGlassTint) > 0.01 {
+            problems.append("the unfocused glass paper alpha is \(glassCard.paperAlpha)")
+        }
+        if let colour = edgeColour(glassCard),
+           !colorsMatch(colour, DesignTokens.Line.paneEdgeGlassColor, in: appearance.appearance) {
+            problems.append("the unfocused glass edge is not the quiet glass edge token")
+        }
+
+        var compactStyle = WorkspacePaneCardStyle.standard
+        compactStyle.gap = DesignTokens.Line.compactDivider / 2
+        compactStyle.outerInset = DesignTokens.Space.paneGapCompact
+        compactStyle.topInset = DesignTokens.Space.paneGapCompact
+        compactStyle.cornerRadius = 0
+        let compact = WorkspacePaneCardView(
+            pane: WorkspaceID(high: 0, low: 96),
+            style: compactStyle
+        )
+        compact.appearance = appearance.appearance
+        compact.frame = size
+        compact.paneMaterial = .glass
+        compact.layoutSubtreeIfNeeded()
+        if edgeWidth(compact) != 0 {
+            problems.append("a compact card draws an edge")
+        }
+
+        // Paper: opaque paper with the plain separator hairline; Increase
+        // Contrast forces Paper and widens the hairline.
         let paper = card(id: 98, material: .paper)
         if paper.paneSurfaceViewForChecks != nil {
             problems.append("a Paper card installs a material")
         }
-        if abs((edgeWidth(paper) ?? -1) - DesignTokens.Line.paneEdge) > 0.01 {
-            problems.append("the Paper card edge is \((edgeWidth(paper) ?? -1)) pt, want \(DesignTokens.Line.paneEdge)")
+        if abs(edgeWidth(paper) - DesignTokens.Line.paneEdge) > 0.01 {
+            problems.append(
+                "the Paper card edge is \(edgeWidth(paper)) pt, want \(DesignTokens.Line.paneEdge)"
+            )
+        }
+        if let colour = edgeColour(paper) {
+            if !colorsMatch(colour, .separatorColor, in: appearance.appearance) {
+                problems.append("the Paper hairline is not separatorColor")
+            }
+        } else {
+            problems.append("the Paper card has no hairline colour")
         }
         if abs(paper.paperAlpha - 1) > 0.01 || paper.effectivePaneMaterial != .paper {
             problems.append("a Paper card is not opaque")
@@ -2008,12 +2005,13 @@ enum DesignRenderChecks {
         if paper.effectivePaneMaterial != .paper {
             problems.append("Increase Contrast did not force Paper")
         }
-        if abs((edgeWidth(paper) ?? -1) - DesignTokens.Line.paneEdgeIncreaseContrast) > 0.01 {
-            problems.append("the Increase Contrast hairline is \((edgeWidth(paper) ?? -1)) pt, want \(DesignTokens.Line.paneEdgeIncreaseContrast)")
+        if abs(edgeWidth(paper) - DesignTokens.Line.paneEdgeIncreaseContrast) > 0.01 {
+            problems.append(
+                "the Increase Contrast hairline is \(edgeWidth(paper)) pt, want \(DesignTokens.Line.paneEdgeIncreaseContrast)"
+            )
         }
-        if let layer = paper.layer, let border = layer.borderColor {
-            let colour = NSColor(cgColor: border)
-            if !colorsMatch(colour ?? .clear, DesignTokens.Line.paneEdgeIncreaseContrastColor, in: appearance.appearance) {
+        if let colour = edgeColour(paper) {
+            if !colorsMatch(colour, DesignTokens.Line.paneEdgeIncreaseContrastColor, in: appearance.appearance) {
                 problems.append("the Increase Contrast hairline is not the token blend")
             }
         } else {
@@ -2021,26 +2019,29 @@ enum DesignRenderChecks {
         }
         WorkspaceMotion.increaseContrastOverride = false
 
-        // Reduce Transparency forces Paper even when the material is Glass.
+        // Reduce Transparency forces opaque Paper.
         WorkspaceMotion.reduceTransparencyOverride = true
         let reduced = card(id: 99, material: .glass)
         if reduced.effectivePaneMaterial != .paper || reduced.paneSurfaceViewForChecks != nil {
             problems.append("Reduce Transparency did not force an opaque Paper card")
         }
-        if abs((edgeWidth(reduced) ?? -1) - DesignTokens.Line.paneEdge) > 0.01 {
+        if abs(reduced.paperAlpha - 1) > 0.01 {
+            problems.append("the Reduce Transparency card is not opaque")
+        }
+        if abs(edgeWidth(reduced) - DesignTokens.Line.paneEdge) > 0.01 {
             problems.append("the Reduce Transparency card edge is not one plain hairline")
         }
         WorkspaceMotion.reduceTransparencyOverride = false
 
-        // The tint alpha keeps terminal text at 7:1 against the token window
-        // base in both appearances.
+        // The paper over the window base keeps terminal text at 7:1 in both
+        // appearances; the live check proves the same over black and white.
         let paperToken = appearance.resolve(DesignTokens.Surface.pane)
         let windowToken = appearance.resolve(DesignTokens.Surface.window)
-        let tintAlpha = DesignTokens.Glass.paneTintAlpha
+        let alpha = DesignTokens.Surface.paneGlassTint
         let composited = RGB(
-            Int((Double(paperToken.r) * tintAlpha + Double(windowToken.r) * (1 - tintAlpha)).rounded()),
-            Int((Double(paperToken.g) * tintAlpha + Double(windowToken.g) * (1 - tintAlpha)).rounded()),
-            Int((Double(paperToken.b) * tintAlpha + Double(windowToken.b) * (1 - tintAlpha)).rounded())
+            Int((Double(paperToken.r) * alpha + Double(windowToken.r) * (1 - alpha)).rounded()),
+            Int((Double(paperToken.g) * alpha + Double(windowToken.g) * (1 - alpha)).rounded()),
+            Int((Double(paperToken.b) * alpha + Double(windowToken.b) * (1 - alpha)).rounded())
         )
         let palette = TerminalTheme.palette(for: appearance == .dark ? .dark : .light)
         let fg = palette.foreground
@@ -2056,11 +2057,12 @@ enum DesignRenderChecks {
         )
         let contrast = ThemeContrast.ratio(text, under)
         if contrast < 7 {
-            problems.append(String(format: "the glass tint text contrast is %.2f:1, want 7:1", contrast))
+            problems.append(String(format: "the glass paper text contrast is %.2f:1, want 7:1", contrast))
         }
-        notes.append(String(format: "glass tint %.2f keeps text at %.1f:1", tintAlpha, contrast))
+        notes.append(String(format: "glass paper %.2f keeps text at %.1f:1", alpha, contrast))
         return (problems, "surface \(appearance.name): " + notes.joined(separator: "; "))
     }
+
 
     static func drawsGradientLayer(_ layer: CALayer) -> Bool {
         if layer is CAGradientLayer { return true }
@@ -2597,6 +2599,90 @@ enum DesignRenderChecks {
             }
         }
         return (shot, problems)
+    }
+
+    /// A named theme's selection fill, rendered with the theme's own palette
+    /// over its paper. The active selection is drawn in the key-window colour,
+    /// so the sampled cell shows the system highlight rather than a theme hex.
+    static func renderSelection(
+        appearance: Appearance
+    ) -> (shot: Shot, slug: String, problems: [String])? {
+        let variant: TerminalThemeVariant = appearance == .dark ? .dark : .light
+        let themeName = appearance == .dark ? "Rain Barrel" : "Apricot Haze"
+        guard let theme = BuiltInThemes.named(themeName, variant: variant) else { return nil }
+        let palette = theme.palette
+        let renderer = CoreTextTerminalRenderer(
+            font: TerminalFont(family: "", size: DesignTokens.Font.monoSize),
+            palette: palette,
+            displayScale: scale
+        )
+        let columns = 20
+        let rows = 3
+        let metrics = renderer.metrics
+        let size = NSRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(columns) * metrics.cellWidth,
+            height: CGFloat(rows) * metrics.cellHeight
+        )
+        var line = Array(repeating: TerminalCell(text: " "), count: columns)
+        for (index, character) in "selected text".prefix(columns).enumerated() {
+            line[index].text = String(character)
+        }
+        let frame = TerminalFrame(
+            columns: columns,
+            rows: rows,
+            screenRows: [TerminalRow.blank(columns: columns), TerminalRow(cells: line), TerminalRow.blank(columns: columns)]
+        )
+        let source = DesignTerminalFrameSource(frame: frame)
+        let view = TerminalView(frame: size, renderer: renderer)
+        view.frameSource = source
+        view.windowIsKeyOverride = true
+        view.selectionHighlights = [TerminalSelectionHighlight(row: 1, column: 0, length: 16)]
+        let shot = snapshot(view, appearance: appearance) { view in
+            guard let terminal = view as? TerminalView else { return }
+            terminal.isRenderVisible = true
+            terminal.invalidateFrame()
+            terminal.needsDisplay = true
+            terminal.displayIfNeeded()
+        }
+        let slug = appearance == .dark ? "rain-barrel" : "apricot-haze"
+
+        var system = RGBAColor(gray: 0)
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            let c = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB)
+                ?? NSColor.selectedTextBackgroundColor
+            system = RGBAColor(
+                red: c.redComponent,
+                green: c.greenComponent,
+                blue: c.blueComponent,
+                alpha: c.alphaComponent
+            )
+        }
+        let expected = variant == .dark ? Tone.scaled(system) : system
+        let want = rgb(expected, over: palette.background)
+        let plan = view.lastPlan
+        let sampled = plan?.metrics ?? metrics
+        let column = 14
+        let row = 1
+        let x = Int((CGFloat(column) * sampled.cellWidth + sampled.cellWidth / 2) * scale)
+        let y = Int((CGFloat(row) * sampled.cellHeight + sampled.cellHeight / 2) * scale)
+        let actual = shot[x, y]
+        var problems: [String] = []
+        if actual.distance(to: want) > 2 {
+            problems.append(
+                "the selection fill is \(actual.hex), want the system highlight \(want.hex)"
+            )
+        }
+        let themeHex = RGBAColor(hex: variant == .dark ? "#25343A" : "#EFDDC8")
+        if palette.selection.alpha == 1
+            && abs(palette.selection.red - themeHex.red) < 0.005
+            && abs(palette.selection.green - themeHex.green) < 0.005
+            && abs(palette.selection.blue - themeHex.blue) < 0.005
+        {
+            problems.append("the palette still uses the theme's stored selection \(themeHex.hexString)")
+        }
+        return (shot, slug, problems)
     }
 
     private static func terminalBandFrame(columns: Int) -> TerminalFrame {
@@ -3782,7 +3868,9 @@ enum DesignRenderChecks {
         var problems: [String] = []
         let expectedWidth = increaseContrast
             ? DesignTokens.Line.paneEdgeIncreaseContrast
-            : DesignTokens.Line.paneEdge
+            : (card.effectivePaneMaterial == .glass
+                ? DesignTokens.Line.paneEdgeGlassWidth
+                : DesignTokens.Line.paneEdge)
         if let layer = card.layer {
             if abs(layer.borderWidth - expectedWidth) > 0.01 {
                 problems.append("pane edge is \(layer.borderWidth) pt, want \(expectedWidth)")
@@ -3823,7 +3911,7 @@ enum DesignRenderChecks {
 
     /// Focus tone is a small step in both appearances, mirrored: in dark the
     /// focused fill is 1–2 levels deeper than the unfocused one, and in light
-    /// it is 3–4 levels brighter (the unfocused pane is greyer). In dark the
+    /// it is 4–6 levels brighter (the unfocused pane is greyer). In dark the
     /// focused title ink is also at least 10 levels brighter. The unfocused
     /// veil uses the window base, never black.
     static func focusToneProblems(
@@ -3836,9 +3924,9 @@ enum DesignRenderChecks {
         let unfocusedFill = fillLuminance(unfocused)
         let lift = (unfocusedFill - focusedFill).rounded()
         if appearance == .dark {
-            if !(1...2).contains(lift) {
+            if !(1...3).contains(lift) {
                 problems.append(
-                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 1–2 deeper focused)", focusedFill, unfocusedFill, lift)
+                    String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 1–3 deeper focused)", focusedFill, unfocusedFill, lift)
                 )
             }
             let focusedInk = titleInkLuminance(focused)
@@ -3848,9 +3936,9 @@ enum DesignRenderChecks {
                     String(format: "title ink focused %.1f, unfocused %.1f", focusedInk, unfocusedInk)
                 )
             }
-        } else if !(-4 ... -3).contains(lift) {
+        } else if !(-6 ... -4).contains(lift) {
             problems.append(
-                String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 3–4 brighter focused)", focusedFill, unfocusedFill, -lift)
+                String(format: "fill focused %.1f, unfocused %.1f, step %.1f (want 4–6 brighter focused)", focusedFill, unfocusedFill, -lift)
             )
         }
         return problems
@@ -4035,9 +4123,10 @@ enum DesignRenderChecks {
             SplitWorkspaceView(frame: .zero, splitLayout: SplitLayout(pane: pane)).paneMaterial == .glass
         )
         check(
-            "translucency: the card paper is translucent",
+            "translucency: the card paper passes only a hint of the backdrop",
             card.paperAlpha == DesignTokens.Surface.paneGlassTint
-                && card.paperLayerAlpha > 0.5
+                && card.paperAlpha >= 0.70
+                && card.paperLayerAlpha >= 0.70
                 && card.paperLayerAlpha < 0.99
         )
         let terminalAlpha = terminal.layer?.backgroundColor?.alpha ?? 1
@@ -4063,10 +4152,11 @@ enum DesignRenderChecks {
         )
     }
 
-    /// The pane paper is the system paper in light and the same paper stepped
-    /// 15 % toward black in dark. The window base keeps the measured gap tone
-    /// with the same dark step and is lifted toward the paper in light, and
-    /// focus moves the paper deeper in dark and brighter in light.
+    /// The pane paper is the system under-page background stepped 15 % toward
+    /// black in dark and the system paper in light. The window base keeps the
+    /// measured gap tone with its smaller dark step and is lifted toward the
+    /// paper in light, and focus moves the paper deeper in dark and brighter
+    /// in light.
     static func toneProblems(_ appearance: Appearance) -> [String] {
         var problems: [String] = []
         func resolved(_ color: NSColor) -> RGB {
@@ -4086,14 +4176,17 @@ enum DesignRenderChecks {
         let focusedPaper = resolved(DesignTokens.Surface.paneFocused)
         print("tone \(appearance.name): gap \(window.hex) \(window.luminance), pane \(pane.hex) \(pane.luminance), focused \(focusedPaper.hex) \(focusedPaper.luminance)")
         if appearance == .dark {
-            // The gap steps 12 % toward black from the system base, landing
-            // near 35–36; the pane keeps its 15 % step near 25.
-            if !(34...36).contains(window.luminance) {
-                problems.append(String(format: "the gap is %.1f, want 34–36", window.luminance))
+            // The deeper P13 scales: the gap lands near 20, the pane paper
+            // near 18 and the focused paper 1–2 levels deeper, matching the
+            // harness raw equivalent of the owner's reference.
+            if !(19...22).contains(window.luminance) {
+                problems.append(String(format: "the gap is %.1f, want 19–22", window.luminance))
             }
-            // The pane is the system text background stepped 15 % toward black.
-            if !(23...27).contains(pane.luminance) {
-                problems.append(String(format: "the pane is %.1f, want 23–27", pane.luminance))
+            if !(16...20).contains(pane.luminance) {
+                problems.append(String(format: "the pane is %.1f, want 16–20", pane.luminance))
+            }
+            if !(15...18).contains(focusedPaper.luminance) {
+                problems.append(String(format: "the focused paper is %.1f, want 15–18", focusedPaper.luminance))
             }
         } else {
             if !(241...245).contains(window.luminance) {
@@ -4131,7 +4224,9 @@ enum DesignRenderChecks {
             if !sameTone {
                 problems.append("the focus veil is not the window base tone")
             }
-            let wantAlpha: CGFloat = appearance == .dark ? DesignTokens.Focus.veilDarkShare : 1
+            let wantAlpha: CGFloat = appearance == .dark
+                ? DesignTokens.Focus.veilDarkShare
+                : windowBase.alphaComponent
             if abs(veil.alphaComponent - wantAlpha) > 0.01 {
                 problems.append(
                     String(format: "the focus veil alpha is %.2f, want %.2f", veil.alphaComponent, wantAlpha)

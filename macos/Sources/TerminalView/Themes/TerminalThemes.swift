@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// One selectable terminal theme. Built-in themes ship with daVinci; custom
@@ -313,6 +314,25 @@ public enum TerminalThemeSelection {
     public private(set) static var lightName = BuiltInThemes.defaultLightName
     public private(set) static var darkName = BuiltInThemes.defaultDarkName
     public private(set) static var customThemes: [TerminalThemeDefinition] = []
+    private static var systemColorsObserver: NSObjectProtocol?
+
+    /// Follow the system highlight colour. The post uses the same change
+    /// notification as a theme switch, so every open pane re-resolves its
+    /// palette and redraws through the existing path.
+    public static func observeSystemColors() {
+        guard systemColorsObserver == nil else { return }
+        systemColorsObserver = NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    NotificationCenter.default.post(name: didChange, object: nil)
+                }
+            }
+        }
+    }
 
     /// Install the names from `config.toml` and the custom themes found on
     /// disk. A name that no longer resolves falls back to the shipped default.
@@ -324,6 +344,7 @@ public enum TerminalThemeSelection {
         darkName: String,
         customThemes: [TerminalThemeDefinition]
     ) -> Bool {
+        observeSystemColors()
         let sorted = customThemes.sorted { $0.name < $1.name }
         let resolvedLight = resolvedName(lightName, variant: .light, custom: sorted)
         let resolvedDark = resolvedName(darkName, variant: .dark, custom: sorted)
@@ -351,7 +372,11 @@ public enum TerminalThemeSelection {
     }
 
     public static func definition(for variant: TerminalThemeVariant) -> TerminalThemeDefinition {
-        definition(named: name(for: variant), variant: variant)
+        let fallbackName = variant == .dark
+            ? BuiltInThemes.defaultDarkName
+            : BuiltInThemes.defaultLightName
+        return definition(named: name(for: variant), variant: variant)
+            ?? definition(named: fallbackName, variant: variant)
             ?? (variant == .dark ? BuiltInThemes.midnight : BuiltInThemes.daylight)
     }
 
@@ -371,8 +396,17 @@ public enum TerminalThemeSelection {
         named name: String,
         variant: TerminalThemeVariant
     ) -> TerminalThemeDefinition? {
-        customThemes.first { $0.name == name && $0.variant == variant }
-            ?? builtInThemes(for: variant).first { $0.name == name }
+        guard let base = customThemes.first(where: { $0.name == name && $0.variant == variant })
+            ?? builtInThemes(for: variant).first(where: { $0.name == name })
+        else { return nil }
+        // Resolve the selection again on every lookup so a system highlight
+        // change reaches every theme, including imported ones already parsed.
+        return TerminalThemeDefinition(
+            name: base.name,
+            variant: base.variant,
+            palette: TerminalTheme.applyingSystemSelection(to: base.palette, variant: base.variant),
+            source: base.source
+        )
     }
 
     /// Resolve a stored name against the current library. A custom theme is
@@ -409,7 +443,7 @@ enum PaletteBuilder {
             selection
             ?? background.blended(withFraction: 0.22, of: foreground)
             ?? background
-        return TerminalPalette(
+        let palette = TerminalPalette(
             foreground: foreground,
             background: background,
             cursor: resolvedCursor,
@@ -418,6 +452,9 @@ enum PaletteBuilder {
             selectionInactive: resolvedSelection,
             ansi: ansi
         )
+        let variant: TerminalThemeVariant =
+            ThemeContrast.relativeLuminance(background) > 0.5 ? .light : .dark
+        return TerminalTheme.applyingSystemSelection(to: palette, variant: variant)
     }
 }
 

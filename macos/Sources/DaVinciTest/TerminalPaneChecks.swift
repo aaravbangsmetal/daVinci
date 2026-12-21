@@ -656,6 +656,70 @@ enum TerminalPaneChecks {
         check("pane: converted frame keeps a cursor plan", plan.cursor != nil)
     }
 
+    /// Posts the window notifications directly, so the result does not depend
+    /// on which app is in front while the checks run.
+    private static func focusReportChecks(
+        _ pane: TerminalPaneView,
+        recorder: InputRecorder,
+        _ check: (String, Bool) -> Void
+    ) {
+        func reports(after count: Int) -> [UInt8] {
+            let deadline = Date().addingTimeInterval(2)
+            while recorder.orderedPayloads(type: 36).count < count, Date() < deadline {
+                usleep(20_000)
+            }
+            // Leave time for an extra report, which would be a failure.
+            usleep(100_000)
+            return recorder.orderedPayloads(type: 36).compactMap(\.first)
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        window.contentView = host
+        host.addSubview(pane)
+        func post(_ name: Notification.Name) {
+            NotificationCenter.default.post(name: name, object: window)
+        }
+
+        pane.workspacePaneFocusChanged(true)
+        post(NSWindow.didBecomeKeyNotification)
+        check("pane: focus waits for a live stream", reports(after: 0).isEmpty)
+        pane.streamDidBecomeLive()
+        check("pane: a live focused pane reports focus", reports(after: 1) == [1])
+        post(NSWindow.didResignKeyNotification)
+        check("pane: losing the key window reports focus lost", reports(after: 2) == [1, 0])
+        post(NSWindow.didResignKeyNotification)
+        check("pane: an unchanged state is not repeated", reports(after: 2) == [1, 0])
+        post(NSWindow.didBecomeKeyNotification)
+        pane.workspacePaneFocusChanged(false)
+        check("pane: focusing another pane reports focus lost", reports(after: 4) == [1, 0, 1, 0])
+        pane.workspacePaneFocusChanged(true)
+        host.isHidden = true
+        check("pane: hiding the tab reports focus lost", reports(after: 6) == [1, 0, 1, 0, 1, 0])
+        host.isHidden = false
+        check("pane: showing the tab reports focus", reports(after: 7) == [1, 0, 1, 0, 1, 0, 1])
+        // The daemon rejects other input in the middle of a paste, so a focus
+        // change during a chunked paste waits for the last chunk.
+        pane.sendPaste(PasteChunk(id: 900, text: "first", isLast: false))
+        post(NSWindow.didResignKeyNotification)
+        check(
+            "pane: focus lost waits for a chunked paste",
+            reports(after: 7) == [1, 0, 1, 0, 1, 0, 1]
+        )
+        pane.sendPaste(PasteChunk(id: 900, text: "last", isLast: true))
+        check(
+            "pane: the last paste chunk releases the held focus report",
+            reports(after: 8) == [1, 0, 1, 0, 1, 0, 1, 0]
+        )
+        pane.removeFromSuperview()
+    }
+
     private static func liveSocketChecks(_ check: (String, Bool) -> Void) {
         let server: TemporaryDaemon
         do {
@@ -736,6 +800,8 @@ enum TerminalPaneChecks {
                 .joined()
             check("pane: a fast burst keeps every character", burstText == burst)
             check("pane: a fast burst keeps its order", burstText.hasSuffix(burst))
+
+            focusReportChecks(pane, recorder: recorder, check)
 
             // The pane view is the one size authority. It measures the exact
             // grid from its drawable bounds and renderer metrics; the host

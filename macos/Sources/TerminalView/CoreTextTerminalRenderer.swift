@@ -266,6 +266,7 @@ public final class CoreTextTerminalRenderer {
     /// Backing pixels per point. Cell edges round to this grid, so a window
     /// moved to another display must report its new scale.
     public private(set) var displayScale: CGFloat
+    let glyphCoverage = TerminalGlyphCoverageCache()
 
     public init(
         font: TerminalFont = TerminalFont(),
@@ -827,7 +828,16 @@ public final class CoreTextTerminalRenderer {
                 penX += advances[glyph].width
             }
             // Glyph drawing paints with the context fill, not the attribute.
-            CTFontDrawGlyphs(runFont, glyphs, positions, count, context)
+            drawCoverageShapedGlyphs(
+                glyphs,
+                positions: positions,
+                indices: indices,
+                text: text,
+                font: runFont,
+                color: run.foreground,
+                scale: metrics.scale,
+                context: context
+            )
         }
     }
 

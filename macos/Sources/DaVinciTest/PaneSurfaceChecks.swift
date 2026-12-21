@@ -14,11 +14,7 @@ enum PaneSurfaceChecks {
         }
         WorkspaceChrome.current = .fallback
 
-        let cardSurface = WorkspaceChrome.current.makePaneSurface(
-            NSView(),
-            DesignTokens.Radius.pane,
-            DesignTokens.Surface.pane
-        )
+        let cardSurface = WorkspaceChrome.current.makePaneSurface(DesignTokens.Radius.pane)
         if let effect = cardSurface.view as? NSVisualEffectView {
             check(
                 "pane fallback surface keeps the active look",
@@ -29,27 +25,33 @@ enum PaneSurfaceChecks {
         }
 
         GlassSurface.forcesFallback = true
-        let glass = GlassSurface.makePane(
-            content: NSView(),
-            cornerRadius: DesignTokens.Radius.pane,
-            tint: DesignTokens.Surface.pane
-        )
+        let glass = GlassSurface.makePane(cornerRadius: DesignTokens.Radius.pane)
         if let effect = glass.view as? NSVisualEffectView {
             check(
-                "pane fallback material keeps the active look",
-                effect.state == .active && effect.material == DesignTokens.Glass.paneFallbackMaterial
+                "pane surface material keeps the active look",
+                effect.state == .active && effect.material == DesignTokens.Glass.paneSurfaceMaterial
             )
         } else {
-            check("pane fallback material is a visual effect view", false)
+            check("pane surface material is a visual effect view", false)
         }
 
         let workspace = SplitWorkspaceView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 400),
             splitLayout: SplitLayout(pane: .random())
         )
+        let base = workspace.windowBaseMaterialForCheck
         check(
             "window base keeps the active look",
             workspace.windowBaseStateForCheck == .active
+                && base.material == .headerView
+                && base.blendingMode == .behindWindow
+                && abs(base.alphaValue - 1) < 0.01
+        )
+        check(
+            "window base lays the opaque base over the blur",
+            abs(workspace.windowBaseTintAlphaForCheck - WorkspaceChrome.current.windowBaseAlpha) < 0.01
+                && WorkspaceChrome.current.windowBaseAlpha >= 0.85
+                && WorkspaceChrome.current.windowBaseAlpha < 1
         )
     }
 }

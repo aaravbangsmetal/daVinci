@@ -50,7 +50,13 @@ public final class WindowChrome: NSObject {
         guard let window, view.window === window else { return nil }
         var union: NSRect?
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(kind) else { continue }
+            // Full screen re-parents AppKit's buttons into a detached title-bar
+            // window. Their frame is then in that window's coordinates, not
+            // this window's, so converting it here would land outside the
+            // title bar. Report no frame until AppKit returns them.
+            guard let button = window.standardWindowButton(kind),
+                  button.window === window
+            else { return nil }
             let rect = view.convert(button.convert(button.bounds, to: nil), from: nil)
             union = union.map { $0.union(rect) } ?? rect
         }

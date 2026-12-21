@@ -29,17 +29,22 @@ public struct TerminalFont: @unchecked Sendable {
     /// `terminal.font.lineHeight`: a percentage of the face's own line added
     /// below and above the glyph. Zero keeps the measured line.
     public let lineHeightPercent: CGFloat
+    /// `terminal.font.thickness`: a percentage of the drawn ink, 60 through
+    /// 140. 100 keeps the face's own coverage.
+    public let thicknessPercent: CGFloat
 
     public init(
         family: String = "",
         size: CGFloat = TerminalFont.defaultSize,
         weight: TerminalFontWeight = .automatic,
         face: String = "",
-        lineHeightPercent: CGFloat = TerminalLineHeight.defaultPercent
+        lineHeightPercent: CGFloat = TerminalLineHeight.defaultPercent,
+        thicknessPercent: CGFloat = TerminalFontThickness.neutralPercent
     ) {
         self.weight = weight
         self.face = face
         self.lineHeightPercent = TerminalLineHeight.clamped(lineHeightPercent)
+        self.thicknessPercent = TerminalFontThickness.clamped(thicknessPercent)
         // Every face comes from the family's own fixed-pitch faces and the
         // weights they publish. A missing or proportional family would spread
         // glyphs across cells sized for its widest letter, so it falls back
