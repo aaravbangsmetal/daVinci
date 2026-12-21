@@ -5,8 +5,12 @@ if [[ -r ${ZDOTDIR:-}/zdotdir.zsh ]]; then
   source "${ZDOTDIR}/zdotdir.zsh"
 fi
 
-if (( ${+functions[_davinci_source_startup]} )); then
-  _davinci_source_startup zshrc
+if (( ${+functions[_davinci_enter_startup]} )); then
+  _davinci_enter_startup zshrc
+  if [[ -n ${_davinci_startup_file-} ]]; then
+    source "$_davinci_startup_file"
+  fi
+  _davinci_leave_startup
 elif [[ -n ${DAVINCI_ZSH_USER_ZDOTDIR-} && -r ${DAVINCI_ZSH_USER_ZDOTDIR}/.zshrc ]]; then
   source "${DAVINCI_ZSH_USER_ZDOTDIR}/.zshrc"
 elif [[ -z ${DAVINCI_ZSH_USER_ZDOTDIR-} && -r ${HOME-}/.zshrc ]]; then
