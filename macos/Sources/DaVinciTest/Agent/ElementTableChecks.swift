@@ -14,6 +14,81 @@ enum ElementTableChecks {
         limitChecks(check)
         actionChecks(check)
         asyncChecks(check)
+        fixtureChecks(check)
+    }
+
+    // MARK: - Fixture window
+
+    private static func fixtureChecks(_ check: (String, Bool) -> Void) {
+        let app = NSApplication.shared
+        if !app.isRunning {
+            app.setActivationPolicy(.accessory)
+            app.finishLaunching()
+        }
+        let fixture = MacElementFixtureWindow()
+        fixture.show()
+        fixture.showSheet()
+        defer { fixture.close() }
+        check(
+            "elements: the fixture window has fields, a button, a sheet and a secure field",
+            !(fixture.nameField.cell is NSSecureTextFieldCell)
+                && fixture.secureField.cell is NSSecureTextFieldCell
+                && fixture.sendButton.title == "Send"
+                && fixture.sheetButton.title == "Confirm"
+                && fixture.secureField.stringValue == "fixture-secret-value"
+        )
+        fixture.sendButton.performClick(nil)
+        check(
+            "elements: the fixture button acts and its sheet opens",
+            fixture.sendCount == 1 && fixture.window.attachedSheet === fixture.sheet
+        )
+
+        guard AXIsProcessTrusted() else {
+            print("SKIP elements: live Accessibility read of the fixture window (Accessibility not granted to the test process)")
+            fixture.dismissSheet()
+            return
+        }
+
+        // The AX request to our own process is answered by the main thread, so
+        // it runs on a background thread while the main run loop keeps turning.
+        var result: (elements: [MacElement], rows: [String])?
+        final class Box: @unchecked Sendable { var value: (elements: [MacElement], rows: [String])? }
+        let box = Box()
+        Thread.detachNewThread {
+            let backend = SystemAXBackend()
+            if let application = backend.application(pid: getpid()) {
+                let elements = MacElementReader.elements(in: application)
+                let rows = MacElementRow.lines(for: elements, mapping: .identity(size: CGSize(width: 1440, height: 900)))
+                box.value = (elements, rows)
+            }
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while box.value == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        result = box.value
+        fixture.dismissSheet()
+
+        guard let result else {
+            check("elements: live Accessibility read of the fixture window", false)
+            return
+        }
+        let rows = result.rows.joined(separator: "\n")
+        check(
+            "elements: the live AX tree lists the fixture's button and sheet",
+            rows.contains("button \"Send\"") && rows.contains("button \"Confirm\"")
+        )
+        check(
+            "elements: the live AX tree tags elements in an open sheet",
+            rows.contains("(in open sheet)")
+        )
+        check(
+            "elements: the live AX tree never exposes the secure field or its value",
+            !rows.contains("fixture-secret-value")
+                && !rows.contains("Password")
+                && !rows.contains("password-field")
+                && !result.elements.contains(where: { $0.value == "fixture-secret-value" })
+        )
     }
 
     // MARK: - Fixtures
