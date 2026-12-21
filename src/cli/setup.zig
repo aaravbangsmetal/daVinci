@@ -215,11 +215,14 @@ fn setupClaude(allocator: std.mem.Allocator, options: Options, home: []const u8,
         }
     }
     // Without the claude CLI, write the same user-scope entry directly.
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     var parsed: std.json.Parsed(std.json.Value) = blk: {
         if (text) |bytes| {
-            if (std.json.parseFromSlice(std.json.Value, allocator, bytes, .{})) |value| break :blk value else |_| {}
+            if (std.json.parseFromSlice(std.json.Value, a, bytes, .{})) |value| break :blk value else |_| {}
         }
-        const empty = std.json.parseFromSlice(std.json.Value, allocator, "{}", .{}) catch return exit_error;
+        const empty = std.json.parseFromSlice(std.json.Value, a, "{}", .{}) catch return exit_error;
         break :blk empty;
     };
     defer parsed.deinit();
@@ -233,15 +236,14 @@ fn setupClaude(allocator: std.mem.Allocator, options: Options, home: []const u8,
         if (value == .object) servers = value.object;
     }
     var entry: std.json.ObjectMap = .empty;
-    entry.put(allocator, "type", .{ .string = "stdio" }) catch return exit_error;
-    entry.put(allocator, "command", .{ .string = executable }) catch return exit_error;
-    var args: std.json.Array = .init(allocator);
+    entry.put(a, "type", .{ .string = "stdio" }) catch return exit_error;
+    entry.put(a, "command", .{ .string = executable }) catch return exit_error;
+    var args: std.json.Array = .init(a);
     args.append(.{ .string = "mcp" }) catch return exit_error;
-    entry.put(allocator, "args", .{ .array = args }) catch return exit_error;
-    servers.put(allocator, "davinci", .{ .object = entry }) catch return exit_error;
-    root.put(allocator, "mcpServers", .{ .object = servers }) catch return exit_error;
-    const rendered = std.json.Stringify.valueAlloc(allocator, std.json.Value{ .object = root }, .{ .whitespace = .indent_2 }) catch return exit_error;
-    defer allocator.free(rendered);
+    entry.put(a, "args", .{ .array = args }) catch return exit_error;
+    servers.put(a, "davinci", .{ .object = entry }) catch return exit_error;
+    root.put(a, "mcpServers", .{ .object = servers }) catch return exit_error;
+    const rendered = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = root }, .{ .whitespace = .indent_2 }) catch return exit_error;
     writeFile(options.io, config_path, rendered) catch {
         options.err.writeAll("davinci: could not write ~/.claude.json\n") catch {};
         return exit_error;
@@ -336,11 +338,14 @@ fn setupOpencode(allocator: std.mem.Allocator, options: Options, home: []const u
     defer allocator.free(skill_dir);
     const text_opt = readFile(allocator, options.io, config_path) catch null;
     defer if (text_opt) |bytes| allocator.free(bytes);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     var parsed: std.json.Parsed(std.json.Value) = blk: {
         if (text_opt) |bytes| {
-            if (std.json.parseFromSlice(std.json.Value, allocator, bytes, .{})) |value| break :blk value else |_| {}
+            if (std.json.parseFromSlice(std.json.Value, a, bytes, .{})) |value| break :blk value else |_| {}
         }
-        break :blk std.json.parseFromSlice(std.json.Value, allocator, "{}", .{}) catch return exit_error;
+        break :blk std.json.parseFromSlice(std.json.Value, a, "{}", .{}) catch return exit_error;
     };
     defer parsed.deinit();
     if (parsed.value != .object) {
@@ -357,16 +362,15 @@ fn setupOpencode(allocator: std.mem.Allocator, options: Options, home: []const u
         return exit_error;
     }
     var entry: std.json.ObjectMap = .empty;
-    entry.put(allocator, "type", .{ .string = "local" }) catch return exit_error;
-    var command: std.json.Array = .init(allocator);
+    entry.put(a, "type", .{ .string = "local" }) catch return exit_error;
+    var command: std.json.Array = .init(a);
     command.append(.{ .string = executable }) catch return exit_error;
     command.append(.{ .string = "mcp" }) catch return exit_error;
-    entry.put(allocator, "command", .{ .array = command }) catch return exit_error;
-    entry.put(allocator, "enabled", .{ .bool = true }) catch return exit_error;
-    mcp.put(allocator, "davinci", .{ .object = entry }) catch return exit_error;
-    root.put(allocator, "mcp", .{ .object = mcp }) catch return exit_error;
-    const rendered = std.json.Stringify.valueAlloc(allocator, std.json.Value{ .object = root }, .{ .whitespace = .indent_2 }) catch return exit_error;
-    defer allocator.free(rendered);
+    entry.put(a, "command", .{ .array = command }) catch return exit_error;
+    entry.put(a, "enabled", .{ .bool = true }) catch return exit_error;
+    mcp.put(a, "davinci", .{ .object = entry }) catch return exit_error;
+    root.put(a, "mcp", .{ .object = mcp }) catch return exit_error;
+    const rendered = std.json.Stringify.valueAlloc(a, std.json.Value{ .object = root }, .{ .whitespace = .indent_2 }) catch return exit_error;
     if (!options.apply) {
         options.out.print("write {s}:\n{s}\n", .{ config_path, rendered }) catch {};
         _ = copySkill(allocator, options, skill_dir, skill) catch return exit_error;
@@ -426,7 +430,8 @@ test "setup codex and opencode write config and skill under a temp home" {
     try testing.expect(std.mem.indexOf(u8, codex_text, "/opt/davinci") != null);
     const copied = try std.fs.path.join(testing.allocator, &.{ home, ".codex", "skills", "davinci", "SKILL.md" });
     defer testing.allocator.free(copied);
-    _ = try std.Io.Dir.cwd().readFileAlloc(testing.io, copied, testing.allocator, .limited(1024));
+    const copied_text = try std.Io.Dir.cwd().readFileAlloc(testing.io, copied, testing.allocator, .limited(1024));
+    defer testing.allocator.free(copied_text);
 
     try testing.expectEqual(exit_ok, runWith(testing.allocator, &.{ "opencode", "--apply" }, base));
     const opencode_path = try std.fs.path.join(testing.allocator, &.{ home, ".config", "opencode", "opencode.json" });
