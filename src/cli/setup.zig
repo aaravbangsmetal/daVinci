@@ -83,7 +83,7 @@ fn setupOne(allocator: std.mem.Allocator, harness: Harness, options: Options) u8
     };
     defer allocator.free(executable);
     const skill = locateSkill(allocator, options) catch {
-        options.err.writeAll("davinci: cannot find skills/davinci/SKILL.md; set DAVINCI_SKILL or run from the repository\n") catch {};
+        options.err.writeAll("davinci: cannot find the daVinci skill; set DAVINCI_SKILL or run from the repository\n") catch {};
         return exit_error;
     };
     defer allocator.free(skill);
@@ -114,28 +114,42 @@ fn locateSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
         const text = std.mem.span(value);
         if (text.len != 0) return allocator.dupe(u8, text);
     }
-    const cwd_path = "skills/davinci/SKILL.md";
-    if (std.Io.Dir.cwd().statFile(options.io, cwd_path, .{})) |_| {
-        return allocator.dupe(u8, cwd_path);
-    } else |_| {}
-    if (std.process.executablePathAlloc(options.io, allocator)) |exe| {
+    // The bundle ships the skill beside the CLI:
+    // Contents/Resources/skills/davinci/SKILL.md next to
+    // Contents/Resources/bin/davinci. Check that first so setup works from any
+    // directory, then a checkout's skills/davinci/SKILL.md.
+    if (executablePath(allocator, options)) |exe| {
         defer allocator.free(exe);
         const dir = std.fs.path.dirname(exe) orelse "";
-        const candidates = [_][]const u8{
-            try std.fmt.allocPrint(allocator, "{s}/../skills/davinci/SKILL.md", .{dir}),
-            try std.fmt.allocPrint(allocator, "{s}/../../skills/davinci/SKILL.md", .{dir}),
-            try std.fmt.allocPrint(allocator, "{s}/../Resources/skills/davinci/SKILL.md", .{dir}),
+        const bundled = [_][]const u8{
+            "{s}/../skills/davinci/SKILL.md",
+            "{s}/../Resources/skills/davinci/SKILL.md",
         };
-        defer {
-            for (candidates[0..1]) |candidate| allocator.free(candidate);
-            for (candidates[1..2]) |candidate| allocator.free(candidate);
-            for (candidates[2..3]) |candidate| allocator.free(candidate);
-        }
-        for (candidates) |candidate| {
+        inline for (bundled) |template| {
+            const raw = try std.fmt.allocPrint(allocator, template, .{dir});
+            defer allocator.free(raw);
+            const candidate = try std.fs.path.resolveAlloc(allocator, &.{raw});
+            defer allocator.free(candidate);
             if (std.Io.Dir.cwd().statFile(options.io, candidate, .{})) |_| {
                 return allocator.dupe(u8, candidate);
             } else |_| {}
         }
+        const repository = [_][]const u8{
+            "{s}/../../skills/davinci/SKILL.md",
+        };
+        inline for (repository) |template| {
+            const raw = try std.fmt.allocPrint(allocator, template, .{dir});
+            defer allocator.free(raw);
+            const candidate = try std.fs.path.resolveAlloc(allocator, &.{raw});
+            defer allocator.free(candidate);
+            if (std.Io.Dir.cwd().statFile(options.io, candidate, .{})) |_| {
+                return allocator.dupe(u8, candidate);
+            } else |_| {}
+        }
+    } else |_| {}
+    const cwd_path = "skills/davinci/SKILL.md";
+    if (std.Io.Dir.cwd().statFile(options.io, cwd_path, .{})) |_| {
+        return allocator.dupe(u8, cwd_path);
     } else |_| {}
     return error.SkillNotFound;
 }
@@ -487,6 +501,49 @@ test "setup refuses an existing entry without --force and dry run changes nothin
     const backup_text = try std.Io.Dir.cwd().readFileAlloc(testing.io, backup, testing.allocator, .limited(4096));
     defer testing.allocator.free(backup_text);
     try testing.expect(std.mem.indexOf(u8, backup_text, "old") != null);
+}
+
+test "setup finds the bundled skill beside the CLI" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmpDirPath(testing.allocator, &tmp);
+    defer testing.allocator.free(base);
+    const bin_dir = try std.fs.path.join(testing.allocator, &.{ base, "Contents", "Resources", "bin" });
+    defer testing.allocator.free(bin_dir);
+    try std.Io.Dir.cwd().createDirPath(testing.io, bin_dir);
+    const skill_dir = try std.fs.path.join(testing.allocator, &.{ base, "Contents", "Resources", "skills", "davinci" });
+    defer testing.allocator.free(skill_dir);
+    try std.Io.Dir.cwd().createDirPath(testing.io, skill_dir);
+    const skill_path = try std.fs.path.join(testing.allocator, &.{ skill_dir, "SKILL.md" });
+    defer testing.allocator.free(skill_path);
+    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = skill_path, .data = "---\nname: davinci\ndescription: bundled\n---\n" });
+    const executable = try std.fs.path.join(testing.allocator, &.{ bin_dir, "davinci" });
+    defer testing.allocator.free(executable);
+
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var err: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer err.deinit();
+    const base_options: Options = .{
+        .io = testing.io,
+        .out = &out.writer,
+        .err = &err.writer,
+        .home = base,
+        .executable = executable,
+        .probe_commands = false,
+    };
+    const located = try locateSkill(testing.allocator, base_options);
+    defer testing.allocator.free(located);
+    try testing.expectEqualStrings(skill_path, located);
+
+    // A dry run from outside the repository finds the skill and writes nothing.
+    try testing.expectEqual(exit_ok, runWith(testing.allocator, &.{"claude"}, base_options));
+    try testing.expect(std.mem.indexOf(u8, out.written(), ".claude/skills/davinci/SKILL.md") != null);
+    const written = try std.fs.path.join(testing.allocator, &.{ base, ".claude", "skills", "davinci", "SKILL.md" });
+    defer testing.allocator.free(written);
+    if (std.Io.Dir.cwd().statFile(testing.io, written, .{})) |_| {
+        return error.TestUnexpectedResult;
+    } else |_| {}
 }
 
 test "setup claude fallback writes a user-scope entry in a temp home" {
