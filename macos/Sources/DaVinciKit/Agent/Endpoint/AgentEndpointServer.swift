@@ -128,6 +128,15 @@ final class AgentEndpointServer: @unchecked Sendable {
         }
     }
 
+    func sendBrainWrite(_ line: String) {
+        lock.lock()
+        let active = Array(connections.values)
+        lock.unlock()
+        for connection in active {
+            connection.sendBrainWrite(line)
+        }
+    }
+
     var connectionCount: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -266,6 +275,8 @@ final class AgentEndpointConnection: @unchecked Sendable {
     private let subscriptionLock = NSLock()
     private var subscriptions: [Subscription] = []
     private var nextSubscriptionID: UInt64 = 1
+    private var nextBrainRequestID: UInt64 = 1
+    private var pendingBrainWrites: Set<UInt64> = []
 
     init(id: UInt64, fd: Int32, server: AgentEndpointServer) {
         self.id = id
@@ -385,12 +396,73 @@ final class AgentEndpointConnection: @unchecked Sendable {
             handshakeDeadline?.cancel()
             handshakeDeadline = nil
             sendWelcome()
+            if parsed.clientKind == "brain" {
+                Task { @MainActor in CodexRelayBridge.shared.markConnected() }
+            }
             return
         }
         switch header.type {
         case .request:
             handleRequest(payload)
-        case .hello, .welcome, .response, .event, .resync:
+        case .event:
+            handleClientEvent(payload)
+        case .response:
+            handleBrainResponse(payload)
+        case .hello, .welcome, .resync:
+            close()
+        }
+    }
+
+    func sendBrainWrite(_ line: String) {
+        queue.async { [weak self] in
+            guard let self, !closed, handshake?.clientKind == "brain",
+                  line.utf8.count <= 4 * 1024 * 1024
+            else { return }
+            let requestID = nextBrainRequestID
+            nextBrainRequestID &+= 1
+            pendingBrainWrites.insert(requestID)
+            let request: JSONValue = .object([
+                "request_id": .number(Double(requestID)),
+                "method": .string("brain.write"),
+                "params": .object(["line": .string(line)]),
+            ])
+            enqueueFrame(type: .request, payload: AgentJSON.encode(request), isEvent: false)
+        }
+    }
+
+    private func handleBrainResponse(_ payload: Data) {
+        guard handshake?.clientKind == "brain",
+              let object = try? AgentJSON.parseObject(payload),
+              let rawID = object["request_id"]?.numberValue,
+              rawID.isFinite, rawID >= 0, rawID.rounded() == rawID,
+              rawID < Double(UInt64.max)
+        else {
+            close()
+            return
+        }
+        let requestID = UInt64(rawID)
+        guard pendingBrainWrites.remove(requestID) != nil else { close(); return }
+    }
+
+    private func handleClientEvent(_ payload: Data) {
+        guard handshake?.clientKind == "brain",
+              let object = try? AgentJSON.parseObject(payload),
+              let kind = object["kind"]?.stringValue
+        else {
+            close()
+            return
+        }
+        switch kind {
+        case "brain.line":
+            guard let line = object["line"]?.stringValue, line.utf8.count <= 4 * 1024 * 1024 else {
+                close()
+                return
+            }
+            Task { @MainActor in CodexRelayBridge.shared.deliver(line) }
+        case "brain.closed":
+            Task { @MainActor in CodexRelayBridge.shared.close() }
+            close()
+        default:
             close()
         }
     }
@@ -687,6 +759,7 @@ final class AgentEndpointConnection: @unchecked Sendable {
     private func close() {
         guard !closed else { return }
         closed = true
+        pendingBrainWrites.removeAll()
         handshakeDeadline?.cancel()
         handshakeDeadline = nil
         disarmFrameDeadline()

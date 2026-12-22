@@ -301,7 +301,7 @@ The app serves the calls only it can answer on a second socket, `app.sock`, in t
 | `config.undo` | `{}` | `{key, value}` | change |
 | `ask.submit` | `{text: string}` | `{session: u64}` | as its steps |
 | `ask.stop` | `{}` | `{}` | view |
-| `brain.write` | `{line: string}` | `{}` | from a `brain` client only |
+| `brain.write` | `{line: string}` | `{}` | app endpoint to the connected `brain` relay |
 | `ui.find` | `{pane: id, query: string}` | `{matches: u32, current?: u32}` | read of content |
 | `pane.image` | `{pane: id, max_edge?: u32}` | `{png_base64: string, width: u32, height: u32}` | read of content |
 | `events.subscribe` | `{kinds: [string]}` | `{subscription: u64}` | read |
@@ -311,7 +311,7 @@ The rows from `ui.find` down are stretch goals (P19.10) and answer `unknown_meth
 | Event (`EVENT.kind`) | Data |
 |---|---|
 | `brain.line` | `{line: string}`, sent to the app by the relay |
-| `brain.closed` | `{reason: string}` |
+| `brain.closed` | `{reason: string}`, sent to the app by the relay |
 | `focus` | `{pane: id}` |
 | `action` | `{action: string, pane?: id, by?: string}` |
 | `config` | `{key: string}` |

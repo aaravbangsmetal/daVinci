@@ -210,4 +210,9 @@ public enum AppEndpoint {
     public static func publish(kind: String, data: JSONValue) {
         server?.publish(kind: kind, data: data)
     }
+
+    /// Sends a `brain.write` request to the active relay client, if connected.
+    public static func sendBrainWrite(_ line: String) {
+        server?.sendBrainWrite(line)
+    }
 }

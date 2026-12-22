@@ -18,9 +18,7 @@ public enum AskBrainResolutionError: Error, Equatable, Sendable {
     case missingKey
 }
 
-/// The default provider resolver: the person's configured HTTP route and its
-/// Keychain key. The ChatGPT-plan route needs the relay lane on the app
-/// endpoint and reports `notConfigured` until that lane is connected.
+/// The default provider resolver for the person's configured route.
 @MainActor
 public enum AskDefaultBrainResolver {
     public static func resolve(config: AppConfig) async throws -> AskBrainChoice {
@@ -31,7 +29,25 @@ public enum AskDefaultBrainResolver {
             throw AskBrainResolutionError.notConfigured("Choose an Ask brain in Settings.")
         }
         if route == "codex" || route == "chatgpt" || route == "chatgpt-plan" {
-            throw AskBrainResolutionError.notConfigured("The ChatGPT-plan relay is not connected.")
+            do {
+                let transport = CodexAppEndpointTransport()
+                let pane = try await CodexBrainPane.start()
+                transport.attachBrainPane(pane)
+                try await CodexRelayBridge.shared.waitForConnection()
+                let provider = CodexBrain(
+                    transport: transport,
+                    cwd: pane.cwd,
+                    thinking: config.ask.thinking,
+                    model: config.ask.model
+                )
+                try await provider.warm()
+                return AskBrainChoice(route: "chatgpt-plan", provider: provider)
+            } catch {
+                transport.close()
+                throw AskBrainResolutionError.notConfigured(
+                    "The ChatGPT-plan relay could not start. Check that daVinci and Codex are available."
+                )
+            }
         }
         guard BrainProviderFactory.kind(for: route) != nil else {
             throw AskBrainResolutionError.notConfigured("That Ask brain route is not supported here.")
