@@ -18,7 +18,11 @@ public enum AskState: String, Equatable, Sendable {
 public final class AskSession {
     public static let shared = AskSession()
 
-    public var state: AskState { AskLoop.shared.state }
+    public var state: AskState {
+        get { AskLoop.shared.state }
+        // Tests and the panel reset the visible state between runs.
+        set { AskLoop.shared.state = newValue }
+    }
 
     public init(state: AskState = .idle) {
         _ = state

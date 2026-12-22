@@ -202,7 +202,7 @@ public extension Notification.Name {
 public final class AskLoop {
     public static let shared = AskLoop()
 
-    public private(set) var state: AskState = .idle
+    public internal(set) var state: AskState = .idle
     public private(set) var sessionCounter: UInt64 = 0
     public private(set) var lastError: String?
 
