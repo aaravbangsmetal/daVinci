@@ -222,6 +222,10 @@ public final class AgentConsentGate {
         noteAgentContext(context)
         let key = grantKey(pane: pane, context: context)
         if contentGrants.contains(key) { return nil }
+        // The person only needs to allow reading a pane the agent did not start.
+        if context.pane == pane || createdPanes[Self.agentKey(context)]?.contains(pane) == true {
+            return nil
+        }
         let label = Self.agentLabel(context)
         let title = paneTitle(pane)
         let result = await ask(

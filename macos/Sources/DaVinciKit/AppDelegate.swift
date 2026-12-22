@@ -232,6 +232,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         showSettings(section: nil)
     }
 
+    /// Opens Settings on the Ask daVinci page, for the status item and the
+    /// first-run cards' "More in Settings".
+    @objc public func showAskSettings(_ sender: Any?) {
+        showSettings(section: SettingsPane.ask.rawValue)
+    }
+
     /// Open Settings, optionally on one pane. A window that is already open
     /// replaces its root view so the requested pane is shown immediately.
     private func showSettings(section: String?) {
@@ -998,7 +1004,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// stay in the file for compatibility but no longer run.
     private func applyShortcutPreferences(_ preferences: ShortcutPreferences) {
         if globalHotkeys == nil {
-            let controller = GlobalHotkeyController()
+            let controller = GlobalHotkeyController.shared
             controller.onAction = { [weak self] action in
                 self?.runGlobalShortcut(action)
             }

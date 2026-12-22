@@ -58,9 +58,13 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8, out: *std.Io.
         if (!std.mem.eql(u8, token, "--json")) return error.Usage;
     }
     const configured = agents.configuredIo();
+    const pane: ?[]const u8 = if (std.c.getenv("DAVINCI_PANE")) |value| blk: {
+        const text = std.mem.span(value);
+        break :blk if (text.len != 0) text else null;
+    } else null;
     var in_buffer: [16 * 1024]u8 = undefined;
     var in_reader = std.Io.File.stdin().readerStreaming(configured, &in_buffer);
-    serve(allocator, &in_reader.interface, out, .{ .io = configured });
+    serve(allocator, &in_reader.interface, out, .{ .io = configured, .pane = pane });
 }
 
 /// Runs the stdio server until stdin closes.
@@ -93,10 +97,10 @@ pub fn serve(
     }
 }
 
-fn appPointer(options: Options, owned: *?app_endpoint.AppConnection) ?*app_endpoint.AppConnection {
+fn appPointer(allocator: std.mem.Allocator, options: Options, owned: *?app_endpoint.AppConnection) ?*app_endpoint.AppConnection {
     if (options.app) |provided| return provided;
     if (owned.* == null) {
-        owned.* = app_endpoint.connectAs(std.heap.page_allocator, .mcp, null, options.pane) catch null;
+        owned.* = app_endpoint.connectAs(allocator, .mcp, null, options.pane) catch null;
         if (owned.* == null) return null;
     }
     return &owned.*.?;
@@ -171,7 +175,7 @@ fn handleLine(
     }
 
     if (std.mem.eql(u8, method, "tools/list")) {
-        const app = appPointer(options, owned_app);
+        const app = appPointer(allocator, options, owned_app);
         var arena = std.heap.ArenaAllocator.init(allocator);
         defer arena.deinit();
         const catalog = try gatherCatalog(arena.allocator(), app, options);
@@ -204,7 +208,7 @@ fn handleLine(
             try allocator.dupe(u8, "{}");
         defer allocator.free(arguments_json);
 
-        const app = appPointer(options, owned_app);
+        const app = appPointer(allocator, options, owned_app);
         const outcome = mcp_tools.call(.{
             .allocator = allocator,
             .io = options.io,

@@ -46,6 +46,17 @@ struct DaVinciTestMain {
             exit(pointerFailures == 0 ? 0 : 1)
         }
 
+        // `DAVINCI_ONLY_PARITY=1` runs only the P19.9 parity gate.
+        if ProcessInfo.processInfo.environment["DAVINCI_ONLY_PARITY"] == "1" {
+            var parityFailures = 0
+            AgentParityChecks.run { name, condition in
+                print(condition ? "ok: \(name)" : "FAIL: \(name)")
+                if !condition { parityFailures += 1 }
+            }
+            print(parityFailures == 0 ? "all parity checks passed" : "\(parityFailures) parity check(s) failed")
+            exit(parityFailures == 0 ? 0 : 1)
+        }
+
         // `--design` renders the chrome offscreen and checks its pixels only.
         if CommandLine.arguments.contains("--design") {
             var failures = DesignRenderChecks.run(arguments: CommandLine.arguments)
