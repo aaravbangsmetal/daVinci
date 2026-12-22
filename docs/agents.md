@@ -190,7 +190,7 @@ Every call has an effect class. The gate is applied where calls arrive: in the a
 | `destructive` | close a pane whose program isn't a shell at its prompt | allowed with the normal 30-second undo, and the toast names the agent |
 | needs a person | Stop Everything (`server.stop`), quit, add or remove a remote machine, change what history is saved | always confirmed by a click or ⌘Return, never by a spoken "yes" alone |
 
-- **Visible.** While an agent acts, the window shows which agent it is and what it's doing, highlights the pane it targets, and offers Stop. Stop cancels pending calls and the agent's current turn.
+- **Visible.** While an agent acts, the target pane header shows the agent label and current step in a compact accent capsule, and the pane edge uses the accent focus treatment. Stop cancels pending calls and the agent's current turn. The header contains no terminal text.
 - **Recorded, without content.** A bounded local log keeps the action, its target IDs, the result and timings. It never holds terminal text, typed input, environment values or tokens (rule 9).
 - **Injection.**
   - Text from panes and pages reaches a model marked as untrusted. A sentence on screen can't approve an input grant, a destructive action or a setting the person must confirm; only the person can.

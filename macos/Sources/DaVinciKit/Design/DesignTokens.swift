@@ -117,6 +117,8 @@ public enum DesignTokens {
     /// both appearances, so hover and press stay visible where
     /// `controlBackgroundColor` matched the base.
     public enum Fill {
+        /// Low emphasis accent tint behind the agent's current step.
+        public static let agentActivityAlpha: CGFloat = 0.12
         public static var hover: NSColor { .quaternarySystemFill }
         public static var field: NSColor { .quaternarySystemFill }
         public static var pressed: NSColor { .tertiarySystemFill }
@@ -240,6 +242,9 @@ public enum DesignTokens {
     public enum Space {
         public static let xxs: CGFloat = 2
         public static let xs: CGFloat = 4
+        /// Insets around the compact pane header activity label.
+        public static let agentActivityHorizontal: CGFloat = xs
+        public static let agentActivityVertical: CGFloat = xxs
         public static let s: CGFloat = 6
         public static let m: CGFloat = 8
         public static let l: CGFloat = 12
@@ -291,6 +296,8 @@ public enum DesignTokens {
         public static let overlay: CGFloat = 12
         /// Pills only.
         public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
+        /// The compact activity badge in a pane header.
+        public static let paneActivity: CGFloat = capsule(height: Height.paneControl * 0.65)
     }
 
     // MARK: Heights
@@ -378,6 +385,8 @@ public enum DesignTokens {
     // MARK: Lines and alpha
 
     public enum Line {
+        /// Accent edge for a pane currently targeted by an agent.
+        public static let agentTargetWidth: CGFloat = 1
         /// The 0.5 pt hairline a comfortable pane card draws: the quiet dark
         /// glass edge in Glass and the `separatorColor` edge in Paper. At 2×
         /// it is one device pixel. The Settings mini-window previews and tile
@@ -442,6 +451,8 @@ public enum DesignTokens {
     // MARK: Focus
 
     public enum Focus {
+        /// Accent edge for a pane currently targeted by an agent.
+        public static var agentTarget: NSColor { .controlAccentColor }
         /// The veil over an unfocused pane. In light it lands the unfocused
         /// paper 4–6 levels below the white focused paper; in dark the veil
         /// keeps `veilDarkShare` of it so the unfocused paper stays just

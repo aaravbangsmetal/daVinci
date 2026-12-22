@@ -1281,6 +1281,33 @@ struct WorkspaceTestsMain {
             focused.headerPathToolTip == "/Users/example/src/daVinci",
             focused.headerPathToolTip ?? "nil"
         )
+        let activityHeader = WorkspacePaneHeader(
+            title: "zsh",
+            subtitle: "~/src/daVinci",
+            agentActivity: "Codex · split right",
+            agentTargeted: true
+        )
+        focused.apply(header: activityHeader, zoomed: false)
+        let agentActivity = allSubviews(of: focused)
+            .first { $0.accessibilityIdentifier() == "pane.header.agentActivity" } as? NSTextField
+        reporter.check(
+            "pane header: active agent step is visible and accessible",
+            agentActivity?.stringValue == "Codex · split right"
+                && agentActivity?.accessibilityLabel() == "Agent activity: Codex · split right"
+                && agentActivity?.superview?.isHidden == false
+        )
+        let targetedBorder = focused.layer?.borderColor
+        reporter.check(
+            "pane header: targeted pane uses the accent focus edge",
+            targetedBorder == WorkspaceChrome.current.agentTargetColor.cgColor
+                && focused.layer?.borderWidth == WorkspaceChrome.current.agentTargetWidth
+        )
+        focused.apply(header: header, zoomed: false)
+        reporter.check(
+            "pane header: ending activity clears its pill and restores the card edge",
+            agentActivity?.superview?.isHidden == true
+                && focused.layer?.borderWidth == WorkspacePaneEdgeStyle.fallback.glassWidth
+        )
         reporter.check(
             "pane header: an unfocused pane hides its controls",
             !unfocused.areControlsVisible
