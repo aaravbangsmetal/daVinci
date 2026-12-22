@@ -931,6 +931,42 @@ Tokens `DesignTokens.Ask` (P20.2) for the Ask talk key and partial speech.
 |---|---|---|
 | `Ask.tapThreshold` | 0.25 s | a talk-key press shorter than this opens typed Ask; a longer press talks |
 | `Ask.partialSettle` | 0.35 s | how long a partial transcript holds still before a speculative turn starts |
+| `Ask.capsuleWidth` | 340 | the glass capsule's width at the pointer |
+| `Ask.capsuleHeight` | 48 | the glass capsule's height; its corner radius is half this |
+| `Ask.capsulePadding` | `Space.l` (12) | capsule content inset |
+| `Ask.capsuleSpacing` | `Space.s` (6) | gap between the level meter and the transcript or field |
+| `Ask.pointerGap` | `Space.m` (8) | gap from the pointer tip to the capsule |
+| `Ask.screenInset` | `Space.m` (8) | minimum margin inside the pointer screen's visible frame |
+| `Ask.pointerFollowInterval` | 1/30 s | how often the capsule follows the pointer while the key is held |
+| `Ask.levelWidth` | 56 | voice level meter width |
+| `Ask.levelMinValue` | 0 | voice level meter minimum |
+| `Ask.levelMaxValue` | 1 | voice level meter maximum |
+| `Ask.cardWidth` | 380 | first-run card width |
+| `Ask.cardPadding` | `Space.xl` (16) | first-run card content inset |
+| `Ask.cardSpacing` | `Space.l` (12) | first-run card row gap |
+| `Ask.cardButtonSpacing` | `Space.m` (8) | gap between native card buttons |
+| `Ask.cardCornerRadius` | `Radius.overlay` (12) | first-run card glass corner |
+| `Ask.statusSymbol` | 14 | menu-bar status item glyph point size |
+| `Ask.recentRunsLimit` | 5 | recent runs kept in the status item menu |
+| `Ask.levelFloor` | 0.005 | microphone level below which the meter reads as silence |
+| `Ask.modelSheetWidth` | 420 | the searchable model picker sheet's width |
+| `Ask.modelSheetHeight` | 300 | the model list's minimum height in the sheet |
+
+The Ask surfaces are pointer-first. **Listening and typed Ask** are one
+borderless, non-activating glass capsule (`GlassSurface.makePanel`, tokens
+only, `sharingType = .none`) beside the person's own pointer, excluded from
+capture. Listening shows an `NSLevelIndicator` (continuous capacity, values
+`Ask.levelMinValue`…`Ask.levelMaxValue`) and the live transcript as a label;
+the capsule follows the pointer every `Ask.pointerFollowInterval`. A talk-key
+tap shorter than `Ask.tapThreshold` opens the same capsule with an `NSTextField`
+(Return submits, Esc closes). **Steps and Stop** live in an `NSStatusItem` with
+the `waveform` SF Symbol (`waveform.circle.fill` while busy): its menu lists the
+current run's steps with result symbols, Stop (Esc twice also stops from any
+app), recent runs and `Ask daVinci Settings…`. **First-run cards** are
+`GlassSurface` panels at the pointer built from native labels and `NSButton`s
+with Return and Esc equivalents, at `Ask.cardWidth`, `Ask.cardPadding`,
+`Ask.cardSpacing` and `Ask.cardCornerRadius`. Confirmations are P21.7's fixed
+`AskCard` confirmation card and are never restyled.
 
 ### Companion
 

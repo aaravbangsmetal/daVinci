@@ -720,6 +720,36 @@ public enum DesignTokens {
         public static let tapThreshold: TimeInterval = 0.25
         /// How long a partial transcript holds still before a speculative turn starts.
         public static let partialSettle: TimeInterval = 0.35
+        /// The non-activating glass capsule at the pointer: the typed field and
+        /// the live transcript beside the voice level meter.
+        public static let capsuleWidth: CGFloat = 340
+        public static let capsuleHeight: CGFloat = 48
+        public static let capsulePadding: CGFloat = Space.l
+        public static let capsuleSpacing: CGFloat = Space.s
+        /// How far the capsule sits from the pointer tip and the screen edge.
+        public static let pointerGap: CGFloat = Space.m
+        public static let screenInset: CGFloat = Space.m
+        /// How often the capsule follows the person's pointer while the key is held.
+        public static let pointerFollowInterval: TimeInterval = 1.0 / 30.0
+        /// The voice level meter: an `NSLevelIndicator` spanning this range.
+        public static let levelWidth: CGFloat = 56
+        public static let levelMinValue: Double = 0
+        public static let levelMaxValue: Double = 1
+        /// First-run cards at the pointer, composed from system glass and buttons.
+        public static let cardWidth: CGFloat = 380
+        public static let cardPadding: CGFloat = Space.xl
+        public static let cardSpacing: CGFloat = Space.l
+        public static let cardButtonSpacing: CGFloat = Space.m
+        public static let cardCornerRadius: CGFloat = Radius.overlay
+        /// The menu-bar status item's waveform glyph size.
+        public static let statusSymbol: CGFloat = 14
+        /// How many recent runs the status item menu keeps.
+        public static let recentRunsLimit = 5
+        /// The microphone level below which the capsule reads as silence.
+        public static let levelFloor: Float = 0.005
+        /// The searchable model picker sheet's width and list height.
+        public static let modelSheetWidth: CGFloat = 420
+        public static let modelSheetHeight: CGFloat = 300
     }
 
     // MARK: Toast

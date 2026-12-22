@@ -92,6 +92,16 @@ step budgets tests/budgets/run
 # Banned UI patterns from docs/design.md, against a shrinking baseline.
 step design-lint ./scripts/design-lint
 
+# P19.9 parity gate: every action, Settings control and config key has its
+# actions.list, config.schema and MCP path.
+agent_parity() {
+  (cd macos && swift build --product davinci-app-test) || return 1
+  DAVINCI_ONLY_PARITY=1 macos/.build/debug/davinci-app-test
+}
+step agent-parity agent_parity
+# P19.9 MCP proof. Skips on CI or without a window server or dev bundle.
+step agent-proof scripts/agent-proof
+
 # Render the real tab strip, pane card and palette offscreen at 2x and check
 # their pixels against docs/design.md. The PNGs stay in .context for review.
 design_render() {
