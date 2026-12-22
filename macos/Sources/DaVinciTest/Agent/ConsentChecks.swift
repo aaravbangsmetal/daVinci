@@ -6,8 +6,26 @@ import Foundation
 enum ConsentChecks {
     static func run(_ check: (String, Bool) -> Void) {
         tableChecks(check)
+        activityChecks(check)
         gateChecks(check)
         logChecks(check)
+    }
+
+    private static func activityChecks(_ check: (String, Bool) -> Void) {
+        let center = AgentActivityCenter.shared
+        center.reset()
+        var changes = 0
+        let observer = center.observe { changes += 1 }
+        let id = center.begin(agent: "test-agent", step: "read", pane: "pane-a")
+        let began = center.activity(forPane: "pane-a")?.step == "read"
+        center.update(id, step: "input")
+        let updated = center.activity(forPane: "pane-a")?.step == "input"
+        center.end(id)
+        center.removeObserver(observer)
+        check(
+            "agent activity: observers see begin, step changes and end",
+            began && updated && center.activity(forPane: "pane-a") == nil && changes == 3
+        )
     }
 
     // MARK: - The consent table

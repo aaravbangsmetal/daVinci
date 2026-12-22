@@ -324,6 +324,7 @@ public final class TerminalWindowSession: NSObject {
     /// True after the daemon connection first reached ready, so a later drop
     /// is a change of state rather than the first attempt.
     private var didSeeConnected = false
+    private var agentActivityObserverID: UUID?
 
     public init(
         endpoint: Endpoint = .local,
@@ -337,6 +338,10 @@ public final class TerminalWindowSession: NSObject {
         self.forceNewWindow = forceNewWindow
         self.paneView = TerminalPaneView(client: client)
         super.init()
+
+        agentActivityObserverID = AgentActivityCenter.shared.observe { [weak self] in
+            self?.refreshAgentActivityHeaders()
+        }
 
         contentView.autoresizingMask = [.width, .height]
         containerView.addSubview(contentView)
@@ -375,6 +380,9 @@ public final class TerminalWindowSession: NSObject {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         MainActor.assumeIsolated {
+            if let agentActivityObserverID {
+                AgentActivityCenter.shared.removeObserver(agentActivityObserverID)
+            }
             paneInfoTimer?.invalidate()
             paneProgressTimer?.invalidate()
         }
@@ -1645,16 +1653,25 @@ public final class TerminalWindowSession: NSObject {
             cwd: info?.cwd ?? tab?.tab.title.directory
         )
         let paneCount = tabWorkspaces[tabID]?.view.splitLayout.paneCount ?? 1
+        let activity = AgentActivityCenter.shared.activity(forPane: paneID)
         return WorkspacePaneHeader(
             title: title.title,
             subtitle: title.directory,
             fullPath: title.fullPath,
             executable: info?.executable,
             progress: info?.progress,
+            agentActivity: activity.map { "\($0.agent) · \($0.step)" },
+            agentTargeted: activity != nil,
             answerID: paneInfoAnswerID[paneID],
             closeEnabled: paneCount > 1,
             shortcuts: headerShortcuts()
         )
+    }
+
+    private func refreshAgentActivityHeaders() {
+        for workspace in tabWorkspaces.values {
+            workspace.view.refreshHeaders()
+        }
     }
 
     /// The pane view reports title changes at most once per drawn frame. Only
