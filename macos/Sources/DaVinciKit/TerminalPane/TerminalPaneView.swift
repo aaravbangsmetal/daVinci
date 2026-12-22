@@ -813,6 +813,12 @@ extension WorkspaceChrome {
             headerControlPressed: tokens.Fill.headerControlPressed,
             headerControlHoverIncreaseContrast: tokens.Fill.headerControlHoverIncreaseContrast,
             headerControlPressedIncreaseContrast: tokens.Fill.headerControlPressedIncreaseContrast,
+            agentTargetColor: tokens.Focus.agentTarget,
+            agentTargetWidth: tokens.Line.agentTargetWidth,
+            agentActivityFill: tokens.Focus.agentTarget.withAlphaComponent(tokens.Fill.agentActivityAlpha),
+            agentActivityRadius: tokens.Radius.paneActivity,
+            agentActivityHorizontalInset: tokens.Space.agentActivityHorizontal,
+            agentActivityVerticalInset: tokens.Space.agentActivityVertical,
             applyEdge: { view, draws, increaseContrast, glass in
                 tokens.applyPaneEdge(
                     to: view,

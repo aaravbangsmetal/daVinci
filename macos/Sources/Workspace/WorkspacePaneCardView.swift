@@ -61,6 +61,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
     /// The stronger steps Increase Contrast asks for.
     public var headerControlHoverIncreaseContrast: CGFloat
     public var headerControlPressedIncreaseContrast: CGFloat
+    public var agentTargetColor: NSColor
+    public var agentTargetWidth: CGFloat
+    public var agentActivityFill: NSColor
+    public var agentActivityRadius: CGFloat
+    public var agentActivityHorizontalInset: CGFloat
+    public var agentActivityVerticalInset: CGFloat
     /// Draws or clears the comfortable at-rest card edge, strengthens it when
     /// the second flag is true for Increase Contrast, and picks the quiet dark
     /// glass edge when the third flag is true.
@@ -97,6 +103,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerControlPressed: CGFloat,
         headerControlHoverIncreaseContrast: CGFloat,
         headerControlPressedIncreaseContrast: CGFloat,
+        agentTargetColor: NSColor,
+        agentTargetWidth: CGFloat,
+        agentActivityFill: NSColor,
+        agentActivityRadius: CGFloat,
+        agentActivityHorizontalInset: CGFloat,
+        agentActivityVerticalInset: CGFloat,
         applyEdge: @escaping @MainActor (NSView, Bool, Bool, Bool) -> Void
     ) {
         self.headerFont = headerFont
@@ -129,6 +141,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         self.headerControlPressed = headerControlPressed
         self.headerControlHoverIncreaseContrast = headerControlHoverIncreaseContrast
         self.headerControlPressedIncreaseContrast = headerControlPressedIncreaseContrast
+        self.agentTargetColor = agentTargetColor
+        self.agentTargetWidth = agentTargetWidth
+        self.agentActivityFill = agentActivityFill
+        self.agentActivityRadius = agentActivityRadius
+        self.agentActivityHorizontalInset = agentActivityHorizontalInset
+        self.agentActivityVerticalInset = agentActivityVerticalInset
         self.applyEdge = applyEdge
     }
 
@@ -180,6 +198,12 @@ public struct WorkspaceChrome: @unchecked Sendable {
         headerControlPressed: 0.10,
         headerControlHoverIncreaseContrast: 0.12,
         headerControlPressedIncreaseContrast: 0.18,
+        agentTargetColor: .controlAccentColor,
+        agentTargetWidth: 1,
+        agentActivityFill: NSColor.controlAccentColor.withAlphaComponent(0.12),
+        agentActivityRadius: 7,
+        agentActivityHorizontalInset: 6,
+        agentActivityVerticalInset: 2,
         // Workspace cannot import the token module, so the fallback mirrors
         // `DesignTokens.Line.paneEdgeGlass*`.
         applyEdge: { view, drawsEdge, increaseContrast, glass in
@@ -498,6 +522,11 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
     public var executable: String?
     /// The program's own progress report, when it made one.
     public var progress: WorkspacePaneProgress?
+    /// The agent and current step targeting this pane, if any. Kept as display
+    /// data so Workspace does not depend on the app's agent model.
+    public var agentActivity: String?
+    /// Whether an agent currently targets this pane.
+    public var agentTargeted: Bool
     /// One `pane.info` answer's sequence number, when the host polls the
     /// pane. The header counts answers rather than only fact changes, so a
     /// new mark kind can be confirmed by the next poll. A host that draws a
@@ -515,6 +544,8 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         fullPath: String? = nil,
         executable: String? = nil,
         progress: WorkspacePaneProgress? = nil,
+        agentActivity: String? = nil,
+        agentTargeted: Bool = false,
         answerID: UInt64? = nil,
         closeEnabled: Bool = true,
         shortcuts: [WorkspacePaneHeaderCommand: String] = [:]
@@ -524,6 +555,8 @@ public struct WorkspacePaneHeader: Equatable, Sendable {
         self.fullPath = fullPath
         self.executable = executable
         self.progress = progress
+        self.agentActivity = agentActivity
+        self.agentTargeted = agentTargeted
         self.answerID = answerID
         self.closeEnabled = closeEnabled
         self.shortcuts = shortcuts
@@ -739,6 +772,7 @@ final class WorkspacePaneCardView: NSView {
     private var configuredMaterial: PaneMaterial?
     private var isFocused = false
     private var showsFocus = false
+    private var agentTargeted = false
     private var tracking: NSTrackingArea?
 
     private var isActive: Bool { isFocused || !showsFocus }
@@ -998,7 +1032,9 @@ final class WorkspacePaneCardView: NSView {
     var isPaneActiveForChecks: Bool { isActive }
 
     func apply(header model: WorkspacePaneHeader, zoomed: Bool) {
+        agentTargeted = model.agentTargeted
         header.apply(model, zoomed: zoomed)
+        updateEdge()
         setAccessibilityLabel(model.subtitle.map { "\(model.title), \($0)" } ?? model.title)
     }
 
@@ -1217,6 +1253,14 @@ final class WorkspacePaneCardView: NSView {
     /// Increase Contrast. Compact cards are square and share the split view's
     /// one divider, so they draw no layer edge.
     private func updateEdge() {
+        if agentTargeted {
+            wantsLayer = true
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.borderColor = WorkspaceChrome.current.agentTargetColor.cgColor
+            }
+            layer?.borderWidth = WorkspaceChrome.current.agentTargetWidth
+            return
+        }
         WorkspaceChrome.current.applyEdge(
             self,
             style.cornerRadius > 0,
@@ -1639,6 +1683,8 @@ private final class WorkspacePaneHeaderView: NSView {
     }
 
     private let titleLabel = NSTextField(labelWithString: "")
+    private let agentActivityPill = NSView()
+    private let agentActivityLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let textStack = NSStackView()
     private let markHost = NSView()
@@ -1782,6 +1828,43 @@ private final class WorkspacePaneHeaderView: NSView {
         )
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
+        agentActivityLabel.font = chrome.subtitleFont
+        agentActivityLabel.textColor = .controlAccentColor
+        agentActivityLabel.lineBreakMode = .byTruncatingTail
+        agentActivityLabel.maximumNumberOfLines = 1
+        agentActivityLabel.setAccessibilityElement(true)
+        agentActivityLabel.setAccessibilityRole(.statusIndicator)
+        agentActivityLabel.setAccessibilityIdentifier("pane.header.agentActivity")
+        agentActivityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        agentActivityLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        agentActivityPill.wantsLayer = true
+        agentActivityPill.layer?.cornerRadius = chrome.agentActivityRadius
+        agentActivityPill.layer?.cornerCurve = .continuous
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            agentActivityPill.layer?.backgroundColor = chrome.agentActivityFill.cgColor
+        }
+        agentActivityPill.translatesAutoresizingMaskIntoConstraints = false
+        agentActivityPill.addSubview(agentActivityLabel)
+        agentActivityLabel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            agentActivityLabel.leadingAnchor.constraint(
+                equalTo: agentActivityPill.leadingAnchor,
+                constant: chrome.agentActivityHorizontalInset
+            ),
+            agentActivityLabel.trailingAnchor.constraint(
+                equalTo: agentActivityPill.trailingAnchor,
+                constant: -chrome.agentActivityHorizontalInset
+            ),
+            agentActivityLabel.topAnchor.constraint(
+                equalTo: agentActivityPill.topAnchor,
+                constant: chrome.agentActivityVerticalInset
+            ),
+            agentActivityLabel.bottomAnchor.constraint(
+                equalTo: agentActivityPill.bottomAnchor,
+                constant: -chrome.agentActivityVerticalInset
+            ),
+        ])
+
         subtitleLabel.font = chrome.subtitleFont
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingMiddle
@@ -1798,6 +1881,7 @@ private final class WorkspacePaneHeaderView: NSView {
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(agentActivityPill)
         textStack.addArrangedSubview(subtitleLabel)
 
         // One leading slot: the program's progress, then its bundle icon,
@@ -2267,6 +2351,9 @@ private final class WorkspacePaneHeaderView: NSView {
     func apply(_ model: WorkspacePaneHeader, zoomed: Bool) {
         let previousTitle = titleLabel.stringValue
         titleLabel.stringValue = model.title
+        agentActivityLabel.stringValue = model.agentActivity ?? ""
+        agentActivityPill.isHidden = model.agentActivity == nil
+        agentActivityLabel.setAccessibilityLabel(model.agentActivity.map { "Agent activity: \($0)" })
         subtitleLabel.stringValue = model.subtitle ?? ""
         subtitleLabel.isHidden = model.subtitle?.isEmpty ?? true
         subtitleLabel.toolTip = model.fullPath ?? model.subtitle
@@ -2305,6 +2392,13 @@ private final class WorkspacePaneHeaderView: NSView {
             button.toolTip = Self.tooltip(label, model.shortcuts[command])
         }
         needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            agentActivityPill.layer?.backgroundColor = WorkspaceChrome.current.agentActivityFill.cgColor
+        }
     }
 
     /// Text and the mark follow the pane's focus: the focused pane's title is

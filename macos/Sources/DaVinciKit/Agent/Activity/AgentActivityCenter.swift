@@ -18,11 +18,8 @@ public struct AgentActivity: Equatable, Sendable, Identifiable {
     }
 }
 
-/// What agents are doing while they act, and the person's Stop.
-///
-/// Next: draw the activity pill in the pane header and the target pane's
-/// focus highlight, with tokens and a recipe in docs/design.md. The preview
-/// keeps the state and Stop here; confirmations use a plain native alert.
+/// What agents are doing while they act, and the person's Stop. Window
+/// sessions observe this state and project it into the targeted pane header.
 @MainActor
 public final class AgentActivityCenter {
     public static let shared = AgentActivityCenter()
@@ -32,14 +29,28 @@ public final class AgentActivityCenter {
     /// Called when activities start, change or end. Observers never store
     /// terminal contents (there are none here).
     public var onChange: (() -> Void)?
+    private var observers: [UUID: () -> Void] = [:]
 
     private init() {}
+
+    /// Registers a window or view that needs to refresh its projection of the
+    /// current activity list. Multiple windows can observe independently.
+    @discardableResult
+    public func observe(_ observer: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        observers[id] = observer
+        return id
+    }
+
+    public func removeObserver(_ id: UUID) {
+        observers.removeValue(forKey: id)
+    }
 
     @discardableResult
     public func begin(agent: String, step: String, pane: String?) -> UUID {
         let activity = AgentActivity(agent: agent, step: step, pane: pane)
         activities.append(activity)
-        onChange?()
+        notifyChange()
         return activity.id
     }
 
@@ -47,13 +58,13 @@ public final class AgentActivityCenter {
         guard let index = activities.firstIndex(where: { $0.id == id }) else { return }
         guard activities[index].step != step else { return }
         activities[index].step = step
-        onChange?()
+        notifyChange()
     }
 
     public func end(_ id: UUID) {
         guard let index = activities.firstIndex(where: { $0.id == id }) else { return }
         activities.remove(at: index)
-        onChange?()
+        notifyChange()
     }
 
     /// The latest call targeting one pane, if any.
@@ -66,12 +77,17 @@ public final class AgentActivityCenter {
     public func stop() {
         AgentConsentGate.shared.stop()
         activities.removeAll()
-        onChange?()
+        notifyChange()
     }
 
     /// Clears the display without touching grants (tests).
     public func reset() {
         activities.removeAll()
+        notifyChange()
+    }
+
+    private func notifyChange() {
         onChange?()
+        for observer in Array(observers.values) { observer() }
     }
 }
