@@ -15,7 +15,8 @@ const version = @import("version.zig");
 // The Quick rules section of skills/davinci/SKILL.md, compiled into the binary.
 // A test checks it still matches the skill file.
 const quick_rules_text =
-    \\- Prefer the daVinci MCP tools. Use the `davinci` CLI when MCP is not configured.
+    \\- When `DAVINCI_PANE` is set you are inside daVinci: use this skill and `${DAVINCI_CLI:-davinci}` (or the daVinci MCP tools) for panes, tabs, windows, sessions, agents and worktrees, not another terminal app's tools.
+    \\- Prefer the daVinci MCP tools. Use the `${DAVINCI_CLI:-davinci}` CLI when MCP is not configured.
     \\- You are running in a pane: `DAVINCI_PANE` is your own pane ID.
     \\- Call `davinci_state` before acting, and read it again after changes.
     \\- `davinci_pane` with `op: "split"` and no pane splits your own pane; `davinci_open` opens beside you.
@@ -382,6 +383,8 @@ test "quick rules are short and match the skill file" {
     try testing.expect(rules.len != 0);
     try testing.expect(std.mem.indexOf(u8, rules, "DAVINCI_PANE") != null);
     try testing.expect(std.mem.indexOf(u8, rules, "MCP") != null);
+    try testing.expect(std.mem.indexOf(u8, rules, "${DAVINCI_CLI:-davinci}") != null);
+    try testing.expect(std.mem.indexOf(u8, rules, "another terminal app's tools") != null);
     const line_count = std.mem.count(u8, rules, "\n") + 1;
     try testing.expect(line_count <= 15);
 
@@ -392,6 +395,18 @@ test "quick rules are short and match the skill file" {
     const rest = skill[start..];
     const end = std.mem.indexOf(u8, rest, "\n## ").?;
     try testing.expectEqualStrings(rules, std.mem.trim(u8, rest[0..end], " \n\r\t"));
+
+    // The description names the daVinci-pane trigger and stays under the
+    // Agent Skills description limit (1024 characters).
+    const description_key = "description: ";
+    const description_start = std.mem.indexOf(u8, skill, description_key) orelse return error.TestUnexpectedResult;
+    const description_rest = skill[description_start + description_key.len ..];
+    const description_end = std.mem.indexOfScalar(u8, description_rest, '\n') orelse return error.TestUnexpectedResult;
+    const description = description_rest[0..description_end];
+    try testing.expect(description.len <= 1024);
+    try testing.expect(std.mem.indexOf(u8, description, "DAVINCI_PANE") != null);
+    try testing.expect(std.mem.indexOf(u8, description, "inside daVinci") != null);
+    try testing.expect(std.mem.indexOf(u8, description, "another terminal app's tools") != null);
 }
 
 test "initialize answers with a supported protocol version and instructions" {

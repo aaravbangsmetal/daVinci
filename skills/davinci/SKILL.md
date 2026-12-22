@@ -1,6 +1,6 @@
 ---
 name: davinci
-description: Drive daVinci, the macOS terminal multiplexer, from inside one of its panes or beside the app. Use when the person asks you to split panes, open a browser pane beside them, run tests in another pane, change a daVinci setting, start or message a helper agent, or manage git worktrees.
+description: Drive daVinci, the macOS terminal multiplexer, from inside one of its panes or beside the app. When DAVINCI_PANE is set you are running inside daVinci: any request to open, split, close or arrange panes, tabs, windows or sessions, start or message agents, or create or manage git worktrees uses this skill and the davinci CLI or MCP, not another terminal app's tools. Also use it to open a browser pane beside them, run tests in another pane, or change a daVinci setting.
 ---
 
 # daVinci
@@ -10,7 +10,8 @@ the app endpoint expose the same actions, panes and settings.
 
 ## Quick rules
 
-- Prefer the daVinci MCP tools. Use the `davinci` CLI when MCP is not configured.
+- When `DAVINCI_PANE` is set you are inside daVinci: use this skill and `${DAVINCI_CLI:-davinci}` (or the daVinci MCP tools) for panes, tabs, windows, sessions, agents and worktrees, not another terminal app's tools.
+- Prefer the daVinci MCP tools. Use the `${DAVINCI_CLI:-davinci}` CLI when MCP is not configured.
 - You are running in a pane: `DAVINCI_PANE` is your own pane ID.
 - Call `davinci_state` before acting, and read it again after changes.
 - `davinci_pane` with `op: "split"` and no pane splits your own pane; `davinci_open` opens beside you.
