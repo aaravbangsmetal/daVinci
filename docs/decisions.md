@@ -2715,3 +2715,12 @@ built. If it is added later:
 - **Consequences.** In Daylight 234, 235 and 237 become light greys below the paper and 255 dark text: 255 on 234 reads 9.9:1. In Midnight all 24 entries land within 12.75 levels of the xterm ramp (255 is white at 255 against xterm's 242), so the prompt keeps its dark look. The cube colour 75 on 237 reads 4.0:1 in dark and 1.5:1 in light; 75 is outside the ramp and keeps its fixed cube value.
 - **Daemon replies.** `theme.set` still accepts exactly 16 palette entries, so the daemon's OSC 4 answers for 232–255 stay conventional until the protocol takes the extended palette in its own change.
 - **Revisit when.** `theme.set` carries up to 256 entries, or prompts need a neutral ramp shared across themes.
+
+## D103 — The bundle's CLI and skill reach every pane and every agent
+
+**Accepted 2026-12-22.** Agents running in daVinci panes must find daVinci's CLI and skill instead of another terminal app's tools.
+
+- **Pane PATH.** When `davincid` runs from an app bundle, `login-shell.zig` resolves `../Resources/bin` beside its real executable path and appends it to the pane's `PATH` after launchd's default path. A `davinci` the person installed earlier still wins after `path_helper` and their rc files. `DAVINCI_CLI` names the absolute bundle CLI path so skills and scripts work even when a user rc rewrites `PATH`. If a user rc resets `PATH` completely, `davinci.zsh` appends the bundle directory only when it is absent.
+- **Bundled skill.** `scripts/bundle` copies `skills/davinci/` to `Contents/Resources/skills/davinci/`. `davinci setup` finds the skill from `DAVINCI_SKILL`, then beside its own executable, then in the repository, so setup works outside a checkout.
+- **Trigger.** The skill's description and first quick rule say that when `DAVINCI_PANE` is set the agent is inside daVinci and must use this skill and `${DAVINCI_CLI:-davinci}` or MCP for panes, tabs, windows, sessions, agents and worktrees, not another terminal app's tools.
+- **Consent.** Settings › Agents runs the bundled CLI's `davinci setup <name> --apply` in a visible pane only after the person clicks Set Up; nothing installs silently.

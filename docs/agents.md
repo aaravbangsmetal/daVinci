@@ -58,7 +58,7 @@ The [ownership table](architecture.md#ownership) decides where each call is serv
 | Viewport, selection, find, font size, focus ring, Settings window, live web page | app | `app.state`, `actions.invoke`, `ui.*`, `pane.image` |
 | Remote machines | each machine's daemon | the same calls with a machine, through the existing remote client ([remote](remote.md)) |
 
-Much of this exists today. `davinci new|split|close|send|read|wait|open|run` already drive the daemon, and every pane gets `DAVINCI_PANE` and `DAVINCI_SOCKET` ([pane environment](architecture.md#pane-environment)). An agent inside a pane can already find its own pane and act next to it. What's missing is the app-owned half and a complete, self-describing surface.
+Much of this exists today. `davinci new|split|close|send|read|wait|open|run` already drive the daemon, and every pane gets `DAVINCI_PANE`, `DAVINCI_SOCKET` and `DAVINCI_CLI`, with the bundle's CLI directory on `PATH` ([pane environment](architecture.md#pane-environment)). An agent inside a pane can already find its own pane and act next to it. What's missing is the app-owned half and a complete, self-describing surface.
 
 ### The action registry
 
@@ -170,11 +170,18 @@ All of this is composed in the CLI from existing daemon methods and `git`, so th
 ### Skill
 
 `skills/davinci/SKILL.md` teaches any agent to use daVinci well:
+- its description says that when `DAVINCI_PANE` is set the agent is inside daVinci, and that pane, tab, window, session, agent and worktree requests use this skill and the `davinci` CLI or MCP, not another terminal app's tools;
 - its quick rules are also the MCP server's `instructions`;
 - recipes for splits, tests, settings, browser panes, helper agents, worktrees and hand-offs;
 - a reference generated from `davinci help` and `tools/list`.
 
-`davinci setup claude|codex|opencode` prints, or with `--apply` performs, the steps that add the MCP server and the skill to that harness. Settings › Agents shows what is set up and runs setup in a visible pane.
+`davinci setup claude|codex|opencode` prints, or with `--apply` performs, the steps that add the MCP server and the skill to that harness. Settings › Agents shows what is set up and, after a click, runs the bundled CLI's `davinci setup <name> --apply` in a visible pane.
+
+### Finding daVinci in a pane
+
+Every pane gets `DAVINCI_PANE`, `DAVINCI_SOCKET` and `DAVINCI_CLI`. When the daemon runs from an app bundle, the bundle's `Contents/Resources/bin` is appended to the pane's `PATH` and `DAVINCI_CLI` is the absolute path to `Contents/Resources/bin/davinci`. The directory comes after launchd's default path, so the login shell's `path_helper` and the person's rc files still win: a `davinci` the person installed earlier on `PATH` runs instead, and the bundle never shadows it. If a user rc resets `PATH` completely, the zsh integration appends the bundle directory again only when it is absent. `DAVINCI_CLI` still names the bundle's CLI for skills and scripts.
+
+The app bundle ships the skill at `Contents/Resources/skills/davinci/SKILL.md`. `davinci setup` looks for the skill in this order: `DAVINCI_SKILL`, then `Contents/Resources/skills/davinci/SKILL.md` beside the CLI executable, then `skills/davinci/SKILL.md` in the repository. Setup therefore works from any directory, not only a checkout.
 
 ### Consent and safety
 
