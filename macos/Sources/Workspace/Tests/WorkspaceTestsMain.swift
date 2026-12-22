@@ -949,6 +949,29 @@ struct WorkspaceTestsMain {
                 && TitleBarDoubleClickAction(preference: "None") == .none
         )
 
+        let gap = WorkspaceChrome.current.paneGap
+        var mismatchedStyle = WorkspacePaneCardStyle.standard
+        mismatchedStyle.topInset = gap + 1
+        let gapProbe = SplitWorkspaceView(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 500),
+            splitLayout: SplitLayout(pane: id(90))
+        )
+        gapProbe.isAutomaticResizeDraining = false
+        gapProbe.cardStyle = mismatchedStyle
+        gapProbe.paneGap = gap
+        gapProbe.setContentView(NSView(), for: id(90))
+        let gapButtons = NSRect(x: 19, y: 18, width: 60, height: 14)
+        gapProbe.windowButtonsFrame = gapButtons
+        gapProbe.layoutSubtreeIfNeeded()
+        let gapCard = gapProbe.paneCard(id(90))
+        let gapCardFrame = gapCard.map { $0.convert($0.bounds, to: gapProbe) }
+        let gapHeaderFrame = gapCard.map { $0.convert($0.headerFrame, to: gapProbe) }
+        reporter.check(
+            "the configured pane gap wins over a mismatched measured top inset",
+            gapCardFrame.map { abs($0.minY - gap) <= 0.01 } == true
+                && gapHeaderFrame.map { abs($0.midY - gapButtons.midY) <= 0.5 } == true
+        )
+
         let a = id(1)
         let b = id(2)
         let c = id(3)
