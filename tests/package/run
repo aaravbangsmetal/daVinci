@@ -81,6 +81,7 @@ plutil -lint "$agent" >/dev/null
   fail "launch agent is not interactive"
 [ -L "$bundle/Contents/Resources/bin/davincid" ] || fail "CLI daemon link is missing"
 [ -x "$bundle/Contents/Resources/bin/davincid" ] || fail "CLI daemon link does not resolve"
+[ -s "$bundle/Contents/Resources/skills/davinci/SKILL.md" ] || fail "bundle has no bundled skill"
 for binary in \
   "$bundle/Contents/MacOS/daVinci" \
   "$bundle/Contents/MacOS/davincid" \
@@ -94,6 +95,32 @@ for binary in \
     *) fail "missing x86_64: $binary" ;;
   esac
 done
+
+# The bundle ships the skill beside the CLI, so `davinci setup` finds it from
+# any directory. The real CLI is built by `zig build` before scripts/check
+# runs package tests.
+real_cli="$root/zig-out/bin/davinci"
+[ -x "$real_cli" ] || fail "missing $real_cli; run zig build first"
+real_bundle=$("$root/scripts/bundle" \
+  --profile release \
+  --app "$tmp/app/daVinci" \
+  --daemon "$tmp/daemon/davincid" \
+  --cli "$real_cli" \
+  --output "$tmp/real" \
+  --version 1.2.3 \
+  --build 7 \
+  --sign none 2>/dev/null)
+[ -s "$real_bundle/Contents/Resources/skills/davinci/SKILL.md" ] ||
+  fail "real bundle has no bundled skill"
+real_home="$tmp/real-home"
+mkdir -p "$real_home"
+dry_out=$(cd /tmp && env -u DAVINCI_SKILL HOME="$real_home" \
+  "$real_bundle/Contents/Resources/bin/davinci" setup claude 2>"$tmp/real-err") ||
+  fail "davinci setup claude failed: $(cat "$tmp/real-err")"
+printf '%s\n' "$dry_out" | grep -Fq "write $real_home/.claude/skills/davinci/SKILL.md" ||
+  fail "setup did not find the bundled skill: $dry_out"
+[ ! -e "$real_home/.claude/skills/davinci/SKILL.md" ] ||
+  fail "setup dry run wrote the skill"
 
 # Ad hoc signing is the local analogue of the release Developer ID step.
 "$root/scripts/bundle" \

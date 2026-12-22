@@ -182,6 +182,12 @@ if [ -n "$cli" ]; then
   fi
 fi
 
+# `davinci setup` copies this skill into a harness's skill folder. Ship it
+# beside the CLI so setup works from any directory, not only a checkout.
+[ -f "$root/skills/davinci/SKILL.md" ] || die "missing skill file: skills/davinci/SKILL.md"
+mkdir -p "$bundle/Contents/Resources/skills"
+cp -R "$root/skills/davinci" "$bundle/Contents/Resources/skills/davinci"
+
 # The daemon uses these login-shell wrappers as ZDOTDIR for bundled zsh panes.
 # Keep the support files beside them so the user's ZDOTDIR is restored after
 # startup and history remains in the user's home directory.
