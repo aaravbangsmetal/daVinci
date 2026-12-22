@@ -300,6 +300,66 @@ assert_eq "$rc" 0 "UTF-8 shell exits cleanly"
 assert_contains "$out" "dir%20%C3%A9" "OSC 7 percent-encodes multi-byte characters"
 assert_no_runtime_dirs "$work/runtime" "UTF-8 shell removes its temporary ZDOTDIR"
 
+# 4d. An integrated pane keeps the bundled CLI on PATH, even when a user rc
+# resets PATH completely, and the person's own davinci earlier on PATH wins.
+work=$tmp/cli-path
+mkdir -p "$work/home" "$work/runtime" "$work/bin"
+printf '%s\n' '#!/bin/sh' 'echo BUNDLE-DAVINCI' > "$work/bin/davinci"
+chmod +x "$work/bin/davinci"
+cat > "$work/home/.zshrc" <<'EOF'
+PATH=/usr/bin:/bin
+PROMPT='cli> '
+EOF
+printf '%s\n' \
+  'print -r -- "CLI=$(command -v davinci)"' \
+  'davinci' \
+  'exit 0' |
+  HOME="$work/home" DAVINCI_CLI="$work/bin/davinci" TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "cli-path shell exits cleanly"
+assert_contains "$out" "CLI=$work/bin/davinci" "davinci resolves from DAVINCI_CLI after a user rc resets PATH"
+assert_contains "$out" "BUNDLE-DAVINCI" "the resolved davinci is the bundle CLI"
+
+work=$tmp/cli-user
+mkdir -p "$work/home" "$work/runtime" "$work/bin" "$work/user-bin"
+printf '%s\n' '#!/bin/sh' 'echo BUNDLE-DAVINCI' > "$work/bin/davinci"
+chmod +x "$work/bin/davinci"
+printf '%s\n' '#!/bin/sh' 'echo USER-DAVINCI' > "$work/user-bin/davinci"
+chmod +x "$work/user-bin/davinci"
+cat > "$work/home/.zshrc" <<EOF
+PATH="$work/user-bin:/usr/bin:/bin"
+PROMPT='cli-user> '
+EOF
+printf '%s\n' \
+  'print -r -- "CLI=$(command -v davinci)"' \
+  'davinci' \
+  'exit 0' |
+  HOME="$work/home" DAVINCI_CLI="$work/bin/davinci" TMPDIR="$work/runtime" \
+    "$launch" -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "user-cli shell exits cleanly"
+assert_contains "$out" "CLI=$work/user-bin/davinci" "the person's own davinci earlier on PATH wins"
+assert_contains "$out" "USER-DAVINCI" "the user's davinci runs"
+
+# 4e. A login shell's path_helper keeps the bundle bin on PATH.
+work=$tmp/cli-path-helper
+mkdir -p "$work/home" "$work/runtime" "$work/bin"
+printf '%s\n' '#!/bin/sh' 'echo BUNDLE-DAVINCI' > "$work/bin/davinci"
+chmod +x "$work/bin/davinci"
+print -r -- "PROMPT='path-helper> '" > "$work/home/.zshrc"
+printf '%s\n' \
+  'print -r -- "CLI=$(command -v davinci)"' \
+  'exit 0' |
+  HOME="$work/home" PATH="/usr/bin:/bin:/usr/sbin:/sbin:$work/bin" TMPDIR="$work/runtime" \
+    "$launch" -l -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "path-helper shell exits cleanly"
+assert_contains "$out" "CLI=$work/bin/davinci" "path_helper keeps the bundle bin on PATH"
+
 # 5. A launch that cannot stage its wrappers still starts an ordinary shell.
 work=$tmp/fallback
 mkdir -p "$work/home" "$work/only" "$work/runtime"

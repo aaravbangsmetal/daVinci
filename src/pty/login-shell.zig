@@ -19,6 +19,9 @@ pub const Options = struct {
     /// App-resource override for tests; production discovers the bundled
     /// scripts beside davincid.
     zsh_integration_root: ?[:0]const u8 = null,
+    /// App-resource override for tests; production discovers the bundled CLI
+    /// beside davincid.
+    cli_path: ?[:0]const u8 = null,
     size: pty.Size,
 };
 
@@ -164,6 +167,12 @@ fn prepareBase(
     }
 
     var env: std.ArrayList([:0]const u8) = .empty;
+    const bundle_cli = if (options.cli_path) |path| blk: {
+        if (path.len == 0 or path[0] != '/' or std.mem.indexOfScalar(u8, path, 0) != null)
+            return error.InvalidArgument;
+        break :blk @as(?[:0]const u8, path);
+    } else try bundledCliPath(allocator);
+
     // The pane's terminal facts. TERM_PROGRAM_VERSION is omitted because the
     // daemon does not compile the release identity module.
     try env.appendSlice(allocator, &.{
@@ -173,6 +182,20 @@ fn prepareBase(
         try envEntry(allocator, "DAVINCI_PANE", options.pane),
         try envEntry(allocator, "DAVINCI_SOCKET", options.socket),
     });
+    var path_entry: [:0]const u8 = "PATH=" ++ default_path;
+    if (bundle_cli) |cli| {
+        // DAVINCI_CLI is absolute so skills and scripts can call the CLI even
+        // when a user rc rewrites PATH. The bin directory goes after
+        // default_path so the person's own davinci still wins after
+        // path_helper and their rc files.
+        try env.append(allocator, try envEntry(allocator, "DAVINCI_CLI", cli));
+        const bin_dir = std.fs.path.dirname(cli) orelse return error.InvalidArgument;
+        path_entry = try allocator.printSentinel(
+            "PATH={s}:{s}",
+            .{ default_path, bin_dir },
+            0,
+        );
+    }
     // Identity comes from the account record, never from the daemon's
     // environment, so a program sees the account it actually runs as.
     try env.appendSlice(allocator, &.{
@@ -180,7 +203,7 @@ fn prepareBase(
         try envEntry(allocator, "USER", account.name),
         try envEntry(allocator, "LOGNAME", account.name),
         try envEntry(allocator, "SHELL", account.shell),
-        "PATH=" ++ default_path,
+        path_entry,
     });
 
     if (std.mem.eql(u8, shell_name, "zsh")) {
@@ -220,6 +243,33 @@ fn prepareBase(
         .cwd = options.cwd orelse account.home,
         .size = options.size,
     };
+}
+
+fn bundledCliPath(allocator: Allocator) Allocator.Error!?[:0]const u8 {
+    var executable_buffer: [c.PATH_MAX]u8 = undefined;
+    var executable_length: u32 = executable_buffer.len;
+    if (c._NSGetExecutablePath(&executable_buffer, &executable_length) != 0) return null;
+
+    var resolved_executable: [c.PATH_MAX]u8 = undefined;
+    const executable = c.realpath(@ptrCast(&executable_buffer), &resolved_executable) orelse return null;
+    return cliPathFromExecutable(allocator, std.mem.span(executable));
+}
+
+fn cliPathFromExecutable(
+    allocator: Allocator,
+    executable_path: []const u8,
+) Allocator.Error!?[:0]const u8 {
+    const executable_directory = std.fs.path.dirname(executable_path) orelse return null;
+    const candidate = try allocator.printSentinel(
+        "{s}/../Resources/bin",
+        .{executable_directory},
+        0,
+    );
+    var bin_buffer: [c.PATH_MAX]u8 = undefined;
+    const bin = c.realpath(candidate.ptr, &bin_buffer) orelse return null;
+    const cli = try allocator.printSentinel("{s}/davinci", .{std.mem.span(bin)}, 0);
+    if (c.access(cli.ptr, c.X_OK) != 0) return null;
+    return cli;
 }
 
 fn bundledZshIntegrationRoot(allocator: Allocator) Allocator.Error!?[:0]const u8 {
@@ -441,6 +491,66 @@ test "login shell: finds bundled zsh resources beside the daemon" {
     try testing.expect(incomplete == null);
 }
 
+test "login shell: finds the bundled CLI beside the daemon" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "Contents/MacOS");
+    try tmp.dir.createDirPath(testing.io, "Contents/Resources/bin");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Contents/MacOS/davincid", .data = "" });
+    var cli = try tmp.dir.createFile(testing.io, "Contents/Resources/bin/davinci", .{
+        .permissions = .fromMode(0o755),
+        .truncate = true,
+    });
+    defer cli.close(testing.io);
+    try cli.writeStreamingAll(testing.io, "");
+
+    var tmp_buffer: [c.PATH_MAX]u8 = undefined;
+    const tmp_len = try tmp.dir.realPath(testing.io, &tmp_buffer);
+    const tmp_path = tmp_buffer[0..tmp_len];
+    const executable = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/MacOS/davincid", .{tmp_path});
+    defer testing.allocator.free(executable);
+    const expected = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/Resources/bin/davinci", .{tmp_path});
+    defer testing.allocator.free(expected);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    const found = try cliPathFromExecutable(arena.allocator(), executable);
+    try testing.expect(found != null);
+    try testing.expectEqualStrings(expected, found.?);
+
+    try tmp.dir.deleteFile(testing.io, "Contents/Resources/bin/davinci");
+    const missing = try cliPathFromExecutable(arena.allocator(), executable);
+    try testing.expect(missing == null);
+}
+
+test "login shell: a bundled CLI adds DAVINCI_CLI and its bin to PATH" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.cli_path = "/Applications/daVinci.app/Contents/Resources/bin/davinci";
+
+    const launch = try prepare(arena.allocator(), test_account, options);
+    try testing.expect(hasEnv(
+        launch.env,
+        "DAVINCI_CLI=/Applications/daVinci.app/Contents/Resources/bin/davinci",
+    ));
+    try testing.expect(hasEnv(
+        launch.env,
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/Applications/daVinci.app/Contents/Resources/bin",
+    ));
+}
+
+test "login shell: no bundled CLI leaves the default PATH and no DAVINCI_CLI" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    // The test executable has no Resources/bin beside it.
+    const launch = try prepare(arena.allocator(), test_account, test_options);
+    try testing.expect(hasEnv(launch.env, "PATH=" ++ default_path));
+    for (launch.env) |entry| {
+        try testing.expect(!std.mem.startsWith(u8, entry, "DAVINCI_CLI="));
+    }
+}
+
 test "login shell: pass an absolute TMPDIR and drop a relative SSH agent socket" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -569,6 +679,10 @@ test "login shell: reject invalid account paths and embedded terminators" {
     var options = test_options;
     options.socket = "/tmp/socket\x00suffix";
     try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, options));
+
+    var relative_cli = test_options;
+    relative_cli.cli_path = "bin/davinci";
+    try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, relative_cli));
 }
 
 test "login shell: preparation frees allocations on failure" {

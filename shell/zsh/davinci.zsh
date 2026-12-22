@@ -6,6 +6,18 @@
 # running because everything is appended with add-zsh-hook and
 # add-zle-hook-widget.
 
+# A user rc may reset PATH completely. Keep the bundle's CLI directory on PATH
+# so `davinci` still resolves in the pane. The directory is only appended when
+# absent, so a copy the person put earlier on PATH still wins.
+if [[ -n ${DAVINCI_CLI-} ]]; then
+  _davinci_cli_dir=${DAVINCI_CLI:h}
+  if [[ -d $_davinci_cli_dir && ":${PATH-}:" != *":${_davinci_cli_dir}:"* ]]; then
+    PATH="${PATH:+${PATH}:}${_davinci_cli_dir}"
+    export PATH
+  fi
+  unset _davinci_cli_dir
+fi
+
 [[ -o interactive ]] || return 0
 
 _DAVINCI_SHELL_INTEGRATION=zsh
