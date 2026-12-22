@@ -311,7 +311,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             canReopen: session != nil,
             isZoomed: session?.selectedWorkspaceView?.splitLayout.zoomed ?? false,
             isFullScreen: activeWindow?.styleMask.contains(.fullScreen) ?? false,
-            appearance: config.appearance,
             paneDimInactive: config.paneDimInactive,
             paneMaterial: config.paneMaterial,
             paneHeaderControls: config.paneHeaderControls,
@@ -367,12 +366,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             showSettings(section: ShortcutAction.settingsRemoteHosts.settingsSection)
         case .settingsDeveloper:
             showSettings(section: ShortcutAction.settingsDeveloper.settingsSection)
-        case .appearanceSystem:
-            setAppearance(.system)
-        case .appearanceLight:
-            setAppearance(.light)
-        case .appearanceDark:
-            setAppearance(.dark)
         case .increaseFont:
             adjustFont(increasing: true)
         case .decreaseFont:
@@ -718,21 +711,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         """
         alert.addButton(withTitle: "OK")
         alert.runModal()
-    }
-
-    private func setAppearance(_ mode: AppearanceMode) {
-        guard let store = configStore, store.config.appearance != mode else { return }
-        configWrite.write([.string("appearance", mode.rawValue)], to: store.fileURL) {
-            [weak self] result in
-            Task { @MainActor [weak self] in
-                switch result {
-                case .success:
-                    self?.configStore?.reload()
-                case .failure(let error):
-                    self?.reportConfigError(error.description)
-                }
-            }
-        }
     }
 
     private func adjustFont(increasing: Bool) {
