@@ -1302,6 +1302,14 @@ struct WorkspaceTestsMain {
             targetedBorder == WorkspaceChrome.current.agentTargetColor.cgColor
                 && focused.layer?.borderWidth == WorkspaceChrome.current.agentTargetWidth
         )
+        var compactStyle = WorkspacePaneCardStyle.standard
+        compactStyle.cornerRadius = 0
+        let compactTargeted = WorkspacePaneCardView(pane: id(3), style: compactStyle)
+        compactTargeted.apply(header: activityHeader, zoomed: false)
+        reporter.check(
+            "pane header: targeted compact pane keeps the shared divider",
+            compactTargeted.layer?.borderWidth == 0
+        )
         focused.apply(header: header, zoomed: false)
         reporter.check(
             "pane header: ending activity clears its pill and restores the card edge",

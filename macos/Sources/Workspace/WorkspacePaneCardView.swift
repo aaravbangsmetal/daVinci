@@ -1253,7 +1253,7 @@ final class WorkspacePaneCardView: NSView {
     /// Increase Contrast. Compact cards are square and share the split view's
     /// one divider, so they draw no layer edge.
     private func updateEdge() {
-        if agentTargeted {
+        if agentTargeted && style.cornerRadius > 0 {
             wantsLayer = true
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 layer?.borderColor = WorkspaceChrome.current.agentTargetColor.cgColor

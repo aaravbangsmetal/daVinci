@@ -69,19 +69,20 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
    3–8 levels while text keeps at least 7:1 over black and white. The window's
    own base is the same behind-window material under an opaque `Surface.window`
    tint, so the desktop reaches the gap only blurred. Never add decorative
-   layers on top of the card's material. The active agent target uses the
-   existing card edge in `Focus.agentTarget` and a compact capsule in the
-   header, with `Fill.agentActivityAlpha`, `Radius.paneActivity` and
+   layers on top of the card's material. A comfortable active agent target
+   uses the existing card edge in `Focus.agentTarget`; compact cards keep the
+   shared divider and show the target with the header capsule, using
+   `Fill.agentActivityAlpha`, `Radius.paneActivity` and
    `Space.agentActivityHorizontal` / `Space.agentActivityVertical`. Floating overlays and surfaces below macOS 26 use
    `NSVisualEffectView` with a semantic material.
    The pane header controls are plain buttons on the pane paper, not glass and
    not a capsule.
 9. **No decorative colour.** Colour comes from the accent, the Settings
    category tiles, connection status dots, program icons, active agent target
-   state and terminal content. An active agent uses the accent edge and a
-   compact, low-emphasis accent capsule in the target pane header; the capsule
-   contains only the agent label and current step. Chrome is otherwise
-   monochrome.
+   state and terminal content. An active agent uses the accent edge on
+   comfortable cards and a compact, low-emphasis accent capsule in every
+   target pane header; the capsule contains only the agent label and current
+   step. Chrome is otherwise monochrome.
 10. **Motion is quiet.** 0.15–0.25 s perceived pace. Hover and pressed feedback
     uses `Motion.hover`; a structural split or close uses the system spring
     with zero bounce at `Motion.structural`. No scaling from 0.92 and no
