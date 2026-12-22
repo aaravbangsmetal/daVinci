@@ -58,9 +58,28 @@ struct AgentsPane: View {
         .onReceive(refresh) { _ in status.refresh(commands: commands) }
     }
 
+    /// The CLI inside this app bundle, so setup works in a fresh pane even
+    /// before the pane's PATH is read, or `davinci` when there is no bundle.
+    private func cliCommand() -> String {
+        let bundled = Bundle.main.resourceURL?
+            .appendingPathComponent("bin/davinci")
+            .path
+        let path: String
+        if let bundled, FileManager.default.isExecutableFile(atPath: bundled) {
+            path = bundled
+        } else if let override = ProcessInfo.processInfo.environment["DAVINCI_CLI"],
+                  !override.isEmpty,
+                  FileManager.default.isExecutableFile(atPath: override) {
+            path = override
+        } else {
+            path = "davinci"
+        }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     private func runSetup(for harness: HarnessStatus) {
         let name = "'" + harness.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
         guard let delegate = NSApp.delegate as? AppDelegate else { return }
-        delegate.runInNewPane("davinci setup \(name) --apply")
+        delegate.runInNewPane("\(cliCommand()) setup \(name) --apply")
     }
 }
