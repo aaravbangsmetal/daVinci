@@ -7,7 +7,10 @@ import Foundation
 enum AskLoopChecks {
     static func run(_ check: (String, Bool) -> Void) {
         let loop = AskLoop.shared
-        defer { loop.resetForTests() }
+        defer {
+            loop.resetForTests()
+            AskPanelState.shared.reset()
+        }
 
         splitRunTestsSetting(check, loop)
         settingChange(check, loop)
@@ -50,6 +53,15 @@ enum AskLoopChecks {
 
         _ = loop.submit(text: "split this and run the tests on the right and make the font bigger")
         let finished = pumpUntil(timeout: 5) { loop.state == .done || loop.state == .stopped }
+        let steps = AskPanelState.shared.steps
+        check(
+            "ask loop: the panel receives each step once, in order, without command text",
+            steps.map(\.result) == [.allowed, .allowed, .allowed, .allowed]
+                && steps.map(\.title) == [
+                    ShortcutAction.splitRight.title, "Run command", ShortcutAction.increaseFontSize.title, "Finish",
+                ]
+                && !AskPanelState.shared.isBusy
+        )
         let actions = events.actions
         let runs = events.runs
         let statsEntries = waitForEntries(stats)
@@ -127,6 +139,10 @@ enum AskLoopChecks {
         loop.stop()
         let elapsed = Date().timeIntervalSince(stopStart) * 1000
         let stoppedState = loop.state == .stopped
+        check(
+            "ask loop: Stop leaves no pending rows or busy panel",
+            !AskPanelState.shared.isBusy && !AskPanelState.shared.steps.contains { $0.result == .pending }
+        )
         _ = pumpUntil(timeout: 1) { brain.stopped }
         check(
             "ask loop: Stop mid-turn ends the run within 100 ms",
@@ -211,6 +227,10 @@ enum AskLoopChecks {
         _ = loop.submit(text: "close the pane")
         let finished = pumpUntil(timeout: 5) { loop.state == .done || loop.state == .stopped }
         check(
+            "ask loop: a denied confirmation replaces the previous run with one denied step",
+            AskPanelState.shared.steps.map(\.result) == [.denied]
+        )
+        check(
             "ask loop: a denied confirmation stops the step and the run",
             finished && events.actions.isEmpty
                 && loop.state == .done
@@ -230,6 +250,11 @@ enum AskLoopChecks {
         let session = AskSession.shared.submit(text: "please split right")
         let finished = pumpUntil(timeout: 2) { loop.state == .done || loop.state == .stopped }
         let entries = waitForEntries(stats)
+        check(
+            "ask loop: an instant command reports its catalog title and result",
+            AskPanelState.shared.steps.map(\.title) == [ShortcutAction.splitRight.title]
+                && AskPanelState.shared.steps.map(\.result) == [.allowed]
+        )
         check(
             "ask loop: an instant command runs first with no brain and finishes",
             finished && loop.state == .done
@@ -260,10 +285,13 @@ enum AskLoopChecks {
         loop.statsLog = AskStatsLog(url: stats)
         defer { cleanup(stats) }
 
+        let panel = AskPanelState.shared
+        panel.reset()
         loop.partial("open the test output and split right")
         // Matches nothing instant, so a speculative turn starts after settle.
         let readStarted = pumpUntil(timeout: 3) { events.reads == 1 }
         let queuedBeforeFinal = events.actions.isEmpty
+        let hiddenBeforeFinal = panel.steps.isEmpty
         let requests = brain.requests.map(\.request)
         _ = loop.submit(text: "open the test output and split right")
         let finished = pumpUntil(timeout: 5) { loop.state == .done || loop.state == .stopped }
@@ -277,6 +305,11 @@ enum AskLoopChecks {
             finished && loop.state == .done
                 && events.actions == ["split-right"]
                 && brain.requests.count == 1
+        )
+
+        check(
+            "ask loop: speculative reads appear exactly once after the transcript becomes final",
+            hiddenBeforeFinal && panel.steps.map(\.title) == ["Read pane", ShortcutAction.splitRight.title, "Finish"]
         )
 
         // A different final transcript stops the speculative turn and starts
@@ -299,6 +332,10 @@ enum AskLoopChecks {
         let speculativeRead = pumpUntil(timeout: 3) { events2.reads == 1 }
         _ = loop.submit(text: "split the pane and run the tests")
         let finished2 = pumpUntil(timeout: 5) { loop.state == .done || loop.state == .stopped }
+        check(
+            "ask loop: discarded transcript steps never enter the new run",
+            panel.steps.map(\.title) == [ShortcutAction.splitRight.title, "Finish"]
+        )
         check(
             "ask loop: a changed final transcript drops the speculative turn",
             speculativeRead && finished2 && loop.state == .done

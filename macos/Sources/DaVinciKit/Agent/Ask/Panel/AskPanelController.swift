@@ -20,11 +20,7 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
 
     /// The current run's step entry point for the Ask loop.
     public func showStep(title: String, result: AskStepResult = .pending) -> UUID {
-        let id = AskPanelState.shared.noteStep(title, result: result)
-        if settings.showSteps {
-            CompanionOverlay.shared.showLabel(title)
-        }
-        return id
+        AskPanelState.shared.noteStep(title, result: result)
     }
 
     public func resolveStep(_ id: UUID, result: AskStepResult) {
@@ -64,8 +60,49 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
     private var ignoresFileConfig = false
     private let queue = DispatchQueue(label: "davinci.ask.panel.config")
 
+    private var stepObservation: AnyCancellable?
+    private var stepDismissal: Task<Void, Never>?
+
     private override init() {
         super.init()
+    }
+
+    private func observeSteps(_ enabled: Bool) {
+        guard enabled else {
+            if stepObservation != nil { hideSteps() }
+            stepObservation = nil
+            return
+        }
+        guard stepObservation == nil else { return }
+        let state = AskPanelState.shared
+        stepObservation = state.$steps.combineLatest(state.$isBusy).sink { [weak self] steps, busy in
+            self?.updateSteps(steps, busy: busy)
+        }
+    }
+
+    private func updateSteps(_ steps: [AskStepLine], busy: Bool) {
+        guard !steps.isEmpty else {
+            hideSteps()
+            return
+        }
+        stepDismissal?.cancel()
+        if busy {
+            CompanionOverlay.shared.setSteps(steps)
+        } else if CompanionOverlay.shared.stepList != nil {
+            // Let a fast run's final results remain readable. A new run or
+            // Stop dismisses them immediately, including a pending timer.
+            stepDismissal = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(DesignTokens.Companion.bubbleBase)) }
+                catch { return }
+                self?.hideSteps()
+            }
+        }
+    }
+
+    func hideSteps() {
+        stepDismissal?.cancel()
+        stepDismissal = nil
+        CompanionOverlay.shared.setSteps([])
     }
 
     // MARK: - Lifecycle
@@ -94,6 +131,7 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
     public func uninstall() {
         guard installed else { return }
         installed = false
+        observeSteps(false)
         watcher?.stop()
         watcher = nil
         if let stopToken { MacStopCenter.shared.removeHandler(stopToken) }
@@ -124,6 +162,7 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
 
     private func apply(config: AskConfig) {
         settings = config
+        observeSteps(config.enabled && config.showSteps)
         guard installed else { return }
         applyTalkKey(config.talkKey, enabled: config.enabled)
     }
@@ -379,12 +418,14 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         lastError = nil
-        AskPanelState.shared.begin(request: text)
         if let action = AskInstantActions.run(text) {
+            AskPanelState.shared.begin(request: text)
+            AskPanelState.shared.noteStep(action.title, result: .allowed)
             AskPanelState.shared.finish(request: text, outcome: "Ran \(action.title)")
             return
         }
         if AskBrainRoutes.requiresRoute(config: settings) {
+            AskPanelState.shared.begin(request: text)
             pendingRequest = text
             showPickBrainCard(request: text)
             return
@@ -648,7 +689,6 @@ public final class AskPanelController: NSObject, NSTextFieldDelegate {
         engine = nil
         hideListeningCapsule()
         AskSession.shared.stop()
-        AskPanelState.shared.noteStopped()
     }
 
     // MARK: - Capsule windows

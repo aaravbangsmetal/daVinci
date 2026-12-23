@@ -246,11 +246,18 @@ public final class AskLoop {
         lastPartial = nil
         lastError = nil
         let normalized = InstantNormalizer.normalize(trimmed)
+        let panel = AskPanelState.shared
+        panel.begin(request: trimmed)
 
         if let current = runContext, current.speculative, !current.cancelled {
             if current.normalized == normalized {
                 current.keyUpAt = clock()
                 current.speculative = false
+                // Only committed transcripts belong in the panel. Replay any
+                // harmless steps already completed during speculative speech.
+                for (step, outcome) in zip(current.historySteps, current.historyResults) {
+                    panel.noteStep(step.panelTitle, result: AskStepResult(outcome.status))
+                }
                 current.signalFinal()
                 state = .planning
                 return current.sessionID
@@ -326,6 +333,8 @@ public final class AskLoop {
             MacHands.executor.releaseAll()
         }
         AgentConsentGate.shared.stop(agent: askContext)
+        AskPanelState.shared.noteStopped()
+        AskPanelController.shared.hideSteps()
         state = .stopped
     }
 
@@ -512,8 +521,13 @@ public final class AskLoop {
     // MARK: The loop
 
     private func runFinal(_ context: RunContext) async {
-        let started = clock()
-        _ = started
+        // A request can be replaced before its main-actor task first runs.
+        guard runContext === context, !context.cancelled, !Task.isCancelled else { return }
+        defer {
+            if runContext === context, context.finalSubmitted {
+                AskPanelState.shared.setBusy(false)
+            }
+        }
         let config = configProvider()
 
         // 1. Instant commands.
@@ -521,15 +535,19 @@ public final class AskLoop {
             state = .instant
             context.route = "instant"
             context.noteFeedback(clock())
+            let panel = AskPanelState.shared
+            let row = panel.noteStep(match.run.panelTitle)
+            let result: AskStepResult
             switch match.run {
             case .action, .config:
-                _ = await InstantCommands.apply(
+                let applied = await InstantCommands.apply(
                     match.run,
                     router: router,
                     context: askContext
                 )
+                result = applied ? .allowed : .failed
             case .surface(let action):
-                _ = InstantCommands.applySurface(action, surfaces: surfaces())
+                result = InstantCommands.applySurface(action, surfaces: surfaces()) ? .allowed : .failed
             case .mac, .scroll:
                 let turn = TurnState(config: config)
                 let driver = wholeMacEnabled(config: config) ? resolveWholeMacDriver() : nil
@@ -553,8 +571,10 @@ public final class AskLoop {
                     step = .done("")
                 }
                 if turn.wholeMacEnabled {
-                    _ = await executeStep(step, request: context.text, context: context, turn: turn)
+                    let outcome = await executeStep(step, request: context.text, context: context, turn: turn)
+                    result = AskStepResult(outcome.status)
                 } else {
+                    result = .denied
                     context.denied = true
                     context.notes.append("whole_mac_off")
                 }
@@ -563,6 +583,7 @@ public final class AskLoop {
                 if context.cancelled || Task.isCancelled {
                     state = .stopped
                 } else {
+                    panel.resolveStep(row, result: result)
                     context.noteAction(clock())
                     recordStats(context, doneAt: clock())
                     state = .done
@@ -740,12 +761,23 @@ public final class AskLoop {
                 }
                 if context.cancelled || Task.isCancelled { return true }
             }
+            let panel = AskPanelState.shared
+            let row = context.finalSubmitted ? panel.noteStep(step.panelTitle) : nil
             let outcome = await executeStep(
                 step,
                 request: context.text,
                 context: context,
                 turn: turn
             )
+            if runContext === context, context.finalSubmitted, !context.cancelled {
+                let result = AskStepResult(outcome.status)
+                if let row {
+                    panel.resolveStep(row, result: result)
+                } else {
+                    // The transcript became final while this step was running.
+                    panel.noteStep(step.panelTitle, result: result)
+                }
+            }
             context.historySteps.append(step)
             context.historyResults.append(outcome)
             if case .done(let summary) = step {

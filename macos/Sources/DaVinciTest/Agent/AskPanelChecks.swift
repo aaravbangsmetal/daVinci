@@ -12,6 +12,7 @@ enum AskPanelChecks {
             captureShots(in: URL(fileURLWithPath: directory, isDirectory: true))
         }
         statusItemAndMenu(check)
+        stepList(check)
         capsuleRules(check)
         typedFlow(check)
         welcomeAndClash(check)
@@ -73,6 +74,70 @@ enum AskPanelChecks {
         let stopEnabled = stopItem?.isEnabled == true
         check("ask panel: icon fills while busy and Stop is available", busyIcon && stopEnabled)
         state.reset()
+    }
+
+    private static func stepList(_ check: (String, Bool) -> Void) {
+        let controller = AskPanelController.shared
+        let overlay = CompanionOverlay.shared
+        let state = AskPanelState.shared
+        let saved = controller.settings
+        let motion = overlay.reduceMotionProvider
+        let contrast = overlay.increaseContrastProvider
+        defer {
+            overlay.reduceMotionProvider = motion
+            overlay.increaseContrastProvider = contrast
+            state.reset()
+            controller.overrideConfig(saved)
+        }
+        overlay.reduceMotionProvider = { true }
+        overlay.increaseContrastProvider = { true }
+        controller.overrideConfig(AskConfig(showSteps: false))
+        state.begin(request: "Test the project")
+        let first = controller.showStep(title: "Split Right")
+        check("ask panel: steps stay hidden by default", overlay.stepList == nil)
+        controller.overrideConfig(AskConfig(showSteps: true))
+        let original = overlay.stepList
+        controller.resolveStep(first, result: .allowed)
+        _ = controller.showStep(title: "Run command")
+        let list = overlay.stepList
+        check(
+            "ask panel: live step results stay in order on the click-through companion",
+            list === original && list?.surface.window === overlay.panel && overlay.panel.ignoresMouseEvents
+                && state.steps.map(\.result) == [.allowed, .pending]
+        )
+        if let list {
+            func labels(in view: NSView) -> [String] {
+                if let label = view as? NSTextField { return [label.stringValue] }
+                return view.subviews.flatMap { labels(in: $0) }
+            }
+            check(
+                "ask panel: each title has a readable status with Reduce Motion and Increase Contrast enabled",
+                labels(in: list.surface) == ["Current Run", "Split Right", "Done", "Run command", "Waiting"]
+            )
+            let limit = DesignTokens.Ask.stepListRows
+            for index in 1...limit { state.noteStep("Step \(index)", result: .failed) }
+            let visible = labels(in: list.surface)
+            check(
+                "ask panel: long runs show the newest rows and retain every step in menu state",
+                visible.first == "Last \(limit) of \(limit + 2) steps" && !visible.contains("Split Right")
+                    && visible.suffix(2) == ["Step \(limit)", "Failed"] && state.steps.count == limit + 2
+            )
+            let area = CGRect(x: 0, y: 0, width: 800, height: 600)
+            let bubble = CGRect(x: 590, y: 10, width: 200, height: 44)
+            list.place(beside: bubble, in: area)
+            check(
+                "ask panel: the step list flips beside a bubble at the screen edge",
+                area.contains(list.surface.frame) && !list.surface.frame.intersects(bubble)
+            )
+        }
+        controller.overrideConfig(AskConfig(showSteps: false))
+        check("ask panel: disabling steps removes the list immediately", overlay.stepList == nil)
+        controller.overrideConfig(AskConfig(showSteps: true))
+        state.begin(request: "New request")
+        check("ask panel: a new run clears old steps", overlay.stepList == nil && state.steps.isEmpty)
+        _ = controller.showStep(title: "Wait")
+        controller.stop()
+        check("ask panel: Stop removes the list", overlay.stepList == nil && !state.isBusy)
     }
 
     // MARK: - Panels
@@ -415,6 +480,16 @@ enum AskPanelChecks {
         let appearances: [DesignRenderChecks.Appearance] = [.dark, .light]
         for appearance in appearances {
             let suffix = appearance.name
+            let list = AskStepList()
+            list.update([
+                AskStepLine(title: "Split Right", result: .allowed),
+                AskStepLine(title: "Run command", result: .allowed),
+                AskStepLine(title: "Read pane", result: .pending),
+            ])
+            uninstall(
+                list.surface, size: list.surface.frame.size, appearance: appearance,
+                name: "ask-steps-\(suffix)", in: directory
+            )
             cardShot(
                 appearance: appearance,
                 name: "ask-welcome-\(suffix)",

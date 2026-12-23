@@ -811,6 +811,8 @@ public enum DesignTokens {
         public static let cardCornerRadius: CGFloat = Radius.overlay
         /// The menu-bar status item's waveform glyph size.
         public static let statusSymbol: CGFloat = 14
+        /// Limit the non-interactive companion list. The status menu keeps every row.
+        public static let stepListRows = 8
         /// How many recent runs the status item menu keeps.
         public static let recentRunsLimit = 5
         /// The microphone level below which the capsule reads as silence.

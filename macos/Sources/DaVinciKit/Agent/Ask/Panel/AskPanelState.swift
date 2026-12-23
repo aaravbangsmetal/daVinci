@@ -147,3 +147,60 @@ public final class AskPanelState: ObservableObject {
         isBusy = false
     }
 }
+
+extension AskStepResult {
+    init(_ status: StepOutcome.Status) {
+        switch status {
+        case .ok: self = .allowed
+        case .denied, .stopped: self = .denied
+        case .failed, .staleTarget: self = .failed
+        case .needsConfirmation: self = .pending
+        }
+    }
+}
+
+extension Step {
+    /// Rows outlive execution. Never retain a command, typed text, provider
+    /// response or other argument in the panel or the status menu.
+    var panelTitle: String {
+        switch self {
+        case .doAction(let id, _): ShortcutAction(rawValue: id)?.title ?? "Run action"
+        case .set: "Change setting"
+        case .run: "Run command"
+        case .send: "Send input"
+        case .read: "Read pane"
+        case .open: "Open destination"
+        case .press: "Press control"
+        case .focus: "Focus control"
+        case .typeInto, .typeText: "Type text"
+        case .click: "Click"
+        case .doubleClick: "Double-click"
+        case .rightClick: "Right-click"
+        case .drag: "Drag"
+        case .scroll: "Scroll"
+        case .key: "Press key"
+        case .wait: "Wait"
+        case .holdMouse: "Hold mouse button"
+        case .releaseMouse: "Release mouse button"
+        case .movePointer: "Move pointer"
+        case .say, .answer: "Show answer"
+        case .point, .circle, .highlight, .box, .arrow, .step, .note: "Mark screen"
+        case .edit, .move, .pin: "Update mark"
+        case .erase, .clear: "Remove marks"
+        case .ask: "Ask for confirmation"
+        case .done: "Finish"
+        }
+    }
+}
+
+extension InstantRun {
+    var panelTitle: String {
+        switch self {
+        case .action(let action): action.title
+        case .config: "Change setting"
+        case .surface: "Update surface"
+        case .mac(let step): step.panelTitle
+        case .scroll: "Scroll"
+        }
+    }
+}

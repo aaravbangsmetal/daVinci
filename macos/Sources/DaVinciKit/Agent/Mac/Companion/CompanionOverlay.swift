@@ -40,6 +40,7 @@ public final class CompanionOverlay: NSObject, Companion {
     private let marksMaskLayer = CALayer()
     private let markFadeOverride: TimeInterval?
 
+    private(set) var stepList: AskStepList?
     private var labelGlass: NSView?
     private var labelText: NSTextField?
     private var labelSize: CGSize = .zero
@@ -421,6 +422,35 @@ public final class CompanionOverlay: NSObject, Companion {
                 origin: clampedOrigin(size: size, preferred: preferred, in: bounds),
                 size: size
             )
+        }
+        if let stepList {
+            let point = pointerImageView.isHidden ? NSEvent.mouseLocation : pointerPoint
+            let display = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+            var anchor = pointerImageView.isHidden
+                ? CGRect(origin: localPoint(point), size: pointerImageView.frame.size)
+                : pointerImageView.frame
+            if let labelGlass, !labelGlass.isHidden { anchor = anchor.union(labelGlass.frame) }
+            if let bubbleGlass, !bubbleGlass.isHidden { anchor = anchor.union(bubbleGlass.frame) }
+            stepList.place(beside: anchor, in: display.map { localRect($0.visibleFrame) } ?? bounds)
+        }
+    }
+
+    func setSteps(_ steps: [AskStepLine]) {
+        guard !steps.isEmpty else {
+            stepList?.surface.removeFromSuperview()
+            stepList = nil
+            return
+        }
+        let list = stepList ?? AskStepList()
+        if stepList == nil {
+            rootView.addSubview(list.surface)
+            stepList = list
+        }
+        list.update(steps)
+        if panel.isVisible {
+            layoutOverlay()
+        } else {
+            show()
         }
     }
 

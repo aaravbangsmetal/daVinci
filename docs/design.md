@@ -956,6 +956,7 @@ Tokens `DesignTokens.Ask` (P20.2) for the Ask talk key and partial speech.
 | `Ask.cardButtonSpacing` | `Space.m` (8) | gap between native card buttons |
 | `Ask.cardCornerRadius` | `Radius.overlay` (12) | first-run card glass corner |
 | `Ask.statusSymbol` | 14 | menu-bar status item glyph point size |
+| `Ask.stepListRows` | 8 | maximum rows visible beside the companion |
 | `Ask.recentRunsLimit` | 5 | recent runs kept in the status item menu |
 | `Ask.levelFloor` | 0.005 | microphone level below which the meter reads as silence |
 | `Ask.modelSheetWidth` | 420 | the searchable model picker sheet's width |
@@ -976,6 +977,14 @@ app), recent runs and `Ask daVinci Settings…`. **First-run cards** are
 with Return and Esc equivalents, at `Ask.cardWidth`, `Ask.cardPadding`,
 `Ask.cardSpacing` and `Ask.cardCornerRadius`. Confirmations are P21.7's fixed
 `AskCard` confirmation card and are never restyled.
+
+With `ask.showSteps` enabled, a click-through `GlassSurface` beside the
+companion shows each step as it starts and updates its symbol and result in
+place. Labels use action names and omit arguments, typed text and commands.
+Long runs show the newest `Ask.stepListRows` with a count. The status menu
+retains the full list. The surface stays inside the display's visible frame
+and remains for `Companion.bubbleBase` seconds after completion. Stop,
+a new request or disabling the setting dismisses it immediately.
 
 ### Companion
 
