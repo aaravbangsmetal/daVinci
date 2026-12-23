@@ -190,9 +190,12 @@ first change to a file leaves a `.bak` copy beside it.
 Settings › Agents has one toggle, "Set up agents automatically" (default on,
 `agents.autoSetup`), and keeps a Set Up button per harness. With the toggle on,
 the app sets up every installed harness that is not current when it starts and
-on each activation, off the main thread. When `DAVINCI_SOCKET` is absent,
-`davinci mcp` finds the running profile from the app bundle's `LSEnvironment`,
-a live release or dev profile socket, or the release default.
+on each activation, off the main thread. Automatic setup runs in the release
+and standard dev profiles; a custom `DAVINCI_STATE_DIR` (tests, batch and other
+isolated profiles) never writes the person's real agent configs. When
+`DAVINCI_SOCKET` is absent, `davinci mcp` finds the running profile from the
+app bundle's `LSEnvironment`, a live release or dev profile socket, or the
+release default.
 
 ### Consent and safety
 

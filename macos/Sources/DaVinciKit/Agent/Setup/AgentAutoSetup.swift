@@ -116,9 +116,24 @@ public final class AgentAutoSetup: NSObject {
         }.value
     }
 
+    /// Automatic setup edits the person's agent configs, so a custom
+    /// `DAVINCI_STATE_DIR` (tests, batch and other isolated profiles) never
+    /// reaches the real home. The release and standard dev profiles do.
+    public nonisolated static func allowsAutomaticSetup(
+        home: URL,
+        environment: [String: String]
+    ) -> Bool {
+        guard let state = environment["DAVINCI_STATE_DIR"], !state.isEmpty else { return true }
+        let statePath = URL(fileURLWithPath: state).standardizedFileURL.path
+        let support = home.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let release = support.appendingPathComponent("daVinci").standardizedFileURL.path
+        let dev = support.appendingPathComponent("daVinci Dev").standardizedFileURL.path
+        return statePath == release || statePath == dev
+    }
+
     /// Pure planning step: resolves the bundled CLI and skill and returns the
     /// installed harnesses that need setup. Nil when the app has no bundled
-    /// CLI or skill to install.
+    /// CLI or skill to install, or when this is an isolated profile.
     public nonisolated static func makePlan(
         cliPath: String? = nil,
         skillURL: URL? = nil,
@@ -126,6 +141,7 @@ public final class AgentAutoSetup: NSObject {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         commands: [String: String]
     ) -> Plan? {
+        guard allowsAutomaticSetup(home: home, environment: environment) else { return nil }
         guard let resolvedCLI = cliPath ?? SetupStatusReader.bundledCLIPath() else { return nil }
         let skillData: Data?
         if let skillURL {

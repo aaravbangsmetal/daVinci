@@ -250,6 +250,32 @@ enum SetupChecks {
             moved?.harnesses == ["claude", "codex"]
         )
 
+        // Isolated profiles never touch the person's agent configs.
+        var isolatedEnvironment = environment
+        isolatedEnvironment["DAVINCI_STATE_DIR"] = base.appendingPathComponent("batch/state").path
+        check(
+            "setup: a custom state profile never runs automatic setup",
+            AgentAutoSetup.makePlan(
+                cliPath: cli,
+                skillURL: skill,
+                home: home,
+                environment: isolatedEnvironment,
+                commands: commands
+            ) == nil
+        )
+        isolatedEnvironment["DAVINCI_STATE_DIR"] = home
+            .appendingPathComponent("Library/Application Support/daVinci Dev").path
+        check(
+            "setup: the standard dev profile allows automatic setup",
+            AgentAutoSetup.makePlan(
+                cliPath: cli,
+                skillURL: skill,
+                home: home,
+                environment: isolatedEnvironment,
+                commands: commands
+            ) != nil
+        )
+
         // The runner is called once per harness that needs setup, with the new CLI path.
         let calls = AutoSetupCalls()
         let auto = AgentAutoSetup(
