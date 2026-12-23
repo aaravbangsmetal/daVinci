@@ -186,7 +186,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
                 + ShortcutAction.allCases.map(\.title)
         case .notifications: [
             "toast", "position", "alerts", "activity", "progress", "badge",
-            "dock", "sound", "volume", "working", "failed", "done",
+            "dock", "sound", "volume", "working", "needs attention", "failed", "done",
             "permission", "system",
         ]
         case .ask: ["ask", "davinci", "voice", "talk", "speech", "brain", "preview"]
