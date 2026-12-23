@@ -25,11 +25,8 @@ public final class AgentWindowRegistry {
     public var reloadConfiguration: () -> Void = {}
 
     /// The app's machine controller, for the `machine.*` endpoint methods.
-    /// The command palette source is the controller the delegate installs; tests
-    /// replace this directly.
-    public var machineController: () -> MachineWorkspaceController? = {
-        FinderPanelController.shared.source as? MachineWorkspaceController
-    }
+    /// The app delegate installs it; tests replace this directly.
+    public var machineController: () -> MachineWorkspaceController? = { nil }
 
     public init() {}
 

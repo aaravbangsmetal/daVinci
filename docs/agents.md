@@ -222,7 +222,7 @@ Every call has an effect class. The gate is applied where calls arrive: in the a
 | `change` | new, split, rename, move, open, `config.set` | free and undoable; a setting change keeps its previous value for undo |
 | `input` | `pane.send` | free into panes the agent created in this session; any other pane needs one approval per pane per session, because typing runs programs |
 | `destructive` | close a pane whose program isn't a shell at its prompt | allowed with the normal 30-second undo, and the toast names the agent |
-| needs a person | Stop Everything (`server.stop`), quit, add or remove a remote machine, change what history is saved | always confirmed by a click or ⌘Return |
+| needs a person | Stop Everything (`server.stop`), quit, connect to or open a pane on a remote machine, change what history is saved | always confirmed by a click or ⌘Return. Saving or removing a host entry is an undoable change |
 
 - **Visible.** While an agent acts, the window shows which agent it is and what it's doing, highlights the pane it targets, and offers Stop. Stop cancels pending calls and the agent's current turn.
 - **Recorded, without content.** A bounded local log keeps the action, its target IDs, the result and timings. It never holds terminal text, typed input, environment values or tokens (rule 9).

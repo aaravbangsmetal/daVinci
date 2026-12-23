@@ -1,11 +1,13 @@
 import AppKit
 @testable import DaVinciKit
 import Foundation
+@testable import Workspace
 
 @MainActor
 enum McpChecks {
     static func run(_ check: (String, Bool) -> Void) {
         routerChecks(check)
+        layoutChecks(check)
         machineChecks(check)
         consentChecks(check)
     }
@@ -82,6 +84,23 @@ enum McpChecks {
         } else {
             check("mcp: davinci_actions returns each action's arguments schema", false)
         }
+    }
+
+    private static func layoutChecks(_ check: (String, Bool) -> Void) {
+        let a = WorkspaceID(high: 0, low: 1)
+        let b = WorkspaceID(high: 0, low: 2)
+        let c = WorkspaceID(high: 0, low: 3)
+        var layout = SplitLayout(pane: a)
+        try? layout.split(a, direction: .right, newPane: b, splitID: WorkspaceID(high: 0, low: 10))
+        try? layout.split(b, direction: .down, newPane: c, splitID: WorkspaceID(high: 0, low: 11))
+        let original = layout.paneIDs
+        try? layout.swapPanes(a, c)
+        let swapped = layout.paneIDs == [c, b, a]
+        try? layout.movePane(c, beside: b, direction: .right)
+        let moved = layout.paneIDs.count == original.count
+            && layout.contains(a) && layout.contains(b) && layout.contains(c)
+            && layout.focus == c
+        check("mcp: pane swap and move rearrange the split layout", swapped && moved)
     }
 
     private static func machineChecks(_ check: (String, Bool) -> Void) {
