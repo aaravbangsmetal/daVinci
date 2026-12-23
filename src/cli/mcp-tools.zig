@@ -1126,15 +1126,9 @@ fn toolOpen(state: *Call) ![]u8 {
         defer state.env.allocator.free(params);
         break :blk try state.daemonCall(&client, .@"window.create", params);
     };
-    if (parseJson(state.env.allocator, json)) |parsed| {
-        defer parsed.deinit();
-        if (objectField(parsed.value)) |object| {
-            if (stringField(object, "pane_id")) |pane_id| {
-                var p = [_][]const u8{pane_id};
-                state.syncApp(p[0..], null, null);
-            }
-        }
-    } else |_| {}
+    // Browser panes are not part of the terminal tab mirror; refresh the
+    // app without waiting for a terminal pane ID to appear.
+    state.syncApp(&.{}, null, null);
     return json;
 }
 

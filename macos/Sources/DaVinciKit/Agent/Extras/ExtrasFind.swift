@@ -49,13 +49,30 @@ struct UIFindHandler: AgentHandler {
         else {
             throw AgentError(code: "not_found", message: "no such pane")
         }
-        let lines = view.findContentLines()
-        let version = view.findContentVersion
-        let outcome = await AgentPaneFinder.find(
+        var lines = view.findContentLines()
+        var version = view.findContentVersion
+        var outcome = await AgentPaneFinder.find(
             lines: lines,
             version: version,
             query: query
         )
+        // The app mirror can lag the daemon by a frame right after output; a
+        // fresh frame updates the version, so wait briefly before reporting no
+        // match.
+        var waited = 0
+        while outcome.matches == 0, waited < 250 {
+            try? await Task.sleep(for: .milliseconds(25))
+            waited += 25
+            let nextVersion = view.findContentVersion
+            guard nextVersion != version else { continue }
+            version = nextVersion
+            lines = view.findContentLines()
+            outcome = await AgentPaneFinder.find(
+                lines: lines,
+                version: version,
+                query: query
+            )
+        }
         var result: [String: JSONValue] = ["matches": .number(Double(outcome.matches))]
         if let current = outcome.current {
             result["current"] = .number(Double(current))
