@@ -544,6 +544,14 @@ test "setup finds the bundled skill beside the CLI" {
     if (std.Io.Dir.cwd().statFile(testing.io, written, .{})) |_| {
         return error.TestUnexpectedResult;
     } else |_| {}
+
+    // --apply installs the bundled skill into the temporary home.
+    try testing.expectEqual(exit_ok, runWith(testing.allocator, &.{ "codex", "--apply" }, base_options));
+    const installed = try std.fs.path.join(testing.allocator, &.{ base, ".codex", "skills", "davinci", "SKILL.md" });
+    defer testing.allocator.free(installed);
+    const installed_text = try std.Io.Dir.cwd().readFileAlloc(testing.io, installed, testing.allocator, .limited(1024));
+    defer testing.allocator.free(installed_text);
+    try testing.expectEqualStrings("---\nname: davinci\ndescription: bundled\n---\n", installed_text);
 }
 
 test "setup claude fallback writes a user-scope entry in a temp home" {
