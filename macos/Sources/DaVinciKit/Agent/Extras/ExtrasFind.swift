@@ -49,29 +49,34 @@ struct UIFindHandler: AgentHandler {
         else {
             throw AgentError(code: "not_found", message: "no such pane")
         }
-        var lines = view.findContentLines()
-        var version = view.findContentVersion
+        let version = view.findContentVersion
         var outcome = await AgentPaneFinder.find(
-            lines: lines,
+            lines: view.findContentLines(),
             version: version,
             query: query
         )
-        // The app mirror can lag the daemon by a frame right after output; a
-        // fresh frame updates the version, so wait briefly before reporting no
-        // match.
-        var waited = 0
-        while outcome.matches == 0, waited < 250 {
-            try? await Task.sleep(for: .milliseconds(25))
-            waited += 25
-            let nextVersion = view.findContentVersion
-            guard nextVersion != version else { continue }
-            version = nextVersion
-            lines = view.findContentLines()
-            outcome = await AgentPaneFinder.find(
-                lines: lines,
-                version: version,
-                query: query
-            )
+        if outcome.matches == 0, !query.isEmpty {
+            // The app mirror can lag the daemon by a frame while a window is
+            // occluded or just after output. Fall back to the daemon's screen.
+            let params = try JSONSerialization.data(withJSONObject: [
+                "pane_id": pane, "source": "screen",
+            ])
+            if let data = try? await host.session.agentRequest(
+                method: "pane.read",
+                paramsJSON: params
+            ),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let text = object["text"] as? String
+            {
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                    .enumerated()
+                    .map { FindLine(id: LineID(UInt64($0.offset + 1)), text: String($0.element)) }
+                outcome = await AgentPaneFinder.find(
+                    lines: lines,
+                    version: version &+ 1,
+                    query: query
+                )
+            }
         }
         var result: [String: JSONValue] = ["matches": .number(Double(outcome.matches))]
         if let current = outcome.current {
