@@ -24,6 +24,13 @@ public final class AgentWindowRegistry {
     /// The app delegate wires this to `ConfigStore.reload()`.
     public var reloadConfiguration: () -> Void = {}
 
+    /// The app's machine controller, for the `machine.*` endpoint methods.
+    /// The command palette source is the controller the delegate installs; tests
+    /// replace this directly.
+    public var machineController: () -> MachineWorkspaceController? = {
+        FinderPanelController.shared.source as? MachineWorkspaceController
+    }
+
     public init() {}
 
     public func register(session: TerminalWindowSession, window: NSWindow) {
