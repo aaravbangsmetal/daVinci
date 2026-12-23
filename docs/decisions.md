@@ -2718,6 +2718,8 @@ built. If it is added later:
 
 ## D103 — The bundle's CLI and skill reach every pane and every agent
 
+## D104 — The bundle's CLI and skill reach every pane and every agent
+
 **Accepted 2026-12-22.** Agents running in daVinci panes must find daVinci's CLI and skill instead of another terminal app's tools.
 
 - **Pane PATH.** When `davincid` runs from an app bundle, `login-shell.zig` resolves `../Resources/bin` beside its real executable path and appends it to the pane's `PATH` after launchd's default path. A `davinci` the person installed earlier still wins after `path_helper` and their rc files. `DAVINCI_CLI` names the absolute bundle CLI path so skills and scripts work even when a user rc rewrites `PATH`. If a user rc resets `PATH` completely, `davinci.zsh` appends the bundle directory only when it is absent.
