@@ -9,11 +9,13 @@ public enum CodexBrainPane {
         public let windowID: String
         public let paneID: String
         public let cwd: String
+        public let revision: UInt64
 
-        public init(windowID: String, paneID: String, cwd: String) {
+        public init(windowID: String, paneID: String, cwd: String, revision: UInt64 = 0) {
             self.windowID = windowID
             self.paneID = paneID
             self.cwd = cwd
+            self.revision = revision
         }
     }
 
@@ -57,13 +59,30 @@ public enum CodexBrainPane {
             created["tab_title"] = AskBrain.windowTitle
             let result = try client.request(method: "window.create", params: created)
             guard let windowID = result["window_id"] as? String,
-                  let paneID = result["pane_id"] as? String
+                  let paneID = result["pane_id"] as? String,
+                  let revision = (result["revision"] as? NSNumber)?.uint64Value
             else { throw PaneError.invalidReply }
             _ = try client.request(
                 method: "pane.send",
                 params: ["pane_id": paneID, "text": command + "\n"]
             )
-            return Started(windowID: windowID, paneID: paneID, cwd: folder)
+            return Started(windowID: windowID, paneID: paneID, cwd: folder, revision: revision)
+        }.value
+    }
+
+    /// Closes the hidden relay window created by `start`.
+    public static func stop(
+        _ started: Started,
+        socketPath: String = TerminalDaemonLocator.selectedSocketPath()
+    ) async {
+        await Task.detached(priority: .utility) {
+            guard let client = try? DavinciClient(onWake: {}) else { return }
+            guard (try? client.connect(socketPath: socketPath)) != nil else { return }
+            guard (try? client.request(
+                method: "window.close",
+                params: ["window_id": started.windowID, "expected_revision": started.revision]
+            )) != nil else { return }
+            try? FileManager.default.removeItem(atPath: started.cwd)
         }.value
     }
 }

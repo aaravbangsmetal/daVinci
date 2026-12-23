@@ -261,6 +261,72 @@ enum AgentEndpointChecks {
         )
         client.close()
 
+        let relayInbox = CodexRelayBridge.shared.makeInbox()
+        let relay = AgentTestClient(path: endpointSocket.path)
+        guard relay?.handshake(clientKind: "brain") != nil,
+              let relay
+        else {
+            check("agent endpoint: brain relay connects", false)
+            return
+        }
+        AppEndpoint.sendBrainWrite("initialize\n")
+        let brainWrite = relay.readFrame()
+        let brainWriteObject = brainWrite.flatMap { try? AgentJSON.parseObject($0.payload) }
+        let brainWriteID = brainWriteObject?["request_id"]?.numberValue
+        let brainWriteOK = brainWrite?.type == 3
+            && brainWriteObject?["method"]?.stringValue == "brain.write"
+            && brainWriteObject?["params"]?["line"]?.stringValue == "initialize\n"
+        if let brainWriteID {
+            let response = JSONValue.object([
+                "request_id": .number(brainWriteID),
+                "result": .object([:]),
+            ])
+            _ = relay.sendFrame(type: 4, payload: AgentJSON.encode(response))
+        }
+        let line = JSONValue.object(["kind": .string("brain.line"), "line": .string("do split-right\n")])
+        _ = relay.sendFrame(type: 5, payload: AgentJSON.encode(line))
+        let relayedLine = runMainTask(timeout: 2) {
+            for await value in relayInbox { return value }
+            return nil
+        }
+        check(
+            "agent endpoint: brain relay exchanges write requests and line events",
+            brainWriteOK && relayedLine == "do split-right\n"
+        )
+        relay.close()
+        CodexRelayBridge.shared.close()
+
+        let reconnectedInbox = CodexRelayBridge.shared.makeInbox()
+        let reconnectedRelay = AgentTestClient(path: endpointSocket.path)
+        guard reconnectedRelay?.handshake(clientKind: "brain") != nil,
+              let reconnectedRelay
+        else {
+            check("agent endpoint: brain relay reconnects", false)
+            return
+        }
+        AppEndpoint.sendBrainWrite("thread/start\n")
+        let reconnectedWrite = reconnectedRelay.readFrame()
+        let reconnectedRequest = reconnectedWrite.flatMap { try? AgentJSON.parseObject($0.payload) }
+        let reconnectWriteOK = reconnectedWrite?.type == 3
+            && reconnectedRequest?["method"]?.stringValue == "brain.write"
+        _ = reconnectedRelay.sendFrame(
+            type: 5,
+            payload: AgentJSON.encode(.object([
+                "kind": .string("brain.line"),
+                "line": .string("done \"reconnected\"\n"),
+            ]))
+        )
+        let reconnectLine = runMainTask(timeout: 2) {
+            for await value in reconnectedInbox { return value }
+            return nil
+        }
+        check(
+            "agent endpoint: a reconnected brain relay can exchange lines",
+            reconnectWriteOK && reconnectLine == "done \"reconnected\"\n"
+        )
+        reconnectedRelay.close()
+        CodexRelayBridge.shared.close()
+
         // Invalid handshakes close without a protocol error frame.
         for (name, versions) in [("unsupported version", [1]), ("empty versions", [])] {
             let bad = AgentTestClient(path: endpointSocket.path)
