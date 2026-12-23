@@ -10,6 +10,7 @@ const protocol = @import("protocol");
 const connection = @import("connection.zig");
 
 pub const default_timeout_ms: u64 = 10 * std.time.ms_per_s;
+pub const consent_timeout_ms: u64 = 65 * std.time.ms_per_s;
 
 pub const Error = error{
     AppNotRunning,
@@ -46,11 +47,13 @@ pub const AppConnection = struct {
     app_build: []u8 = &.{},
     last_code: ?[]u8 = null,
     last_message: ?[]u8 = null,
+    last_reason: ?[]u8 = null,
 
     pub fn deinit(self: *AppConnection) void {
         if (self.app_build.len != 0) self.allocator.free(self.app_build);
         if (self.last_code) |code| self.allocator.free(code);
         if (self.last_message) |message| self.allocator.free(message);
+        if (self.last_reason) |reason| self.allocator.free(reason);
         self.decoder.deinit(self.allocator);
         self.input.deinit(self.allocator);
         self.stream.close();
@@ -65,6 +68,19 @@ pub const AppConnection = struct {
     /// The error message from the last failed call.
     pub fn lastErrorMessage(self: *const AppConnection) []const u8 {
         return self.last_message orelse "";
+    }
+
+    /// The optional consent/denial reason from the last failed call.
+    pub fn lastErrorReason(self: *const AppConnection) []const u8 {
+        return self.last_reason orelse "";
+    }
+
+    /// Sends one app method with an explicit per-call timeout in milliseconds.
+    pub fn callWithTimeout(self: *AppConnection, method: []const u8, params_json: []const u8, timeout_ms: u64) Error![]u8 {
+        const previous = self.timeout_ms;
+        self.timeout_ms = timeout_ms;
+        defer self.timeout_ms = previous;
+        return self.call(method, params_json);
     }
 
     /// Sends one app method and returns its result object as JSON. The caller
@@ -140,25 +156,34 @@ pub const AppConnection = struct {
         const code_value = error_value.object.get("code") orelse return error.Protocol;
         const message_value = error_value.object.get("message") orelse return error.Protocol;
         if (code_value != .string or code_value.string.len == 0 or message_value != .string) return error.Protocol;
+        const reason_text: ?[]const u8 = if (error_value.object.get("reason")) |reason_value|
+            if (reason_value == .string and reason_value.string.len != 0) reason_value.string else null
+        else
+            null;
 
-        self.setLastError(code_value.string, message_value.string) catch return error.OutOfMemory;
+        self.setLastError(code_value.string, message_value.string, reason_text) catch return error.OutOfMemory;
         return errorForCode(code_value.string);
     }
 
-    fn setLastError(self: *AppConnection, code: []const u8, message: []const u8) !void {
+    fn setLastError(self: *AppConnection, code: []const u8, message: []const u8, reason: ?[]const u8) !void {
         self.clearLastError();
         const owned_code = try self.allocator.dupe(u8, code);
         errdefer self.allocator.free(owned_code);
         const owned_message = try self.allocator.dupe(u8, message);
+        errdefer self.allocator.free(owned_message);
+        const owned_reason = if (reason) |text| try self.allocator.dupe(u8, text) else null;
         self.last_code = owned_code;
         self.last_message = owned_message;
+        self.last_reason = owned_reason;
     }
 
     fn clearLastError(self: *AppConnection) void {
         if (self.last_code) |code| self.allocator.free(code);
         if (self.last_message) |message| self.allocator.free(message);
+        if (self.last_reason) |reason| self.allocator.free(reason);
         self.last_code = null;
         self.last_message = null;
+        self.last_reason = null;
     }
 
     fn writeFrame(self: *AppConnection, message_type: protocol.MessageType, payload: []const u8) Error!void {
@@ -264,6 +289,10 @@ pub fn init(
         self.stream.close();
     }
 
+    var pane_buf: [32]u8 = undefined;
+    const valid_pane: ?[]const u8 = if (pane) |raw| normalizePaneId(&pane_buf, raw) else null;
+    const valid_agent: ?[]const u8 = if (agent_name) |raw| sanitizeAgentName(raw) else null;
+
     const Hello = struct {
         versions: []const u32,
         client_kind: []const u8,
@@ -273,8 +302,8 @@ pub fn init(
     const hello = std.json.Stringify.valueAlloc(allocator, Hello{
         .versions = &.{0},
         .client_kind = @tagName(kind),
-        .agent_name = agent_name,
-        .pane = pane,
+        .agent_name = valid_agent,
+        .pane = valid_pane,
     }, .{ .emit_null_optional_fields = false }) catch return error.OutOfMemory;
     defer allocator.free(hello);
     try self.writeFrame(.hello, hello);
@@ -292,6 +321,23 @@ pub fn init(
         self.app_build = allocator.dupe(u8, build.string) catch return error.OutOfMemory;
     }
     return self;
+}
+
+fn sanitizeAgentName(raw: []const u8) ?[]const u8 {
+    if (raw.len == 0 or raw.len > 128) return null;
+    for (raw) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return null;
+    }
+    return raw;
+}
+
+fn normalizePaneId(out: *[32]u8, raw: []const u8) ?[]const u8 {
+    if (raw.len != 32) return null;
+    for (raw, 0..) |byte, index| {
+        if (!std.ascii.isHex(byte)) return null;
+        out[index] = std.ascii.toLower(byte);
+    }
+    return out[0..32];
 }
 
 /// The app endpoint's socket path: `DAVINCI_APP_SOCKET`, else `app.sock`
@@ -450,7 +496,7 @@ fn remainingMs(deadline: u64) u64 {
 pub const FakeApp = struct {
     pub const Reply = union(enum) {
         result: []const u8,
-        failure: struct { code: []const u8, message: []const u8 },
+        failure: struct { code: []const u8, message: []const u8, reason: ?[]const u8 = null },
     };
 
     pub const Step = struct {
@@ -571,7 +617,7 @@ pub const FakeApp = struct {
                 }
                 switch (step.reply) {
                     .result => |json| try self.queueResult(id, json),
-                    .failure => |failure| try self.queueError(id, failure.code, failure.message),
+                    .failure => |failure| try self.queueError(id, failure.code, failure.message, failure.reason),
                 }
             },
             else => {},
@@ -588,12 +634,20 @@ pub const FakeApp = struct {
         try self.queueFrame(.response, payload);
     }
 
-    fn queueError(self: *FakeApp, request_id: u64, code: []const u8, message: []const u8) !void {
-        const payload = try std.fmt.allocPrint(
-            self.allocator,
-            "{{\"request_id\":{d},\"error\":{{\"code\":\"{s}\",\"message\":\"{s}\"}}}}",
-            .{ request_id, code, message },
-        );
+    fn queueError(self: *FakeApp, request_id: u64, code: []const u8, message: []const u8, reason: ?[]const u8) !void {
+        const ErrBody = struct {
+            code: []const u8,
+            message: []const u8,
+            reason: ?[]const u8 = null,
+        };
+        const Payload = struct {
+            request_id: u64,
+            @"error": ErrBody,
+        };
+        const payload = try std.json.Stringify.valueAlloc(self.allocator, Payload{
+            .request_id = request_id,
+            .@"error" = .{ .code = code, .message = message, .reason = reason },
+        }, .{ .emit_null_optional_fields = false });
         defer self.allocator.free(payload);
         try self.queueFrame(.response, payload);
     }
@@ -674,4 +728,28 @@ test "bad params are rejected before writing a frame" {
     defer conn.deinit();
     try testing.expectError(error.InvalidParams, conn.call("app.ping", "[]"));
     try testing.expectEqual(@as(usize, 0), fake.calls.items.len);
+}
+
+test "hello sends agent_name and lowercased pane and captures error reason" {
+    const steps = [_]FakeApp.Step{
+        .{ .method = "consent.input", .reply = .{ .failure = .{
+            .code = "denied",
+            .message = "The consent gate refused this call.",
+            .reason = "needs_grant",
+        } } },
+    };
+    var fake = FakeApp.init(testing.allocator, &steps);
+    defer fake.deinit();
+    var conn = try init(testing.allocator, fake.stream(), .mcp, "codex", "111111111111111111111111111111AB");
+    defer conn.deinit();
+
+    try testing.expect(fake.hello_payload != null);
+    try testing.expect(std.mem.indexOf(u8, fake.hello_payload.?, "\"client_kind\":\"mcp\"") != null);
+    try testing.expect(std.mem.indexOf(u8, fake.hello_payload.?, "\"agent_name\":\"codex\"") != null);
+    try testing.expect(std.mem.indexOf(u8, fake.hello_payload.?, "\"pane\":\"111111111111111111111111111111ab\"") != null);
+
+    try testing.expectError(error.Denied, conn.callWithTimeout("consent.input", "{\"pane\":\"22222222222222222222222222222222\"}", consent_timeout_ms));
+    try testing.expectEqualStrings("denied", conn.lastErrorCode());
+    try testing.expectEqualStrings("needs_grant", conn.lastErrorReason());
+    try testing.expectEqual(default_timeout_ms, conn.timeout_ms);
 }

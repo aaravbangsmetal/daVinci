@@ -9,6 +9,43 @@ const worktree = @import("worktree.zig");
 const scripting = @import("scripting.zig");
 const key_mod = @import("key.zig");
 
+pub const CreatedPanes = struct {
+    allocator: std.mem.Allocator,
+    ids: std.ArrayList([32]u8) = .empty,
+
+    pub fn init(allocator: std.mem.Allocator) CreatedPanes {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *CreatedPanes) void {
+        self.ids.deinit(self.allocator);
+    }
+
+    pub fn add(self: *CreatedPanes, raw: []const u8) void {
+        const normalized = normalizePaneId(raw) orelse return;
+        if (self.contains(&normalized)) return;
+        self.ids.append(self.allocator, normalized) catch {};
+    }
+
+    pub fn contains(self: *const CreatedPanes, pane_id: []const u8) bool {
+        const normalized = normalizePaneId(pane_id) orelse return false;
+        for (self.ids.items) |entry| {
+            if (std.mem.eql(u8, &entry, &normalized)) return true;
+        }
+        return false;
+    }
+};
+
+fn normalizePaneId(raw: []const u8) ?[32]u8 {
+    if (raw.len != 32) return null;
+    var out: [32]u8 = undefined;
+    for (raw, 0..) |byte, index| {
+        if (!std.ascii.isHex(byte)) return null;
+        out[index] = std.ascii.toLower(byte);
+    }
+    return out;
+}
+
 pub const Env = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -16,6 +53,8 @@ pub const Env = struct {
     app: ?*app_endpoint.AppConnection = null,
     /// The caller's pane from DAVINCI_PANE, used for "here" defaults.
     pane: ?[]const u8 = null,
+    /// Panes created in this MCP session; input into them needs no prompt.
+    created_panes: ?*CreatedPanes = null,
 };
 
 pub const Catalog = struct {
@@ -34,6 +73,7 @@ const Call = struct {
     args: std.json.ObjectMap,
     last_code: []const u8 = "error",
     last_message: []const u8 = "",
+    last_reason: ?[]const u8 = null,
 
     fn fail(self: *Call, code: []const u8, text: []const u8) error{CallFailed} {
         self.last_code = code;
@@ -92,14 +132,62 @@ const Call = struct {
 
     fn appCall(self: *Call, method: []const u8, params: []const u8) ![]u8 {
         const conn = self.env.app orelse return self.fail("app_not_running", "the app is not running");
-        return conn.call(method, params) catch |failure| {
+        return self.appCallWithTimeout(method, params, conn.timeout_ms);
+    }
+
+    fn appCallWithTimeout(self: *Call, method: []const u8, params: []const u8, timeout_ms: u64) ![]u8 {
+        const conn = self.env.app orelse return self.fail("app_not_running", "the app is not running");
+        return conn.callWithTimeout(method, params, timeout_ms) catch |failure| {
             const code = conn.lastErrorCode();
             const text = conn.lastErrorMessage();
+            const reason = conn.lastErrorReason();
+            self.last_reason = if (reason.len != 0) reason else null;
             return self.fail(
                 if (code.len != 0) code else @errorName(failure),
                 if (text.len != 0) text else "the app returned an error",
             );
         };
+    }
+
+    fn ownsOrCreatedPane(self: *const Call, pane_id: []const u8) bool {
+        const target = normalizePaneId(pane_id) orelse return false;
+        if (self.env.pane) |own| {
+            if (normalizePaneId(own)) |normalized_own| {
+                if (std.mem.eql(u8, &target, &normalized_own)) return true;
+            }
+        }
+        if (self.env.created_panes) |created| {
+            if (created.contains(&target)) return true;
+        }
+        return false;
+    }
+
+    fn recordCreatedPane(self: *Call, pane_id: []const u8) void {
+        if (self.env.created_panes) |created| {
+            created.add(pane_id);
+        }
+    }
+
+    fn requireInputConsent(self: *Call, pane_id: []const u8) !void {
+        const normalized = normalizePaneId(pane_id) orelse
+            return self.fail("invalid_params", "a pane ID must be 32 hexadecimal digits");
+        if (self.ownsOrCreatedPane(&normalized)) return;
+
+        const Params = struct { pane: []const u8 };
+        const params = try std.json.Stringify.valueAlloc(self.env.allocator, Params{ .pane = &normalized }, .{});
+        defer self.env.allocator.free(params);
+        const result = try self.appCallWithTimeout("consent.input", params, app_endpoint.consent_timeout_ms);
+        defer self.env.allocator.free(result);
+        const parsed = parseJson(self.env.allocator, result) catch
+            return self.fail("error", "the app returned an invalid consent reply");
+        defer parsed.deinit();
+        const object = objectField(parsed.value) orelse
+            return self.fail("error", "the app returned an invalid consent reply");
+        const granted = object.get("granted") orelse
+            return self.fail("error", "the app returned an invalid consent reply");
+        if (granted != .bool or !granted.bool) {
+            return self.fail("denied", "the consent gate refused this call");
+        }
     }
 
     fn resolvePane(self: *Call, client: *connection.Client, prefix: ?[]const u8) ![]u8 {
@@ -163,30 +251,30 @@ fn objectField(value: std.json.Value) ?std.json.ObjectMap {
     };
 }
 
-fn failureResult(allocator: std.mem.Allocator, code: []const u8, text: []const u8) ToolResult {
+fn failureResult(allocator: std.mem.Allocator, code: []const u8, reason: ?[]const u8, text: []const u8) ToolResult {
     const Payload = struct {
-        @"error": struct { code: []const u8, message: []const u8 },
+        @"error": struct { code: []const u8, message: []const u8, reason: ?[]const u8 = null },
     };
     const json = std.json.Stringify.valueAlloc(allocator, Payload{
-        .@"error" = .{ .code = code, .message = text },
-    }, .{}) catch allocator.dupe(u8, "{\"error\":{\"code\":\"internal\",\"message\":\"out of memory\"}}") catch unreachable;
+        .@"error" = .{ .code = code, .message = text, .reason = reason },
+    }, .{ .emit_null_optional_fields = false }) catch allocator.dupe(u8, "{\"error\":{\"code\":\"internal\",\"message\":\"out of memory\"}}") catch unreachable;
     return .{ .json = json, .is_error = true };
 }
 
 /// Runs one tool. `arguments_json` is the MCP `arguments` object (or `{}`).
 pub fn call(env: Env, tool: []const u8, arguments_json: []const u8) ToolResult {
     const parsed = parseJson(env.allocator, arguments_json) catch {
-        return failureResult(env.allocator, "invalid_params", "arguments must be a JSON object");
+        return failureResult(env.allocator, "invalid_params", null, "arguments must be a JSON object");
     };
     defer parsed.deinit();
     const args = objectField(parsed.value) orelse {
-        return failureResult(env.allocator, "invalid_params", "arguments must be a JSON object");
+        return failureResult(env.allocator, "invalid_params", null, "arguments must be a JSON object");
     };
     var state: Call = .{ .env = env, .args = args };
     const json = dispatch(&state, tool) catch |failure| {
         const code = state.last_code;
         const text = if (state.last_message.len != 0) state.last_message else @errorName(failure);
-        return failureResult(env.allocator, code, text);
+        return failureResult(env.allocator, code, state.last_reason, text);
     };
     return .{ .json = json, .is_error = false };
 }
@@ -392,16 +480,19 @@ fn toolPaneOp(state: *Call, op: []const u8) ![]u8 {
         }, .{ .emit_null_optional_fields = false });
         defer state.env.allocator.free(params);
         const json = try state.daemonCall(&client, .@"window.create", params);
-        if (state.stringArg("command")) |command| {
-            const parsed = try parseJson(state.env.allocator, json);
+        errdefer state.env.allocator.free(json);
+        if (parseJson(state.env.allocator, json)) |parsed| {
             defer parsed.deinit();
             if (objectField(parsed.value)) |object| {
                 if (stringField(object, "pane_id")) |pane_id| {
-                    try state.sendText(&client, pane_id, command);
-                    try state.sendEnter(&client, pane_id);
+                    state.recordCreatedPane(pane_id);
+                    if (state.stringArg("command")) |command| {
+                        try state.sendText(&client, pane_id, command);
+                        try state.sendEnter(&client, pane_id);
+                    }
                 }
             }
-        }
+        } else |_| {}
         return json;
     }
     if (std.mem.eql(u8, op, "split")) {
@@ -421,16 +512,19 @@ fn toolPaneOp(state: *Call, op: []const u8) ![]u8 {
         }, .{ .emit_null_optional_fields = false });
         defer state.env.allocator.free(params);
         const json = try state.daemonCall(&client, .@"pane.split", params);
-        if (state.stringArg("command")) |command| {
-            const parsed = try parseJson(state.env.allocator, json);
+        errdefer state.env.allocator.free(json);
+        if (parseJson(state.env.allocator, json)) |parsed| {
             defer parsed.deinit();
             if (objectField(parsed.value)) |object| {
                 if (stringField(object, "pane_id")) |new_pane| {
-                    try state.sendText(&client, new_pane, command);
-                    try state.sendEnter(&client, new_pane);
+                    state.recordCreatedPane(new_pane);
+                    if (state.stringArg("command")) |command| {
+                        try state.sendText(&client, new_pane, command);
+                        try state.sendEnter(&client, new_pane);
+                    }
                 }
             }
-        }
+        } else |_| {}
         return json;
     }
     if (std.mem.eql(u8, op, "close")) {
@@ -474,6 +568,7 @@ fn toolSend(state: *Call) ![]u8 {
     const key_text = state.stringArg("key");
     if (text == null and key_text == null) return state.fail("invalid_params", "davinci_send needs text or key");
     if (text != null and key_text != null) return state.fail("invalid_params", "davinci_send takes text or key, not both");
+    try state.requireInputConsent(pane_id);
     if (text) |value| {
         try state.sendText(&client, pane_id, value);
         if (state.boolArg("submit") orelse false) try state.sendEnter(&client, pane_id);
@@ -629,6 +724,7 @@ fn toolAgentSpawn(state: *Call) ![]u8 {
         );
     };
     defer spawned.deinit(state.env.allocator);
+    state.recordCreatedPane(spawned.pane_id);
 
     const Out = struct {
         pane_id: []const u8,
@@ -647,9 +743,18 @@ fn toolAgentSpawn(state: *Call) ![]u8 {
 fn toolAgentMessage(state: *Call) ![]u8 {
     const pane = state.stringArg("pane") orelse return state.fail("invalid_params", "davinci_agent_message needs a pane");
     const text = state.stringArg("text") orelse return state.fail("invalid_params", "davinci_agent_message needs text");
+    var resolved: ?[]u8 = null;
+    defer if (resolved) |id| state.env.allocator.free(id);
+    const target_pane: []const u8 = if (normalizePaneId(pane)) |_| pane else blk: {
+        var client = try state.daemon();
+        defer client.deinit();
+        resolved = try state.resolvePane(&client, pane);
+        break :blk resolved.?;
+    };
+    try state.requireInputConsent(target_pane);
     agents.configure(state.env.io, state.env.connector);
     var sent = agents.message(state.env.allocator, .{
-        .pane = pane,
+        .pane = target_pane,
         .text = text,
         .wait = state.boolArg("wait") orelse false,
         .timeout_ms = state.intArg("timeout_ms") orelse 120_000,
