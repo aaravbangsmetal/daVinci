@@ -16,45 +16,14 @@ public struct RemoteDaemonArtifact: Equatable, Sendable {
     }
 
     public static func load(from url: URL) throws -> RemoteDaemonArtifact {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue
-        else {
-            throw RemoteInstallError.artifactMissing
-        }
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let sizeNumber = attributes[.size] as? NSNumber,
-              sizeNumber.uint64Value > 0
-        else {
-            throw RemoteInstallError.artifactMissing
-        }
-        let size = sizeNumber.uint64Value
-        guard size <= UInt64(maxBytes) else { throw RemoteInstallError.artifactTooLarge }
-
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            throw RemoteInstallError.artifactUnreadable
-        }
-        guard data.count > 0, data.count <= maxBytes else {
-            throw RemoteInstallError.artifactTooLarge
-        }
-
+        let data = try readBoundedData(from: url)
         let architectures = try MachOArchitectureReader.read(data)
             .map(\.rawValue)
             .sorted()
         guard architectures.contains("arm64"), architectures.contains("x86_64") else {
             throw RemoteInstallError.notUniversal
         }
-
-        let digest = SHA256.hash(data: data)
-        let sha256 = digest.map { String(format: "%02x", $0) }.joined()
-        return RemoteDaemonArtifact(
-            data: data,
-            sha256: sha256,
-            architectures: architectures
-        )
+        return makeArtifact(data: data, architectures: architectures)
     }
 
     /// Loads and validates a single-architecture Linux ELF daemon image.
@@ -62,6 +31,15 @@ public struct RemoteDaemonArtifact: Equatable, Sendable {
         from url: URL,
         expectedArchitecture: String
     ) throws -> RemoteDaemonArtifact {
+        let data = try readBoundedData(from: url)
+        let arch = try ELFArchitectureReader.read(data)
+        guard arch.rawValue == expectedArchitecture else {
+            throw RemoteInstallError.architectureMismatch
+        }
+        return makeArtifact(data: data, architectures: [arch.rawValue])
+    }
+
+    private static func readBoundedData(from url: URL) throws -> Data {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
               !isDirectory.boolValue
@@ -74,8 +52,9 @@ public struct RemoteDaemonArtifact: Equatable, Sendable {
         else {
             throw RemoteInstallError.artifactMissing
         }
-        let size = sizeNumber.uint64Value
-        guard size <= UInt64(maxBytes) else { throw RemoteInstallError.artifactTooLarge }
+        guard sizeNumber.uint64Value <= UInt64(maxBytes) else {
+            throw RemoteInstallError.artifactTooLarge
+        }
 
         let data: Data
         do {
@@ -86,18 +65,16 @@ public struct RemoteDaemonArtifact: Equatable, Sendable {
         guard data.count > 0, data.count <= maxBytes else {
             throw RemoteInstallError.artifactTooLarge
         }
+        return data
+    }
 
-        let arch = try ELFArchitectureReader.read(data)
-        guard arch.rawValue == expectedArchitecture else {
-            throw RemoteInstallError.architectureMismatch
-        }
-
+    private static func makeArtifact(data: Data, architectures: [String]) -> RemoteDaemonArtifact {
         let digest = SHA256.hash(data: data)
         let sha256 = digest.map { String(format: "%02x", $0) }.joined()
         return RemoteDaemonArtifact(
             data: data,
             sha256: sha256,
-            architectures: [arch.rawValue]
+            architectures: architectures
         )
     }
 }
