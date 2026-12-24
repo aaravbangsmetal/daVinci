@@ -35,6 +35,9 @@ public final class ScreenTunnelCoordinator {
     private let launcher: any RemoteCommandLaunching
     private let ports: any LocalPortAllocating
     private var entries: [UUID: Entry] = [:]
+    // SIGTERM is asynchronous. Keep closing processes and their ports owned
+    // until exit so another pane cannot reserve a port still in flight.
+    private var terminating: [UUID: Entry] = [:]
 
     public init(
         launcher: any RemoteCommandLaunching = ProcessRemoteCommandLauncher(),
@@ -45,6 +48,7 @@ public final class ScreenTunnelCoordinator {
     }
 
     public var reservationCount: Int { entries.count }
+    public var terminatingCount: Int { terminating.count }
 
     /// Uses the same SSH host/configuration as the machine. The new process
     /// must not become a background process or attach to a shared master:
@@ -110,21 +114,30 @@ public final class ScreenTunnelCoordinator {
         let token = UUID()
         entries[pane] = Entry(token: token, reservation: reservation, process: process)
         process.onExit = { [weak self] status in
+            guard let self else { return }
+            // Closing a pane suppresses its failure callback, but retains its
+            // port until this exact process exits.
+            if self.terminating.removeValue(forKey: token) != nil { return }
             // An exit callback queued by an older process must not release a
             // new reservation for a pane that has since been reopened.
-            guard let self, self.entries[pane]?.token == token else { return }
+            guard self.entries[pane]?.token == token else { return }
             self.entries.removeValue(forKey: pane)
             onExit(status)
         }
         return reservation
     }
 
-    /// Clear ownership before terminating so a late callback cannot affect
-    /// another reservation. Repeated closes are harmless.
+    /// Detach the pane immediately, but preserve ownership of its local
+    /// port until the child exits. Repeated closes are harmless.
     public func close(pane: UUID) {
         guard let entry = entries.removeValue(forKey: pane) else { return }
-        entry.process.onExit = nil
+        terminating[entry.token] = entry
         entry.process.terminate()
+        // A fake launcher or an already exited child may finish synchronously.
+        if !entry.process.isRunning {
+            terminating.removeValue(forKey: entry.token)
+            entry.process.onExit = nil
+        }
     }
 
     public func close(machine: RemoteSSHHost) {
@@ -140,6 +153,7 @@ public final class ScreenTunnelCoordinator {
 
     private func selectPort() -> UInt16? {
         let reserved = Set(entries.values.map { $0.reservation.localPort })
+            .union(terminating.values.map { $0.reservation.localPort })
         if !reserved.contains(5900), ports.isAvailable(5900) { return 5900 }
 
         // A second pending pane might have selected a port that the first
