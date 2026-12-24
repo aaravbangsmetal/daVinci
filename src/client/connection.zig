@@ -325,12 +325,13 @@ pub const Connection = struct {
         return self.session.isScreenOnly();
     }
 
-    pub fn beginFrame(self: *Connection, render: *terminal.RenderState) !bool {
+    pub fn beginFrame(self: *Connection, render: *terminal.RenderState) !?terminal.MouseMode {
         self.mirror_mutex.lock();
         defer self.mirror_mutex.unlock();
-        const current = self.session.mirror orelse return false;
+        const current = self.session.mirror orelse return null;
         try render.begin(current);
-        return true;
+        errdefer render.end() catch {};
+        return try current.mouseMode();
     }
 
     /// Format from the current mirror under the same lock as output.

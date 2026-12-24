@@ -726,7 +726,7 @@ pub const Client = struct {
 
         self.frame_mutex.lock();
         defer self.frame_mutex.unlock();
-        if (!try connection.beginFrame(self.render)) return error.NotFound;
+        const mouse_mode = (try connection.beginFrame(self.render)) orelse return error.NotFound;
         try self.render.end();
         var source = try self.render.copy(allocator);
         errdefer source.deinit();
@@ -737,7 +737,7 @@ pub const Client = struct {
         self.frame_sequence +%= 1;
         frame.* = .{
             .source = source,
-            .abi = makeAbiFrame(source, self.frame_sequence),
+            .abi = makeAbiFrame(source, self.frame_sequence, mouse_mode),
         };
         return frame;
     }
@@ -1011,7 +1011,7 @@ fn slicePtr(comptime T: type, slice: []const T) [*c]const T {
     return if (slice.len == 0) null else slice.ptr;
 }
 
-pub fn makeAbiFrame(source: terminal.RenderFrame, sequence: u64) abi.Frame {
+pub fn makeAbiFrame(source: terminal.RenderFrame, sequence: u64, mouse_mode: terminal.MouseMode) abi.Frame {
     return .{
         .size = @sizeOf(abi.Frame),
         .abi_version = abi.abi_version,
@@ -1040,6 +1040,8 @@ pub fn makeAbiFrame(source: terminal.RenderFrame, sequence: u64) abi.Frame {
         .images = slicePtr(abi.Image, source.images),
         .image_bytes = 0,
         .image_data = null,
+        .mouse_tracking_mode = @backingInt(mouse_mode.tracking),
+        .mouse_sgr_enabled = @intFromBool(mouse_mode.sgr),
     };
 }
 

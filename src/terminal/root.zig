@@ -100,6 +100,16 @@ pub const Cursor = struct {
     row: u16,
 };
 
+/// Mouse modes currently enabled on a mirror. Tracking modes can coexist in
+/// terminal state, so the most capable enabled mode is reported; 1006 remains
+/// separate because it selects an encoding format rather than tracking.
+pub const MouseTracking = enum(u32) { none = 0, x10 = 1, normal = 2, button = 3, any = 4 };
+
+pub const MouseMode = struct {
+    tracking: MouseTracking = .none,
+    sgr: bool = false,
+};
+
 pub const Effect = enum { bell };
 
 /// Sinks run synchronously during mutation. Copy the reply bytes into an
@@ -369,6 +379,22 @@ pub const Mirror = opaque {
         return out[0..len];
     }
 
+    /// Read the mouse modes from this mirror's current terminal state. The
+    /// caller serializes this with writes, just like title and frame reads.
+    pub fn mouseMode(handle: *const Mirror) Error!MouseMode {
+        const core = coreFromHandle(handle);
+        try core.checkAccessible();
+        const x10 = try modeEnabled(core.terminal, c.GHOSTTY_MODE_MOUSE_EVENT_X10);
+        const normal = try modeEnabled(core.terminal, c.GHOSTTY_MODE_MOUSE_EVENT_NORMAL);
+        const button = try modeEnabled(core.terminal, c.GHOSTTY_MODE_MOUSE_EVENT_BUTTON);
+        const any = try modeEnabled(core.terminal, c.GHOSTTY_MODE_MOUSE_EVENT_ANY);
+        const sgr = try modeEnabled(core.terminal, c.GHOSTTY_MODE_MOUSE_FORMAT_SGR);
+        return .{
+            .tracking = if (any) .any else if (button) .button else if (normal) .normal else if (x10) .x10 else .none,
+            .sgr = sgr,
+        };
+    }
+
     const operations = Operations(Mirror);
     pub const deinit = operations.deinit;
     pub const write = operations.write;
@@ -383,6 +409,12 @@ pub const Mirror = opaque {
     pub const scrollbackRows = operations.scrollbackRows;
     pub const setScrollbackBytes = operations.setScrollbackBytes;
 };
+
+fn modeEnabled(terminal: c.GhosttyTerminal, value: c.GhosttyMode) Error!bool {
+    var config = c.GhosttyTerminalModeConfig{ .mode = value, .value = false };
+    try check(c.ghostty_terminal_get(terminal, c.GHOSTTY_TERMINAL_DATA_MODE, &config));
+    return config.value;
+}
 
 /// A render-state copy source bound to one mirror. The owner serializes
 /// terminal writes with `begin`; `end` and `copy` do not touch the terminal.
@@ -1064,12 +1096,35 @@ test "mirror constructor cannot accept or install callbacks" {
                 "cancelRestore",       "formatText",      "memoryUsage",    "compress",
                 "compressionActivity", "scrollbackBytes", "scrollbackRows", "setScrollbackBytes",
                 "scrollBy",            "scrollTo",        "scrollViewport", "scrollTop",
-                "scrollBottom",        "hyperlinkUri",    "title",
+                "scrollBottom",        "hyperlinkUri",    "title",          "mouseMode",
             };
             for (allowed) |name| {
                 if (std.mem.eql(u8, decl, name)) break;
             } else @compileError("Review new Mirror capabilities for reply and effect isolation");
         }
+    }
+}
+
+test "mirror mouse tracking follows mode changes and combinations" {
+    const mirror = try Mirror.init(testing.allocator, test_size, test_limits);
+    defer mirror.deinit();
+
+    const Case = struct { bytes: []const u8, expected: MouseMode };
+    const cases = [_]Case{
+        .{ .bytes = "\x1b[?1000h", .expected = .{ .tracking = .normal } },
+        .{ .bytes = "\x1b[?1002h", .expected = .{ .tracking = .button } },
+        .{ .bytes = "\x1b[?1003h", .expected = .{ .tracking = .any } },
+        .{ .bytes = "\x1b[?1006h", .expected = .{ .tracking = .any, .sgr = true } },
+        .{ .bytes = "\x1b[?1003l", .expected = .{ .tracking = .button, .sgr = true } },
+        .{ .bytes = "\x1b[?1002l", .expected = .{ .tracking = .normal, .sgr = true } },
+        .{ .bytes = "\x1b[?1000l", .expected = .{ .tracking = .none, .sgr = true } },
+        .{ .bytes = "\x1b[?1006l", .expected = .{} },
+        .{ .bytes = "\x1b[?9h", .expected = .{ .tracking = .x10 } },
+        .{ .bytes = "\x1b[?9l", .expected = .{} },
+    };
+    for (cases) |case| {
+        try mirror.write(case.bytes);
+        try testing.expectEqual(case.expected, try mirror.mouseMode());
     }
 }
 

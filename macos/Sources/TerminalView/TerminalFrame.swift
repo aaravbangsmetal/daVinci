@@ -399,6 +399,11 @@ public struct TerminalFrame: Equatable, Sendable {
     public var defaultForeground: TerminalColor
     public var defaultBackground: TerminalColor
     public var images: [TerminalImage]
+    /// Current DEC mouse tracking mode from the client mirror (0 none, 1
+    /// X10, 2 normal, 3 button, 4 any) and the independent SGR format mode.
+    public var mouseTrackingMode: UInt32
+    public var mouseSGREnabled: Bool
+    public var mouseReportingEnabled: Bool { mouseTrackingMode != 0 || mouseSGREnabled }
 
     public init(
         columns: Int,
@@ -411,7 +416,9 @@ public struct TerminalFrame: Equatable, Sendable {
         cursor: TerminalCursor? = nil,
         defaultForeground: TerminalColor = .defaultForeground,
         defaultBackground: TerminalColor = .defaultBackground,
-        images: [TerminalImage] = []
+        images: [TerminalImage] = [],
+        mouseTrackingMode: UInt32 = 0,
+        mouseSGREnabled: Bool = false
     ) {
         self.columns = max(0, columns)
         self.rows = max(0, rows)
@@ -424,6 +431,8 @@ public struct TerminalFrame: Equatable, Sendable {
         self.defaultForeground = defaultForeground
         self.defaultBackground = defaultBackground
         self.images = images
+        self.mouseTrackingMode = mouseTrackingMode
+        self.mouseSGREnabled = mouseSGREnabled
     }
 
     /// The rows the viewport currently shows, top to bottom, plus where the
