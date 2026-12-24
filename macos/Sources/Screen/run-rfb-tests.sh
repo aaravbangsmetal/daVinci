@@ -1,0 +1,10 @@
+#!/bin/sh
+# Standalone tests: no running app, remote server or network connection needed.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+swiftc -O -o "$work/rfb-decoder-tests" \
+    "$here/RFBWire.swift" "$here/RFBFramebuffer.swift" \
+    "$here/Tests/RFBDecoderTests.swift"
+"$work/rfb-decoder-tests"
