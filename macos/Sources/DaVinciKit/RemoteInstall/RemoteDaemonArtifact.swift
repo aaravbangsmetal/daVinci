@@ -56,6 +56,50 @@ public struct RemoteDaemonArtifact: Equatable, Sendable {
             architectures: architectures
         )
     }
+
+    /// Loads and validates a single-architecture Linux ELF daemon image.
+    public static func loadLinux(
+        from url: URL,
+        expectedArchitecture: String
+    ) throws -> RemoteDaemonArtifact {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue
+        else {
+            throw RemoteInstallError.artifactMissing
+        }
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let sizeNumber = attributes[.size] as? NSNumber,
+              sizeNumber.uint64Value > 0
+        else {
+            throw RemoteInstallError.artifactMissing
+        }
+        let size = sizeNumber.uint64Value
+        guard size <= UInt64(maxBytes) else { throw RemoteInstallError.artifactTooLarge }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw RemoteInstallError.artifactUnreadable
+        }
+        guard data.count > 0, data.count <= maxBytes else {
+            throw RemoteInstallError.artifactTooLarge
+        }
+
+        let arch = try ELFArchitectureReader.read(data)
+        guard arch.rawValue == expectedArchitecture else {
+            throw RemoteInstallError.architectureMismatch
+        }
+
+        let digest = SHA256.hash(data: data)
+        let sha256 = digest.map { String(format: "%02x", $0) }.joined()
+        return RemoteDaemonArtifact(
+            data: data,
+            sha256: sha256,
+            architectures: [arch.rawValue]
+        )
+    }
 }
 
 /// The signature check is separate from parsing so tests can exercise install
@@ -201,6 +245,48 @@ enum MachOArchitectureReader {
         case cpuArm64: return [.arm64]
         case cpuX86_64: return [.x86_64]
         default: return []
+        }
+    }
+}
+
+/// Reads the ELF64 header to identify the target Linux CPU architecture.
+/// Malformed or unsupported ELF headers are rejected rather than accepted.
+enum ELFArchitectureReader {
+    private static let elfHeaderSize = 64
+    private static let elfClass64: UInt8 = 2
+    private static let elfDataLSB: UInt8 = 1
+    private static let typeExec: UInt16 = 2
+    private static let typeDyn: UInt16 = 3
+    private static let machineX86_64: UInt16 = 0x003e
+    private static let machineAArch64: UInt16 = 0x00b7
+
+    static func read(_ data: Data) throws -> MachOArchitecture {
+        guard data.count >= elfHeaderSize else { throw RemoteInstallError.malformedELF }
+        return try data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            guard bytes[0] == 0x7f,
+                  bytes[1] == UInt8(ascii: "E"),
+                  bytes[2] == UInt8(ascii: "L"),
+                  bytes[3] == UInt8(ascii: "F")
+            else {
+                throw RemoteInstallError.malformedELF
+            }
+            guard bytes[4] == elfClass64, bytes[5] == elfDataLSB else {
+                throw RemoteInstallError.malformedELF
+            }
+            let eType = UInt16(bytes[16]) | (UInt16(bytes[17]) << 8)
+            guard eType == typeExec || eType == typeDyn else {
+                throw RemoteInstallError.malformedELF
+            }
+            let eMachine = UInt16(bytes[18]) | (UInt16(bytes[19]) << 8)
+            switch eMachine {
+            case machineX86_64:
+                return .x86_64
+            case machineAArch64:
+                return .arm64
+            default:
+                throw RemoteInstallError.malformedELF
+            }
         }
     }
 }
