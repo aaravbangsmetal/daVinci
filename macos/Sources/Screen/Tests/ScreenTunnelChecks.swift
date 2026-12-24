@@ -59,6 +59,41 @@ struct ScreenTunnelChecks {
         require(owner.reservationCount == 0, "machine teardown")
         require(launcher.processes[1].terminations == 1, "machine process terminated")
 
+        // Termination may return while an SSH process is still alive and
+        // has not yet bound its port. Even if the allocator says the port
+        // is free, a reopened pane must not reserve it until that child exits.
+        let delayed = FakeLauncher()
+        let delayedOwner = ScreenTunnelCoordinator(
+            launcher: delayed, ports: FakePorts(unavailable: [], ephemeral: 49154)
+        )
+        let delayedPane = UUID()
+        var closingExits: [Int32] = []
+        _ = try delayedOwner.reserve(pane: delayedPane, machine: host) {
+            closingExits.append($0)
+        }
+        delayed.processes[0].exitsOnTerminate = false
+        delayedOwner.close(pane: delayedPane)
+        delayedOwner.close(pane: delayedPane)
+        require(delayedOwner.reservationCount == 0, "closing pane detaches immediately")
+        require(delayedOwner.terminatingCount == 1, "closing process remains owned")
+        require(delayed.processes[0].terminations == 1, "closing process terminates once")
+        let replacement = try delayedOwner.reserve(pane: delayedPane, machine: host) {
+            closingExits.append($0)
+        }
+        require(replacement.localPort == 49154, "in-flight port is not reused")
+        let delayedExit = delayed.processes[0].onExit
+        delayed.processes[0].finish(143)
+        require(delayedOwner.terminatingCount == 0, "exit releases the closing port")
+        require(delayedOwner.reservationCount == 1 && closingExits.isEmpty,
+                "closing exit cannot release or notify the replacement")
+        let afterExit = try delayedOwner.reserve(pane: UUID(), machine: secondHost) { _ in }
+        require(afterExit.localPort == 5900, "port reusable after exit")
+        delayedExit?(143)
+        require(delayedOwner.reservationCount == 2, "repeated old exit is ignored")
+        delayedOwner.closeAll()
+        require(delayedOwner.reservationCount == 0 && delayedOwner.terminatingCount == 0,
+                "all immediate child exits release ownership")
+
         let conflict = FakeLauncher()
         let conflictOwner = ScreenTunnelCoordinator(
             launcher: conflict, ports: FakePorts(unavailable: [5900], ephemeral: 49153)
@@ -134,10 +169,11 @@ private final class FakeProcess: RemoteCommandProcess {
     var isRunning = true
     var onExit: ((Int32) -> Void)?
     var terminations = 0
+    var exitsOnTerminate = true
 
     func terminate() {
         terminations += 1
-        isRunning = false
+        if exitsOnTerminate { isRunning = false }
     }
 
     func finish(_ status: Int32) {
