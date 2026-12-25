@@ -849,19 +849,18 @@ enum RemoteInstallChecks {
             }
             check("remote install: truncated ELF fails", malformed)
 
-            let target = try RemoteInstallTarget(host: "linux-box")
+            let target = try RemoteInstallTarget("linux-box")
             let transport = FakeTransport { command in
                 if command.script.contains("uname -s") {
                     return RemoteInstallCommandResult(
                         status: 0,
-                        stdout: "os=Linux\narch=aarch64\nloaded=no\n",
-                        stderr: ""
+                        stdout: "os=Linux\narch=aarch64\nloaded=no\n"
                     )
                 }
                 if command.script.contains("ExecStart=") {
-                    return RemoteInstallCommandResult(status: 0, stdout: "installed\n", stderr: "")
+                    return RemoteInstallCommandResult(status: 0, stdout: "installed\n")
                 }
-                return RemoteInstallCommandResult(status: 0, stdout: "uninstalled\n", stderr: "")
+                return RemoteInstallCommandResult(status: 0, stdout: "uninstalled\n")
             }
 
             let controller = RemoteInstallController(
