@@ -150,26 +150,30 @@ fn locateSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
         const text = std.mem.span(value);
         if (text.len != 0) return allocator.dupe(u8, text);
     }
+
     const cwd_path = "skills/davinci/SKILL.md";
     if (std.Io.Dir.cwd().statFile(options.io, cwd_path, .{})) |_| {
         return allocator.dupe(u8, cwd_path);
     } else |_| {}
-    if (std.process.executablePathAlloc(options.io, allocator)) |exe| {
-        defer allocator.free(exe);
-        const dir = std.fs.path.dirname(exe) orelse "";
-        const candidates = [_][]const u8{
-            try std.fmt.allocPrint(allocator, "{s}/../skills/davinci/SKILL.md", .{dir}),
-            try std.fmt.allocPrint(allocator, "{s}/../../skills/davinci/SKILL.md", .{dir}),
-            try std.fmt.allocPrint(allocator, "{s}/../Resources/skills/davinci/SKILL.md", .{dir}),
-            try std.fmt.allocPrint(allocator, "{s}/../../Resources/skills/davinci/SKILL.md", .{dir}),
-        };
-        defer for (candidates) |candidate| allocator.free(candidate);
-        for (candidates) |candidate| {
-            if (std.Io.Dir.cwd().statFile(options.io, candidate, .{})) |_| {
-                return allocator.dupe(u8, candidate);
-            } else |_| {}
-        }
-    } else |_| {}
+
+    const exe = executablePath(allocator, options) catch return error.SkillNotFound;
+    defer allocator.free(exe);
+
+    const dir = std.fs.path.dirname(exe) orelse "";
+    const candidates = [_][]const u8{
+        try std.fmt.allocPrint(allocator, "{s}/../skills/davinci/SKILL.md", .{dir}),
+        try std.fmt.allocPrint(allocator, "{s}/../../skills/davinci/SKILL.md", .{dir}),
+        try std.fmt.allocPrint(allocator, "{s}/../Resources/skills/davinci/SKILL.md", .{dir}),
+        try std.fmt.allocPrint(allocator, "{s}/../../Resources/skills/davinci/SKILL.md", .{dir}),
+    };
+    defer for (candidates) |candidate| allocator.free(candidate);
+
+    for (candidates) |candidate| {
+        if (std.Io.Dir.cwd().statFile(options.io, candidate, .{})) |_| {
+            return allocator.dupe(u8, candidate);
+        } else |_| {}
+    }
+
     return error.SkillNotFound;
 }
 
