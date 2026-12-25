@@ -837,6 +837,55 @@ public enum ConfigSchema {
                 }
             )
         }
+        for action in ShortcutAction.allCases {
+            let key = "shortcut.\(action.rawValue)"
+
+            rows.append(
+                rawEntry(
+                    key,
+                    type: .string,
+                    default: .string(
+                        action.defaultBinding?.description ?? "none"
+                    ),
+                    "Keyboard shortcut for \(action.rawValue). Use a key chord or \"none\" to unbind.",
+                    live: true,
+                    read: { config in
+                        .string(
+                            config.shortcuts.binding(for: action)?.description ?? "none"
+                        )
+                    },
+                    apply: { config, value, key, line in
+                        let binding: ShortcutBinding?
+
+                        do {
+                            binding = try ShortcutFile.binding(from: value)
+                        } catch {
+                            throw ConfigError(
+                                line: line,
+                                reason: "\(key) \(error)"
+                            )
+                        }
+
+                        let result = config.shortcuts.applying([
+                            ShortcutOverride(
+                                line: line,
+                                action: action,
+                                binding: binding
+                            )
+                        ])
+
+                        if let error = result.errors.first {
+                            throw ConfigError(
+                                line: line,
+                                reason: error.reason
+                            )
+                        }
+
+                        config.shortcuts = result.registry
+                    }
+                )
+            )
+        }
         return rows
     }
 }

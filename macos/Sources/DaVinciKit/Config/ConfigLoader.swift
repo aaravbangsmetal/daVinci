@@ -299,7 +299,7 @@ public enum ConfigLoader {
         }
 
         var config = AppConfig.default
-        var shortcuts = ShortcutRegistry.defaults
+        var seenShortcutKeys = Set<String>()
         var seen = Set<String>()
         var sawPaneMaterial = false
         // Swift treats CRLF as one grapheme cluster, so split after making the
@@ -345,6 +345,14 @@ public enum ConfigLoader {
                 }
                 continue
             }
+            if key.hasPrefix("shortcut."),
+                ConfigSchema.entry(for: key) != nil,
+                !seenShortcutKeys.insert(key).inserted {
+                throw ConfigError(
+                    line: lineNumber,
+                    reason: "duplicate shortcut \(key)"
+                )
+            }
             if let entry = ConfigSchema.entry(for: key) {
                 try entry.apply(&config, value, key, lineNumber)
                 if key == "pane.material" { sawPaneMaterial = true }
@@ -373,32 +381,20 @@ public enum ConfigLoader {
             guard key.hasPrefix("shortcut.") else {
                 throw ConfigError(line: lineNumber, reason: "unknown setting \"\(key)\"")
             }
+
             let name = String(key.dropFirst("shortcut.".count))
-            guard let action = ShortcutAction(rawValue: name) else {
-                // Ask daVinci was removed for now (D104); old bindings are
-                // ignored so the rest of the file still loads.
-                if name == "ask" || name == "settings-ask" { continue }
-                throw ConfigError(line: lineNumber, reason: "unknown action \"\(name)\"")
+
+            // These names were used by older configurations and are no longer actions.
+            if name == "ask" || name == "settings-ask" {
+                continue
             }
-            let binding: ShortcutBinding?
-            do {
-                binding = try ShortcutFile.binding(from: value)
-            } catch let error as ShortcutBindingError {
-                throw ConfigError(
-                    line: lineNumber,
-                    reason: "shortcut.\(name) \(error.description)"
-                )
-            }
-            let load = shortcuts.applying([
-                ShortcutOverride(line: lineNumber, action: action, binding: binding)
-            ])
-            if let error = load.errors.first {
-                throw ConfigError(line: lineNumber, reason: error.reason)
-            }
-            shortcuts = load.registry
+
+            throw ConfigError(
+                line: lineNumber,
+                reason: "unknown action \"\(name)\""
+            )
         }
 
-        config.shortcuts = shortcuts
         return config
     }
 

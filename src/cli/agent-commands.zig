@@ -15,8 +15,7 @@ pub const exit_usage: u8 = 2;
 pub const exit_not_found: u8 = 3;
 pub const exit_timeout: u8 = 4;
 
-pub const embedded_schema_json = "[{\"key\":\"appearance\",\"type\":\"enum\",\"values\":[\"system\",\"light\",\"dark\"],\"default\":\"system\",\"live\":true,\"description\":\"daVinci's own windows and menus follow macOS, or a pinned appearance.\"},{\"key\":\"window.restoreFrames\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Restore each window's size and position from the last run.\"},{\"key\":\"window.showOnLaunch\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Open a window when daVinci starts.\"},{\"key\":\"terminal.font.family\",\"type\":\"string\",\"default\":\"Menlo\",\"live\":true,\"description\":\"The terminal font family; empty selects SF Mono.\"},{\"key\":\"terminal.font.size\",\"type\":\"double\",\"min\":8,\"max\":72,\"default\":12.0,\"live\":true,\"description\":\"Terminal font size in points.\"},{\"key\":\"terminal.font.weight\",\"type\":\"int\",\"min\":1,\"max\":1000,\"default\":400,\"live\":true,\"description\":\"Terminal font weight from 1 through 1000.\"},{\"key\":\"terminal.font.style\",\"type\":\"string\",\"default\":\"\",\"live\":true,\"description\":\"A face of the family by PostScript or style name.\"},{\"key\":\"terminal.font.lineHeight\",\"type\":\"double\",\"min\":-20,\"max\":100,\"default\":0.0,\"live\":true,\"description\":\"Percentage adjustment to the face's own line height.\"},{\"key\":\"terminal.font.thickness\",\"type\":\"double\",\"min\":60,\"max\":140,\"default\":85.0,\"live\":true,\"description\":\"Percentage of drawn glyph ink.\"},{\"key\":\"theme.light\",\"type\":\"string\",\"default\":\"Daylight\",\"live\":true,\"description\":\"The theme that paints the light appearance.\"},{\"key\":\"theme.dark\",\"type\":\"string\",\"default\":\"Midnight\",\"live\":true,\"description\":\"The theme that paints the dark appearance.\"},{\"key\":\"history.save\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Save terminal text between runs.\"},{\"key\":\"terminal.copyOnSelect\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Copy text to the clipboard as soon as a mouse selection ends.\"},{\"key\":\"pane.dimInactive\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Dim panes that do not have keyboard focus.\"},{\"key\":\"pane.dimAmount\",\"type\":\"double\",\"min\":0,\"max\":0.6,\"default\":0.2,\"live\":true,\"description\":\"How far an inactive pane recedes.\"},{\"key\":\"pane.material\",\"type\":\"enum\",\"values\":[\"glass\",\"paper\"],\"default\":\"glass\",\"live\":true,\"description\":\"Draw pane paper as glass or opaque paper.\"},{\"key\":\"pane.headerControls\",\"type\":\"enum\",\"values\":[\"focused\",\"always\"],\"default\":\"focused\",\"live\":true,\"description\":\"When a pane shows its header controls.\"},{\"key\":\"pane.spacing\",\"type\":\"enum\",\"values\":[\"comfortable\",\"compact\"],\"default\":\"comfortable\",\"live\":true,\"description\":\"Space between pane cards.\"},{\"key\":\"window.tintWithTheme\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Tint window and Settings chrome with the active terminal theme.\"},{\"key\":\"terminal.cursor.color\",\"type\":\"enum\",\"values\":[\"text\",\"accent\"],\"default\":\"text\",\"live\":true,\"description\":\"Terminal cursor colour.\"},{\"key\":\"terminal.cursor.style\",\"type\":\"enum\",\"values\":[\"block\",\"bar\",\"underline\"],\"default\":\"block\",\"live\":true,\"description\":\"Cursor shape.\"},{\"key\":\"terminal.cursor.blink\",\"type\":\"enum\",\"values\":[\"off\",\"slow\",\"normal\",\"fast\"],\"default\":\"normal\",\"live\":true,\"description\":\"Cursor blink speed.\"},{\"key\":\"terminal.cursor.forceStyle\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Draw the chosen cursor shape even when a program asks for another.\"},{\"key\":\"terminal.colors.minimumContrast\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Lift terminal text that fails the readable-contrast floor.\"},{\"key\":\"terminal.colors.displayP3\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Interpret colours in Display P3 instead of sRGB.\"},{\"key\":\"terminal.mouse.hideWhileTyping\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Hide the pointer while typing until the mouse moves.\"},{\"key\":\"ssh.agent\",\"type\":\"enum\",\"values\":[\"system\",\"none\",\"custom\"],\"default\":\"system\",\"live\":true,\"description\":\"How ssh finds keys.\"},{\"key\":\"ssh.agentSocket\",\"type\":\"string\",\"default\":\"\",\"live\":true,\"description\":\"An absolute socket path used when ssh.agent is custom.\"},{\"key\":\"developer.mode\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Show diagnostics in Settings > Developer.\"},{\"key\":\"notifications.position\",\"type\":\"enum\",\"values\":[\"top-left\",\"top-centre\",\"top-right\",\"bottom-left\",\"bottom-centre\",\"bottom-right\"],\"default\":\"bottom-right\",\"live\":true,\"description\":\"Where an in-app toast sits.\"},{\"key\":\"notifications.system\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Master switch for system notifications.\"},{\"key\":\"notifications.badge\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Master switch for dock badges.\"},{\"key\":\"notifications.sound\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Master switch for sounds.\"},{\"key\":\"notifications.volume\",\"type\":\"int\",\"min\":0,\"max\":100,\"default\":70,\"live\":true,\"description\":\"Sound volume from 0 through 100.\"},{\"key\":\"notifications.working.system\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Working state: system notification.\"},{\"key\":\"notifications.working.badge\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Working state: dock badge.\"},{\"key\":\"notifications.working.sound\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Working state: sound.\"},{\"key\":\"notifications.working.soundName\",\"type\":\"string\",\"default\":\"Glass\",\"live\":true,\"description\":\"Working state: sound name.\"},{\"key\":\"notifications.failed.system\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Failed state: system notification.\"},{\"key\":\"notifications.failed.badge\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Failed state: dock badge.\"},{\"key\":\"notifications.failed.sound\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Failed state: sound.\"},{\"key\":\"notifications.failed.soundName\",\"type\":\"string\",\"default\":\"Glass\",\"live\":true,\"description\":\"Failed state: sound name.\"},{\"key\":\"notifications.done.system\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Done state: system notification.\"},{\"key\":\"notifications.done.badge\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Done state: dock badge.\"},{\"key\":\"notifications.done.sound\",\"type\":\"bool\",\"default\":false,\"live\":true,\"description\":\"Done state: sound.\"},{\"key\":\"notifications.done.soundName\",\"type\":\"string\",\"default\":\"Glass\",\"live\":true,\"description\":\"Done state: sound name.\"},{\"key\":\"browser.openLinks\",\"type\":\"enum\",\"values\":[\"loopback\",\"all\"],\"default\":\"loopback\",\"live\":true,\"description\":\"Which web links open in a browser pane: loopback or all.\"},{\"key\":\"agent.endpoint\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Serve the app endpoint on app.sock while the app runs.\",\"personOnly\":true},{\"key\":\"agents.autoSetup\",\"type\":\"bool\",\"default\":true,\"live\":true,\"description\":\"Set up installed agents automatically when daVinci starts.\"},{\"key\":\"agents.claude.command\",\"type\":\"string\",\"default\":\"claude {task}\",\"live\":true,\"description\":\"Command used for the claude agent; {task} is shell-quoted.\"},{\"key\":\"agents.codex.command\",\"type\":\"string\",\"default\":\"codex {task}\",\"live\":true,\"description\":\"Command used for the codex agent; {task} is shell-quoted.\"},{\"key\":\"agents.opencode.command\",\"type\":\"string\",\"default\":\"opencode --prompt {task}\",\"live\":true,\"description\":\"Command used for the opencode agent; {task} is shell-quoted.\"}]";
-
+pub const embedded_schema_json = @embedFile("config-schema.json");
 pub const Options = struct {
     io: std.Io,
     out: *std.Io.Writer,
@@ -139,13 +138,24 @@ fn schemaObject(allocator: std.mem.Allocator) !std.json.Parsed(std.json.Value) {
     return parseJsonValue(allocator, embedded_schema_json) orelse error.InvalidSchema;
 }
 
+fn schemaKeys(schema: std.json.Value) ?std.json.Value {
+    if (schema != .object) return null;
+    const keys = schema.object.get("keys") orelse return null;
+    if (keys != .array) return null;
+    return keys;
+}
+
 fn findSchemaEntry(schema: std.json.Value, key: []const u8) ?std.json.ObjectMap {
-    if (schema != .array) return null;
-    for (schema.array.items) |entry| {
+    const keys = schemaKeys(schema) orelse return null;
+
+    for (keys.array.items) |entry| {
         if (entry != .object) continue;
         const key_value = entry.object.get("key") orelse continue;
-        if (key_value == .string and std.mem.eql(u8, key_value.string, key)) return entry.object;
+        if (key_value == .string and std.mem.eql(u8, key_value.string, key)) {
+            return entry.object;
+        }
     }
+
     return null;
 }
 
@@ -640,12 +650,237 @@ fn convertValue(ctx: *Context, entry: std.json.ObjectMap, raw: []const u8) !Conv
     }
     if (std.mem.eql(u8, kind, "string")) {
         if (std.mem.indexOfScalar(u8, raw, 0) != null) return error.InvalidValue;
+
+        const key = stringField(entry, "key") orelse return error.InvalidSchema;
+        if (std.mem.startsWith(u8, key, "shortcut.")) {
+            try validateShortcutValue(raw);
+        }
+
         return .{
             .value = .{ .string = try ctx.allocator.dupe(u8, raw) },
             .toml = try quoteToml(ctx.allocator, raw),
         };
     }
     return error.InvalidSchema;
+}
+
+fn validateShortcutValue(raw: []const u8) !void {
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(value, "none")) return;
+    if (value.len == 0) return error.InvalidValue;
+
+    const separator = std.mem.lastIndexOfScalar(u8, value, '+') orelse
+        return error.InvalidValue;
+
+    const modifier_text = value[0..separator];
+    const key_text = std.mem.trim(u8, value[separator + 1 ..], " \t\r\n");
+    if (key_text.len == 0) return error.InvalidValue;
+
+    var has_primary_modifier = false;
+    var modifiers = std.mem.splitScalar(u8, modifier_text, '+');
+
+    while (modifiers.next()) |raw_modifier| {
+        const modifier = std.mem.trim(u8, raw_modifier, " \t\r\n");
+        if (modifier.len == 0) return error.InvalidValue;
+
+        if (std.ascii.eqlIgnoreCase(modifier, "cmd") or
+            std.ascii.eqlIgnoreCase(modifier, "command") or
+            std.mem.eql(u8, modifier, "⌘"))
+        {
+            has_primary_modifier = true;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "ctrl") or
+            std.ascii.eqlIgnoreCase(modifier, "control") or
+            std.mem.eql(u8, modifier, "⌃"))
+        {
+            has_primary_modifier = true;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "opt") or
+            std.ascii.eqlIgnoreCase(modifier, "option") or
+            std.ascii.eqlIgnoreCase(modifier, "alt") or
+            std.mem.eql(u8, modifier, "⌥"))
+        {
+            has_primary_modifier = true;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "shift") or
+            std.mem.eql(u8, modifier, "⇧"))
+        {
+            // Shift alone does not make a shortcut safe.
+        } else {
+            return error.InvalidValue;
+        }
+    }
+
+    const key = std.mem.trim(u8, key_text, " \t\r\n");
+    const function_key = if (key.len >= 2 and std.ascii.toLower(key[0]) == 'f')
+        (std.fmt.parseInt(u8, key[1..], 10) catch 0)
+    else
+        0;
+
+    const is_function_key = function_key >= 1 and function_key <= 20;
+
+    const known_key =
+        (key.len == 1 and
+            ((std.ascii.toLower(key[0]) >= 'a' and std.ascii.toLower(key[0]) <= 'z') or
+                (key[0] >= '0' and key[0] <= '9') or
+                std.mem.indexOfScalar(u8, "`-=[]\\;',./", key[0]) != null)) or std.ascii.eqlIgnoreCase(key, "tab") or std.ascii.eqlIgnoreCase(key, "space") or std.ascii.eqlIgnoreCase(key, "return") or std.ascii.eqlIgnoreCase(key, "enter") or std.ascii.eqlIgnoreCase(key, "escape") or std.ascii.eqlIgnoreCase(key, "esc") or std.ascii.eqlIgnoreCase(key, "delete") or std.ascii.eqlIgnoreCase(key, "backspace") or std.ascii.eqlIgnoreCase(key, "forward-delete") or std.ascii.eqlIgnoreCase(key, "del") or std.ascii.eqlIgnoreCase(key, "delete-forward") or std.ascii.eqlIgnoreCase(key, "backquote") or std.ascii.eqlIgnoreCase(key, "backtick") or std.ascii.eqlIgnoreCase(key, "grave") or std.ascii.eqlIgnoreCase(key, "left-bracket") or std.ascii.eqlIgnoreCase(key, "right-bracket") or std.ascii.eqlIgnoreCase(key, "apostrophe") or std.ascii.eqlIgnoreCase(key, "left") or std.ascii.eqlIgnoreCase(key, "right") or std.ascii.eqlIgnoreCase(key, "up") or std.ascii.eqlIgnoreCase(key, "down") or std.ascii.eqlIgnoreCase(key, "arrow-left") or std.ascii.eqlIgnoreCase(key, "arrow-right") or std.ascii.eqlIgnoreCase(key, "arrow-up") or std.ascii.eqlIgnoreCase(key, "arrow-down") or std.ascii.eqlIgnoreCase(key, "home") or std.ascii.eqlIgnoreCase(key, "end") or std.ascii.eqlIgnoreCase(key, "page-up") or std.ascii.eqlIgnoreCase(key, "page-down") or std.ascii.eqlIgnoreCase(key, "pageup") or std.ascii.eqlIgnoreCase(key, "pagedown");
+
+    if (!known_key and !is_function_key) return error.InvalidValue;
+    if (!has_primary_modifier and !is_function_key) return error.InvalidValue;
+}
+
+const ShortcutIdentity = struct {
+    modifiers: u8 = 0,
+    key: [32]u8 = std.mem.zeroes([32]u8),
+    key_len: usize = 0,
+};
+
+fn canonicalShortcutKey(raw: []const u8) []const u8 {
+    if (std.ascii.eqlIgnoreCase(raw, "enter")) return "return";
+    if (std.ascii.eqlIgnoreCase(raw, "esc")) return "escape";
+    if (std.ascii.eqlIgnoreCase(raw, "backspace")) return "delete";
+    if (std.ascii.eqlIgnoreCase(raw, "del") or
+        std.ascii.eqlIgnoreCase(raw, "delete-forward"))
+        return "forward-delete";
+    if (std.ascii.eqlIgnoreCase(raw, "backtick") or
+        std.ascii.eqlIgnoreCase(raw, "grave"))
+        return "`";
+    if (std.ascii.eqlIgnoreCase(raw, "left-bracket")) return "[";
+    if (std.ascii.eqlIgnoreCase(raw, "right-bracket")) return "]";
+    if (std.ascii.eqlIgnoreCase(raw, "apostrophe")) return "'";
+    if (std.ascii.eqlIgnoreCase(raw, "arrow-left")) return "left";
+    if (std.ascii.eqlIgnoreCase(raw, "arrow-right")) return "right";
+    if (std.ascii.eqlIgnoreCase(raw, "arrow-up")) return "up";
+    if (std.ascii.eqlIgnoreCase(raw, "arrow-down")) return "down";
+    if (std.ascii.eqlIgnoreCase(raw, "pageup")) return "page-up";
+    if (std.ascii.eqlIgnoreCase(raw, "pagedown")) return "page-down";
+    return raw;
+}
+
+fn shortcutIdentity(raw: []const u8) ?ShortcutIdentity {
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+
+    if (value.len == 0 or std.ascii.eqlIgnoreCase(value, "none")) {
+        return null;
+    }
+
+    const separator = std.mem.lastIndexOfScalar(u8, value, '+') orelse
+        return null;
+
+    const modifier_text = value[0..separator];
+    const key_text = std.mem.trim(u8, value[separator + 1 ..], " \t\r\n");
+    if (key_text.len == 0) return null;
+
+    var identity = ShortcutIdentity{};
+    var modifiers = std.mem.splitScalar(u8, modifier_text, '+');
+
+    while (modifiers.next()) |raw_modifier| {
+        const modifier = std.mem.trim(u8, raw_modifier, " \t\r\n");
+
+        if (std.ascii.eqlIgnoreCase(modifier, "cmd") or
+            std.ascii.eqlIgnoreCase(modifier, "command") or
+            std.mem.eql(u8, modifier, "⌘"))
+        {
+            identity.modifiers |= 1;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "ctrl") or
+            std.ascii.eqlIgnoreCase(modifier, "control") or
+            std.mem.eql(u8, modifier, "⌃"))
+        {
+            identity.modifiers |= 2;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "opt") or
+            std.ascii.eqlIgnoreCase(modifier, "option") or
+            std.ascii.eqlIgnoreCase(modifier, "alt") or
+            std.mem.eql(u8, modifier, "⌥"))
+        {
+            identity.modifiers |= 4;
+        } else if (std.ascii.eqlIgnoreCase(modifier, "shift") or
+            std.mem.eql(u8, modifier, "⇧"))
+        {
+            identity.modifiers |= 8;
+        } else {
+            return null;
+        }
+    }
+
+    const key = canonicalShortcutKey(key_text);
+    if (key.len == 0 or key.len > identity.key.len) return null;
+
+    for (key, 0..) |byte, index| {
+        identity.key[index] = std.ascii.toLower(byte);
+    }
+    identity.key_len = key.len;
+
+    return identity;
+}
+
+fn shortcutIdentitiesEqual(a: ShortcutIdentity, b: ShortcutIdentity) bool {
+    return a.modifiers == b.modifiers and
+        std.mem.eql(
+            u8,
+            a.key[0..a.key_len],
+            b.key[0..b.key_len],
+        );
+}
+
+fn shortcutIdentityFromEntry(
+    allocator: std.mem.Allocator,
+    config_text: []const u8,
+    entry: std.json.ObjectMap,
+) !?ShortcutIdentity {
+    const key = stringField(entry, "key") orelse return error.InvalidSchema;
+
+    if (findFileValue(config_text, key)) |raw| {
+        const parsed = try parseTomlValue(allocator, raw);
+        defer freeValue(allocator, parsed);
+
+        if (parsed != .string) return error.InvalidValue;
+
+        try validateShortcutValue(parsed.string);
+        return shortcutIdentity(parsed.string);
+    }
+
+    const default = stringField(entry, "default") orelse
+        return error.InvalidSchema;
+
+    try validateShortcutValue(default);
+    return shortcutIdentity(default);
+}
+
+fn validateShortcutConflicts(
+    allocator: std.mem.Allocator,
+    config_text: []const u8,
+) !void {
+    const parsed = try schemaObject(allocator);
+    defer parsed.deinit();
+
+    const keys = schemaKeys(parsed.value) orelse return error.InvalidSchema;
+
+    for (keys.array.items, 0..) |first_entry, index| {
+        if (first_entry != .object) continue;
+
+        const first_key = stringField(first_entry.object, "key") orelse continue;
+        if (!std.mem.startsWith(u8, first_key, "shortcut.")) continue;
+
+        const first = try shortcutIdentityFromEntry(
+            allocator,
+            config_text,
+            first_entry.object,
+        ) orelse continue;
+
+        for (keys.array.items[index + 1 ..]) |second_entry| {
+            if (second_entry != .object) continue;
+
+            const second_key = stringField(second_entry.object, "key") orelse continue;
+            if (!std.mem.startsWith(u8, second_key, "shortcut.")) continue;
+
+            const second = try shortcutIdentityFromEntry(
+                allocator,
+                config_text,
+                second_entry.object,
+            ) orelse continue;
+
+            if (shortcutIdentitiesEqual(first, second)) {
+                return error.ShortcutConflict;
+            }
+        }
+    }
 }
 
 fn checkRange(entry: std.json.ObjectMap, number: f64) !void {
@@ -676,6 +911,14 @@ fn configSetFile(ctx: *Context, key: []const u8, value: std.json.Value, toml: []
 
     const patched = patchConfigText(ctx.allocator, current, key, toml) catch return outOfMemory(ctx);
     defer ctx.allocator.free(patched);
+    validateShortcutConflicts(ctx.allocator, patched) catch |err| {
+        if (err == error.ShortcutConflict) {
+            printError(ctx.options.err, "shortcut conflicts with another action");
+        } else {
+            printError(ctx.options.err, "invalid shortcut configuration");
+        }
+        return exit_usage;
+    };
     writeConfigFile(ctx.allocator, ctx.options.io, dir, path, patched) catch |failure| {
         printError(ctx.options.err, @errorName(failure));
         return exit_error;
@@ -812,8 +1055,7 @@ fn configGetFile(ctx: *Context, only: ?[]const u8) u8 {
 
     const schema_parsed = schemaObject(ctx.allocator) catch return outOfMemory(ctx);
     defer schema_parsed.deinit();
-    if (schema_parsed.value != .array) return protocolError(ctx);
-
+    if (schemaKeys(schema_parsed.value) == null) return protocolError(ctx);
     if (only) |wanted| {
         const entry = findSchemaEntry(schema_parsed.value, wanted) orelse {
             printError(ctx.options.err, "unknown setting");
@@ -1543,21 +1785,101 @@ test "machine command routes list, add and connect through the app endpoint" {
     try testing.expect(std.mem.indexOf(u8, fake.params.items[1], "\"host\":\"a@b\"") != null);
 }
 
+test "shortcut identity normalizes modifier order and aliases" {
+    const first = shortcutIdentity("cmd+shift+n") orelse
+        return error.TestUnexpectedResult;
+    const reordered = shortcutIdentity("shift+command+n") orelse
+        return error.TestUnexpectedResult;
+
+    try testing.expect(shortcutIdentitiesEqual(first, reordered));
+
+    const enter = shortcutIdentity("cmd+enter") orelse
+        return error.TestUnexpectedResult;
+    const return_key = shortcutIdentity("command+return") orelse
+        return error.TestUnexpectedResult;
+
+    try testing.expect(shortcutIdentitiesEqual(enter, return_key));
+
+    const arrow = shortcutIdentity("ctrl+arrow-left") orelse
+        return error.TestUnexpectedResult;
+    const left = shortcutIdentity("control+left") orelse
+        return error.TestUnexpectedResult;
+
+    try testing.expect(shortcutIdentitiesEqual(arrow, left));
+}
+
+test "shortcut identity distinguishes different bindings" {
+    const first = shortcutIdentity("cmd+n") orelse
+        return error.TestUnexpectedResult;
+    const different_modifier = shortcutIdentity("ctrl+n") orelse
+        return error.TestUnexpectedResult;
+    const different_key = shortcutIdentity("cmd+t") orelse
+        return error.TestUnexpectedResult;
+
+    try testing.expect(!shortcutIdentitiesEqual(first, different_modifier));
+    try testing.expect(!shortcutIdentitiesEqual(first, different_key));
+    try testing.expect(shortcutIdentity("none") == null);
+}
+
+test "shortcut syntax accepts uppercase letters" {
+    try validateShortcutValue("cmd+A");
+    try validateShortcutValue("cmd+a");
+    try validateShortcutValue("F1");
+}
+
+test "offline shortcut validation rejects conflicts with defaults" {
+    // new-tab has the default binding cmd+n.
+    const config =
+        "shortcut.about = \"cmd+n\"\n";
+
+    try testing.expectError(
+        error.ShortcutConflict,
+        validateShortcutConflicts(testing.allocator, config),
+    );
+}
+
+test "offline shortcut validation accepts distinct bindings" {
+    const config =
+        "shortcut.about = \"cmd+shift+a\"\n";
+
+    try validateShortcutConflicts(testing.allocator, config);
+}
+
 test "embedded schema is valid json and has agent defaults" {
-    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, embedded_schema_json, .{
-        .parse_numbers = false,
-    });
+    const parsed = try std.json.parseFromSlice(
+        std.json.Value,
+        testing.allocator,
+        embedded_schema_json,
+        .{ .parse_numbers = false },
+    );
     defer parsed.deinit();
-    try testing.expect(parsed.value == .array);
+
+    const keys = schemaKeys(parsed.value) orelse return error.TestUnexpectedResult;
+
     try testing.expect(findSchemaEntry(parsed.value, "appearance") != null);
     try testing.expect(findSchemaEntry(parsed.value, "agents.claude.command") != null);
     try testing.expect(findSchemaEntry(parsed.value, "agent.endpoint") != null);
-    for (parsed.value.array.items) |entry| {
+
+    // Shortcut settings must be exposed as live string settings.
+    const shortcut = findSchemaEntry(parsed.value, "shortcut.new-tab") orelse
+        return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("string", stringField(shortcut, "type").?);
+    try testing.expectEqualStrings("cmd+n", stringField(shortcut, "default").?);
+    try testing.expectEqual(true, shortcut.get("live").?.bool);
+
+    const unbound_shortcut = findSchemaEntry(parsed.value, "shortcut.about") orelse
+        return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("string", stringField(unbound_shortcut, "type").?);
+    try testing.expectEqualStrings("none", stringField(unbound_shortcut, "default").?);
+
+    for (keys.array.items) |entry| {
         if (entry != .object) continue;
         const key = stringField(entry.object, "key") orelse continue;
         try testing.expect(!std.mem.startsWith(u8, key, "ask"));
     }
-    const material = findSchemaEntry(parsed.value, "pane.material") orelse return error.TestUnexpectedResult;
+
+    const material = findSchemaEntry(parsed.value, "pane.material") orelse
+        return error.TestUnexpectedResult;
     try testing.expectEqualStrings("enum", stringField(material, "type").?);
     try testing.expectEqualStrings("glass", stringField(material, "default").?);
     const material_values = material.get("values") orelse return error.TestUnexpectedResult;
