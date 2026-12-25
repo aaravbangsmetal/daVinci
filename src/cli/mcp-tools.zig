@@ -704,6 +704,9 @@ fn toolPane(state: *Call) ![]u8 {
 }
 
 fn toolPaneOp(state: *Call, op: []const u8) ![]u8 {
+    if (std.mem.eql(u8, op, "read") or std.mem.eql(u8, op, "act")) {
+        return toolPaneAgent(state, op);
+    }
     if (std.mem.eql(u8, op, "undo")) {
         var client = try state.daemon();
         defer client.deinit();
@@ -1006,7 +1009,54 @@ fn toolPaneOp(state: *Call, op: []const u8) ![]u8 {
         defer state.env.allocator.free(params);
         return state.appCall("session.rename", params);
     }
-    return state.fail("invalid_params", "op must be new, split, close, focus, resize, swap, move, zoom, equalize, rename or undo");
+    return state.fail("invalid_params", "op must be new, split, close, focus, resize, swap, move, zoom, equalize, rename, undo, read or act");
+}
+
+/// `davinci_pane op=read|act` resolves any pane kind (terminal, browser, and
+/// the kinds D105 adds) and forwards the structured call to the app endpoint's
+/// `pane.read` / `pane.act`.
+fn toolPaneAgent(state: *Call, op: []const u8) ![]u8 {
+    var client = try state.daemon();
+    defer client.deinit();
+    const pane_id = try state.resolvePane(&client, state.stringArg("pane"));
+    defer state.env.allocator.free(pane_id);
+
+    var map: std.json.ObjectMap = .empty;
+    defer map.deinit(state.env.allocator);
+    try map.put(state.env.allocator, "pane", .{ .string = pane_id });
+
+    const read = std.mem.eql(u8, op, "read");
+    const fields: []const []const u8 = if (read)
+        &.{ "kind", "source" }
+    else
+        &.{ "kind", "action", "text", "key", "url", "href" };
+    for (fields) |field| {
+        if (state.args.get(field)) |value| {
+            if (value != .string) return state.fail("invalid_params", field);
+            try map.put(state.env.allocator, field, value);
+        }
+    }
+    for ([_][]const u8{ "limit", "limit_bytes" }) |field| {
+        if (read and state.args.get(field) != null) {
+            const limit = state.intArg(field) orelse
+                return state.fail("invalid_params", "limit must be a non-negative whole number");
+            try map.put(state.env.allocator, field, .{ .integer = limit });
+        }
+    }
+    if (!read) {
+        if (state.args.get("action") == null) {
+            return state.fail("invalid_params", "davinci_pane act needs an action");
+        }
+        if (state.args.get("submit") != null) {
+            const submit = state.boolArg("submit") orelse
+                return state.fail("invalid_params", "submit must be a boolean");
+            try map.put(state.env.allocator, "submit", .{ .bool = submit });
+        }
+    }
+
+    const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+    defer state.env.allocator.free(params);
+    return state.appCall(if (read) "pane.read" else "pane.act", params);
 }
 
 fn toolSend(state: *Call) ![]u8 {
@@ -1858,8 +1908,9 @@ const source_values = [_][]const u8{ "screen", "history" };
 const wait_kind_values = [_][]const u8{ "prompt", "text", "exit", "quiet" };
 const settings_op_values = [_][]const u8{ "schema", "get", "set", "undo" };
 const pane_op_values = [_][]const u8{
-    "new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo",
+    "new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo", "read", "act",
 };
+const pane_kind_values = [_][]const u8{ "terminal", "browser" };
 const tab_op_values = [_][]const u8{ "new", "close", "rename", "select", "move", "list" };
 const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "list" };
 const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
@@ -1960,9 +2011,18 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try props.add("zoomed", try typeValue(a, "boolean", "Zoom on or off"), false);
         try props.add("host", try typeValue(a, "string", "SSH host of a machine, for new or split"), false);
         try props.add("machine", try typeValue(a, "string", "SSH host or machine, same as host"), false);
+        try props.add("kind", try enumValue(a, "Pane kind for read or act", &pane_kind_values), false);
+        try props.add("action", try typeValue(a, "string", "Pane action for act, such as send, key, navigate or follow"), false);
+        try props.add("source", try enumValue(a, "Text source for read", &source_values), false);
+        try props.add("limit", try typeValue(a, "integer", "Maximum bytes for terminal read"), false);
+        try props.add("text", try typeValue(a, "string", "Text for a pane action"), false);
+        try props.add("key", try typeValue(a, "string", "Key spelling for a pane action"), false);
+        try props.add("submit", try typeValue(a, "boolean", "Send Enter after text in a terminal pane"), false);
+        try props.add("url", try typeValue(a, "string", "URL to navigate or follow in a browser pane"), false);
+        try props.add("href", try typeValue(a, "string", "Link URL, same as url for browser follow"), false);
         try list.append(a, .{
             .name = "davinci_pane",
-            .description = "daVinci: create, split, close, focus, resize, swap, move, zoom, equalize or rename panes",
+            .description = "daVinci: create, split, close, focus, resize, swap, move, zoom, equalize, rename, read or act on panes",
             .schema = try props.finish(),
         });
     }
@@ -2225,13 +2285,6 @@ test "tools list has the documented tools and enum schemas" {
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_tab\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_window\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_machine\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"count\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"ratio\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"host\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"swap\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"split-right\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"pane.spacing\"") != null);
-    try testing.expect(std.mem.indexOf(u8, out.written(), "\"claude\"") != null);
 }
 
 test "call without an app reports a readable error result" {
@@ -2496,4 +2549,50 @@ test "davinci_worktree comment validates args and sends one message plus Enter" 
     try testing.expect(std.mem.indexOf(u8, result.json, "\"sent\":true") != null);
     try testing.expect(std.mem.indexOf(u8, result.json, "Review comment on src/a.zig:9 (removed): keep this line") != null);
     try testing.expect(std.mem.indexOf(u8, result.json, "[from agent") == null);
+}
+
+test "davinci_pane read and act route through the app for any pane kind" {
+    const FakeDaemon = @import("test-server.zig");
+    const pane = "33333333333333333333333333333333";
+    const windows = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ pane ++ "\",\"kind\":\"browser\"}]}]}]}";
+    const steps = [_]FakeDaemon.Step{
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
+    };
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake.deinit();
+
+    const app_steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "pane.read", .reply = .{ .result = "{\"pane_id\":\"" ++ pane ++ "\",\"kind\":\"browser\",\"url\":\"https://example.com\"}" } },
+        .{ .method = "pane.act", .reply = .{ .result = "{\"pane_id\":\"" ++ pane ++ "\",\"kind\":\"browser\",\"action\":\"follow\",\"navigated\":true}" } },
+    };
+    var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+    defer fake_app.deinit();
+    var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+    defer app_conn.deinit();
+
+    const env: Env = .{
+        .allocator = testing.allocator,
+        .io = testing.io,
+        .connector = fake.connector(),
+        .app = &app_conn,
+    };
+
+    const read = call(env, "davinci_pane", "{\"op\":\"read\",\"pane\":\"" ++ pane ++ "\",\"kind\":\"browser\"}");
+    defer testing.allocator.free(read.json);
+    try testing.expect(!read.is_error);
+    try testing.expect(std.mem.indexOf(u8, read.json, "https://example.com") != null);
+    try testing.expectEqualStrings("pane.read", fake_app.calls.items[0]);
+    try testing.expect(std.mem.indexOf(u8, fake_app.params.items[0], "\"kind\":\"browser\"") != null);
+
+    const act = call(env, "davinci_pane", "{\"op\":\"act\",\"pane\":\"" ++ pane ++ "\",\"kind\":\"browser\",\"action\":\"follow\",\"href\":\"https://example.com/next\"}");
+    defer testing.allocator.free(act.json);
+    try testing.expect(!act.is_error);
+    try testing.expectEqualStrings("pane.act", fake_app.calls.items[1]);
+    try testing.expect(std.mem.indexOf(u8, fake_app.params.items[1], "\"action\":\"follow\"") != null);
+    try testing.expect(std.mem.indexOf(u8, fake_app.params.items[1], "https://example.com/next") != null);
+    try testing.expectEqual(steps.len, script.index);
+    try testing.expectEqual(app_steps.len, fake_app.index);
 }

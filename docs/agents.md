@@ -90,10 +90,14 @@ These are specified in the [protocol](protocol.md#app-endpoint), which changed f
 | `events.subscribe` `{kinds}` | app | UI and action events, so agents don't poll |
 | `app.sync` `{}` | app | reload the app's mirror after a direct daemon change |
 | `pane.focus`, `pane.resize`, `pane.zoom`, `pane.equalize`, `pane.swap`, `pane.move` | app | pane focus, split ratio, zoom, equalise, swap and move in the live layout |
+| `pane.read` `{pane, kind?, ...}` | app | a structured snapshot shaped by the pane kind; terminal panes include `text`, `truncated`, `source`, `title`, `cwd` and `program`; browser panes include `url` when known |
+| `pane.act` `{pane, kind?, action, ...}` | app | one of the pane kind's actions: terminal `send` and `key`, browser `navigate` and `follow`; typing actions use the input grant |
 | `session.select`, `session.rename`, `tab.close` | app | select, rename or close a tab (a session) |
 | `window.new`, `window.close`, `window.rename`, `window.select` | app | window lifecycle and the selected session's title |
 | `machine.list`, `machine.add`, `machine.remove`, `machine.connect`, `machine.disconnect`, `machine.open` | app | SSH machines: saved hosts, connections, and panes or windows on a machine |
 | `model.subscribe` | daemon | window, tab and pane created, closed, moved, focused and retitled |
+
+Every pane kind has its own `pane.read` and `pane.act` handler in the app endpoint. The pane kind list is mirrored from `WorkspacePaneKind`; the compiler rejects a new kind until it has an agent kind, and the parity check rejects one without a handler or an MCP path. D105 adds `files`, `screen` and `preview` when their panes land; until then `pane.read` and `pane.act` cover `terminal` and `browser`.
 
 Gaps between what a person can do and these calls are found by the [parity](#parity) check, not by guessing now.
 
@@ -126,12 +130,12 @@ It offers a small set of tools rather than one per action, because a long tool l
 | `davinci_actions` | `{group?, query?}` | lists actions with their parameters schema and whether each can run now |
 | `davinci_do` | `{action, pane?, params?}` | runs an action exactly as its menu item does |
 | `davinci_settings` | `{op: schema\|get\|set\|undo, key?, value?}` | settings as data; person-only keys are refused |
-| `davinci_pane` | `{op: new\|split\|close\|focus\|resize\|swap\|move\|zoom\|equalize\|rename\|undo, pane?, direction?, ratio?, amount?, count?, cwd?, command?, title?, name?, other?, beside?, zoomed?, host?, machine?}` | the pane model; `count` creates many panes in one call with a tiled layout; `command` runs in each new pane; `host` or `machine` targets a remote daemon |
+| `davinci_pane` | `{op: new\|split\|close\|focus\|resize\|swap\|move\|zoom\|equalize\|rename\|undo\|read\|act, pane?, kind?, action?, source?, limit?, text?, key?, submit?, url?, href?, direction?, ratio?, amount?, count?, cwd?, command?, title?, name?, other?, beside?, zoomed?, host?, machine?}` | the pane model and pane kinds; `read` returns a structured snapshot for the pane's kind, `act` runs a kind action (terminal `send`/`key`, browser `navigate`/`follow`); `count` creates many panes in one call with a tiled layout; `command` runs in each new pane; `host` or `machine` targets a remote daemon |
 | `davinci_tab` | `{op: new\|close\|rename\|select\|move\|list, tab_id?, pane?, window_id?, index?, title?, name?, cwd?, command?, count?, direction?, host?, machine?}` | tabs and sessions: create, close, rename, select, move, list |
 | `davinci_window` | `{op: new\|close\|rename\|select\|list, window_id?, title?, name?}` | windows: create, close, rename, select, list |
 | `davinci_machine` | `{op: list\|add\|remove\|connect\|disconnect\|open, host?, machine_id?, address?, user?, port?, identity?, kind?, count?, direction?, cwd?, command?, title?, pane?}` | SSH machines: list, add or remove a saved host, connect, disconnect, open a pane or window |
 | `davinci_send` | `{pane, text?, key?, submit?}` | terminal input; `submit` adds Enter |
-| `davinci_read` | `{pane, source: screen\|history, limit?}` | terminal text |
+| `davinci_read` | `{pane, source: screen\|history, limit?}` | terminal text shortcut; use `davinci_pane` with `read` for other pane kinds |
 | `davinci_wait` | `{pane, kind: prompt\|text\|exit\|quiet, text?, timeout_ms}` | waits for a prompt, text, exit or quiet output |
 | `davinci_open` | `{url, pane?, direction?}` | a browser pane |
 | `davinci_agent_spawn` | `{agent, task?, direction?, of?, worktree?: {branch, base?}, title?}` | starts an agent in a pane, optionally in a new worktree |
@@ -238,7 +242,8 @@ Every call has an effect class. The gate is applied where calls arrive: in the a
 P19.9 adds a CI check that fails when any of these lacks an agent path and a test:
 - a menu item, shortcut or ⌘K command;
 - a Settings control;
-- a control method.
+- a control method;
+- a pane kind: it needs `pane.read` and `pane.act` handlers and a `kind` path in `davinci_pane`.
 
 A feature isn't done until an agent can use it. AGENTS.md carries this as a working rule.
 
