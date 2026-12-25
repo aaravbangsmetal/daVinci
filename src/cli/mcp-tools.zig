@@ -258,6 +258,7 @@ fn dispatch(state: *Call, tool: []const u8) ![]u8 {
     if (std.mem.eql(u8, tool, "davinci_read")) return toolRead(state);
     if (std.mem.eql(u8, tool, "davinci_wait")) return toolWait(state);
     if (std.mem.eql(u8, tool, "davinci_open")) return toolOpen(state);
+    if (std.mem.eql(u8, tool, "davinci_page")) return toolPage(state);
     if (std.mem.eql(u8, tool, "davinci_agent_spawn")) return toolAgentSpawn(state);
     if (std.mem.eql(u8, tool, "davinci_agent_message")) return toolAgentMessage(state);
     if (std.mem.eql(u8, tool, "davinci_agents")) return toolAgents(state);
@@ -1132,6 +1133,71 @@ fn toolOpen(state: *Call) ![]u8 {
     return json;
 }
 
+fn toolPage(state: *Call) ![]u8 {
+    const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_page needs op");
+    const method: []const u8 = if (std.mem.eql(u8, op, "read"))
+        "browser.page.read"
+    else if (std.mem.eql(u8, op, "links"))
+        "browser.page.links"
+    else if (std.mem.eql(u8, op, "click"))
+        "browser.page.click"
+    else if (std.mem.eql(u8, op, "type"))
+        "browser.page.type"
+    else if (std.mem.eql(u8, op, "navigate"))
+        "browser.page.navigate"
+    else if (std.mem.eql(u8, op, "capture"))
+        "browser.page.capture"
+    else
+        return state.fail("invalid_params", "op must be read, links, click, type, navigate or capture");
+
+    const pane = state.stringArg("pane") orelse state.env.pane orelse
+        return state.fail("invalid_params", "davinci_page needs a pane");
+    var pane_id: []const u8 = pane;
+    var owned: ?[]u8 = null;
+    defer if (owned) |id| state.env.allocator.free(id);
+    if (pane.len != 32) {
+        if (state.daemon()) |client_value| {
+            var client = client_value;
+            defer client.deinit();
+            owned = try state.resolvePane(&client, pane);
+            pane_id = owned.?;
+        } else |_| {}
+    }
+
+    if (std.mem.eql(u8, op, "type")) {
+        if (state.stringArg("selector") == null) return state.fail("invalid_params", "davinci_page type needs selector");
+        if (state.stringArg("text") == null) return state.fail("invalid_params", "davinci_page type needs text");
+    }
+    if (std.mem.eql(u8, op, "navigate") and state.stringArg("url") == null) {
+        return state.fail("invalid_params", "davinci_page navigate needs url");
+    }
+
+    var map: std.json.ObjectMap = .empty;
+    defer map.deinit(state.env.allocator);
+    try map.put(state.env.allocator, "pane", .{ .string = pane_id });
+    const string_keys = [_][]const u8{ "selector", "text", "url" };
+    for (string_keys) |key| {
+        if (state.stringArg(key)) |value| {
+            try map.put(state.env.allocator, key, .{ .string = value });
+        }
+    }
+    const int_keys = [_][]const u8{ "max_chars", "limit", "index", "max_edge" };
+    for (int_keys) |key| {
+        if (state.intArg(key)) |value| {
+            try map.put(state.env.allocator, key, .{ .integer = value });
+        }
+    }
+    const bool_keys = [_][]const u8{ "clear", "submit" };
+    for (bool_keys) |key| {
+        if (state.boolArg(key)) |value| {
+            try map.put(state.env.allocator, key, .{ .bool = value });
+        }
+    }
+    const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+    defer state.env.allocator.free(params);
+    return state.appCall(method, params);
+}
+
 fn toolAgentSpawn(state: *Call) ![]u8 {
     const agent = state.stringArg("agent") orelse return state.fail("invalid_params", "davinci_agent_spawn needs an agent");
     const direction: ?[]const u8 = state.stringArg("direction");
@@ -1865,6 +1931,7 @@ const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "lis
 const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
 const machine_kind_values = [_][]const u8{ "window", "tab", "pane" };
 const worktree_op_values = [_][]const u8{ "add", "list", "remove", "diff", "comment" };
+const page_op_values = [_][]const u8{ "read", "links", "click", "type", "navigate", "capture" };
 
 fn anyValue(a: std.mem.Allocator, description: []const u8) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
@@ -2009,6 +2076,25 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try list.append(a, .{
             .name = "davinci_open",
             .description = "daVinci: open a browser pane on a URL",
+            .schema = try props.finish(),
+        });
+    }
+    {
+        var props = Props.init(a);
+        try props.add("op", try enumValue(a, "Operation", &page_op_values), true);
+        try props.add("pane", try typeValue(a, "string", "Target browser pane ID or prefix"), true);
+        try props.add("max_chars", try typeValue(a, "integer", "Maximum characters to read"), false);
+        try props.add("limit", try typeValue(a, "integer", "Maximum links to return"), false);
+        try props.add("selector", try typeValue(a, "string", "CSS selector of the target element"), false);
+        try props.add("text", try typeValue(a, "string", "Link or button text to click, or text to type"), false);
+        try props.add("index", try typeValue(a, "integer", "One-based link index from links"), false);
+        try props.add("clear", try typeValue(a, "boolean", "Replace the field's value before typing"), false);
+        try props.add("submit", try typeValue(a, "boolean", "Submit the field's form after typing"), false);
+        try props.add("url", try typeValue(a, "string", "HTTP, HTTPS or about URL to navigate to"), false);
+        try props.add("max_edge", try typeValue(a, "integer", "Longest edge of the capture in pixels"), false);
+        try list.append(a, .{
+            .name = "davinci_page",
+            .description = "daVinci: read a browser page, list or click links, type, navigate or capture it",
             .schema = try props.finish(),
         });
     }
@@ -2219,7 +2305,7 @@ test "tools list has the documented tools and enum schemas" {
     defer parsed.deinit();
     const root = objectField(parsed.value).?;
     const tools = root.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 18), tools.len);
+    try testing.expectEqual(@as(usize, 19), tools.len);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_settings\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_tab\"") != null);
@@ -2304,6 +2390,65 @@ test "tab, window and machine tools route to the app endpoint" {
     try testing.expectEqualStrings("machine.open", fake.calls.items[5]);
     try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"count\":2") != null);
     try testing.expectEqualStrings("session.rename", fake.calls.items[11]);
+}
+
+test "davinci_page routes page control ops to the app endpoint" {
+    const step_count = 9;
+    const steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "browser.page.read", .reply = .{ .result = "{\"url\":\"https://example.com\",\"title\":\"Example\",\"text\":\"hello\",\"truncated\":false}" } },
+        .{ .method = "browser.page.links", .reply = .{ .result = "{\"url\":\"https://example.com\",\"title\":\"Example\",\"links\":[],\"truncated\":false}" } },
+        .{ .method = "browser.page.click", .reply = .{ .result = "{\"clicked\":true,\"url\":\"https://example.com\",\"title\":\"Example\"}" } },
+        .{ .method = "browser.page.click", .reply = .{ .result = "{\"clicked\":true,\"url\":\"https://example.com\",\"title\":\"Example\"}" } },
+        .{ .method = "browser.page.click", .reply = .{ .result = "{\"clicked\":true,\"url\":\"https://example.com\",\"title\":\"Example\"}" } },
+        .{ .method = "browser.page.type", .reply = .{ .result = "{\"typed\":true,\"submitted\":true,\"url\":\"https://example.com\",\"title\":\"Example\"}" } },
+        .{ .method = "browser.page.navigate", .reply = .{ .result = "{\"navigated\":true,\"url\":\"https://example.org\",\"title\":\"\"}" } },
+        .{ .method = "browser.page.capture", .reply = .{ .result = "{\"png_base64\":\"\",\"width\":1,\"height\":1}" } },
+        .{ .method = "browser.page.navigate", .reply = .{ .result = "{\"navigated\":true,\"url\":\"https://example.org\",\"title\":\"\"}" } },
+    };
+    var fake = app_endpoint.FakeApp.init(testing.allocator, &steps);
+    defer fake.deinit();
+    var conn = try app_endpoint.init(testing.allocator, fake.stream(), .mcp, null, null);
+    defer conn.deinit();
+    const env: Env = .{ .allocator = testing.allocator, .io = testing.io, .app = &conn };
+
+    const pane = "11111111111111111111111111111111";
+    const calls = [_]struct { arguments: []const u8 }{
+        .{ .arguments = "{\"op\":\"read\",\"pane\":\"" ++ pane ++ "\",\"max_chars\":200}" },
+        .{ .arguments = "{\"op\":\"links\",\"pane\":\"" ++ pane ++ "\",\"limit\":10}" },
+        .{ .arguments = "{\"op\":\"click\",\"pane\":\"" ++ pane ++ "\",\"selector\":\"#go\"}" },
+        .{ .arguments = "{\"op\":\"click\",\"pane\":\"" ++ pane ++ "\",\"text\":\"Next\"}" },
+        .{ .arguments = "{\"op\":\"click\",\"pane\":\"" ++ pane ++ "\",\"index\":2}" },
+        .{ .arguments = "{\"op\":\"type\",\"pane\":\"" ++ pane ++ "\",\"selector\":\"#q\",\"text\":\"hello\",\"clear\":false,\"submit\":true}" },
+        .{ .arguments = "{\"op\":\"navigate\",\"pane\":\"" ++ pane ++ "\",\"url\":\"https://example.org\"}" },
+        .{ .arguments = "{\"op\":\"capture\",\"pane\":\"" ++ pane ++ "\",\"max_edge\":800}" },
+        .{ .arguments = "{\"op\":\"navigate\",\"pane\":\"" ++ pane ++ "\"}" },
+    };
+    for (calls, 0..) |entry, index| {
+        const result = call(env, "davinci_page", entry.arguments);
+        defer testing.allocator.free(result.json);
+        if (index == step_count - 1) {
+            try testing.expect(result.is_error);
+        } else {
+            try testing.expect(!result.is_error);
+        }
+    }
+    try testing.expectEqual(step_count - 1, fake.calls.items.len);
+    try testing.expectEqualStrings("browser.page.read", fake.calls.items[0]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[0], "\"max_chars\":200") != null);
+    try testing.expectEqualStrings("browser.page.type", fake.calls.items[5]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"clear\":false") != null);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"submit\":true") != null);
+    try testing.expectEqualStrings("browser.page.capture", fake.calls.items[7]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[7], "\"max_edge\":800") != null);
+
+    const bad_op = call(env, "davinci_page", "{\"op\":\"scroll\",\"pane\":\"" ++ pane ++ "\"}");
+    defer testing.allocator.free(bad_op.json);
+    try testing.expect(bad_op.is_error);
+    try testing.expect(std.mem.indexOf(u8, bad_op.json, "invalid_params") != null);
+
+    const missing_type = call(env, "davinci_page", "{\"op\":\"type\",\"pane\":\"" ++ pane ++ "\"}");
+    defer testing.allocator.free(missing_type.json);
+    try testing.expect(missing_type.is_error);
 }
 
 test "mcp denied person_only has a clear message" {

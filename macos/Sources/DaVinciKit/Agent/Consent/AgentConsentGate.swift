@@ -167,9 +167,18 @@ public final class AgentConsentGate {
                 context: context
             )
             return result == .allowed ? nil : refuse(result, reason: "needs_person")
-        case "ui.find", "pane.image":
+        case "ui.find", "pane.image", "browser.page.read", "browser.page.links", "browser.page.capture":
             guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
             return await requireContentGrant(pane: target, context: context)
+        case "browser.page.click", "browser.page.type", "browser.page.navigate":
+            guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
+            let verb: String
+            switch method {
+            case "browser.page.click": verb = "click in"
+            case "browser.page.navigate": verb = "navigate"
+            default: verb = "type in"
+            }
+            return await requireInputGrant(pane: target, context: context, verb: verb)
         case "consent.input":
             return nil
         default:

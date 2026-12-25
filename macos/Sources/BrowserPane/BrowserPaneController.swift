@@ -284,6 +284,25 @@ public final class BrowserPaneController {
         refresh()
     }
 
+    /// Agent control for this pane, when the page supports scripted reading,
+    /// clicking, typing, navigation and capture. The engine adds no native
+    /// bridge; consent is enforced by the app endpoint before this runs.
+    public func agentControl() -> BrowserPageAgentControl? {
+        guard let page = page as? any BrowserPageAgentEvaluating else { return nil }
+        return BrowserPageAgentControl(
+            evaluate: { script, arguments in
+                try await page.evaluateAgentScript(script, arguments: arguments)
+            },
+            snapshot: { maxEdge in
+                try await page.captureAgentSnapshot(maxEdge: maxEdge)
+            },
+            navigate: { [weak self] url in
+                guard let self else { throw BrowserPageAgentError.pageUnavailable }
+                guard self.load(url) else { throw BrowserPageAgentError.navigationRejected }
+            }
+        )
+    }
+
     public func snapshotState() -> BrowserPaneState {
         BrowserPaneState(url: currentURL, zoom: zoom)
     }

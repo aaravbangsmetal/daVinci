@@ -40,6 +40,26 @@ never loads a page; this target is linked only by the app.
   gesture rule and the passkey/embedded sign-in limit, with
   **Open in Default Browser** and a dismiss control.
 
+## Agent page control
+
+`BrowserPageAgentControl` is the engine behind the agent page calls (P30.4).
+It reads visible text, lists links, clicks by selector, text or one-based link
+index, types into editable fields, submits a form, navigates to HTTP(S)/about
+URLs and captures a bounded PNG snapshot.
+
+- Scripts run through `callAsyncJavaScript` in WebKit's default client content
+  world. They read and act on the DOM and add no script message handler or
+  native bridge, so page content still has no way into native code.
+- `BrowserPaneController.agentControl()` returns this engine for a live
+  `WebKitBrowserPage`; it is `nil` for a fake or unsupported page.
+- Agent handlers (`macos/Sources/DaVinciKit/Agent/Browser/`) and the
+  `davinci_page` MCP tool expose read, links, click, type, navigate and
+  capture. Page content is bounded, navigation rejects `file:`, `javascript:`
+  and `data:` URLs, and captures fit the endpoint frame.
+- The consent gate treats read, links and capture as page-content reads, and
+  click, type and navigate as input. Each needs the person's grant once per
+  pane per session unless the agent created the pane.
+
 ## Open here
 
 `BrowserOrigin` and `OpenHereCoordinator` route a Command-click or an
@@ -110,5 +130,5 @@ so the app test runner can fire it without waiting.
 `BrowserPaneChecks.run` covers address parsing, zoom bounds, lazy creation,
 navigation, find, inspector, external opening, crash isolation, reload,
 restore, retry success, failure and visibility, download naming and state,
-popup gestures, HTTP authentication, the limits notice, and memory pressure
-across ten pages in the app test runner.
+popup gestures, HTTP authentication, the limits notice, agent page control and
+memory pressure across ten pages in the app test runner.
