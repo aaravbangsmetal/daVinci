@@ -168,6 +168,7 @@ struct DaVinciTestMain {
         ConsentChecks.run(check)
         AgentParityChecks.run(check)
         AgentExtrasChecks.run(check)
+        AgentBrowserPageChecks.run(check)
         GeneralServerDeveloperChecks.run(check)
         NotificationSettingsChecks.run(check)
         LaunchAgentChecks.run(check)

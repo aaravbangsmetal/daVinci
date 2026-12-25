@@ -420,3 +420,57 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
         download.delegate = downloadHandler
     }
 }
+
+/// Carries the JavaScript result across the continuation boundary. WebKit
+/// calls the completion on the main actor; the box only satisfies Sendable.
+private struct BrowserPageScriptValue: @unchecked Sendable {
+    let value: Any?
+}
+
+extension WebKitBrowserPage: BrowserPageAgentEvaluating {
+    /// Evaluates one agent control script in the page's isolated content
+    /// world. No message handler or native bridge is added.
+    public func evaluateAgentScript(_ script: String, arguments: [String: Any]) async throws -> Any? {
+        guard !isSuspensionActive else { throw BrowserPageAgentError.pageUnavailable }
+        let webView = makeWebView()
+        let box: BrowserPageScriptValue = try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(
+                script,
+                arguments: arguments,
+                in: nil,
+                in: .defaultClient
+            ) { result in
+                switch result {
+                case .success(let value):
+                    continuation.resume(returning: BrowserPageScriptValue(value: value))
+                case .failure:
+                    continuation.resume(throwing: BrowserPageAgentError.scriptFailed)
+                }
+            }
+        }
+        return box.value
+    }
+
+    public func captureAgentSnapshot(maxEdge: Int) async throws -> BrowserPageCapture {
+        guard !isSuspensionActive, let webView else {
+            throw BrowserPageAgentError.pageUnavailable
+        }
+        let image: NSImage = try await withCheckedThrowingContinuation { continuation in
+            webView.takeSnapshot(with: nil) { image, _ in
+                if let image {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(throwing: BrowserPageAgentError.captureFailed)
+                }
+            }
+        }
+        guard let capture = BrowserPageAgentControl.BrowserPageImageEncoder.capture(
+            image,
+            maxEdge: maxEdge,
+            maximumBytes: BrowserPageAgentControl.maximumCapturePNGBytes
+        ) else {
+            throw BrowserPageAgentError.captureFailed
+        }
+        return capture
+    }
+}

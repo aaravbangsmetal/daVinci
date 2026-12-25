@@ -134,6 +134,7 @@ It offers a small set of tools rather than one per action, because a long tool l
 | `davinci_read` | `{pane, source: screen\|history, limit?}` | terminal text |
 | `davinci_wait` | `{pane, kind: prompt\|text\|exit\|quiet, text?, timeout_ms}` | waits for a prompt, text, exit or quiet output |
 | `davinci_open` | `{url, pane?, direction?}` | a browser pane |
+| `davinci_page` | `{op: read\|links\|click\|type\|navigate\|capture, pane, max_chars?, limit?, selector?, text?, index?, clear?, submit?, url?, max_edge?}` | a browser pane's page: read text, list or click links, type, navigate or capture |
 | `davinci_agent_spawn` | `{agent, task?, direction?, of?, worktree?: {branch, base?}, title?}` | starts an agent in a pane, optionally in a new worktree |
 | `davinci_agent_message` | `{pane, text, wait?, timeout_ms?}` | types a message to another agent and optionally returns its reply |
 | `davinci_agents` | `{}` | the agents running in panes |
@@ -217,10 +218,10 @@ Every call has an effect class. The gate is applied where calls arrive: in the a
 | Effect | Examples | Rule |
 |---|---|---|
 | `read` | state, lists, schema, settings, `pane.info` | free |
-| `read` of pane text or images | `pane.read`, `pane.image`, `ui.find` on a pane the agent didn't start | the person allows it once per session, because the text leaves the pane |
+| `read` of pane text or images | `pane.read`, `pane.image`, `ui.find`, `browser.page.read\|links\|capture` on a pane the agent didn't start | the person allows it once per session, because the text leaves the pane |
 | `view` | focus, zoom, scroll, find, font size, open Settings | free |
 | `change` | new, split, rename, move, open, `config.set` | free and undoable; a setting change keeps its previous value for undo |
-| `input` | `pane.send` | free into panes the agent created in this session; any other pane needs one approval per pane per session, because typing runs programs |
+| `input` | `pane.send`, `browser.page.click\|type\|navigate` | free into panes the agent created in this session; any other pane needs one approval per pane per session, because typing and navigation act as the person |
 | `destructive` | close a pane whose program isn't a shell at its prompt | allowed with the normal 30-second undo, and the toast names the agent |
 | needs a person | Stop Everything (`server.stop`), quit, connect to or open a pane on a remote machine, change what history is saved | always confirmed by a click or ⌘Return. Saving or removing a host entry is an undoable change |
 
