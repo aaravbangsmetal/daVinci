@@ -16,6 +16,33 @@ enum MachineChecks {
         quickConnectChecks(check)
         menuModelChecks(check)
         sessionMenuChecks(check)
+        cloudMachineChecks(check)
+    }
+
+    private static func cloudMachineChecks(_ check: (String, Bool) -> Void) {
+        let aws = CloudMachineCatalog.parse(
+            "{\"Reservations\":[{\"Instances\":[{\"InstanceId\":\"i-123\",\"PublicIpAddress\":\"203.0.113.10\",\"State\":{\"Name\":\"running\"},\"Tags\":[{\"Key\":\"Name\",\"Value\":\"builder\"}]}]}]}",
+            provider: .aws
+        )
+        check("cloud: AWS instance parses", aws.count == 1
+              && aws[0].name == "builder"
+              && aws[0].address == "203.0.113.10")
+
+        let gcp = CloudMachineCatalog.parse(
+            "[{\"id\":\"42\",\"name\":\"worker\",\"status\":\"RUNNING\",\"zone\":\"zones/us-central1-a\",\"networkInterfaces\":[{\"accessConfigs\":[{\"natIP\":\"203.0.113.11\"}]}]}]",
+            provider: .gcp
+        )
+        check("cloud: GCP instance and external address parse", gcp.count == 1
+              && gcp[0].address == "203.0.113.11"
+              && gcp[0].zone == "us-central1-a")
+
+        let azure = CloudMachineCatalog.parse(
+            "[{\"id\":\"/subscriptions/1/vms/42\",\"name\":\"shell\",\"publicIps\":\"203.0.113.12\",\"powerState\":\"VM running\",\"location\":\"eastus\"}]",
+            provider: .azure
+        )
+        check("cloud: Azure instance parses", azure.count == 1
+              && azure[0].address == "203.0.113.12"
+              && azure[0].zone == "eastus")
     }
 
     private static func menuModelChecks(_ check: (String, Bool) -> Void) {

@@ -100,6 +100,30 @@ private struct MachineListHandler: AgentHandler {
             savedValues.append(.object(object))
         }
         var result: [String: JSONValue] = ["saved": .array(savedValues)]
+        let cloud = await Task.detached(priority: .utility) {
+            CloudMachineCatalog.list()
+        }.value
+        var cloudValues: [JSONValue] = []
+        for instance in cloud {
+            var object: [String: JSONValue] = [
+                "provider": .string(instance.provider.rawValue),
+                "id": .string(instance.id),
+                "name": .string(instance.name),
+            ]
+            if let address = instance.address { object["address"] = .string(address) }
+            if let zone = instance.zone { object["zone"] = .string(zone) }
+            if let status = instance.status { object["status"] = .string(status) }
+            cloudValues.append(.object(object))
+        }
+        var providers: [JSONValue] = []
+        for cli in CloudMachineCatalog.discover() {
+            providers.append(.object([
+                "provider": .string(cli.provider.rawValue),
+                "executable": .string(cli.executableURL.path),
+            ]))
+        }
+        result["cloud_instances"] = .array(cloudValues)
+        result["cloud_providers"] = .array(providers)
         if let controller = AgentMachineAccess.machineController() {
             result["machines"] = .array(controller.machinesInOrder.map(AgentMachineAccess.machineJSON))
         } else {
@@ -124,7 +148,24 @@ private struct MachineAddHandler: AgentHandler {
     func handle(_ params: JSONValue, _ context: AgentCallContext) async throws -> JSONValue {
         let object = try AgentPaneTabAccess.object(params)
         var machine: SavedMachine?
-        if object["host"] != nil {
+        if let providerName = object["provider"]?.stringValue,
+           let provider = CloudProvider(rawValue: providerName),
+           let instanceID = object["instance_id"]?.stringValue ?? object["id"]?.stringValue
+        {
+            let instance = await Task.detached(priority: .utility) {
+                CloudMachineCatalog.list().first(where: {
+                    $0.provider == provider && $0.id == instanceID
+                })
+            }.value
+            guard let address = instance?.address else {
+                throw AgentError(code: "not_found", message: "no cloud instance with that provider and id")
+            }
+            let user = object["user"]?.stringValue ?? ""
+            let port = object["port"]?.stringValue ?? ""
+            let identity = object["identity"]?.stringValue ?? ""
+            machine = SavedMachine.make(address: address, user: user, port: port,
+                                        identityFile: identity)
+        } else if object["host"] != nil {
             guard let raw = object["host"]?.stringValue,
                   let parsed = QuickConnectPanel.machine(fromDestination: raw)
             else {

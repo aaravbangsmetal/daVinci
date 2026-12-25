@@ -15,7 +15,7 @@ The other Mac runs the same per-user daemon. Programs live there, so they contin
 - **Agent choice.** Settings › Remote Hosts chooses where `ssh` finds keys: System (the socket launchd gave the app), None (key files only) or a custom socket. The choice becomes `SSH_AUTH_SOCK` for new ssh processes. The live footnote reports only the agent's key count, never key text.
 - **Same protocol.** `davincid bridge` copies bytes between SSH's stdin/stdout and the local socket. It parses nothing and prints nothing else to stdout.
 - **A window belongs to one machine.** Its tabs, splits and new shells are there. The title shows the machine. Layout is stored by that machine's daemon.
-- **Mac to Mac** today. A headless Linux daemon, cloud machines, containers and screen panes are planned in Milestone H ([D105](decisions.md)).
+- **Mac and Linux machines** are reachable over SSH. Cloud instances are discovered through provider CLIs already installed and signed in on the Mac. daVinci never stores credentials. Containers and screen panes continue in the Milestone H plan ([D105](decisions.md)).
 - Reachability is outside daVinci: same network, public SSH host, or a private network the users already run. We do not traverse NAT.
 
 ## User flow
@@ -25,6 +25,21 @@ The other Mac runs the same per-user daemon. Programs live there, so they contin
 3. A window opens with a shell there. Next time it restores with everything still running.
 
 The other Mac needs Remote Login enabled and an account. For a friend's Mac, recommend a **separate standard account** made for the guest: SSH access is full access to whichever account it uses.
+
+## Cloud provider instances
+
+On the app machine, daVinci discovers AWS, Google Cloud or Azure only when
+that provider's CLI is already present on `PATH`: `aws`, `gcloud` or `az`.
+It runs read-only instance-list commands through the CLI and uses its existing
+sign-in state. Provider credentials, account tokens and CLI configuration are
+not copied or stored by daVinci. The result is a proposal to add an instance's
+public SSH address as a normal saved machine.
+
+Adding, connecting and opening a machine can be done with the keyboard, CLI or
+MCP. DaVinci has no resource-create or resource-delete operation. It must never
+create or delete a billed resource, even if such commands are added to a
+provider CLI; any future destructive provider action needs a separate named,
+targeted confirmation naming the provider, account and resource.
 
 ## The app's connection
 

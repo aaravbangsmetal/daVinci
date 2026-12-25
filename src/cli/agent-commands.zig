@@ -1257,14 +1257,14 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         }
     }
     if (tokens.items.len == 0) {
-        printError(options.err, "machine needs list, add, remove, connect, disconnect or open");
+        printError(options.err, "machine needs list, add, remove, connect, disconnect, open, cloud-list or cloud-add");
         return exit_usage;
     }
     const sub = tokens.items[0];
     const rest = tokens.items[1..];
-    const method: []const u8 = if (std.mem.eql(u8, sub, "list"))
+    const method: []const u8 = if (std.mem.eql(u8, sub, "list") or std.mem.eql(u8, sub, "cloud-list"))
         "machine.list"
-    else if (std.mem.eql(u8, sub, "add"))
+    else if (std.mem.eql(u8, sub, "add") or std.mem.eql(u8, sub, "cloud-add"))
         "machine.add"
     else if (std.mem.eql(u8, sub, "remove"))
         "machine.remove"
@@ -1275,7 +1275,7 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
     else if (std.mem.eql(u8, sub, "open"))
         "machine.open"
     else {
-        printError(options.err, "machine needs list, add, remove, connect, disconnect or open");
+        printError(options.err, "machine needs list, add, remove, connect, disconnect, open, cloud-list or cloud-add");
         return exit_usage;
     };
 
@@ -1297,6 +1297,10 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
             "port"
         else if (std.mem.eql(u8, token, "--identity"))
             "identity"
+        else if (std.mem.eql(u8, token, "--provider"))
+            "provider"
+        else if (std.mem.eql(u8, token, "--instance-id"))
+            "instance_id"
         else if (std.mem.eql(u8, token, "--kind"))
             "kind"
         else if (std.mem.eql(u8, token, "--direction"))
@@ -1340,7 +1344,7 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         }
     }
     if (positional) |value| {
-        const field = if (std.mem.eql(u8, sub, "add"))
+        const field = if (std.mem.eql(u8, sub, "add") or std.mem.eql(u8, sub, "cloud-add"))
             "host"
         else if (std.mem.eql(u8, sub, "remove"))
             "host"
@@ -1355,6 +1359,12 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         if (field.len != 0 and map.get(field) == null) {
             map.put(allocator, field, .{ .string = value }) catch return outOfMemory(&ctx);
         }
+    }
+    if (std.mem.eql(u8, sub, "cloud-add") and
+        (map.get("provider") == null or map.get("instance_id") == null))
+    {
+        printError(options.err, "machine cloud-add needs --provider and --instance-id");
+        return exit_usage;
     }
     if (std.mem.eql(u8, sub, "add") and map.get("host") == null and map.get("address") == null) {
         printError(options.err, "machine add needs a host or address");
