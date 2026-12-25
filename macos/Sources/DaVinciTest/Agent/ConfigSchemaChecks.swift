@@ -179,12 +179,22 @@ enum ConfigSchemaChecks {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let keys = parsed?["keys"] as? [[String: Any]] ?? []
         let names = Set(keys.compactMap { $0["key"] as? String })
+        let shortcutKeys = Set(
+            ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
+        )
+        let exportedShortcutKeys = Set(
+            names.filter { $0.hasPrefix("shortcut.") }
+        )
+
         check(
             "config schema: exports config-schema.json for the CLI",
-            wrote && names.contains("agent.endpoint") && names.contains("agents.claude.command")
+            wrote
+                && names.contains("agent.endpoint")
+                && names.contains("agents.claude.command")
                 && names.contains("appearance")
+                && shortcutKeys.isSubset(of: names)
+                && exportedShortcutKeys == shortcutKeys
         )
-    }
 
     private static func jsonObject(_ value: JSONValue) -> Any {
         switch value {
