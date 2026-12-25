@@ -620,3 +620,73 @@ test "subscription option helper supplies the contract default" {
     try testing.expect(options.screen_only);
     try testing.expect(options.compression);
 }
+
+/// Builds `{"variables":[...]}` with `count` entries named V0, V1, ... each
+/// holding `value_len` bytes of `x`.
+fn buildEnvironmentParams(allocator: std.mem.Allocator, count: usize, value_len: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, "{\"variables\":[");
+    for (0..count) |i| {
+        if (i != 0) try out.append(allocator, ',');
+        const head = try std.fmt.allocPrint(allocator, "{{\"name\":\"V{d}\",\"value\":\"", .{i});
+        defer allocator.free(head);
+        try out.appendSlice(allocator, head);
+        try out.appendNTimes(allocator, 'x', value_len);
+        try out.appendSlice(allocator, "\"}");
+    }
+    try out.appendSlice(allocator, "]}");
+    return out.toOwnedSlice(allocator);
+}
+
+test "environment.set accepts a bounded table of distinct, unreserved names" {
+    try expectRequest("environment.set", "{\"variables\":[]}", true);
+    try expectRequest("environment.set", "{\"variables\":[{\"name\":\"EDITOR\",\"value\":\"\"}]}", true);
+    try expectRequest("environment.set", "{\"variables\":[{\"name\":\"_private\",\"value\":\"1\"},{\"name\":\"LANG\",\"value\":\"fr_FR.UTF-8\"}]}", true);
+    // Unknown fields are ignored after validation, as for every object.
+    try expectRequest("environment.set", "{\"variables\":[{\"name\":\"EDITOR\",\"value\":\"vi\",\"note\":\"x\"}],\"extra\":true}", true);
+    for (fixtures.invalid_environment_params) |params| try expectRequest("environment.set", params, false);
+    try expectResult(.@"environment.set", "{}", true);
+
+    const most = try buildEnvironmentParams(gpa, limits.environment_variables_max, 1);
+    defer gpa.free(most);
+    try expectRequest("environment.set", most, true);
+
+    const too_many = try buildEnvironmentParams(gpa, limits.environment_variables_max + 1, 1);
+    defer gpa.free(too_many);
+    try expectRequest("environment.set", too_many, false);
+
+    const longest_value = try buildEnvironmentParams(gpa, 1, limits.environment_value_max);
+    defer gpa.free(longest_value);
+    try expectRequest("environment.set", longest_value, true);
+
+    const long_value = try buildEnvironmentParams(gpa, 1, limits.environment_value_max + 1);
+    defer gpa.free(long_value);
+    try expectRequest("environment.set", long_value, false);
+
+    // Each value fits on its own; together they pass the total.
+    const entries = limits.environment_bytes_max / limits.environment_value_max + 1;
+    const too_large = try buildEnvironmentParams(gpa, entries, limits.environment_value_max);
+    defer gpa.free(too_large);
+    try expectRequest("environment.set", too_large, false);
+}
+
+test "environment names follow the portable shell grammar and spare the daemon's own" {
+    try testing.expect(control.validEnvironmentName("EDITOR"));
+    try testing.expect(control.validEnvironmentName("_"));
+    try testing.expect(control.validEnvironmentName("a1_B2"));
+    try testing.expect(control.validEnvironmentName("DAVINCI"));
+    try testing.expect(control.validEnvironmentName("PATHS"));
+    try testing.expect(!control.validEnvironmentName(""));
+    try testing.expect(!control.validEnvironmentName("9LIVES"));
+    try testing.expect(!control.validEnvironmentName("A=B"));
+    try testing.expect(!control.validEnvironmentName("A B"));
+    try testing.expect(!control.validEnvironmentName("Ä"));
+    for ([_][]const u8{ "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TERM", "COLORTERM", "TERM_PROGRAM", "ZDOTDIR", "DAVINCI_PANE", "_DAVINCI_SHELL_INTEGRATION" }) |name| {
+        try testing.expect(!control.validEnvironmentName(name));
+    }
+    var longest: [limits.environment_name_max + 1]u8 = undefined;
+    @memset(&longest, 'A');
+    try testing.expect(control.validEnvironmentName(longest[0..limits.environment_name_max]));
+    try testing.expect(!control.validEnvironmentName(&longest));
+}

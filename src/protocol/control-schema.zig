@@ -37,6 +37,7 @@ pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
 pub const Method = enum {
     @"server.status",
     @"theme.set",
+    @"environment.set",
     @"window.list",
     @"window.create",
     @"window.rename",
@@ -64,6 +65,7 @@ pub fn validParams(method: Method, params: Object) bool {
     return switch (method) {
         .@"server.status" => true,
         .@"theme.set" => validThemeParams(params),
+        .@"environment.set" => fields(params, &.{required("variables", .environment)}),
         .@"window.list" => fields(params, &.{optional("offset", .uint32)}),
         .@"window.create" => fields(params, &.{ optional("title", .title), optional("tab_title", .title), new_pane }),
         .@"window.rename" => fields(params, &.{ window_id, required("title", .title) }),
@@ -92,7 +94,7 @@ pub fn validParams(method: Method, params: Object) bool {
 pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
     return switch (method) {
         .@"server.status" => fields(result, &.{ daemon_id, revision }),
-        .@"theme.set" => true,
+        .@"theme.set", .@"environment.set" => true,
         .@"window.list" => validWindowPage(result),
         .@"window.create" => fields(result, &.{ window_id, tab_id, pane_id, revision }),
         .@"window.rename", .@"window.close", .@"tab.close", .@"tab.move", .@"pane.close", .@"pane.focus", .@"browser.navigate" => fields(result, &.{revision}),
@@ -233,6 +235,7 @@ const Kind = enum {
     rgb,
     palette,
     color_scheme,
+    environment,
 };
 
 const Field = struct {
@@ -300,7 +303,55 @@ fn matches(value: Value, kind: Kind) bool {
         .rgb => value == .string and validRgb(value.string),
         .palette => value == .array and validPalette(value.array.items),
         .color_scheme => oneOf(value, &.{ "light", "dark" }),
+        .environment => value == .array and validEnvironment(value.array.items),
     };
+}
+
+/// Names the daemon sets itself or takes from the account record. A table
+/// entry may not replace them: identity, the terminal type, the CLI's
+/// socket and the shell integration must stay what the daemon decided.
+const reserved_environment_names = [_][]const u8{
+    "HOME", "USER",      "LOGNAME",      "SHELL",   "PATH",
+    "TERM", "COLORTERM", "TERM_PROGRAM", "ZDOTDIR",
+};
+
+/// True when `name` is a portable variable name the table may set: a letter
+/// or underscore, then letters, digits or underscores, and not reserved.
+pub fn validEnvironmentName(name: []const u8) bool {
+    if (name.len == 0 or name.len > limits.environment_name_max) return false;
+    if (std.ascii.isDigit(name[0])) return false;
+    for (name) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '_') return false;
+    }
+    if (std.mem.startsWith(u8, name, "DAVINCI_") or std.mem.startsWith(u8, name, "_DAVINCI_")) return false;
+    for (reserved_environment_names) |reserved| {
+        if (std.mem.eql(u8, name, reserved)) return false;
+    }
+    return true;
+}
+
+/// An `environment.set` table: at most 64 `{name, value}` entries with
+/// distinct valid names, values without NUL, and a bounded total size.
+/// An empty table is valid and clears the stored one.
+fn validEnvironment(entries: []const Value) bool {
+    if (entries.len > limits.environment_variables_max) return false;
+    var total: usize = 0;
+    for (entries, 0..) |entry, index| {
+        if (entry != .object) return false;
+        const object = entry.object;
+        const name = object.get("name") orelse return false;
+        const value = object.get("value") orelse return false;
+        if (name != .string or value != .string) return false;
+        if (!validEnvironmentName(name.string)) return false;
+        if (value.string.len > limits.environment_value_max) return false;
+        if (std.mem.indexOfScalar(u8, value.string, 0) != null) return false;
+        total += name.string.len + value.string.len;
+        if (total > limits.environment_bytes_max) return false;
+        for (entries[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.object.get("name").?.string, name.string)) return false;
+        }
+    }
+    return true;
 }
 
 fn validWindowBytes(value: Value) bool {

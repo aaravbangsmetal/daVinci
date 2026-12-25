@@ -222,6 +222,33 @@ pub const methods = [_]Fixture{
         .code = .invalid_params,
         .message = "The theme is invalid.",
     },
+    .{
+        .method = .@"environment.set",
+        .request_id = 33,
+        .request = "{\"request_id\":33,\"method\":\"environment.set\",\"params\":{\"variables\":[{\"name\":\"EDITOR\",\"value\":\"nvim\"},{\"name\":\"GOPATH\",\"value\":\"/Users/sample/go\"}]}}",
+        .success = "{\"request_id\":33,\"result\":{}}",
+        .failure = "{\"request_id\":33,\"error\":{\"code\":\"unsupported\",\"message\":\"The daemon does not implement this method yet.\"}}",
+        .code = .unsupported,
+        .message = "The daemon does not implement this method yet.",
+    },
+};
+
+/// Environment tables the schema must reject: a reserved name, a daemon
+/// prefix, a name starting with a digit, a name with a hyphen, a duplicate
+/// name, a value with NUL, a missing value and a non-string value.
+pub const invalid_environment_params = [_][]const u8{
+    "{\"variables\":[{\"name\":\"PATH\",\"value\":\"/tmp/evil\"}]}",
+    "{\"variables\":[{\"name\":\"DAVINCI_SOCKET\",\"value\":\"/tmp/x.sock\"}]}",
+    "{\"variables\":[{\"name\":\"_DAVINCI_SHELL_INTEGRATION\",\"value\":\"zsh\"}]}",
+    "{\"variables\":[{\"name\":\"1PASSWORD\",\"value\":\"x\"}]}",
+    "{\"variables\":[{\"name\":\"MY-VAR\",\"value\":\"x\"}]}",
+    "{\"variables\":[{\"name\":\"EDITOR\",\"value\":\"vi\"},{\"name\":\"EDITOR\",\"value\":\"nvim\"}]}",
+    "{\"variables\":[{\"name\":\"EDITOR\",\"value\":\"vi\\u0000m\"}]}",
+    "{\"variables\":[{\"name\":\"EDITOR\"}]}",
+    "{\"variables\":[{\"name\":\"EDITOR\",\"value\":1}]}",
+    "{\"variables\":[\"EDITOR=vi\"]}",
+    "{\"variables\":{\"EDITOR\":\"vi\"}}",
+    "{}",
 };
 
 /// Theme requests the schema must reject: a palette with five entries and a
