@@ -7,10 +7,12 @@ import AppKit
 public struct BrowserPaneState: Equatable, Sendable {
     public var url: URL?
     public var zoom: Double
+    public var profileSelection: BrowserProfileSelection
 
-    public init(url: URL?, zoom: Double = 1.0) {
+    public init(url: URL?, zoom: Double = 1.0, profileSelection: BrowserProfileSelection = .persistent(UUID())) {
         self.url = url
         self.zoom = BrowserZoom.clamped(zoom)
+        self.profileSelection = profileSelection
     }
 }
 
@@ -25,6 +27,7 @@ public struct BrowserPaneState: Equatable, Sendable {
 public final class BrowserPaneController {
     public let page: BrowserPage
     public let view: BrowserPaneView
+    public private(set) var profileSelection: BrowserProfileSelection
 
     public private(set) var failure: BrowserPaneFailure = .none
     public private(set) var zoom: Double = 1.0
@@ -70,6 +73,7 @@ public final class BrowserPaneController {
 
     public init(
         page: BrowserPage = WebKitBrowserPage(),
+        profileSelection: BrowserProfileSelection = .persistent(UUID()),
         view: BrowserPaneView = BrowserPaneView(),
         openExternal: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         reloadPolicy: BrowserReloadPolicy = .standard,
@@ -82,6 +86,8 @@ public final class BrowserPaneController {
         downloads: BrowserDownloadsModel = BrowserDownloadsModel()
     ) {
         self.page = page
+        self.profileSelection = profileSelection
+        page.setProfileSelection(profileSelection)
         self.view = view
         self.openExternal = openExternal
         self.reloadPolicy = reloadPolicy
@@ -285,10 +291,11 @@ public final class BrowserPaneController {
     }
 
     public func snapshotState() -> BrowserPaneState {
-        BrowserPaneState(url: currentURL, zoom: zoom)
+        BrowserPaneState(url: currentURL, zoom: zoom, profileSelection: profileSelection)
     }
 
     public func restore(_ state: BrowserPaneState) {
+        setProfileSelection(state.profileSelection)
         zoom = state.zoom
         page.pageZoom = zoom
         if let url = state.url {
@@ -296,6 +303,14 @@ public final class BrowserPaneController {
         } else {
             refresh()
         }
+    }
+
+    /// Select persistent website data for this pane, or make it private.
+    public func setProfileSelection(_ selection: BrowserProfileSelection) {
+        guard selection != profileSelection else { return }
+        profileSelection = selection
+        page.setProfileSelection(selection)
+        refresh()
     }
 
     /// Deterministic entry point for the app test runner. It arrives through
