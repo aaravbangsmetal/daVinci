@@ -169,12 +169,17 @@ enum ConfigSchemaChecks {
             .deletingLastPathComponent()
         let resources = root.appendingPathComponent("Resources", isDirectory: true)
         let output = resources.appendingPathComponent("config-schema.json")
+        let cliOutput = root.appendingPathComponent(
+            "src/cli/config-schema.json"
+        )
         var text = data
         text.append(UInt8(ascii: "\n"))
         let wrote = (try? FileManager.default.createDirectory(
             at: resources,
             withIntermediateDirectories: true
-        )) != nil && (try? text.write(to: output, options: .atomic)) != nil
+        )) != nil
+            && (try? text.write(to: output, options: .atomic)) != nil
+            && (try? text.write(to: cliOutput, options: .atomic)) != nil
         let parsed = (try? Data(contentsOf: output))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let keys = parsed?["keys"] as? [[String: Any]] ?? []
@@ -296,7 +301,7 @@ enum ConfigSchemaChecks {
         }
 
         // config.get
-        let subset = pumpRequest(client, 
+        let subset = pumpRequest(client,
             "config.get",
             .object(["keys": .array([.string("terminal.font.size"), .string("pane.material")])])
         )
@@ -318,7 +323,7 @@ enum ConfigSchemaChecks {
         )
 
         // config.set applies through the writer and the live store.
-        let spacing = pumpRequest(client, 
+        let spacing = pumpRequest(client,
             "config.set",
             .object(["key": .string("pane.spacing"), "value": .string("compact")])
         )
@@ -351,7 +356,7 @@ enum ConfigSchemaChecks {
         check("config schema: config.undo with nothing recorded answers not_found", nothing?.errorCode == "not_found")
 
         // Hostile values are rejected with the loader's message.
-        let hostile = pumpRequest(client, 
+        let hostile = pumpRequest(client,
             "config.set",
             .object(["key": .string("terminal.font.size"), "value": .number(100)])
         )
@@ -361,7 +366,7 @@ enum ConfigSchemaChecks {
                 && (hostile?.errorMessage?.contains("terminal.font.size must be a number from 8 through 72") ?? false)
                 && store.config.terminalFontSize == 12
         )
-        let wrongType = pumpRequest(client, 
+        let wrongType = pumpRequest(client,
             "config.set",
             .object(["key": .string("appearance"), "value": .number(5)])
         )
@@ -370,7 +375,7 @@ enum ConfigSchemaChecks {
             wrongType?.errorCode == "invalid_params"
                 && wrongType?.errorMessage == "appearance must be a quoted string"
         )
-        let unknown = pumpRequest(client, 
+        let unknown = pumpRequest(client,
             "config.set",
             .object(["key": .string("no.such.key"), "value": .bool(true)])
         )
@@ -381,7 +386,7 @@ enum ConfigSchemaChecks {
         )
 
         // Person-only keys never change from an agent.
-        let personOnlyDenied = pumpRequest(client, 
+        let personOnlyDenied = pumpRequest(client,
             "config.set",
             .object(["key": .string("agent.endpoint"), "value": .bool(false)])
         )
@@ -394,7 +399,7 @@ enum ConfigSchemaChecks {
                 && !personOnlyFile.contains("agent.endpoint = false")
         )
         for key in ConfigSchema.entries.filter(\.personOnly).map(\.key) {
-            let refused = pumpRequest(client, 
+            let refused = pumpRequest(client,
                 "config.set",
                 .object(["key": .string(key), "value": .string("x")])
             )
@@ -406,7 +411,7 @@ enum ConfigSchemaChecks {
         check("config schema: every person-only key refuses agent changes", true)
 
         // A custom agent command is a real key too.
-        let agent = pumpRequest(client, 
+        let agent = pumpRequest(client,
             "config.set",
             .object(["key": .string("agents.claude.command"), "value": .string("claude {task} --x")])
         )
@@ -415,7 +420,7 @@ enum ConfigSchemaChecks {
             agent?.result?["applied"]?.boolValue == true
                 && store.config.agentCommands["claude"] == "claude {task} --x"
         )
-        let readBack = pumpRequest(client, 
+        let readBack = pumpRequest(client,
             "config.get",
             .object(["keys": .array([.string("agents.claude.command")])])
         )

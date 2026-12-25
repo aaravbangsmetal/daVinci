@@ -15,7 +15,7 @@ pub const exit_usage: u8 = 2;
 pub const exit_not_found: u8 = 3;
 pub const exit_timeout: u8 = 4;
 
-pub const embedded_schema_json = @embedFile("../../macos/Resources/config-schema.json");
+pub const embedded_schema_json = @embedFile("config-schema.json");
 pub const Options = struct {
     io: std.Io,
     out: *std.Io.Writer,
