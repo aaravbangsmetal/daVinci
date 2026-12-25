@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum RemoteFilePlanError: Error, Equatable, Sendable {
@@ -7,6 +8,8 @@ public enum RemoteFilePlanError: Error, Equatable, Sendable {
     case symbolicLink(String)
     case notAFile(String)
     case cannotRead(String)
+    case tooManyItems
+    case sameName(String)
 }
 
 public enum RemoteTransferDirection: Equatable, Sendable {
@@ -50,6 +53,8 @@ public struct RemoteTransferPlan: Equatable, Sendable {
     public let directories: [String]
     public let items: [RemoteTransferItem]
     public let overwrite: Bool
+    /// The names an upload gives the dropped items, in the order they came.
+    public let roots: [String]
 
     public init(
         direction: RemoteTransferDirection,
@@ -58,7 +63,8 @@ public struct RemoteTransferPlan: Equatable, Sendable {
         localFolder: URL? = nil,
         directories: [String] = [],
         items: [RemoteTransferItem],
-        overwrite: Bool
+        overwrite: Bool,
+        roots: [String] = []
     ) {
         self.direction = direction
         self.machine = machine
@@ -67,10 +73,17 @@ public struct RemoteTransferPlan: Equatable, Sendable {
         self.directories = directories
         self.items = items
         self.overwrite = overwrite
+        self.roots = roots
     }
 
     public var totalFiles: Int { items.count }
-    public var totalBytes: Int64 { items.reduce(0) { $0 + $1.byteSize } }
+    public var totalBytes: Int64 { items.reduce(0) { Self.sum($0, $1.byteSize) } }
+
+    /// A server states the sizes, so their sum must not be able to trap.
+    static func sum(_ first: Int64, _ second: Int64) -> Int64 {
+        let (sum, overflow) = first.addingReportingOverflow(second)
+        return overflow ? .max : sum
+    }
 }
 
 public struct RemoteTransferProgress: Equatable, Sendable {
@@ -128,6 +141,7 @@ public struct RemoteUploadPlanner {
         remoteDirectory: String,
         existingRemoteNames: Set<String> = [],
         overwrite: Bool = false,
+        maximumEntries: Int = RemoteFolderListingParser.maximumEntries,
         fileManager: FileManager = .default
     ) throws -> RemoteTransferPlan {
         let directory = try RemoteFilePath.normalizedDirectory(remoteDirectory)
@@ -140,7 +154,7 @@ public struct RemoteUploadPlanner {
 
         for url in localItems {
             guard url.isFileURL else { throw RemoteFilePlanError.notAFile(url.lastPathComponent) }
-            guard let rawName = RemoteFilePath.safeName(url.lastPathComponent) else {
+            guard let rawName = Self.remoteName(url) else {
                 throw RemoteFilePlanError.notAFile(url.lastPathComponent)
             }
             let name = uniqueName(rawName, used: &usedTopLevel)
@@ -150,9 +164,13 @@ public struct RemoteUploadPlanner {
             let entries = try enumerate(
                 url: url,
                 relativePath: name,
+                maximumEntries: maximumEntries,
                 fileManager: fileManager
             )
             roots.append((name, entries))
+            guard roots.reduce(0, { $0 + $1.entries.count }) <= maximumEntries else {
+                throw RemoteFilePlanError.tooManyItems
+            }
         }
 
         guard collisions.isEmpty else {
@@ -201,8 +219,15 @@ public struct RemoteUploadPlanner {
             remoteDirectory: directory,
             directories: directories,
             items: items,
-            overwrite: overwrite
+            overwrite: overwrite,
+            roots: roots.map(\.name)
         )
+    }
+
+    /// A file URL spells `é` as two characters. Linux keeps names as bytes, so
+    /// that would be a different file from the one typed or already there.
+    private static func remoteName(_ url: URL) -> String? {
+        RemoteFilePath.safeName(url.lastPathComponent.precomposedStringWithCanonicalMapping)
     }
 
     private struct LocalEntry {
@@ -215,6 +240,7 @@ public struct RemoteUploadPlanner {
     private func enumerate(
         url: URL,
         relativePath: String,
+        maximumEntries: Int,
         fileManager: FileManager
     ) throws -> [LocalEntry] {
         let attributes: [FileAttributeKey: Any]
@@ -249,14 +275,18 @@ public struct RemoteUploadPlanner {
                 throw RemoteFilePlanError.cannotRead(relativePath)
             }
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                guard let childName = RemoteFilePath.safeName(child.lastPathComponent) else {
+                guard let childName = Self.remoteName(child) else {
                     throw RemoteFilePlanError.notAFile(child.lastPathComponent)
                 }
                 result.append(contentsOf: try enumerate(
                     url: child,
                     relativePath: relativePath + "/" + childName,
+                    maximumEntries: maximumEntries,
                     fileManager: fileManager
                 ))
+                guard result.count <= maximumEntries else {
+                    throw RemoteFilePlanError.tooManyItems
+                }
             }
             return result
         case .typeRegular:
@@ -391,6 +421,14 @@ public struct RemoteDownloadPlanner {
             )
         }
 
+        // A Mac disk takes `a` and `A` for one name, so one would replace the
+        // other here, or two folders would become one.
+        var taken: Set<String> = []
+        for path in directoryPaths.sorted() + items.map(\.relativePath)
+        where !taken.insert(path.lowercased()).inserted {
+            throw RemoteFilePlanError.sameName(path)
+        }
+
         guard collisions.isEmpty else {
             throw RemoteFilePlanError.destinationExists(collisions.sorted())
         }
@@ -437,6 +475,7 @@ public enum RemoteTransferFailure: Error, Equatable, Sendable {
     case launchFailed(itemIndex: Int?)
     case commandFailed(itemIndex: Int?, status: Int32)
     case localWriteFailed(itemIndex: Int?)
+    case tooLarge(itemIndex: Int)
 }
 
 /// Runs one plan. Each file is its own SFTP run, so the caller can see progress
@@ -456,13 +495,21 @@ public final class RemoteFileTransferSession {
         ((Result<RemoteTransferPlan, RemoteTransferFailure>) -> Void)?
     private var fileIndex = 0
     private var cancelled = false
+    private let maximumBytes: Int64
+    private var receivedBytes: Int64 = 0
+    private var sizeWatch: Task<Void, Never>?
 
+    /// A download that puts more than `maximumBytes` on this Mac's disk ends
+    /// with `tooLarge`. The server states the sizes in the plan and can send
+    /// more, so the files themselves are measured.
     public init(
         plan: RemoteTransferPlan,
-        launcher: any RemoteSFTPLaunching = ProcessRemoteSFTPLauncher()
+        launcher: any RemoteSFTPLaunching = ProcessRemoteSFTPLauncher(),
+        maximumBytes: Int64 = .max
     ) {
         self.plan = plan
         self.launcher = launcher
+        self.maximumBytes = maximumBytes
         self.progress = RemoteTransferProgress(
             totalFiles: plan.totalFiles,
             totalBytes: plan.totalBytes,
@@ -486,6 +533,7 @@ public final class RemoteFileTransferSession {
                 finish(.failure(.localWriteFailed(itemIndex: nil)))
                 return
             }
+            watchSize()
             startNextFile()
         case .upload:
             guard !plan.directories.isEmpty else {
@@ -564,7 +612,8 @@ public final class RemoteFileTransferSession {
                 batch = try RemoteSFTPBatch.upload(
                     localURL: item.localURL,
                     remoteStagingPath: staging,
-                    remoteFinalPath: item.remotePath
+                    remoteFinalPath: item.remotePath,
+                    overwrite: plan.overwrite
                 )
             case .download:
                 guard let staging = item.localStagingURL else {
@@ -611,6 +660,12 @@ public final class RemoteFileTransferSession {
             finish(.failure(.cancelled))
             return
         }
+        let received = RemoteTransferPlan.sum(receivedBytes, stagedBytes)
+        guard received <= maximumBytes else {
+            cleanupCurrentFile()
+            finish(.failure(.tooLarge(itemIndex: fileIndex)))
+            return
+        }
         guard status == 0 else {
             cleanupCurrentFile()
             finish(.failure(.commandFailed(itemIndex: fileIndex, status: status)))
@@ -623,10 +678,11 @@ public final class RemoteFileTransferSession {
                 return
             }
         }
+        receivedBytes = received
         let item = plan.items[fileIndex]
         fileIndex += 1
         progress.completedFiles += 1
-        progress.completedBytes += item.byteSize
+        progress.completedBytes = RemoteTransferPlan.sum(progress.completedBytes, item.byteSize)
         progress.currentPath = fileIndex < plan.items.count
             ? plan.items[fileIndex].relativePath
             : nil
@@ -674,18 +730,41 @@ public final class RemoteFileTransferSession {
                 folder: root,
                 relativeComponents: components
             )
-            if FileManager.default.fileExists(atPath: item.localURL.path) {
-                guard plan.overwrite else { return false }
-                try FileManager.default.removeItem(at: item.localURL)
-            }
             try FileManager.default.createDirectory(
                 at: item.localURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            // `rename` swaps a file in one step and refuses a folder;
+            // `moveItem` refuses anything that is there.
+            if plan.overwrite {
+                return rename(staging.path, item.localURL.path) == 0
+            }
             try FileManager.default.moveItem(at: staging, to: item.localURL)
             return true
         } catch {
             return false
+        }
+    }
+
+    /// Bytes of the current download so far, or 0 for an upload.
+    private var stagedBytes: Int64 {
+        var info = stat()
+        guard let staging = currentItem?.localStagingURL, lstat(staging.path, &info) == 0 else { return 0 }
+        return info.st_size
+    }
+
+    /// Ends the client as soon as the files are too large. `fileFinished`
+    /// checks again, so a file that is done before a look isn't missed.
+    private func watchSize() {
+        guard maximumBytes < .max else { return }
+        sizeWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self else { return }
+                if RemoteTransferPlan.sum(receivedBytes, stagedBytes) > maximumBytes {
+                    process?.terminate()
+                }
+            }
         }
     }
 
@@ -719,6 +798,7 @@ public final class RemoteFileTransferSession {
         guard let completion else { return }
         self.completion = nil
         process = nil
+        sizeWatch?.cancel()
         completion(result)
     }
 }
