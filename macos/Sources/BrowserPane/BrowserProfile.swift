@@ -14,6 +14,8 @@ public struct BrowserProfile: Codable, Equatable, Hashable, Sendable, Identifiab
 
 /// Website data policy for one pane. Private panes always use memory only.
 public enum BrowserProfileSelection: Codable, Equatable, Sendable {
+    /// Existing browser panes continue sharing WebKit's default website store.
+    case shared
     case persistent(UUID)
     case privatePane
 
@@ -25,6 +27,7 @@ public enum BrowserProfileSelection: Codable, Equatable, Sendable {
     @MainActor
     func makeDataStore() -> WKWebsiteDataStore {
         switch self {
+        case .shared: .default()
         case .persistent(let id): WKWebsiteDataStore(forIdentifier: id)
         case .privatePane: .nonPersistent()
         }

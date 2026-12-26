@@ -9,7 +9,7 @@ public struct BrowserPaneState: Equatable, Sendable {
     public var zoom: Double
     public var profileSelection: BrowserProfileSelection
 
-    public init(url: URL?, zoom: Double = 1.0, profileSelection: BrowserProfileSelection = .persistent(UUID())) {
+    public init(url: URL?, zoom: Double = 1.0, profileSelection: BrowserProfileSelection = .shared) {
         self.url = url
         self.zoom = BrowserZoom.clamped(zoom)
         self.profileSelection = profileSelection
@@ -73,7 +73,7 @@ public final class BrowserPaneController {
 
     public init(
         page: BrowserPage = WebKitBrowserPage(),
-        profileSelection: BrowserProfileSelection = .persistent(UUID()),
+        profileSelection: BrowserProfileSelection = .shared,
         view: BrowserPaneView = BrowserPaneView(),
         openExternal: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         reloadPolicy: BrowserReloadPolicy = .standard,

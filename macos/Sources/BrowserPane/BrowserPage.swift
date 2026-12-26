@@ -126,7 +126,7 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
         onStateChange?()
     }
 
-    public init(configuration: WKWebViewConfiguration = WKWebViewConfiguration(), profileSelection: BrowserProfileSelection = .persistent(UUID())) {
+    public init(configuration: WKWebViewConfiguration = WKWebViewConfiguration(), profileSelection: BrowserProfileSelection = .shared) {
         self.profileSelection = profileSelection
         configuration.websiteDataStore = profileSelection.makeDataStore()
         self.configuration = configuration
