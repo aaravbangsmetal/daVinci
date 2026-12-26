@@ -154,7 +154,7 @@ struct DaVinciTestMain {
         ConnectionToastChecks.run(check)
         PointerChecks.run(check)
         RemoteVersionBridgeChecks.run(check)
-        RemoteFileChecks.run(check)
+        await RemoteFileChecks.run(check)
         UpdatesChecks.run(check)
         SettingsChecks.run(check)
         AgentEndpointChecks.run(check)
