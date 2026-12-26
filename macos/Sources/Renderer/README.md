@@ -68,3 +68,10 @@ the Metal glyph-weight check: the same 12 pt line rendered through the Metal
 path and through native CoreText on the dark and light paper. Regenerate them
 with `UPDATE_GOLDENS=1 macos/Sources/TerminalView/run-tests.sh`; the same run
 asserts the edge-pixel and ink histograms stay within 10% and 5% of native.
+
+Exact pixels follow the macOS rasterizer and the installed font files, so the
+same run also writes `Goldens/glyph-weight-host.json`: the macOS version and the
+system and Menlo font versions the glyph-weight PNGs came from. On a host that
+does not match that record, an exact golden mismatch prints a `skip:` naming
+both hosts instead of failing; the histogram checks still run. Without the file,
+every mismatch fails.
