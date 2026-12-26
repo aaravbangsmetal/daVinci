@@ -1074,7 +1074,7 @@ public enum DesignTokens {
         /// measured 14 / 18 / 21 / 31.
         public static let darkContentBlacken: CGFloat = 0.22
         public static let darkSidebarLift: CGFloat = 0.017
-        public static let darkCardLift: CGFloat = 0.030
+        public static let darkCardLift: CGFloat = 0.018
         public static let darkSearchLift: CGFloat = 0.070
         public static let darkFieldLift: CGFloat = 0.085
         public static let darkControlLift: CGFloat = 0.079
