@@ -53,25 +53,35 @@ and asks before starting a session.
   local target inside the chosen folder. It refuses `.`, `..`, separators,
   control characters and symlinks below that folder. `batchQuoted` rejects the
   newline that would start a new SFTP batch line.
-- `RemoteFolderListingParser` turns `sftp ls -l` output into bounded entries.
-  Lines the server malforms or names that are not one safe component are
-  dropped, so a hostile server cannot inject a path.
+- `RemoteFolderListingParser` turns `sftp ls -la` output into bounded entries,
+  hidden files included. Lines the server malforms or names that are not one
+  safe component are dropped, so a hostile server cannot inject a path.
 - `RemoteFolderLister` performs one folder listing for the picker. It is not a
   file manager and never opens an entry. `RemoteFolderWalker` flattens one
   folder tree for a download, skips symlinks and bounds entries and depth.
 - `RemoteFolderLister.listAsync` provides the same bounded listing to async
   model code, including task cancellation.
+- `RemoteFileListingSFTPAdapter.loader(using:)` adapts the parsed SFTP results
+  to the shared `Files` listing model. It preserves entry kinds and sizes;
+  SFTP listings currently have no modification date, so it supplies
+  `Date.distantPast`.
 - `RemoteUploadPlanner` walks local files and folders and builds an upload plan.
   Existing remote names produce `destinationExists` until the caller passes
   `overwrite: true`.
 - `RemoteDownloadPlanner` flattens the entries to fetch. Every local target is
   re-checked for containment; existing local names need the same explicit
-  decision.
+  decision. Names that differ only in case are refused, because a Mac disk
+  would let one replace the other.
 - `RemoteFileTransferSession` runs one SFTP client per file with progress and
   cancel. Downloads fetch into a `.davinci-part-` staging name and move to the
   final name only after a zero exit. Uploads put to a staging name and rename
   in the same batch, so an interrupted transfer never leaves a partial file
-  under its final name. Nothing opens automatically.
+  under its final name. Without `overwrite` the server's own rename refuses a
+  name that is there (`rename -l`), also one that came after the listing.
+  Nothing opens automatically.
+- `ProcessRemoteSFTPLauncher` always gives `sftp` a UTF-8 locale. Without one,
+  as in an app started from the Finder, it prints accented names as escapes and
+  the parser drops them.
 
 ## Versions
 
@@ -103,5 +113,5 @@ and upload success, command failure, launch failure and cancellation.
 
 `RemoteFileChecks` adds path and batch quoting, hostile listing names, upload
 and download planning, overwrite decisions, symlink refusal, folder creation,
-progress, cancel, staging cleanup and interruption without a final partial
-file.
+progress, async listing cancellation and Files-model adapter integration,
+staging cleanup and interruption without a final partial file.

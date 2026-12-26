@@ -2,8 +2,8 @@
 import Files
 import Foundation
 
-/// App-runner checks for P17.9. They use a fake SFTP launcher and real
-/// temporary folders, so no SSH server or network is needed.
+/// App-runner checks for remote SFTP and Files listings. They use a fake
+/// launcher or a local SFTP server, so no remote host is needed.
 @MainActor
 public enum RemoteFileChecks {
     public static func run(_ check: (String, Bool) -> Void) async {
@@ -328,6 +328,19 @@ public enum RemoteFileChecks {
                 remoteDirectory: "/Users/guest/dev"
             )
         }
+
+        let accents = root.appendingPathComponent("é", isDirectory: true)
+        try? FileManager.default.createDirectory(at: accents, withIntermediateDirectories: true)
+        try? Data().write(to: accents.appendingPathComponent("ü"))
+        let accented = try? planner.plan(
+            localItems: [accents],
+            machine: machine,
+            remoteDirectory: "/srv"
+        )
+        check(
+            "upload plan: an accented name is sent the way Linux spells it",
+            accented?.items.first.map { Array($0.remotePath.utf8) } == Array("/srv/\u{e9}/\u{fc}".utf8)
+        )
     }
 
     private static func downloadPlanChecks(_ check: (String, Bool) -> Void) {
@@ -451,6 +464,26 @@ public enum RemoteFileChecks {
         check(
             "download plan: nothing was written outside the folder",
             !FileManager.default.fileExists(atPath: outsideMarker.path)
+        )
+
+        func clash(_ names: [String]) -> RemoteFilePlanError? {
+            do {
+                _ = try planner.plan(
+                    entries: names.map { RemoteDownloadEntry(relativePath: $0, isDirectory: false) },
+                    machine: machine,
+                    remoteDirectory: "/srv",
+                    into: root
+                )
+                return nil
+            } catch {
+                return error as? RemoteFilePlanError
+            }
+        }
+        check(
+            "download plan: names a Mac disk can't tell apart are refused",
+            clash(["p/a.txt", "p/A.txt"]) == .sameName("p/a.txt")
+                && clash(["p/A/x", "p/a"]) == .sameName("p/a")
+                && clash(["p/A/x", "p/a/y"]) == .sameName("p/a")
         )
     }
 
@@ -690,6 +723,27 @@ public enum RemoteFileChecks {
             "download session: overwrite replaces the file",
             (try? String(contentsOf: old, encoding: .utf8)) == "new"
         )
+
+        let huge = try? RemoteDownloadPlanner().plan(
+            entries: ["x", "y"].map {
+                RemoteDownloadEntry(relativePath: $0, byteSize: .max, isDirectory: false)
+            },
+            machine: machine,
+            remoteDirectory: "/srv",
+            into: root
+        )
+        let hugeLauncher = FakeSFTPLauncher()
+        let hugeSession = huge.map { RemoteFileTransferSession(plan: $0, launcher: hugeLauncher) }
+        hugeSession?.start { _ in }
+        for (index, item) in (huge?.items ?? []).enumerated() {
+            try? Data("x".utf8).write(to: item.localStagingURL!)
+            hugeLauncher.processes[index].finish(0)
+        }
+        check(
+            "download session: sizes a server makes up can't overflow the total",
+            huge?.totalBytes == .max && hugeSession?.progress.completedFiles == 2
+                && hugeSession?.progress.completedBytes == .max
+        )
     }
 
     private static func folderListChecks(_ check: (String, Bool) -> Void) {
@@ -874,13 +928,16 @@ public enum RemoteFileChecks {
         let machine = RemoteSSHHost("guest@mac.local")!
         let launcher = FakeSFTPLauncher()
         let lister = RemoteFolderLister(launcher: launcher)
+        let (launchEvents, launchContinuation) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        launcher.onLaunch = { _ = launchContinuation.yield(()) }
         let task = Task {
             try await lister.listAsync(machine: machine, directory: "/Users/guest/dev")
         }
-        for _ in 0..<10 {
-            if !launcher.processes.isEmpty { break }
-            await Task.yield()
-        }
+        var launchIterator = launchEvents.makeAsyncIterator()
+        _ = await launchIterator.next()
+        launchContinuation.finish()
         check("async folder list: client starts", launcher.processes.count == 1)
         task.cancel()
         do {
@@ -895,10 +952,15 @@ public enum RemoteFileChecks {
             "async folder list: cancellation terminates SFTP",
             launcher.processes.first?.terminated == true
         )
+        check("async folder list: cancellation releases the lister", !lister.isRunning)
     }
 
     private static func fileListingAdapterChecks(_ check: (String, Bool) -> Void) async {
         let launcher = FakeSFTPLauncher()
+        let (launchEvents, launchContinuation) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        launcher.onLaunch = { _ = launchContinuation.yield(()) }
         let adapter = RemoteFileListingSFTPAdapter.loader(
             using: RemoteFolderLister(launcher: launcher)
         )
@@ -909,10 +971,9 @@ public enum RemoteFileChecks {
                 loader: adapter
             )
             let load = Task { try await listing.reload() }
-            for _ in 0..<10 {
-                if !launcher.processes.isEmpty { break }
-                await Task.yield()
-            }
+            var launchIterator = launchEvents.makeAsyncIterator()
+            _ = await launchIterator.next()
+            launchContinuation.finish()
             check("SFTP adapter: remote folder command starts", launcher.processes.count == 1)
             guard let process = launcher.processes.first else {
                 load.cancel()
@@ -953,6 +1014,7 @@ public enum RemoteFileChecks {
         func read(_ name: String, in folder: URL) -> String? {
             try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
         }
+        // No locale, as in an app started from the Finder.
         let sftp = ProcessRemoteSFTPLauncher(
             options: ["-D", "/usr/libexec/sftp-server"],
             environment: [:]
@@ -974,6 +1036,7 @@ public enum RemoteFileChecks {
             ))
         }
 
+        // The plan knows nothing of these names, as when they came after the listing.
         let file = write("a.txt", "new", in: local)
         _ = write("a.txt", "old", in: remote)
         check(
@@ -1037,6 +1100,7 @@ private final class FakeSFTPLauncher: RemoteSFTPLaunching {
     var commands: [RemoteSFTPCommand] = []
     var processes: [FakeSFTPProcess] = []
     var failNext = false
+    var onLaunch: (() -> Void)?
 
     func launch(_ command: RemoteSFTPCommand) throws -> any RemoteSFTPProcess {
         if failNext {
@@ -1046,6 +1110,7 @@ private final class FakeSFTPLauncher: RemoteSFTPLaunching {
         commands.append(command)
         let process = FakeSFTPProcess()
         processes.append(process)
+        onLaunch?()
         return process
     }
 }
