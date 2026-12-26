@@ -1,3 +1,5 @@
+import Foundation
+
 enum TestFailure: Error {
     case failed(String)
 }
@@ -42,13 +44,6 @@ func rawPixels(_ pixels: [UInt32]) -> [UInt8] {
 }
 
 func handshakeFixtures() throws {
-    try RFBWire.validateVersion(Array("RFB 003.008\n".utf8))
-    try expectError(.unsupportedVersion) {
-        try RFBWire.validateVersion(Array("RFB 003.889\n".utf8))
-    }
-    try expectError(.unsupportedVersion) {
-        try RFBWire.validateVersion(Array("RFB 003.008".utf8))
-    }
     let types = try RFBWire.securityTypes([2, 2, 30])
     try expect(types == [2, 30], "security types must not imply selection")
     try expectError(.invalidSecurityOffer) { _ = try RFBWire.securityTypes([0]) }
@@ -194,6 +189,10 @@ struct DecoderTests {
         try rawAndCopyFixtures()
         try malformedFixtures()
         try hostileMessageFixtures()
-        print("RFB decoder fixtures passed (10,000 seeded hostile messages)")
+        guard CommandLine.arguments.count == 2 else {
+            throw TestFailure.failed("usage: rfb-decoder-tests <corpus directory>")
+        }
+        try handshakeTests(corpus: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+        print("RFB decoder and handshake fixtures passed (10,000 seeded hostile messages and handshakes)")
     }
 }
