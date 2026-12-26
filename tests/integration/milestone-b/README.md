@@ -1,44 +1,46 @@
 # Milestone B
 
-Automated test for P7.6: kill the app during a build and during a full-screen
-editor, reopen it, and require the current live screen with a first frame under
-150 ms after the window appears.
+Run on macOS with a graphical session, Command Line Tools and the Zig version
+in `.zig-version`. The runner builds the daemon and client with `zig build`,
+then starts a private daemon in a temporary directory. It leaves the account
+and development sessions alone.
 
 ```sh
 tests/integration/milestone-b/run-tests.sh
 ```
 
-Default is 10 reopens per scenario and a 150 ms budget. Flags:
-`--iterations N`, `--budget-ms M`, `--scenario build|editor`.
+The default is 10 reopens each for a build and a full-screen editor, with a
+150 ms first-frame budget. Use `--scenario build|editor`, `--iterations N` or
+`--budget-ms M` to narrow a run.
 
-## What is real
+## What the test checks
 
-- Each "app" is a separate process. The parent sends `SIGKILL`, then starts a
-  fresh process for the reopen.
-- The child creates an AppKit window, runs P7.4's `RestoreCoordinator`, and
-  draws P7.1's `TerminalView` with the CoreText renderer.
-- The timing starts in `onShowWindows`, immediately before
-  `makeKeyAndOrderFront`, and ends after the first `TerminalView.draw`. It is
-  the window-appears-to-first-frame latency, not process launch.
-- The parent compares a hash of the resolved visible rows and the screen mode.
-  The build must show the current primary screen with history behind it; the
-  editor must show the current alternate screen. A stale or history-only frame
-  fails.
-
-## What is scripted
-
-P6.2's client C ABI and the app's real socket wiring are not on `main` yet.
-`MilestoneAuthority` therefore generates the build and editor frames
-deterministically instead of acquiring them from a live mirror. The restore
-coordinator, renderer, window, kill and timing are the real app path. When
-P6.2 lands, replace `MilestoneAuthority` with the client's acquired frames; the
-parent, kill loop and assertions do not change.
+1. The parent creates a real terminal pane and attaches the app's
+   `DavinciClient`. Each input makes Make compile one C unit or Vim update a
+   line. The parent waits for that specific change in a frame acquired through
+   `davinci_client_acquire_frame`. The app bridge copies the rows before
+   releasing the C frame.
+2. The C frame contains visible cells only. The test first verifies a known
+   line in primary scrollback via `pane.read`. The build must retain that
+   history. Vim must switch to a screen with empty history and display the
+   edited line. These checks distinguish the two modes for these workloads.
+3. The parent streams frames to a disposable AppKit host, sends it `SIGKILL`
+   with an update outstanding, then advances the program again. A fresh
+   client attaches to the same pane to supply the reopened host's snapshot.
+   Its visible rows and screen mode must hash to the same value as the
+   continuously attached client. A stale screen fails even if it draws quickly.
+4. Each host runs `RestoreCoordinator` and draws `TerminalView` with CoreText.
+   Timing starts in `onShowWindows`, immediately before `makeKeyAndOrderFront`,
+   and ends after the first display. The measurement excludes process launch
+   and the parent's snapshot acquisition. This exercises the standalone host,
+   not a relaunch of the packaged application.
 
 ## Interpreting a failure
 
-- `drew the wrong live screen`: the reopened view showed a stale screen or
-  restored history instead of the live rows.
-- `exceeded 150 ms`: the first frame after the window appeared missed the P7.6
-  budget on this machine. Check host load before treating it as a regression.
-- `produced no first frame`: the child crashed or never drew; its remaining
-  output is printed.
+- `frameTimeout` means the client never showed the expected program update.
+- `missingHistory` or `wrongScreen` means the scrollback check failed.
+- `drew the wrong live screen` means the reopened view differs from the
+  continuously attached client.
+- `exceeded 150 ms` means the first frame missed the P7.6 budget on this
+  machine. Check host load before treating it as a regression.
+- `produced no first frame` means the child crashed or never reported a draw.
