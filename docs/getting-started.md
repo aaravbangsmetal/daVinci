@@ -105,8 +105,8 @@ davinci ls
 davinci attach <pane>
 ```
 
-Detach with **Control-\** followed by **d**. The program keeps running. Reattach
-whenever you like, from any terminal; `davinci ls` shows it.
+Detach with **Control** + **backslash** followed by **d**. The program keeps
+running. Reattach whenever you like, from any terminal; `davinci ls` shows it.
 
 > The CLI looks for `davincid` next to itself. If you move `davinci` away from
 > the daemon, set `DAVINCI_DAEMON` to the daemon path or put `davincid` on
