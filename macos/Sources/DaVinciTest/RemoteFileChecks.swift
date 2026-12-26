@@ -1,4 +1,4 @@
-import DaVinciKit
+@testable import DaVinciKit
 import Files
 import Foundation
 
@@ -15,6 +15,7 @@ public enum RemoteFileChecks {
         downloadSessionChecks(check)
         folderListChecks(check)
         folderWalkChecks(check)
+        realClientChecks(check)
         await asyncFolderListChecks(check)
         await fileListingAdapterChecks(check)
     }
@@ -180,6 +181,20 @@ public enum RemoteFileChecks {
                 "-rw-r--r-- ? u g 1 Dec 4 17:06 a\n-rw-r--r-- ? u g 1 Dec 4 17:06 a\n",
                 directory: "/"
             ).entries.count == 1
+        )
+        let odd = RemoteFolderListingParser.parse(
+            """
+            drwxr-xr-x    ? ann domain users       96 Dec  4 17:06 .
+            -rw-r--r--    ? ann domain users       42 Dec  4 17:06 10 Dec  notes.txt
+            -rw-r--r--    ? ann domain users        1 Dec  4  2024  lead.txt
+            -rw-r--r--    ? ann staff               1 Dec  4 17:06 u\u{2028}v
+            """,
+            directory: "/srv"
+        )
+        check(
+            "remote listing: a group with a space and odd names are read as they are",
+            odd.entries.map(\.name) == ["10 Dec  notes.txt", " lead.txt", "u\u{2028}v"]
+                && odd.entries.map(\.byteSize) == [42, 1, 1]
         )
     }
 
@@ -705,6 +720,20 @@ public enum RemoteFileChecks {
             check("folder list: the listing succeeded", false)
         }
 
+        let crowded = FakeSFTPLauncher()
+        let crowdedLister = RemoteFolderLister(launcher: crowded)
+        var crowdedResult: Result<RemoteFolderListing, RemoteFolderListFailure>?
+        crowdedLister.list(machine: machine, directory: "/srv") { crowdedResult = $0 }
+        crowded.processes[0].output = Data(
+            (0...RemoteFolderListingParser.maximumEntries)
+                .map { "-rw-r--r-- ? u g 1 Dec 4 17:06 f\($0)\n" }.joined().utf8
+        )
+        crowded.processes[0].finish(0)
+        check(
+            "folder list: a listing that doesn't fit is an error, not a shorter one",
+            crowdedResult == .failure(.tooManyEntries)
+        )
+
         let unsafe = FakeSFTPLauncher()
         let unsafeLister = RemoteFolderLister(launcher: unsafe)
         var unsafeResult: Result<RemoteFolderListing, RemoteFolderListFailure>?
@@ -903,6 +932,98 @@ public enum RemoteFileChecks {
         } catch {
             check("SFTP adapter: remote records load", false)
         }
+    }
+
+    /// What `sftp` itself does with the batches, on the system's `sftp-server`
+    /// and a local folder.
+    private static func realClientChecks(_ check: (String, Bool) -> Void) {
+        let machine = RemoteSSHHost("dev")!
+        let root = temporaryDirectory("client")
+        let (local, remote) = (root.appendingPathComponent("local"), root.appendingPathComponent("remote"))
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ name: String, _ text: String, in folder: URL) -> URL {
+            let url = folder.appendingPathComponent(name)
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? Data(text.utf8).write(to: url)
+            return url
+        }
+        func read(_ name: String, in folder: URL) -> String? {
+            try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+        }
+        let sftp = ProcessRemoteSFTPLauncher(
+            options: ["-D", "/usr/libexec/sftp-server"],
+            environment: [:]
+        )
+        func succeeds(_ plan: RemoteTransferPlan?) -> Bool? {
+            guard let plan else { return nil }
+            let session = RemoteFileTransferSession(plan: plan, launcher: sftp)
+            var result: Result<RemoteTransferPlan, RemoteTransferFailure>?
+            session.start { result = $0 }
+            guard pumpUntil(timeout: 10, { result != nil }) else { return nil }
+            return result == .success(plan)
+        }
+        func upload(_ item: URL, to folder: URL, overwrite: Bool = false) -> Bool? {
+            succeeds(try? RemoteUploadPlanner().plan(
+                localItems: [item],
+                machine: machine,
+                remoteDirectory: folder.path,
+                overwrite: overwrite
+            ))
+        }
+
+        let file = write("a.txt", "new", in: local)
+        _ = write("a.txt", "old", in: remote)
+        check(
+            "real client: an upload doesn't replace a file the listing missed",
+            upload(file, to: remote) == false && read("a.txt", in: remote) == "old"
+        )
+        check(
+            "real client: an upload with overwrite replaces it",
+            upload(file, to: remote, overwrite: true) == true && read("a.txt", in: remote) == "new"
+        )
+
+        let empty = local.appendingPathComponent("empty")
+        try? FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let closed = remote.appendingPathComponent("closed")
+        try? FileManager.default.createDirectory(
+            at: closed,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o555]
+        )
+        check(
+            "real client: a folder that can't be made is a failure, one that is there isn't",
+            upload(empty, to: closed) == false && upload(empty, to: remote) == true
+                && upload(empty, to: remote, overwrite: true) == true
+        )
+
+        _ = write(".env", "secret", in: remote)
+        _ = upload(write("é/ü.txt", "accents", in: local).deletingLastPathComponent(), to: remote)
+        var listing: RemoteFolderListing?
+        let lister = RemoteFolderLister(launcher: sftp)
+        lister.list(machine: machine, directory: remote.path) { listing = try? $0.get() }
+        _ = pumpUntil(timeout: 10) { listing != nil }
+        let names = listing?.entries.map(\.name) ?? []
+        check(
+            "real client: a listing has hidden and accented names, also without a locale",
+            names.contains(".env") && names.contains("é") && !names.contains(".") && !names.contains("..")
+        )
+
+        let plan = try? RemoteDownloadPlanner().plan(
+            entries: [RemoteDownloadEntry(relativePath: "a.txt", isDirectory: false)],
+            machine: machine,
+            remoteDirectory: remote.path,
+            into: local,
+            overwrite: true
+        )
+        try? FileManager.default.removeItem(at: file)
+        _ = write("a.txt/mine", "keep", in: local)
+        check(
+            "real client: a download with overwrite never replaces a folder",
+            succeeds(plan) == false && read("a.txt/mine", in: local) == "keep"
+        )
     }
 
     private static func temporaryDirectory(_ name: String) -> URL {
