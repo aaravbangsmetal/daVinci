@@ -67,11 +67,15 @@ and asks before starting a session.
   decision. Names that differ only in case are refused, because a Mac disk
   would let one replace the other.
 - `RemoteFileTransferSession` runs one SFTP client per file with progress and
-  cancel. Downloads fetch into a `.davinci-part-` staging name and move to the
+  cancel. Transfers carry an explicit copy or move operation; move never removes
+  a source until the destination is complete. `RemoteCrossMachineTransferSession`
+  relays source-to-destination transfers through a mode-0700 local staging
+  folder.
+- Downloads fetch into a `.davinci-part-` staging name and move to the
   final name only after a zero exit. Uploads put to a staging name and rename
   in the same batch, so an interrupted transfer never leaves a partial file
-  under its final name. Without `overwrite` the server's own rename refuses a
-  name that is there (`rename -l`), also one that came after the listing.
+  under its final name. Without `overwrite` the server's own rename refuses
+  a name that is there (`rename -l`), also one that came after the listing.
   Nothing opens automatically.
 - `ProcessRemoteSFTPLauncher` always gives `sftp` a UTF-8 locale. Without one,
   as in an app started from the Finder, it prints accented names as escapes and
@@ -108,4 +112,5 @@ and upload success, command failure, launch failure and cancellation.
 `RemoteFileChecks` adds path and batch quoting, hostile listing names, upload
 and download planning, overwrite decisions, symlink refusal, folder creation,
 progress, cancel, staging cleanup and interruption without a final partial
-file.
+file. It also checks cross-machine copy/move planning and exercises upload and
+download batches against the system SFTP server on a local folder.
