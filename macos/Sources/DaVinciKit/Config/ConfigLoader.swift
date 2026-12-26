@@ -116,7 +116,8 @@ public enum ConfigLoader {
     # window.tintWithTheme = true
 
     # Terminal cursor colour: "text" uses the terminal text colour (default);
-    # "accent" uses the system accent colour.
+    # "accent" uses the theme's cursor colour (the system accent in the
+    # default theme).
     # terminal.cursor.color = "text"
 
     # Cursor shape: "block" (default), "bar" or "underline". A program can
