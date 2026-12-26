@@ -1369,63 +1369,135 @@ func checkHeaderSplit(
     application: AXUIElement,
     window: AXUIElement?
 ) {
-    guard let window else {
+    guard window != nil else {
         report.fail("header.split", "missing element window")
         return
     }
-    let cards = { elements(withIdentifier: "pane.card", in: window) }
-    // A single pane puts its controls at the window's trailing edge, under the
-    // title bar accessory, so make a second pane first. Then split the left
-    // top-row pane, whose controls sit clear of the accessory.
-    if cards().count < 2,
-       let view = menuItem(named: "View", in: application),
-       let splitRight = menuItems(of: view).first(where: { title($0) == "Split Right" })
-    {
-        _ = AXUIElementPerformAction(splitRight, kAXPressAction as CFString)
-        _ = waitFor({ cards().count >= 2 }, seconds: 5)
+
+    func liveCards() -> [AXUIElement] {
+        guard let current = applicationWindow(application) else { return [] }
+        return elements(withIdentifier: "pane.card", in: current)
     }
-    guard let card = topLeftmost(cards()) else {
+
+    func liveSplit() -> AXUIElement? {
+        guard let current = applicationWindow(application),
+              let card = topLeftmost(
+                  elements(withIdentifier: "pane.card", in: current)
+              )
+        else { return nil }
+
+        return firstElement(
+            withIdentifier: "pane.header.splitRight",
+            in: card
+        )
+    }
+
+    if liveCards().count < 2,
+       let view = menuItem(named: "View", in: application),
+       let splitRight = menuItems(of: view).first(
+           where: { title($0) == "Split Right" }
+       ) {
+        _ = AXUIElementPerformAction(splitRight, kAXPressAction as CFString)
+    }
+
+    guard waitFor({ liveCards().count >= 2 }, seconds: 5) else {
+        report.fail("header.split", "two pane cards did not appear within 5 s")
+        return
+    }
+
+    guard let initialWindow = applicationWindow(application),
+          let initialCard = topLeftmost(
+              elements(withIdentifier: "pane.card", in: initialWindow)
+          ),
+          let originalFrame = frame(initialCard)
+    else {
         report.fail("header.split", "missing element pane.card")
         return
     }
-    let originalFrame = frame(card)
-    guard let split = firstElement(withIdentifier: "pane.header.splitRight", in: card) else {
+
+    let before = liveCards().count
+
+    guard let split = liveSplit(), frame(split) != nil else {
         report.fail("header.split", "missing element pane.header.splitRight")
         return
     }
-    let before = cards().count
-    if let reason = clickElement(application, split, label: "pane.header.splitRight") {
+
+    if let reason = clickElement(
+        application, split, label: "pane.header.splitRight"
+    ) {
         report.fail("header.split", reason)
-        return
-    }
-    guard waitFor({ cards().count == before + 1 }, seconds: 3) else {
-        report.fail("header.split", "pane.card count went from \(before) to \(cards().count)")
         return
     }
 
-    guard let newCard = topLeftmost(cards().filter { frame($0) != originalFrame }),
-          let close = firstElement(withIdentifier: "pane.header.close", in: newCard)
-    else {
-        report.fail("header.split", "missing element pane.header.close in the new pane")
+    guard waitFor({ liveCards().count == before + 1 }, seconds: 5) else {
+        report.fail(
+            "header.split",
+            "pane.card count went from \(before) to \(liveCards().count)"
+        )
         return
     }
-    if let reason = clickElement(application, close, label: "pane.header.close") {
+
+    let foundClose = waitFor({
+        guard let current = applicationWindow(application) else { return false }
+        let currentCards = elements(withIdentifier: "pane.card", in: current)
+        guard let newCard = topLeftmost(
+            currentCards.filter { frame($0) != originalFrame }
+        ),
+        let control = firstElement(
+            withIdentifier: "pane.header.close", in: newCard
+        ),
+        frame(control) != nil
+        else { return false }
+
+        return true
+    }, seconds: 5)
+
+    guard foundClose else {
+        report.fail("header.split", "missing pane.header.close in the new pane")
+        return
+    }
+
+    guard let current = applicationWindow(application),
+          let newCard = topLeftmost(
+              elements(withIdentifier: "pane.card", in: current)
+                  .filter { frame($0) != originalFrame }
+          ),
+          let currentClose = firstElement(
+              withIdentifier: "pane.header.close", in: newCard
+          )
+    else {
+        report.fail("header.split", "new pane close control disappeared")
+        return
+    }
+
+    if let reason = clickElement(
+        application, currentClose, label: "pane.header.close"
+    ) {
         report.fail("header.split", reason)
         return
     }
-    var restored = waitFor({ cards().count == before }, seconds: 3)
-    if !restored, let sheet = descendants(window).first(where: { role($0) == kAXSheetRole }),
-       let defaultButton = elementAttribute(sheet, kAXDefaultButtonAttribute) {
-        _ = AXUIElementPerformAction(defaultButton, kAXPressAction as CFString)
-        restored = waitFor({ cards().count == before }, seconds: 3)
+
+    var restored = waitFor({ liveCards().count == before }, seconds: 5)
+
+    if !restored,
+       let currentWindow = applicationWindow(application),
+       let sheet = descendants(currentWindow).first(
+           where: { role($0) == kAXSheetRole }
+       ),
+       let button = elementAttribute(sheet, kAXDefaultButtonAttribute) {
+        _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        restored = waitFor({ liveCards().count == before }, seconds: 5)
     }
+
     if restored {
         report.pass("header.split")
     } else {
-        report.fail("header.split", "pane.card count stayed at \(cards().count)")
+        report.fail(
+            "header.split",
+            "pane.card count stayed at \(liveCards().count)"
+        )
     }
 }
-
 /// The point halfway between the end of the path and the first control,
 /// on the first header's centre line.
 func emptyHeaderPoint(_ window: AXUIElement) -> (point: CGPoint, header: AXUIElement)? {
