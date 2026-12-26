@@ -1483,6 +1483,11 @@ settles in about 0.4 s; the token is the pace people perceive.
   it installs the arrow over its frame and asks the terminals to rebuild
   their cursor rects when it appears, moves, resizes or goes. Chrome prose is
   never selectable.
+  - The existing startup status fallback uses a centered vertical AppKit
+  stack, with `Space.l` between controls, `Space.xxxl` horizontal insets,
+  and `Size.statusOverlayMaxWidth` (560 pt) as its maximum text width.
+  Text and the optional action button use native content sizing.
+  This is not a replacement for the window-level connection toasts.
 
 ### Toasts
 
