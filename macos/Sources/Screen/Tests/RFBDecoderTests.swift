@@ -118,7 +118,8 @@ func malformedFixtures() throws {
     let invalid: [([UInt8], RFBDecodeError)] = [
         (update([raw, rectangle(2, 0, 1, 1, 0, rawPixels([1]))]), .invalidRectangle),
         (update([raw, rectangle(0, 0, 1, 1, 1, be16(2) + be16(0))]), .invalidRectangle),
-        (update([raw, rectangle(0, 0, 1, 1, 16, [])]), .unsupportedEncoding),
+        (update([raw, rectangle(0, 0, 1, 1, 7, [])]), .unsupportedEncoding),
+        (update([raw, rectangle(0, 0, 1, 1, 16, [])]), .truncated),
         (update([rectangle(0, 0, 0, 1, 0, [])]), .invalidRectangle),
         (update([rectangle(0, 0, 1, 1, 0, [1, 2, 3])]), .truncated),
         (update([rectangle(0, 0, 1, 1, 1, [0, 0, 0])]), .truncated),
