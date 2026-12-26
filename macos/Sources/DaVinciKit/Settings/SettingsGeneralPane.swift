@@ -9,7 +9,7 @@ struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
     var query = ""
 
-    @StateObject private var updates = UpdateStatusModel()
+    @ObservedObject private var updates = UpdateStatusModel.shared
     @StateObject private var login = GeneralLoginItemModel()
 
     private var filter: SettingsSearchFilter {
