@@ -1,11 +1,12 @@
 @testable import DaVinciKit
+import Files
 import Foundation
 
-/// App-runner checks for P17.9. They use a fake SFTP launcher, or the real
-/// client on a local folder, so no SSH server or network is needed.
+/// App-runner checks for remote SFTP and Files listings. They use a fake
+/// launcher or a local SFTP server, so no remote host is needed.
 @MainActor
 public enum RemoteFileChecks {
-    public static func run(_ check: (String, Bool) -> Void) {
+    public static func run(_ check: (String, Bool) -> Void) async {
         pathChecks(check)
         listingChecks(check)
         uploadPlanChecks(check)
@@ -15,6 +16,8 @@ public enum RemoteFileChecks {
         folderListChecks(check)
         folderWalkChecks(check)
         realClientChecks(check)
+        await asyncFolderListChecks(check)
+        await fileListingAdapterChecks(check)
     }
 
     private static func pathChecks(_ check: (String, Bool) -> Void) {
@@ -921,6 +924,77 @@ public enum RemoteFileChecks {
         check("folder walk: a refused folder starts nothing", unsafe.commands.isEmpty)
     }
 
+    private static func asyncFolderListChecks(_ check: (String, Bool) -> Void) async {
+        let machine = RemoteSSHHost("guest@mac.local")!
+        let launcher = FakeSFTPLauncher()
+        let lister = RemoteFolderLister(launcher: launcher)
+        let (launchEvents, launchContinuation) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        launcher.onLaunch = { _ = launchContinuation.yield(()) }
+        let task = Task {
+            try await lister.listAsync(machine: machine, directory: "/Users/guest/dev")
+        }
+        var launchIterator = launchEvents.makeAsyncIterator()
+        _ = await launchIterator.next()
+        launchContinuation.finish()
+        check("async folder list: client starts", launcher.processes.count == 1)
+        task.cancel()
+        do {
+            _ = try await task.value
+            check("async folder list: cancellation is surfaced", false)
+        } catch RemoteFolderListFailure.cancelled {
+            check("async folder list: cancellation is surfaced", true)
+        } catch {
+            check("async folder list: cancellation is surfaced", false)
+        }
+        check(
+            "async folder list: cancellation terminates SFTP",
+            launcher.processes.first?.terminated == true
+        )
+        check("async folder list: cancellation releases the lister", !lister.isRunning)
+    }
+
+    private static func fileListingAdapterChecks(_ check: (String, Bool) -> Void) async {
+        let launcher = FakeSFTPLauncher()
+        let (launchEvents, launchContinuation) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        launcher.onLaunch = { _ = launchContinuation.yield(()) }
+        let adapter = RemoteFileListingSFTPAdapter.loader(
+            using: RemoteFolderLister(launcher: launcher)
+        )
+        do {
+            let listing = try RemoteFileListing(
+                machine: "guest@mac.local",
+                directory: "/Users/guest/dev",
+                loader: adapter
+            )
+            let load = Task { try await listing.reload() }
+            var launchIterator = launchEvents.makeAsyncIterator()
+            _ = await launchIterator.next()
+            launchContinuation.finish()
+            check("SFTP adapter: remote folder command starts", launcher.processes.count == 1)
+            guard let process = launcher.processes.first else {
+                load.cancel()
+                _ = await load.result
+                return
+            }
+            process.output = Data(("-rw-r--r-- ? u g 12 Dec 4 17:06 notes.txt\n" +
+                                   "drwxr-xr-x ? u g 0 Dec 4 17:06 source\n").utf8)
+            process.finish(0)
+            try await load.value
+            let entries = await listing.snapshot().entries
+            check(
+                "SFTP adapter: records reach the Files listing",
+                entries.map(\.name) == ["source", "notes.txt"]
+            )
+            check("SFTP adapter: entry types are preserved", entries.first?.kind == .directory)
+        } catch {
+            check("SFTP adapter: remote records load", false)
+        }
+    }
+
     /// What `sftp` itself does with the batches, on the system's `sftp-server`
     /// and a local folder.
     private static func realClientChecks(_ check: (String, Bool) -> Void) {
@@ -1026,6 +1100,7 @@ private final class FakeSFTPLauncher: RemoteSFTPLaunching {
     var commands: [RemoteSFTPCommand] = []
     var processes: [FakeSFTPProcess] = []
     var failNext = false
+    var onLaunch: (() -> Void)?
 
     func launch(_ command: RemoteSFTPCommand) throws -> any RemoteSFTPProcess {
         if failNext {
@@ -1035,6 +1110,7 @@ private final class FakeSFTPLauncher: RemoteSFTPLaunching {
         commands.append(command)
         let process = FakeSFTPProcess()
         processes.append(process)
+        onLaunch?()
         return process
     }
 }
