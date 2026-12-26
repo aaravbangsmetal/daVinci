@@ -10,6 +10,9 @@ enum RFBDecodeError: Error, Equatable {
     case invalidRectangle
     case invalidSecurityOffer
     case limitExceeded
+    case unexpectedMessage
+    case serverRejected
+    case noAcceptableSecurityType
 }
 
 struct RFBReader {
@@ -72,11 +75,28 @@ enum RFBWire {
     static let version38 = Array("RFB 003.008\n".utf8)
     static let maximumDesktopNameBytes = 4096
 
-    static func validateVersion(_ bytes: [UInt8]) throws {
-        guard bytes.count == version38.count else {
+    // A server may announce a later 3.x minor version and the client answers
+    // with the one it speaks. macOS Screen Sharing announces "RFB 003.889".
+    // Versions before 3.8 lack SecurityResult on every path and are refused.
+    static func validateServerVersion(_ bytes: [UInt8]) throws {
+        guard bytes.count == 12,
+              bytes.prefix(4) == ArraySlice(Array("RFB ".utf8)),
+              bytes[7] == UInt8(ascii: "."), bytes[11] == UInt8(ascii: "\n") else {
             throw RFBDecodeError.unsupportedVersion
         }
-        guard bytes == version38 else { throw RFBDecodeError.unsupportedVersion }
+        func number(_ range: Range<Int>) throws -> Int {
+            var value = 0
+            for byte in bytes[range] {
+                guard byte >= UInt8(ascii: "0"), byte <= UInt8(ascii: "9") else {
+                    throw RFBDecodeError.unsupportedVersion
+                }
+                value = value * 10 + Int(byte - UInt8(ascii: "0"))
+            }
+            return value
+        }
+        guard try number(4..<7) == 3, try number(8..<11) >= 8 else {
+            throw RFBDecodeError.unsupportedVersion
+        }
     }
 
     // Parsing an offer never chooses a security type, accepts credentials,
@@ -132,4 +152,14 @@ enum RFBWire {
         0, 0, 0, 1, // CopyRect
         0, 0, 0, 0, // Raw
     ]
+
+    // FramebufferUpdateRequest. The handshake asks for one full frame; later
+    // requests are incremental.
+    static func framebufferUpdateRequest(incremental: Bool, x: Int, y: Int,
+                                         width: Int, height: Int) -> [UInt8] {
+        func be16(_ value: Int) -> [UInt8] {
+            [UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value)]
+        }
+        return [3, incremental ? 1 : 0] + be16(x) + be16(y) + be16(width) + be16(height)
+    }
 }
