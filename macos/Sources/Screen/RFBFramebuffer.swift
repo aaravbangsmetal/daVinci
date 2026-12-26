@@ -5,8 +5,9 @@ struct RFBFramebuffer {
     static let maximumPixels = 16 * 1024 * 1024
     static let maximumRectangles = 4096
     static let maximumUpdatePixels = 2 * maximumPixels
-    // A ZRLE rectangle adds a four-byte length to its header, and its zlib data
-    // stays below four bytes a pixel for any data a server would send.
+    // Room for a ZRLE length or a Tight control byte, filter and compact length
+    // beside each rectangle header, and for compressed data below four bytes a
+    // pixel. Each decoder also bounds what it inflates, rectangle by rectangle.
     static let maximumMessageBytes = 4 + maximumRectangles * 16 + maximumUpdatePixels * 4
 
     let width: Int
