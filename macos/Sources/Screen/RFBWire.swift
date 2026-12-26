@@ -13,6 +13,9 @@ enum RFBDecodeError: Error, Equatable {
     case unexpectedMessage
     case serverRejected
     case noAcceptableSecurityType
+    case invalidCredentials
+    case invalidAuthenticationParameters
+    case authenticationFailed
 }
 
 struct RFBReader {

@@ -193,6 +193,7 @@ struct DecoderTests {
             throw TestFailure.failed("usage: rfb-decoder-tests <corpus directory>")
         }
         try handshakeTests(corpus: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
-        print("RFB decoder and handshake fixtures passed (10,000 seeded hostile messages and handshakes)")
+        try appleAuthenticationTests()
+        print("RFB decoder, handshake and Screen Sharing authentication fixtures passed")
     }
 }

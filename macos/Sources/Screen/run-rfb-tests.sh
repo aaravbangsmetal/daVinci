@@ -6,5 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 swiftc -O -o "$work/rfb-decoder-tests" \
     "$here/RFBWire.swift" "$here/RFBFramebuffer.swift" "$here/RFBHandshake.swift" \
-    "$here/Tests/RFBDecoderTests.swift" "$here/Tests/RFBHandshakeTests.swift"
+    "$here/RFBModularArithmetic.swift" "$here/RFBAppleAuthentication.swift" \
+    "$here/Tests/RFBDecoderTests.swift" "$here/Tests/RFBHandshakeTests.swift" \
+    "$here/Tests/RFBAppleAuthenticationTests.swift"
 "$work/rfb-decoder-tests" "$here/../../../tests/fuzz/corpus/rfb"
