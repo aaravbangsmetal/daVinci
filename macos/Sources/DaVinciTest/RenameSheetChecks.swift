@@ -204,6 +204,23 @@ enum RenameSheetChecks {
         return window
     }
 
+    // A background launch can deliver the field editor after present returns.
+    // Observe the panel's own focus request without selecting text for it.
+    private static func waitForPanelEditor(_ panel: RenameSessionPanel) -> Bool {
+        guard let window = panel.window else { return false }
+        if !window.isKeyWindow { window.makeKey() }
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        repeat {
+            if window.isVisible,
+               let editor = panel.fieldForChecks.currentEditor(),
+               window.firstResponder === editor {
+                return true
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+
     private static func panelChecks(_ check: (String, Bool) -> Void) {
         let parent = panelParent()
         var confirmed: [String] = []
@@ -212,6 +229,7 @@ enum RenameSheetChecks {
             return nil
         }
         panel.present(from: parent)
+        check("rename panel: the field editor receives focus after presentation", waitForPanelEditor(panel))
         let prompt = panel.window
         defer {
             panel.dismiss()
@@ -335,6 +353,7 @@ enum RenameSheetChecks {
             return name == "taken" ? "That name is already in use." : nil
         }
         panel.present(from: parent)
+        check("rename refusal: the field editor receives focus", waitForPanelEditor(panel))
         let prompt = panel.window
         defer {
             panel.dismiss()
