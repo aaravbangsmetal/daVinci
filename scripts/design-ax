@@ -6,8 +6,8 @@
 #
 # Launches the bundle this worktree built with `isolated scripts/dev
 # --no-launch` and checks the title bar, window buttons, pane header, menu bar,
-# minimise, full screen and, with --click, real mouse behaviour. It writes the
-# appearance into the profile's config.toml and terminates only the app and
+# minimise, full screen, Settings lifecycle and, with --click, real mouse
+# behaviour. It writes the appearance into the profile's config.toml and terminates only the app and
 # daemons it started. Accessibility permission is required; without it the
 # helper prints a SKIP line and exits 3. Not part of scripts/check because CI
 # has no Accessibility permission and no window server session.
