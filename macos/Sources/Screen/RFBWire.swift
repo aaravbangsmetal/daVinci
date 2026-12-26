@@ -16,6 +16,7 @@ enum RFBDecodeError: Error, Equatable {
     case invalidCredentials
     case invalidAuthenticationParameters
     case authenticationFailed
+    case invalidCompressedData
 }
 
 struct RFBReader {
@@ -67,6 +68,12 @@ struct RFBReader {
         let red = UInt32(try u8())
         try skip(1)
         return (red << 16) | (green << 8) | blue
+    }
+
+    mutating func take(_ count: Int) throws -> [UInt8] {
+        try require(count)
+        defer { offset += count }
+        return Array(bytes[offset..<(offset + count)])
     }
 
     func finish() throws {
@@ -151,7 +158,8 @@ enum RFBWire {
 
     // Advertise only the encodings this draft can decode.
     static let setEncodings: [UInt8] = [
-        2, 0, 0, 2,
+        2, 0, 0, 3,
+        0, 0, 0, 16, // ZRLE
         0, 0, 0, 1, // CopyRect
         0, 0, 0, 0, // Raw
     ]

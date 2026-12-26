@@ -66,8 +66,8 @@ func handshakeFixtures() throws {
         _ = try RFBWire.serverDimensions(be16(65535) + Array(initMessage.dropFirst(2)))
     }
     try expect(RFBWire.setPixelFormat.count == 20, "SetPixelFormat wire length")
-    try expect(RFBWire.setEncodings == [2, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0],
-               "Only Raw and CopyRect are advertised")
+    try expect(RFBWire.setEncodings == [2, 0, 0, 3, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0],
+               "ZRLE, CopyRect and Raw are advertised, in that order")
 }
 
 func rawAndCopyFixtures() throws {
@@ -194,6 +194,7 @@ struct DecoderTests {
         }
         try handshakeTests(corpus: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
         try appleAuthenticationTests()
-        print("RFB decoder, handshake and Screen Sharing authentication fixtures passed")
+        try zrleFixtures()
+        print("RFB decoder, ZRLE, handshake and Screen Sharing authentication fixtures passed")
     }
 }

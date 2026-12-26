@@ -5,11 +5,16 @@ struct RFBFramebuffer {
     static let maximumPixels = 16 * 1024 * 1024
     static let maximumRectangles = 4096
     static let maximumUpdatePixels = 2 * maximumPixels
-    static let maximumMessageBytes = 4 + maximumRectangles * 12 + maximumUpdatePixels * 4
+    // A ZRLE rectangle adds a four-byte length to its header, and its zlib data
+    // stays below four bytes a pixel for any data a server would send.
+    static let maximumMessageBytes = 4 + maximumRectangles * 16 + maximumUpdatePixels * 4
 
     let width: Int
     let height: Int
     private(set) var pixels: [UInt32]
+    // Shared by copies of this value: there is one zlib stream per connection.
+    private var inflater: RFBInflater?
+    private var streamFailed = false
 
     static func validateDimensions(width: Int, height: Int) throws {
         guard width > 0, height > 0,
@@ -36,8 +41,21 @@ struct RFBFramebuffer {
 
     // Apply in wire order to a private working frame. Rejecting any rectangle
     // leaves the previously published frame intact, even after a valid prefix.
+    // A ZRLE rectangle advances the connection's zlib stream, which cannot be
+    // rewound, so a failure after one refuses every later update too.
     // A caller must bound incoming bytes and serialize decoding off the main actor.
     mutating func applyUpdate(_ message: [UInt8]) throws {
+        guard !streamFailed else { throw RFBDecodeError.unexpectedMessage }
+        var touchedStream = false
+        do {
+            try decodeUpdate(message, touchedStream: &touchedStream)
+        } catch {
+            if touchedStream { streamFailed = true }
+            throw error
+        }
+    }
+
+    private mutating func decodeUpdate(_ message: [UInt8], touchedStream: inout Bool) throws {
         guard message.count <= Self.maximumMessageBytes else {
             throw RFBDecodeError.limitExceeded
         }
@@ -76,6 +94,17 @@ struct RFBFramebuffer {
                 try checkRectangle(x: sourceX, y: sourceY, w: w, h: h)
                 copyRectangle(fromX: sourceX, fromY: sourceY, toX: x, toY: y,
                               w: w, h: h, pixels: &next)
+            case 16:
+                let length = Int(try reader.u32())
+                guard length > 0 else { throw RFBDecodeError.invalidCompressedData }
+                let compressed = try reader.take(length)
+                let stream = try inflater ?? RFBInflater()
+                inflater = stream
+                touchedStream = true
+                let data = try stream.inflate(
+                    compressed, limit: RFBZRLE.maximumDecodedBytes(width: w, height: h))
+                try RFBZRLE.decode(data, x: x, y: y, width: w, height: h,
+                                   frameWidth: width, pixels: &next)
             default:
                 throw RFBDecodeError.unsupportedEncoding
             }
