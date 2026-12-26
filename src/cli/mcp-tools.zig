@@ -1736,8 +1736,11 @@ fn toolWindow(state: *Call) ![]u8 {
 
 fn toolMachine(state: *Call) ![]u8 {
     const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_machine needs op");
-    if (std.mem.eql(u8, op, "list") or std.mem.eql(u8, op, "cloud-list")) {
+    if (std.mem.eql(u8, op, "list")) {
         return state.appCall("machine.list", "{}");
+    }
+    if (std.mem.eql(u8, op, "cloud-list")) {
+        return state.appCall("machine.cloud_list", "{}");
     }
     var map: std.json.ObjectMap = .empty;
     defer map.deinit(state.env.allocator);
@@ -2263,6 +2266,7 @@ test "tab, window and machine tools route to the app endpoint" {
     const pane_id = "11111111111111111111111111111111";
     const steps = [_]app_endpoint.FakeApp.Step{
         .{ .method = "machine.list", .reply = .{ .result = "{\"machines\":[],\"saved\":[]}" } },
+        .{ .method = "machine.cloud_list", .reply = .{ .result = "{\"instances\":[],\"providers\":[]}" } },
         .{ .method = "machine.add", .reply = .{ .result = "{\"saved\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.remove", .reply = .{ .result = "{\"removed\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.connect", .reply = .{ .result = "{\"machine_id\":\"m\",\"connecting\":true}" } },
@@ -2284,6 +2288,7 @@ test "tab, window and machine tools route to the app endpoint" {
 
     const calls = [_]struct { tool: []const u8, arguments: []const u8 }{
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"list\"}" },
+        .{ .tool = "davinci_machine", .arguments = "{\"op\":\"cloud-list\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"add\",\"host\":\"a@b\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"remove\",\"host\":\"a@b\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"connect\",\"host\":\"a@b\"}" },
@@ -2303,11 +2308,12 @@ test "tab, window and machine tools route to the app endpoint" {
         try testing.expect(!result.is_error);
     }
     try testing.expectEqual(steps.len, fake.calls.items.len);
-    try testing.expectEqualStrings("machine.add", fake.calls.items[1]);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[1], "\"a@b\"") != null);
-    try testing.expectEqualStrings("machine.open", fake.calls.items[5]);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"count\":2") != null);
-    try testing.expectEqualStrings("session.rename", fake.calls.items[11]);
+    try testing.expectEqualStrings("machine.cloud_list", fake.calls.items[1]);
+    try testing.expectEqualStrings("machine.add", fake.calls.items[2]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[2], "\"a@b\"") != null);
+    try testing.expectEqualStrings("machine.open", fake.calls.items[6]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[6], "\"count\":2") != null);
+    try testing.expectEqualStrings("session.rename", fake.calls.items[12]);
 }
 
 test "mcp denied person_only has a clear message" {

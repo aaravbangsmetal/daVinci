@@ -43,6 +43,31 @@ enum MachineChecks {
         check("cloud: Azure instance parses", azure.count == 1
               && azure[0].address == "203.0.113.12"
               && azure[0].zone == "eastus")
+
+        let largeOutput = CloudMachineCatalog.runCommand(
+            executableURL: URL(fileURLWithPath: "/usr/bin/head"),
+            arguments: ["-c", "131072", "/dev/zero"],
+            environment: [:],
+            timeout: 2
+        )
+        check("cloud: provider output larger than a pipe buffer is drained", largeOutput?.count == 131_072)
+
+        let oversizedOutput = CloudMachineCatalog.runCommand(
+            executableURL: URL(fileURLWithPath: "/usr/bin/head"),
+            arguments: ["-c", "2048", "/dev/zero"],
+            environment: [:],
+            timeout: 2,
+            maximumOutputBytes: 1024
+        )
+        check("cloud: provider output has a memory limit", oversizedOutput == nil)
+
+        let timedOut = CloudMachineCatalog.runCommand(
+            executableURL: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["2"],
+            environment: [:],
+            timeout: 0.05
+        )
+        check("cloud: a provider command is terminated at its timeout", timedOut == nil)
     }
 
     private static func menuModelChecks(_ check: (String, Bool) -> Void) {

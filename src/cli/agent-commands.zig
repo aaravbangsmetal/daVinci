@@ -1262,8 +1262,10 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
     }
     const sub = tokens.items[0];
     const rest = tokens.items[1..];
-    const method: []const u8 = if (std.mem.eql(u8, sub, "list") or std.mem.eql(u8, sub, "cloud-list"))
+    const method: []const u8 = if (std.mem.eql(u8, sub, "list"))
         "machine.list"
+    else if (std.mem.eql(u8, sub, "cloud-list"))
+        "machine.cloud_list"
     else if (std.mem.eql(u8, sub, "add") or std.mem.eql(u8, sub, "cloud-add"))
         "machine.add"
     else if (std.mem.eql(u8, sub, "remove"))
@@ -1528,6 +1530,7 @@ fn tmpDirPath(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) ![]u8 {
 test "machine command routes list, add and connect through the app endpoint" {
     const steps = [_]app_endpoint.FakeApp.Step{
         .{ .method = "machine.list", .reply = .{ .result = "{\"machines\":[{\"id\":\"local\",\"display_name\":\"This Mac\",\"local\":true,\"state\":\"Connected\"}],\"saved\":[{\"host\":\"a@b\"}]}" } },
+        .{ .method = "machine.cloud_list", .reply = .{ .result = "{\"instances\":[],\"providers\":[]}" } },
         .{ .method = "machine.add", .reply = .{ .result = "{\"saved\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.connect", .reply = .{ .result = "{\"machine_id\":\"m\",\"host\":\"a@b\",\"connecting\":true}" } },
     };
@@ -1541,16 +1544,21 @@ test "machine command routes list, add and connect through the app endpoint" {
     defer out2.deinit();
     var out3: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out3.deinit();
+    var out4: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out4.deinit();
     var err_out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer err_out.deinit();
     try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "list" }, .{ .io = testing.io, .out = &out1.writer, .err = &err_out.writer, .app = &conn }));
     try testing.expect(std.mem.indexOf(u8, out1.written(), "saved a@b") != null);
-    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "add", "a@b" }, .{ .io = testing.io, .out = &out2.writer, .err = &err_out.writer, .app = &conn }));
-    try testing.expect(std.mem.indexOf(u8, out2.written(), "add a@b") != null);
-    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "connect", "a@b" }, .{ .io = testing.io, .out = &out3.writer, .err = &err_out.writer, .app = &conn }));
-    try testing.expect(std.mem.indexOf(u8, out3.written(), "connect a@b") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "cloud-list" }, .{ .io = testing.io, .out = &out2.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out2.written(), "instances") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "add", "a@b" }, .{ .io = testing.io, .out = &out3.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out3.written(), "add a@b") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "connect", "a@b" }, .{ .io = testing.io, .out = &out4.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out4.written(), "connect a@b") != null);
     try testing.expectEqual(steps.len, fake.index);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[1], "\"host\":\"a@b\"") != null);
+    try testing.expectEqualStrings("machine.cloud_list", fake.calls.items[1]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[2], "\"host\":\"a@b\"") != null);
 }
 
 test "embedded schema is valid json and has agent defaults" {

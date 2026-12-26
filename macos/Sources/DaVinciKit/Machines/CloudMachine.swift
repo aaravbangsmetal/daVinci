@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// A provider CLI found on the person's own system. daVinci never stores
 /// credentials or provider configuration; the CLI supplies its signed-in state.
@@ -65,6 +66,9 @@ public struct CloudProviderCLI: Equatable, Sendable {
 }
 
 public enum CloudMachineCatalog {
+    static let commandTimeout: TimeInterval = 5
+    static let defaultMaximumOutputBytes = 32 * 1024 * 1024
+
     public static func discover(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [CloudProviderCLI] {
@@ -216,31 +220,125 @@ public enum CloudMachineCatalog {
         provider: CloudProviderCLI,
         environment: [String: String]
     ) -> Data? {
+        var commandEnvironment = environment
+        commandEnvironment["AWS_PAGER"] = ""
+        commandEnvironment["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
+        return runCommand(
+            executableURL: provider.executableURL,
+            arguments: arguments(for: provider.provider),
+            environment: commandEnvironment
+        )
+    }
+
+    static func runCommand(
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String],
+        timeout: TimeInterval = commandTimeout,
+        maximumOutputBytes: Int = defaultMaximumOutputBytes
+    ) -> Data? {
         let process = Process()
-        process.executableURL = provider.executableURL
-        process.arguments = arguments(for: provider.provider)
+        process.executableURL = executableURL
+        process.arguments = arguments
         process.environment = environment
+        process.standardInput = FileHandle.nullDevice
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             return nil
         }
-        guard process.terminationStatus == 0 else { return nil }
-        return try? out.fileHandleForReading.readToEnd()
+
+        let capture = CloudProcessOutput(limit: maximumOutputBytes)
+        let reader = DispatchGroup()
+        reader.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { reader.leave() }
+            do {
+                while true {
+                    let chunk = try out.fileHandleForReading.read(upToCount: 64 * 1024) ?? Data()
+                    if chunk.isEmpty { break }
+                    capture.append(chunk)
+                }
+            } catch {
+                capture.markReadFailed()
+            }
+        }
+
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
+        var timedOut = false
+        while process.isRunning {
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                timedOut = true
+                process.terminate()
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if timedOut {
+            let terminationDeadline = ProcessInfo.processInfo.systemUptime + 0.25
+            while process.isRunning && ProcessInfo.processInfo.systemUptime < terminationDeadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            if process.isRunning {
+                _ = kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        process.waitUntilExit()
+        guard reader.wait(timeout: .now() + 1) == .success else {
+            out.fileHandleForReading.closeFile()
+            return nil
+        }
+        guard !timedOut, process.terminationStatus == 0 else { return nil }
+        return capture.data
     }
 
     private static func arguments(for provider: CloudProvider) -> [String] {
         switch provider {
         case .aws:
-            ["ec2", "describe-instances", "--output", "json"]
+            ["ec2", "describe-instances", "--output", "json", "--no-cli-pager"]
         case .gcp:
-            ["compute", "instances", "list", "--format=json"]
+            ["--quiet", "compute", "instances", "list", "--format=json"]
         case .azure:
             ["vm", "list", "--output", "json", "--show-details"]
         }
+    }
+}
+
+private final class CloudProcessOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var storage = Data()
+    private var exceededLimit = false
+    private var readFailed = false
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !exceededLimit else { return }
+        guard storage.count + chunk.count <= limit else {
+            exceededLimit = true
+            return
+        }
+        storage.append(chunk)
+    }
+
+    func markReadFailed() {
+        lock.lock()
+        readFailed = true
+        lock.unlock()
+    }
+
+    var data: Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !exceededLimit, !readFailed else { return nil }
+        return storage
     }
 }
