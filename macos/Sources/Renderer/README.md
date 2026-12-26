@@ -1,7 +1,7 @@
 # Renderer
 
-P8.1's font stack and procedural glyph geometry. P8.2 builds atlas pages on
-top of `ResolvedFace` and `FontMetrics`; P8.3 consumes `ShapePrimitive` for
+P8.1's font stack. P8.2 builds atlas pages on
+top of `ResolvedFace` and `FontMetrics`; P8.3 consumes the shaped runs for
 the CoreText reference path.
 
 ## Font resolution
@@ -23,8 +23,7 @@ Cluster lookups are memoised in a bounded least-recently-used cache. The cache
 is per `FontCatalog`, which is not thread-safe; create one per renderer thread.
 
 `FontMetrics` rounds the measured cell once at 1x and multiplies the integer
-size for higher scales. A 2x cell is therefore exactly twice the 1x cell, which
-keeps procedural geometry on the same pixel grid at every scale.
+size for higher scales, so a 2x cell is exactly twice the 1x cell.
 
 ## Shaping
 
@@ -33,21 +32,10 @@ CoreText to shape each run. Shaping whole runs (rather than individual
 clusters) is what produces Arabic joining forms and keeps combining marks
 attached to their base.
 
-## Procedural glyphs
+## Glyph coverage
 
-`ProceduralGlyph` covers:
-
-- box drawing U+2500–U+257F, generated from Unicode character names, with
-  light, heavy, double, dashed, rounded and diagonal variants;
-- block elements U+2580–U+259F;
-- Braille U+2800–U+28FF;
-- common Powerline separators U+E0B0–U+E0BB.
-
-`ProceduralGeometry` emits cell-local device-pixel primitives. Edges end on the
-cell boundary and centre square, so neighbouring cells join without a seam.
-`ProceduralDrawing` inserts the cell and flips into CoreText's y-up space.
-
-Nerd Font icon glyphs outside the procedural ranges still resolve through the
+Every character draws from its resolved face; there are no hand-drawn glyph
+tables. Nerd Font icon glyphs resolve through the
 user fallback list; when no installed face covers a private-use scalar the
 catalog reports `LastResort` so the caller can draw a deliberate box.
 
