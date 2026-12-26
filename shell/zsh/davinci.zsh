@@ -7,6 +7,7 @@
 # add-zle-hook-widget.
 
 [[ -o interactive ]] || return 0
+[[ -z "${_DAVINCI_SHELL_INTEGRATION:-}" ]] || return 0
 
 # The pane exports DAVINCI_CLI and puts its directory on PATH. A user's
 # .zprofile may rebuild PATH and drop it, so add the directory once more after
