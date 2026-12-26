@@ -8,10 +8,18 @@ const launcher = @import("launcher.zig");
 const login_session = @import("login-session.zig");
 const Allocator = std.mem.Allocator;
 
+pub const EnvVar = struct {
+    name: []const u8,
+    value: []const u8,
+};
+	
 pub const Options = struct {
     /// Environment inherited by the daemon at startup. Never take this
     /// vector from a client request.
     inherited_env: []const [:0]const u8,
+    /// User-configured environment entries from `terminal.environment`.
+    /// Validated in `prepareBase` before any entry reaches the pane.
+    extra_env: []const EnvVar = &.{},
     pane: []const u8,
     socket: []const u8,
     /// Null starts in the account's home directory.
@@ -229,6 +237,15 @@ fn prepareBase(
         if (localeFromInherited(key)) locale_from_inherited = true;
         try env.append(allocator, entry);
     }
+    
+    // User-configured variables from `terminal.environment` are validated
+    // strictly (no empty name, no '=', no embedded NUL) and never logged.
+    for (options.extra_env) |entry| {
+        if (!isValidEnvVar(entry)) return error.InvalidArgument;
+        if (localeFromInherited(entry.name)) locale_from_inherited = true;
+        try env.append(allocator, try envEntry(allocator, entry.name, entry.value));
+    }
+
     if (!locale_from_inherited) {
         // A UTF-8 locale is required for correct character width and input;
         // the C locale would miscount and misdecode non-ASCII text.
@@ -343,6 +360,14 @@ pub fn localeFromInherited(key: []const u8) bool {
 
 fn envEntry(allocator: Allocator, key: []const u8, value: []const u8) Allocator.Error![:0]const u8 {
     return allocator.printSentinel("{s}={s}", .{ key, value }, 0);
+}
+
+fn isValidEnvVar(entry: EnvVar) bool {
+    if (entry.name.len == 0) return false;
+    if (std.mem.indexOfScalar(u8, entry.name, '=') != null) return false;
+    if (std.mem.indexOfScalar(u8, entry.name, 0) != null) return false;
+    if (std.mem.indexOfScalar(u8, entry.value, 0) != null) return false;
+    return true;
 }
 
 const testing = std.testing;
@@ -685,6 +710,46 @@ test "login shell: reject invalid account paths and embedded terminators" {
     options.socket = "/tmp/socket\x00suffix";
     try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, options));
 }
+
+test "login shell: pass configured extra_env and keep allowlist intact" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    var options = test_options;
+    options.inherited_env = &.{"LEAK_PROBE=1"};
+    options.extra_env = &.{
+        .{ .name = "FOO", .value = "bar" },
+        .{ .name = "EMPTY_VALUE", .value = "" },
+    };
+    const launch = try prepare(arena.allocator(), test_account, options);
+    try testing.expect(hasEnv(launch.env, "FOO=bar"));
+    try testing.expect(hasEnv(launch.env, "EMPTY_VALUE="));
+    try testing.expect(hasEnv(launch.env, "LANG=en_US.UTF-8"));
+    try testing.expect(!hasEnv(launch.env, "LEAK_PROBE=1"));
+
+    // Absent when not configured.
+    const baseline = try prepare(arena.allocator(), test_account, test_options);
+    try testing.expect(!hasEnv(baseline.env, "FOO=bar"));
+}
+
+test "login shell: reject invalid extra_env names and embedded NULs" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    const bad_entries = [_]EnvVar{
+        .{ .name = "", .value = "x" },
+        .{ .name = "BAD=NAME", .value = "x" },
+        .{ .name = "BAD\x00NAME", .value = "x" },
+        .{ .name = "GOOD", .value = "bad\x00value" },
+    };
+    for (bad_entries) |bad| {
+        var options = test_options;
+        options.extra_env = &.{bad};
+        try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, options));
+        try testing.expectError(error.InvalidArgument, prepareDirect(arena.allocator(), test_account, options));
+    }
+}
+
 
 test "login shell: preparation frees allocations on failure" {
     try testing.checkAllAllocationFailures(testing.allocator, struct {
