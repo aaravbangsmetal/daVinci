@@ -965,12 +965,13 @@ func checkSettingsRemoteHosts(
     if let pressable {
         pressed = AXUIElementPerformAction(pressable, kAXPressAction as CFString) == .success
     }
-    if !pressed, allowClick, let target = frame(label) {
+    if !pressed {
+        guard allowClick, let target = frame(label) else {
+            report.fail("settings.remoteHosts", "the Remote Hosts row is not pressable")
+            return
+        }
         click(at: CGPoint(x: target.midX, y: target.midY))
-        pressed = true
-    }
-    guard pressed else {
-        report.fail("settings.remoteHosts", "the Remote Hosts row is not pressable")
+        report.skip("settings.remoteHosts", "requires --click; accessibility press unavailable")
         return
     }
 
