@@ -11,17 +11,21 @@ public final class RemoteInstallController: Sendable {
     private let transport: any RemoteInstallTransport
     private let signing: any RemoteDaemonSignatureChecking
     private let localDaemon: URL?
+    // Pending P31.1 (#835): exact bundle path & Linux binary signature scheme.
+    private let localLinuxDaemon: (@Sendable (String) -> URL?)?
     private let layout = RemoteInstallLayout()
 
     public init(
         target: RemoteInstallTarget,
         transport: any RemoteInstallTransport,
         localDaemon: URL?,
+        localLinuxDaemon: (@Sendable (String) -> URL?)? = nil,
         signing: any RemoteDaemonSignatureChecking = CodesignRemoteDaemonSignature()
     ) {
         self.target = target
         self.transport = transport
         self.localDaemon = localDaemon
+        self.localLinuxDaemon = localLinuxDaemon
         self.signing = signing
     }
 
@@ -46,41 +50,77 @@ public final class RemoteInstallController: Sendable {
     /// is refused instead of being replaced silently.
     public func prepareInstall(version text: String) throws -> RemoteInstallProposal {
         let version = try RemoteInstallVersion(text)
-        guard let localDaemon else { throw RemoteInstallError.artifactMissing }
-        let artifact = try RemoteDaemonArtifact.load(from: localDaemon)
-        try signing.verifySignature(at: localDaemon)
-
         let inspection = try inspect()
-        guard inspection.system == "Darwin" else {
+
+        switch inspection.system {
+        case "Darwin":
+            guard let localDaemon else { throw RemoteInstallError.artifactMissing }
+            let artifact = try RemoteDaemonArtifact.load(from: localDaemon)
+            try signing.verifySignature(at: localDaemon)
+
+            if let existing = inspection.hash(for: version),
+               existing.lowercased() != artifact.sha256
+            {
+                throw RemoteInstallError.versionCollision
+            }
+
+            return RemoteInstallProposal(
+                target: target,
+                kind: .install(
+                    version: version,
+                    sha256: artifact.sha256,
+                    destination: layout.displayDaemonPath(for: version)
+                ),
+                architectures: artifact.architectures,
+                replacesRunningAgent: inspection.agentLoaded
+            )
+        case "Linux":
+            guard let arch = inspection.architecture else {
+                throw RemoteInstallError.architectureMismatch
+            }
+            guard let linuxURL = localLinuxDaemon?(arch) else {
+                throw RemoteInstallError.artifactMissing
+            }
+            let artifact = try RemoteDaemonArtifact.loadLinux(
+                from: linuxURL,
+                expectedArchitecture: arch
+            )
+            if let existing = inspection.hash(for: version),
+               existing.lowercased() != artifact.sha256
+            {
+                throw RemoteInstallError.versionCollision
+            }
+
+            return RemoteInstallProposal(
+                target: target,
+                kind: .install(
+                    version: version,
+                    sha256: artifact.sha256,
+                    destination: layout.displayLinuxDaemonPath(for: version)
+                ),
+                architectures: artifact.architectures,
+                replacesRunningAgent: inspection.agentLoaded
+            )
+        default:
             throw RemoteInstallError.unsupportedSystem
         }
-        if let existing = inspection.hash(for: version),
-           existing.lowercased() != artifact.sha256
-        {
-            throw RemoteInstallError.versionCollision
-        }
-
-        return RemoteInstallProposal(
-            target: target,
-            kind: .install(
-                version: version,
-                sha256: artifact.sha256,
-                destination: layout.displayDaemonPath(for: version)
-            ),
-            architectures: artifact.architectures,
-            replacesRunningAgent: inspection.agentLoaded
-        )
     }
 
     public func prepareUninstall() throws -> RemoteInstallProposal {
         let inspection = try inspect()
-        guard inspection.system == "Darwin" else {
+        let destination: String
+        switch inspection.system {
+        case "Darwin":
+            destination = "~/\(RemoteInstallLayout.daemonsRelativePath)"
+        case "Linux":
+            destination = "~/\(RemoteInstallLayout.linuxDaemonsRelativePath)"
+        default:
             throw RemoteInstallError.unsupportedSystem
         }
         return RemoteInstallProposal(
             target: target,
             kind: .uninstall(
-                destination: "~/\(RemoteInstallLayout.daemonsRelativePath)",
+                destination: destination,
                 versions: inspection.versions.sorted()
             )
         )
@@ -101,41 +141,80 @@ public final class RemoteInstallController: Sendable {
         else {
             throw RemoteInstallError.consentRequired
         }
-        guard case let .install(version, sha256, destination) = proposal.kind,
-              destination == layout.displayDaemonPath(for: version)
-        else {
+        guard case let .install(version, sha256, destination) = proposal.kind else {
             throw RemoteInstallError.commandFailed
-        }
-        guard Set(proposal.architectures).isSuperset(of: ["arm64", "x86_64"]) else {
-            throw RemoteInstallError.architectureMismatch
         }
 
         let inspection = try inspect()
-        guard inspection.system == "Darwin" else {
+        let script: RemoteInstallCommand
+        let stdinData: Data
+
+        switch inspection.system {
+        case "Darwin":
+            guard destination == layout.displayDaemonPath(for: version) else {
+                throw RemoteInstallError.commandFailed
+            }
+            guard Set(proposal.architectures).isSuperset(of: ["arm64", "x86_64"]) else {
+                throw RemoteInstallError.architectureMismatch
+            }
+            guard proposal.replacesRunningAgent == inspection.agentLoaded else {
+                // The daemon started or stopped after the sheet was built. Ask
+                // again instead of restarting something the user did not see.
+                throw RemoteInstallError.consentRequired
+            }
+            if let existing = inspection.hash(for: version),
+               existing.lowercased() != sha256
+            {
+                throw RemoteInstallError.versionCollision
+            }
+
+            guard let localDaemon else { throw RemoteInstallError.artifactMissing }
+            let artifact = try RemoteDaemonArtifact.load(from: localDaemon)
+            guard artifact.sha256 == sha256 else { throw RemoteInstallError.hashMismatch }
+            guard Set(artifact.architectures) == Set(proposal.architectures) else {
+                throw RemoteInstallError.architectureMismatch
+            }
+            try signing.verifySignature(at: localDaemon)
+            script = RemoteInstallScripts.install(version: version, sha256: sha256)
+            stdinData = artifact.data
+        case "Linux":
+            guard destination == layout.displayLinuxDaemonPath(for: version) else {
+                throw RemoteInstallError.commandFailed
+            }
+            guard let arch = inspection.architecture,
+                  proposal.architectures == [arch]
+            else {
+                throw RemoteInstallError.architectureMismatch
+            }
+            guard proposal.replacesRunningAgent == inspection.agentLoaded else {
+                throw RemoteInstallError.consentRequired
+            }
+            if let existing = inspection.hash(for: version),
+               existing.lowercased() != sha256
+            {
+                throw RemoteInstallError.versionCollision
+            }
+
+            guard let linuxURL = localLinuxDaemon?(arch) else {
+                throw RemoteInstallError.artifactMissing
+            }
+            let artifact = try RemoteDaemonArtifact.loadLinux(
+                from: linuxURL,
+                expectedArchitecture: arch
+            )
+            guard artifact.sha256 == sha256 else { throw RemoteInstallError.hashMismatch }
+            script = RemoteInstallScripts.installLinux(
+                version: version,
+                sha256: sha256,
+                expectedArchitecture: arch
+            )
+            stdinData = artifact.data
+        default:
             throw RemoteInstallError.unsupportedSystem
         }
-        guard proposal.replacesRunningAgent == inspection.agentLoaded else {
-            // The daemon started or stopped after the sheet was built. Ask
-            // again instead of restarting something the user did not see.
-            throw RemoteInstallError.consentRequired
-        }
-        if let existing = inspection.hash(for: version),
-           existing.lowercased() != sha256
-        {
-            throw RemoteInstallError.versionCollision
-        }
 
-        guard let localDaemon else { throw RemoteInstallError.artifactMissing }
-        let artifact = try RemoteDaemonArtifact.load(from: localDaemon)
-        guard artifact.sha256 == sha256 else { throw RemoteInstallError.hashMismatch }
-        guard Set(artifact.architectures) == Set(proposal.architectures) else {
-            throw RemoteInstallError.architectureMismatch
-        }
-        try signing.verifySignature(at: localDaemon)
-
-        let script = RemoteInstallScripts.install(version: version, sha256: sha256)
         let result = try execute(
-            RemoteInstallCommand(script: script.script, stdin: artifact.data)
+            RemoteInstallCommand(script: script.script, stdin: stdinData)
         )
         switch result.status {
         case 0:
@@ -179,14 +258,24 @@ public final class RemoteInstallController: Sendable {
         else {
             throw RemoteInstallError.consentRequired
         }
-        guard case let .uninstall(destination, versions) = proposal.kind,
-              destination == "~/\(RemoteInstallLayout.daemonsRelativePath)"
-        else {
+        guard case let .uninstall(destination, versions) = proposal.kind else {
             throw RemoteInstallError.commandFailed
         }
 
         let inspection = try inspect()
-        guard inspection.system == "Darwin" else {
+        let uninstallCommand: RemoteInstallCommand
+        switch inspection.system {
+        case "Darwin":
+            guard destination == "~/\(RemoteInstallLayout.daemonsRelativePath)" else {
+                throw RemoteInstallError.commandFailed
+            }
+            uninstallCommand = RemoteInstallScripts.uninstall()
+        case "Linux":
+            guard destination == "~/\(RemoteInstallLayout.linuxDaemonsRelativePath)" else {
+                throw RemoteInstallError.commandFailed
+            }
+            uninstallCommand = RemoteInstallScripts.uninstallLinux()
+        default:
             throw RemoteInstallError.unsupportedSystem
         }
         guard inspection.versions.sorted() == versions.sorted() else {
@@ -195,7 +284,7 @@ public final class RemoteInstallController: Sendable {
             throw RemoteInstallError.consentRequired
         }
 
-        let result = try execute(RemoteInstallScripts.uninstall())
+        let result = try execute(uninstallCommand)
         guard result.status == 0, Self.lastLine(result.stdout) == "uninstalled" else {
             throw RemoteInstallError.uninstallFailed
         }
@@ -234,6 +323,7 @@ enum RemoteInstallInspectionParser {
             throw RemoteInstallError.inspectFailed
         }
         var system: String?
+        var architecture: String?
         var loaded: Bool?
         var versions: Set<RemoteInstallVersion> = []
         var hashes: [RemoteInstallVersion: String] = [:]
@@ -243,6 +333,17 @@ enum RemoteInstallInspectionParser {
             if let value = line.dropPrefix("os=") {
                 if let system, system != value { throw RemoteInstallError.inspectFailed }
                 system = String(value)
+            } else if let value = line.dropPrefix("arch=") {
+                let normalized: String
+                switch value {
+                case "x86_64": normalized = "x86_64"
+                case "aarch64", "arm64": normalized = "arm64"
+                default: continue
+                }
+                if let architecture, architecture != normalized {
+                    throw RemoteInstallError.inspectFailed
+                }
+                architecture = normalized
             } else if let value = line.dropPrefix("loaded=") {
                 let next: Bool
                 switch value {
@@ -280,6 +381,7 @@ enum RemoteInstallInspectionParser {
         }
         return RemoteInstallInspection(
             system: system,
+            architecture: architecture,
             agentLoaded: loaded,
             versions: versions.sorted(),
             hashes: hashes

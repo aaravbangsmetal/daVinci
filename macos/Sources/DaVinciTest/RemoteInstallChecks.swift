@@ -15,6 +15,7 @@ enum RemoteInstallChecks {
         failureChecks(check)
         uninstallChecks(check)
         transportChecks(check)
+        linuxChecks(check)
     }
 
     // MARK: - Fixtures
@@ -797,6 +798,96 @@ enum RemoteInstallChecks {
             }
         } catch {
             check("remote install: SSH command channel fixture builds", false)
+        }
+    }
+
+    private static func elf64(machine: UInt16) -> Data {
+        var data = Data(repeating: 0, count: 64)
+        data[0] = 0x7f
+        data[1] = UInt8(ascii: "E")
+        data[2] = UInt8(ascii: "L")
+        data[3] = UInt8(ascii: "F")
+        data[4] = 2 // ELFCLASS64
+        data[5] = 1 // ELFDATA2LSB
+        data[16] = 3 // ET_DYN
+        data[17] = 0
+        data[18] = UInt8(machine & 0xff)
+        data[19] = UInt8((machine >> 8) & 0xff)
+        return data
+    }
+
+    private static func linuxChecks(_ check: (String, Bool) -> Void) {
+        do {
+            let dir = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            let amd64URL = dir.appendingPathComponent("davincid-x86_64")
+            try elf64(machine: 0x003e).write(to: amd64URL)
+            let amd64 = try RemoteDaemonArtifact.loadLinux(from: amd64URL, expectedArchitecture: "x86_64")
+            check("remote install: ELF x86_64 loads", amd64.architectures == ["x86_64"])
+
+            let arm64URL = dir.appendingPathComponent("davincid-arm64")
+            try elf64(machine: 0x00b7).write(to: arm64URL)
+            let arm64 = try RemoteDaemonArtifact.loadLinux(from: arm64URL, expectedArchitecture: "arm64")
+            check("remote install: ELF arm64 loads", arm64.architectures == ["arm64"])
+
+            var wrongArch = false
+            do {
+                _ = try RemoteDaemonArtifact.loadLinux(from: arm64URL, expectedArchitecture: "x86_64")
+            } catch RemoteInstallError.architectureMismatch {
+                wrongArch = true
+            }
+            check("remote install: ELF architecture mismatch fails", wrongArch)
+
+            let badURL = dir.appendingPathComponent("davincid-bad")
+            try Data([0x7f, 0x45, 0x4c, 0x46]).write(to: badURL)
+            var malformed = false
+            do {
+                _ = try RemoteDaemonArtifact.loadLinux(from: badURL, expectedArchitecture: "x86_64")
+            } catch RemoteInstallError.malformedELF {
+                malformed = true
+            }
+            check("remote install: truncated ELF fails", malformed)
+
+            let target = try RemoteInstallTarget("linux-box")
+            let transport = FakeTransport { command in
+                if command.script.contains("uname -s") {
+                    return RemoteInstallCommandResult(
+                        status: 0,
+                        stdout: "os=Linux\narch=aarch64\nloaded=no\n"
+                    )
+                }
+                if command.script.contains("ExecStart=") {
+                    return RemoteInstallCommandResult(status: 0, stdout: "installed\n")
+                }
+                return RemoteInstallCommandResult(status: 0, stdout: "uninstalled\n")
+            }
+
+            let controller = RemoteInstallController(
+                target: target,
+                transport: transport,
+                localDaemon: nil,
+                localLinuxDaemon: { arch in arch == "arm64" ? arm64URL : nil },
+                signing: FakeSigning()
+            )
+            let proposal = try controller.prepareInstall(version: "0.2.0")
+            check("remote install: Linux proposal uses arm64", proposal.architectures == ["arm64"])
+
+            let outcome = try controller.install(
+                proposal,
+                consent: RemoteInstallConsent(proposal: proposal, confirmed: true)
+            )
+            if case .installed(let v) = outcome {
+                check("remote install: Linux install returns version", v.text == "0.2.0")
+            } else {
+                check("remote install: Linux install returns version", false)
+            }
+            for command in transport.commands {
+                check("remote install: Linux script parses", shellParses(command.script))
+                check("remote install: Linux script has no sudo", !command.script.contains("sudo"))
+            }
+        } catch {
+            check("remote install: Linux fixture builds", false)
         }
     }
 

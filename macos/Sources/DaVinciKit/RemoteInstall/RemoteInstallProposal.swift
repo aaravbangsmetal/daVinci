@@ -53,6 +53,12 @@ public struct RemoteInstallLayout: Equatable, Sendable {
     public static let daemonsRelativePath = "Library/Application Support/daVinci/daemons"
     public static let plistRelativePath = "Library/LaunchAgents/com.davinci.app.remote.agent.plist"
 
+    // Linux user-level layout under $HOME (no root / sudo required).
+    public static let linuxServiceName = "davinci-remote.service"
+    public static let linuxStateRelativePath = ".local/share/davinci"
+    public static let linuxDaemonsRelativePath = ".local/share/davinci/daemons"
+    public static let linuxServiceRelativePath = ".config/systemd/user/davinci-remote.service"
+
     public init() {}
 
     public func daemonRelativePath(for version: RemoteInstallVersion) -> String {
@@ -64,6 +70,16 @@ public struct RemoteInstallLayout: Equatable, Sendable {
     }
 
     public var displayPlistPath: String { "~/\(Self.plistRelativePath)" }
+
+    public func linuxDaemonRelativePath(for version: RemoteInstallVersion) -> String {
+        "\(Self.linuxDaemonsRelativePath)/\(version.text)/davincid"
+    }
+
+    public func displayLinuxDaemonPath(for version: RemoteInstallVersion) -> String {
+        "~/\(linuxDaemonRelativePath(for: version))"
+    }
+
+    public var displayLinuxServicePath: String { "~/\(Self.linuxServiceRelativePath)" }
 }
 
 /// What the user is agreeing to. An install names the version, the SHA-256 of
@@ -160,17 +176,20 @@ public struct RemoteInstallConsent: Equatable, Sendable {
 
 public struct RemoteInstallInspection: Equatable, Sendable {
     public let system: String
+    public let architecture: String?
     public let agentLoaded: Bool
     public let versions: [RemoteInstallVersion]
     public let hashes: [RemoteInstallVersion: String]
 
     public init(
         system: String,
+        architecture: String? = nil,
         agentLoaded: Bool,
         versions: [RemoteInstallVersion],
         hashes: [RemoteInstallVersion: String]
     ) {
         self.system = system
+        self.architecture = architecture
         self.agentLoaded = agentLoaded
         self.versions = versions
         self.hashes = hashes
@@ -194,6 +213,7 @@ public enum RemoteInstallError: Error, Equatable, Sendable {
     case artifactTooLarge
     case artifactUnreadable
     case malformedMachO
+    case malformedELF
     case notUniversal
     case signatureInvalid
     case inspectFailed
@@ -217,6 +237,7 @@ public enum RemoteInstallError: Error, Equatable, Sendable {
         case .artifactTooLarge: "artifact_too_large"
         case .artifactUnreadable: "artifact_unreadable"
         case .malformedMachO: "malformed_macho"
+        case .malformedELF: "malformed_elf"
         case .notUniversal: "not_universal"
         case .signatureInvalid: "signature_invalid"
         case .inspectFailed: "inspect_failed"
