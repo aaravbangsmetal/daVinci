@@ -274,8 +274,9 @@ enum RenameSheetChecks {
             panel.fieldForChecks.stringValue == "orion"
         )
         check(
-            "rename panel: the current name starts selected with focus in the field",
-            panel.selectedNameForChecks == "orion"
+            "rename panel: the caret starts after the current name with focus in the field",
+            (panel.fieldForChecks.currentEditor() as? NSTextView)?.selectedRange()
+                == NSRange(location: ("orion" as NSString).length, length: 0)
                 && prompt?.firstResponder === panel.fieldForChecks.currentEditor()
         )
         check(
@@ -288,8 +289,8 @@ enum RenameSheetChecks {
             panel.fieldForChecks.accessibilityLabel() == "Session name"
         )
         check(
-            "rename panel: an unchanged name leaves the row hidden",
-            panel.rowTitleForChecks == nil
+            "rename panel: an unchanged name shows the row but does not rename",
+            panel.rowTitleForChecks == "Rename session to \"orion\""
                 && panel.hintForChecks == nil
                 && panel.activateSelected() == nil
                 && confirmed.isEmpty
