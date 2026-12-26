@@ -1,4 +1,5 @@
 import AppKit
+import ChromeMetrics
 import TerminalView
 import Workspace
 
@@ -243,15 +244,15 @@ public enum DesignTokens {
     // MARK: Spacing
 
     public enum Space {
-        public static let xxs: CGFloat = 2
-        public static let xs: CGFloat = 4
-        public static let s: CGFloat = 6
-        public static let m: CGFloat = 8
-        public static let l: CGFloat = 12
-        public static let xl: CGFloat = 16
-        public static let xxl: CGFloat = 20
-        public static let xxxl: CGFloat = 24
-        public static let huge: CGFloat = 32
+        public static let xxs: CGFloat = ChromeMetrics.Space.xxs
+        public static let xs: CGFloat = ChromeMetrics.Space.xs
+        public static let s: CGFloat = ChromeMetrics.Space.s
+        public static let m: CGFloat = ChromeMetrics.Space.m
+        public static let l: CGFloat = ChromeMetrics.Space.l
+        public static let xl: CGFloat = ChromeMetrics.Space.xl
+        public static let xxl: CGFloat = ChromeMetrics.Space.xxl
+        public static let xxxl: CGFloat = ChromeMetrics.Space.xxxl
+        public static let huge: CGFloat = ChromeMetrics.Space.huge
 
         public static let gap: CGFloat = m
         /// The one gap between a pane card and the window edge, and between
@@ -286,16 +287,16 @@ public enum DesignTokens {
     // MARK: Radii
 
     public enum Radius {
-        public static let control: CGFloat = 6
-        public static let window: CGFloat = 16
+        public static let control: CGFloat = ChromeMetrics.Radius.control
+        public static let window: CGFloat = ChromeMetrics.Radius.window
         /// Pane corner, concentric with the window at the pane inset.
-        public static let pane: CGFloat = 10
+        public static let pane: CGFloat = ChromeMetrics.Radius.pane
         /// A grouped Settings card. The same radius as a pane.
         public static let settingsCard: CGFloat = pane
         /// A floating overlay: find bar, toast, failure and status.
-        public static let overlay: CGFloat = 12
+        public static let overlay: CGFloat = ChromeMetrics.Radius.overlay
         /// Pills only.
-        public static func capsule(height: CGFloat) -> CGFloat { height / 2 }
+        public static func capsule(height: CGFloat) -> CGFloat { ChromeMetrics.Radius.capsule(height: height) }
     }
 
     // MARK: Heights
@@ -304,29 +305,33 @@ public enum DesignTokens {
         /// The pane header row. All panes share it: the measured window
         /// buttons set the row centre, and the header is twice that centre
         /// until AppKit reports a different frame.
-        public static let paneHeader: CGFloat = 40
+        public static let paneHeader: CGFloat = ChromeMetrics.Height.paneHeader
         /// A pane header control's square box. The four controls plus their
         /// spacing fit the minimum pane width.
-        public static let paneControl: CGFloat = 22
-        public static let row: CGFloat = 28
+        public static let paneControl: CGFloat = ChromeMetrics.Height.paneControl
+        public static let row: CGFloat = ChromeMetrics.Height.row
         /// A Settings sidebar row.
-        public static let settingsRow: CGFloat = 32
+        public static let settingsRow: CGFloat = ChromeMetrics.Height.settingsRow
         /// A glass modal's result row (quick connect and the palette): one
         /// line of title text. About 8% taller than a standard row, rounded to
         /// whole points.
-        public static let modalRow: CGFloat = 30
+        public static let modalRow: CGFloat = ChromeMetrics.Height.modalRow
         /// A glass modal's field row. Its fill spans the whole row; the
         /// borderless field's own fitting height is only its text.
-        public static let modalField: CGFloat = 32
+        public static let modalField: CGFloat = ChromeMetrics.Height.modalField
         public static let paletteRow: CGFloat = modalRow
         public static let quickConnectRow: CGFloat = modalRow
         public static let quickConnectField: CGFloat = modalField
-        public static let toast: CGFloat = 32
+        public static let toast: CGFloat = ChromeMetrics.Height.toast
         /// A pane's layout slot must keep this height: header, content gap,
         /// padding and about six terminal rows. The width minimum lives in
         /// `Size`, and both clamp a divider.
-        public static let paneMinimumHeight: CGFloat = 160
+        public static let paneMinimumHeight: CGFloat = ChromeMetrics.Height.paneMinimumHeight
     }
+
+    // MARK: Browser chrome
+
+    public typealias Browser = ChromeMetrics.Browser
 
     // MARK: Sizes
 

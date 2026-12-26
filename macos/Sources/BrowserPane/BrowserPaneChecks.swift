@@ -1,4 +1,5 @@
 import AppKit
+import ChromeMetrics
 import Foundation
 
 /// App-runner checks for the browser pane. Everything except the lazy
@@ -25,6 +26,7 @@ public enum BrowserPaneChecks {
         popupChecks(check)
         authenticationChecks(check)
         limitsChecks(check)
+        chromeMetricsChecks(check)
         BrowserMemoryChecks.run(check)
     }
 
@@ -799,6 +801,34 @@ public enum BrowserPaneChecks {
 
         pane.isVisible = false
         check("browser retry: hiding again cancels the timer", scheduler.activeCount == 0)
+    }
+
+    private static func chromeMetricsChecks(_ check: (String, Bool) -> Void) {
+        let overlay = BrowserPaneFailureOverlay()
+        overlay.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+        overlay.apply(.crashed)
+        overlay.layoutSubtreeIfNeeded()
+        check(
+            "browser metrics: failure overlay caps width to token",
+            abs(overlay.titleLabel.frame.width - ChromeMetrics.Browser.failureMaxWidth) < 0.5
+        )
+
+        overlay.frame = NSRect(x: 0, y: 0, width: 300, height: 400)
+        overlay.layoutSubtreeIfNeeded()
+        let expectedNarrowWidth = 300 - 2 * ChromeMetrics.Browser.failureInset
+        check(
+            "browser metrics: narrow failure overlay uses failure inset token",
+            abs(overlay.titleLabel.frame.width - expectedNarrowWidth) < 0.5
+        )
+
+        let prompt = BrowserHTTPAuthChallenge(host: "build.example", port: 443)
+        let sheet = BrowserHTTPAuthSheet(prompt: prompt)
+        let accessory = sheet.alert.accessoryView as? NSStackView
+        check(
+            "browser metrics: auth accessory uses shared spacing and size tokens",
+            accessory?.spacing == ChromeMetrics.Space.m
+                && accessory?.frame.size == ChromeMetrics.Browser.authAccessorySize
+        )
     }
 }
 

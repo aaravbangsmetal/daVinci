@@ -1,4 +1,5 @@
 import AppKit
+import ChromeMetrics
 
 /// Commands the toolbar and find bar send to the pane controller.
 public enum BrowserPaneAction: Equatable, Sendable {
@@ -244,8 +245,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
     private func buildToolbar() {
         let toolbar = NSStackView()
         toolbar.orientation = .horizontal
-        toolbar.spacing = 6
-        toolbar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        toolbar.spacing = ChromeMetrics.Browser.toolbarSpacing
+        toolbar.edgeInsets = ChromeMetrics.Browser.toolbarInsets
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         toolbar.setHuggingPriority(.defaultHigh, for: .vertical)
 
@@ -304,8 +305,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
 
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        stack.spacing = ChromeMetrics.Space.m
+        stack.edgeInsets = ChromeMetrics.Browser.limitsBarInsets
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: BrowserLimitations.title)
@@ -342,7 +343,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: limitsBar.trailingAnchor),
             stack.topAnchor.constraint(equalTo: limitsBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: limitsBar.bottomAnchor),
-            limitsBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            limitsBar.heightAnchor.constraint(greaterThanOrEqualToConstant: ChromeMetrics.Browser.limitsBarMinHeight),
         ])
         rootStack.addArrangedSubview(limitsBar)
     }
@@ -355,8 +356,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
 
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        stack.spacing = ChromeMetrics.Space.m
+        stack.edgeInsets = ChromeMetrics.Browser.barInsets
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: "Downloads")
@@ -388,7 +389,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: downloadsBar.trailingAnchor),
             stack.topAnchor.constraint(equalTo: downloadsBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: downloadsBar.bottomAnchor),
-            downloadsBar.heightAnchor.constraint(equalToConstant: 30),
+            downloadsBar.heightAnchor.constraint(equalToConstant: ChromeMetrics.Browser.downloadsBarHeight),
         ])
         rootStack.addArrangedSubview(downloadsBar)
     }
@@ -401,8 +402,8 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
 
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        stack.spacing = ChromeMetrics.Space.m
+        stack.edgeInsets = ChromeMetrics.Browser.barInsets
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: "Find")
@@ -438,7 +439,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: findBar.trailingAnchor),
             stack.topAnchor.constraint(equalTo: findBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: findBar.bottomAnchor),
-            findBar.heightAnchor.constraint(equalToConstant: 32),
+            findBar.heightAnchor.constraint(equalToConstant: ChromeMetrics.Browser.findBarHeight),
         ])
         rootStack.addArrangedSubview(findBar)
     }
@@ -506,7 +507,7 @@ public final class BrowserPaneView: NSView, NSTextFieldDelegate {
         button.setAccessibilityLabel(label)
         button.toolTip = label
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 26).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: ChromeMetrics.Browser.toolbarButtonMinWidth).isActive = true
         return button
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import ChromeMetrics
 import Foundation
 
 /// One HTTP authentication challenge shown in the pane.
@@ -134,18 +135,18 @@ public final class BrowserHTTPAuthSheet {
         usernameField.placeholderString = "Username"
         usernameField.setAccessibilityLabel("Username")
         usernameField.translatesAutoresizingMaskIntoConstraints = false
-        usernameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        usernameField.widthAnchor.constraint(greaterThanOrEqualToConstant: ChromeMetrics.Browser.authFieldMinWidth).isActive = true
 
         passwordField.placeholderString = "Password"
         passwordField.setAccessibilityLabel("Password")
         passwordField.translatesAutoresizingMaskIntoConstraints = false
-        passwordField.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        passwordField.widthAnchor.constraint(greaterThanOrEqualToConstant: ChromeMetrics.Browser.authFieldMinWidth).isActive = true
 
         let accessory = NSStackView(views: [usernameField, passwordField])
         accessory.orientation = .vertical
-        accessory.spacing = 8
-        accessory.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 0, right: 0)
-        accessory.frame = NSRect(x: 0, y: 0, width: 280, height: 58)
+        accessory.spacing = ChromeMetrics.Space.m
+        accessory.edgeInsets = ChromeMetrics.Browser.authAccessoryInsets
+        accessory.frame = NSRect(origin: .zero, size: ChromeMetrics.Browser.authAccessorySize)
         alert.accessoryView = accessory
     }
 

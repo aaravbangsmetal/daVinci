@@ -1,4 +1,5 @@
 import AppKit
+import ChromeMetrics
 
 /// AppKit overlay that reports a stopped web content process in one pane.
 ///
@@ -97,18 +98,28 @@ public final class BrowserPaneFailureOverlay: NSView {
     public override func layout() {
         super.layout()
 
-        let inset: CGFloat = 24
-        let contentWidth = min(max(0, bounds.width - 2 * inset), 520)
+        let inset = ChromeMetrics.Browser.failureInset
+        let contentWidth = min(max(0, bounds.width - 2 * inset), ChromeMetrics.Browser.failureMaxWidth)
         let contentX = (bounds.width - contentWidth) / 2
         let buttonSize = reloadButton.fittingSize
 
-        titleLabel.frame = NSRect(x: contentX, y: bounds.midY + 24, width: contentWidth, height: 20)
-        detailLabel.frame = NSRect(x: contentX, y: bounds.midY - 40, width: contentWidth, height: 48)
+        titleLabel.frame = NSRect(
+            x: contentX,
+            y: bounds.midY + ChromeMetrics.Browser.failureTitleOffsetY,
+            width: contentWidth,
+            height: ChromeMetrics.Browser.failureTitleHeight
+        )
+        detailLabel.frame = NSRect(
+            x: contentX,
+            y: bounds.midY - ChromeMetrics.Browser.failureDetailOffsetY,
+            width: contentWidth,
+            height: ChromeMetrics.Browser.failureDetailHeight
+        )
         reloadButton.frame = NSRect(
             x: (bounds.width - buttonSize.width) / 2,
-            y: bounds.midY - 84,
+            y: bounds.midY - ChromeMetrics.Browser.failureButtonOffsetY,
             width: buttonSize.width,
-            height: max(22, buttonSize.height)
+            height: max(ChromeMetrics.Browser.failureButtonMinHeight, buttonSize.height)
         )
     }
 
