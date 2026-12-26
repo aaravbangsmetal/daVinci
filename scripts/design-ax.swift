@@ -1137,14 +1137,40 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
         report.fail("quick.connect.open", "missing element menu File")
         return
     }
-    // Open the menu so its items can dispatch, then press the item.
-    _ = AXUIElementPerformAction(file, kAXPressAction as CFString)
-    usleep(300_000)
-    guard let add = menuItems(of: file).first(where: {
-        title($0).hasPrefix("Add Remote Host")
-    }) else {
+    // Earlier checks can change window focus. Restore the application
+    // before opening the File menu.
+    _ = AXUIElementSetAttributeValue(
+        application,
+        kAXFrontmostAttribute as CFString,
+        kCFBooleanTrue
+    )
+
+    guard waitFor({
+        boolAttribute(application, kAXFrontmostAttribute) == true
+    }, seconds: 3) else {
+        report.fail("quick.connect.open", "application did not become frontmost")
+        return
+    }
+
+    let menuPressed = AXUIElementPerformAction(file, kAXPressAction as CFString)
+    guard menuPressed == .success else {
+        report.fail("quick.connect.open", "opening File menu returned \(menuPressed.rawValue)")
+        return
+    }
+
+    // Wait for the actionable menu item instead of using a fixed delay.
+    var addItem: AXUIElement?
+    let menuReady = waitFor({
+        addItem = menuItems(of: file).first(where: {
+            title($0).hasPrefix("Add Remote Host")
+                && boolAttribute($0, kAXEnabledAttribute) == true
+        })
+        return addItem != nil
+    }, seconds: 3)
+
+    guard menuReady, let add = addItem else {
         pressKey(53)
-        report.fail("quick.connect.open", "missing Add Remote Host… in the File menu")
+        report.fail("quick.connect.open", "Add Remote Host menu item did not become ready")
         return
     }
     let pressed = AXUIElementPerformAction(add, kAXPressAction as CFString)
@@ -1158,18 +1184,16 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
     }
     report.pass("quick.connect.open")
 
-    if boolAttribute(field, kAXFocusedAttribute) != true {
-        _ = AXUIElementSetAttributeValue(
-            field,
-            kAXFocusedAttribute as CFString,
-            kCFBooleanTrue
-        )
-        usleep(200_000)
-    }
-    if boolAttribute(field, kAXFocusedAttribute) == true {
+    let focused = waitFor({
+        boolAttribute(field, kAXFocusedAttribute) == true
+    }, seconds: 3)
+
+    if focused {
         report.pass("quick.connect.focus")
     } else {
-        report.fail("quick.connect.focus", "the search field is not focused")
+        report.fail("quick.connect.focus", "the search field did not receive focus")
+        pressKey(53)
+        return
     }
 
     typeUnicode("deploy@build.example")
