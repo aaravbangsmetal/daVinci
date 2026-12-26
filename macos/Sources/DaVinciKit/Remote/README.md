@@ -59,6 +59,8 @@ and asks before starting a session.
 - `RemoteFolderLister` performs one folder listing for the picker. It is not a
   file manager and never opens an entry. `RemoteFolderWalker` flattens one
   folder tree for a download, skips symlinks and bounds entries and depth.
+- `RemoteFolderLister.listAsync` provides the same bounded listing to async
+  model code, including task cancellation.
 - `RemoteUploadPlanner` walks local files and folders and builds an upload plan.
   Existing remote names produce `destinationExists` until the caller passes
   `overwrite: true`.
