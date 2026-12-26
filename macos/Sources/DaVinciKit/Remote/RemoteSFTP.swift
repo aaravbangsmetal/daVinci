@@ -69,6 +69,10 @@ public enum RemoteSFTPBatch {
         "-@rm \(try quote(path))\n"
     }
 
+    public static func removeDirectory(_ path: String) throws -> String {
+        "-@rmdir \(try quote(path))\n"
+    }
+
     public static func cleanup(files: [String]) throws -> String {
         try files.map { "-@rm \(try quote($0))\n" }.joined()
     }

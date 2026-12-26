@@ -66,7 +66,10 @@ and asks before starting a session.
   re-checked for containment; existing local names need the same explicit
   decision.
 - `RemoteFileTransferSession` runs one SFTP client per file with progress and
-  cancel. Downloads fetch into a `.davinci-part-` staging name and move to the
+  cancel. Transfers carry an explicit copy or move operation; move never removes
+  a source until the destination is complete. `RemoteCrossMachineTransferSession`
+  relays source-to-destination transfers through a private staging folder.
+- Downloads fetch into a `.davinci-part-` staging name and move to the
   final name only after a zero exit. Uploads put to a staging name and rename
   in the same batch, so an interrupted transfer never leaves a partial file
   under its final name. Nothing opens automatically.

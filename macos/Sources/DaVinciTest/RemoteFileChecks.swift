@@ -14,6 +14,7 @@ public enum RemoteFileChecks {
         downloadSessionChecks(check)
         folderListChecks(check)
         folderWalkChecks(check)
+        crossMachineTransferChecks(check)
     }
 
     private static func pathChecks(_ check: (String, Bool) -> Void) {
@@ -177,6 +178,32 @@ public enum RemoteFileChecks {
                 "-rw-r--r-- ? u g 1 Dec 4 17:06 a\n-rw-r--r-- ? u g 1 Dec 4 17:06 a\n",
                 directory: "/"
             ).entries.count == 1
+        )
+    }
+
+    private static func crossMachineTransferChecks(_ check: (String, Bool) -> Void) {
+        let source = RemoteSSHHost("guest@source.local")!
+        let destination = RemoteSSHHost("guest@destination.local")!
+        let plan = RemoteCrossMachineTransferPlan(
+            sourceMachine: source,
+            destinationMachine: destination,
+            sourceDirectory: "/Users/guest/source",
+            destinationDirectory: "/Users/guest/destination",
+            entries: [
+                RemoteDownloadEntry(relativePath: "folder", isDirectory: true),
+                RemoteDownloadEntry(relativePath: "folder/file.txt", byteSize: 12, isDirectory: false)
+            ],
+            operation: .move,
+            overwrite: false
+        )
+        check("cross-machine transfer: move is represented", plan.operation == .move)
+        check("cross-machine transfer: source is retained", plan.sourceMachine == source)
+        check("cross-machine transfer: destination is retained", plan.destinationMachine == destination)
+        check("cross-machine transfer: overwrite is explicit", !plan.overwrite)
+        check(
+            "cross-machine transfer: staging-safe folder removal is available",
+            (try? RemoteSFTPBatch.removeDirectory("/Users/guest/source/folder"))?
+                .contains("rmdir") == true
         )
     }
 
