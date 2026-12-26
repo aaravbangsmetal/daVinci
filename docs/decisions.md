@@ -2568,6 +2568,7 @@ Every feature is labelled Preview. A task is done when its tests pass in `script
   - pressing an element named with a risk word.
 
   It denies typing destructive shell text into terminals and anything aimed at a secure field.
+
 - **Before acting.** Every acting step moves the companion first.
 - **Stop.** Esc twice, or the person's own input in Drive, stops everything and releases held keys and buttons.
 - **Later.** A decision model, per-app notes and drawing tools come after the preview.
@@ -2740,3 +2741,38 @@ built. If it is added later:
 - **Not changed.** No custom terminal emulation engine (libghostty-vt stays, D2), no custom browser engine, no code editor, no accounts, no telemetry.
 - **Consequences.** `PaneKind` and the C ABI grow (contract PRs first). The design rule against iOS and iPadOS surfaces in Settings is lifted when P33 lands. Rule 7 is unchanged: the daemon links no AppKit or WebKit on any platform, and screen and browser work lives in the app.
 - **Revisit when.** A pane kind fails the product bar after its first release, or keeping the Linux daemon costs more than the cloud workflows it enables.
+
+## D106 — Cursor blink choice is an append-only, size-gated frame tail
+
+**Proposed for #338; contract only.** Append a `uint32_t
+cursor_blink_choice` after `davinci_frame.image_data`, preserving
+`cursor_blinking`, every prior field offset, and ABI version 1. On the
+supported 64-bit ABI the field begins at offset 160 and its complete extent is
+164 bytes; struct alignment grows `sizeof(davinci_frame)` to 168. A consumer
+must check the fixed 160-byte prefix and v1 version, then check the full field
+extent before reading the tail.
+
+- **Values.** 0 means unavailable, 1 means inherit the client's blink policy,
+  2 means explicitly blinking, and 3 means explicitly steady. An absent,
+  unavailable, or unknown value falls back to the existing boolean; unknown
+  values are never treated as inherit.
+- **Compatibility.** Old consumers ignore the appended field. New consumers
+  can read old 160-byte producer frames and use the unchanged legacy boolean.
+  The ABI does not negotiate versions, and this addition changes no frame
+  ownership or ordering.
+- **Producer limitation.** Pinned libghostty-vt 1.0.2 exposes current cursor
+  blinking and mode state as booleans, without whether that state came from a
+  default or an explicit sequence. The current producer therefore cannot
+  report values 1–3 and must use unavailable. No parser-side inference is
+  permitted because it would need to mirror the engine's full parsing,
+  reset, and snapshot behavior.
+- **Follow-up.** Runtime implementation and #338 remain blocked until an
+  upstream public API exposes explicit-versus-default blink provenance. This
+  contract PR alone does not resolve or close #338.
+
+**Reason.** A boolean cannot represent both inherited policy and explicit
+steady or blinking requests. A future producer needs a distinct, size-gated
+field without changing the existing ABI prefix.
+
+**Revisit** if upstream cannot expose provenance through a supported API, or
+if a future ABI change cannot remain append-only.

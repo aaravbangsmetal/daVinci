@@ -213,6 +213,13 @@ typedef struct davinci_image {
     uint32_t data_length;
 } davinci_image;
 
+typedef enum davinci_cursor_blink_choice {
+    DAVINCI_CURSOR_BLINK_CHOICE_UNAVAILABLE = 0,
+    DAVINCI_CURSOR_BLINK_CHOICE_INHERIT = 1,
+    DAVINCI_CURSOR_BLINK_CHOICE_BLINKING = 2,
+    DAVINCI_CURSOR_BLINK_CHOICE_STEADY = 3
+} davinci_cursor_blink_choice;
+
 struct davinci_frame {
     size_t size;
     uint32_t abi_version;
@@ -241,7 +248,16 @@ struct davinci_frame {
     const davinci_image *images;
     size_t image_bytes;
     const uint8_t *image_data;
+    uint32_t cursor_blink_choice;
 };
+
+#define DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE \
+    (offsetof(davinci_frame, cursor_blink_choice) + sizeof(uint32_t))
+
+/* Check size before reading cursor_blink_choice. Check abi_version separately. */
+static inline int davinci_frame_has_cursor_blink_choice(const davinci_frame *frame) {
+    return frame != NULL && frame->size >= DAVINCI_FRAME_CURSOR_BLINK_CHOICE_MIN_SIZE;
+}
 
 davinci_status davinci_client_acquire_frame(davinci_client *client,
                                             uint64_t stream_id,

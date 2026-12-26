@@ -326,3 +326,53 @@ The rows from `ui.find` down are stretch goals (P19.10) and answer `unknown_meth
 ## Limits
 
 See [advertised limits](#advertised-limits) for the values in `WELCOME`. Check addition and multiplication before allocation.
+
+## Client C ABI: cursor blink choice
+
+This is an additive extension to the local `davinci_frame` C ABI. It does not
+add a socket frame or change control API negotiation. Keep the existing
+`cursor_blinking` `u32` at its current offset and preserve its meaning.
+Append `cursor_blink_choice: u32` after `image_data`; on the supported 64-bit
+ABI it starts at offset 160, ends at byte 164, and makes
+`sizeof(davinci_frame)` 168 because of struct alignment. Keep
+`DAVINCI_CLIENT_ABI_VERSION` and `davinci_frame.abi_version` at 1: the
+frame's leading `size` is its extensibility mechanism.
+
+| Value | Name | Meaning |
+|---:|---|---|
+| 0 | `UNAVAILABLE` | Producer cannot report an explicit choice; use the legacy boolean |
+| 1 | `INHERIT` | No explicit terminal blink choice; inherit the client's configured blink policy |
+| 2 | `BLINKING` | The terminal explicitly requests blinking, independent of that policy |
+| 3 | `STEADY` | The terminal explicitly requests a steady cursor, independent of that policy |
+
+The field is `uint32_t`, not a C enum member, so unknown future values can be
+handled without relying on an implementation-defined enum representation.
+Check that `size` covers the fixed v1 prefix and that `abi_version == 1`
+before reading the frame. The fixed prefix is 160 bytes. Read
+`cursor_blink_choice` only when
+`size >= offsetof(davinci_frame, cursor_blink_choice) + sizeof(uint32_t)`;
+`davinci_frame_has_cursor_blink_choice` performs this tail-size check. The
+producer reports its actual struct size. Do not allocate based on this value.
+A size too short for the fixed prefix or an unsupported ABI version is
+unsupported/malformed at this local boundary; there is no version negotiation
+or downgrade.
+
+When the full tail is absent, its value is `UNAVAILABLE`, or its value is
+unknown, fall back to `cursor_blinking` using the existing interpretation.
+Never reinterpret an unknown value as `INHERIT`. New consumers ignore trailing
+bytes they do not recognize; old consumers ignore this appended field and
+continue reading the unchanged prefix. Consumers must check the complete field
+extent before access, since a future producer may expose only part of a tail.
+The acquired frame remains immutable until `davinci_client_release_frame`;
+this extension changes neither ordering nor retry behavior and allocates no
+additional memory.
+
+This contract does not populate the choice from terminal state or change the
+app bridge/rendering. The pinned libghostty-vt 1.0.2 public render-state API
+exposes only the current `blinking` boolean; its public mode query also exposes
+only the current boolean value, not whether the choice came from a default or
+an explicit terminal sequence. Therefore the current producer cannot report
+`INHERIT`, `BLINKING`, or `STEADY` reliably, and must leave the field
+`UNAVAILABLE`. Runtime propagation and the #338 behavior remain blocked until
+an upstream public API exposes that provenance. This contract-only change does
+not fix or close #338.
