@@ -14,6 +14,11 @@ public enum RemoteTransferDirection: Equatable, Sendable {
     case download
 }
 
+public enum RemoteTransferOperation: Equatable, Sendable {
+    case copy
+    case move
+}
+
 /// One file in a plan. Uploads keep the local source and a remote staging path;
 /// downloads keep the remote source and a local staging URL. The final name is
 /// only written by the finalize step.
@@ -44,6 +49,7 @@ public struct RemoteTransferItem: Equatable, Sendable {
 
 public struct RemoteTransferPlan: Equatable, Sendable {
     public let direction: RemoteTransferDirection
+    public let operation: RemoteTransferOperation
     public let machine: RemoteSSHHost
     public let remoteDirectory: String
     public let localFolder: URL?
@@ -53,6 +59,7 @@ public struct RemoteTransferPlan: Equatable, Sendable {
 
     public init(
         direction: RemoteTransferDirection,
+        operation: RemoteTransferOperation = .copy,
         machine: RemoteSSHHost,
         remoteDirectory: String,
         localFolder: URL? = nil,
@@ -61,6 +68,7 @@ public struct RemoteTransferPlan: Equatable, Sendable {
         overwrite: Bool
     ) {
         self.direction = direction
+        self.operation = operation
         self.machine = machine
         self.remoteDirectory = remoteDirectory
         self.localFolder = localFolder
@@ -549,7 +557,20 @@ public final class RemoteFileTransferSession {
         guard fileIndex < plan.items.count else {
             progress.currentPath = nil
             notifyProgress()
-            finish(.success(plan))
+            if plan.operation == .move {
+                switch plan.direction {
+                case .upload:
+                    guard removeLocalMoveSources() else {
+                        finish(.failure(.localWriteFailed(itemIndex: nil)))
+                        return
+                    }
+                    finish(.success(plan))
+                case .download:
+                    removeRemoteMoveSources()
+                }
+            } else {
+                finish(.success(plan))
+            }
             return
         }
         let item = plan.items[fileIndex]
@@ -694,6 +715,68 @@ public final class RemoteFileTransferSession {
         return plan.items[fileIndex]
     }
 
+    private func removeLocalMoveSources() -> Bool {
+        var roots = Set<String>()
+        var allRemoved = true
+        for item in plan.items {
+            do {
+                try FileManager.default.removeItem(at: item.localURL)
+            } catch {
+                allRemoved = false
+            }
+            guard let first = item.relativePath.split(separator: "/").first else { continue }
+            var candidate = item.localURL
+            while true {
+                if candidate.lastPathComponent == first {
+                    roots.insert(candidate.path)
+                    break
+                }
+                let parent = candidate.deletingLastPathComponent()
+                if parent.path == candidate.path { break }
+                candidate = parent
+            }
+        }
+        for root in roots.sorted(by: >) {
+            let url = URL(fileURLWithPath: root)
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                allRemoved = false
+            }
+        }
+        return allRemoved
+    }
+
+    private func removeRemoteMoveSources() {
+        var batch = ""
+        for item in plan.items.reversed() {
+            if let command = try? RemoteSFTPBatch.removeFile(item.remotePath) {
+                batch += command
+            }
+        }
+        for relative in plan.directories.sorted(by: {
+            $0.split(separator: "/").count > $1.split(separator: "/").count
+        }) {
+            let path = RemoteUploadPlanner.join(directory: plan.remoteDirectory, relative: relative)
+            if let command = try? RemoteSFTPBatch.removeDirectory(path) {
+                batch += command
+            }
+        }
+        guard !batch.isEmpty else {
+            finish(.success(plan))
+            return
+        }
+        launch(RemoteSFTPCommand(machine: plan.machine, batch: batch), itemIndex: nil) { [weak self] status in
+            guard let self else { return }
+            self.process = nil
+            if status == 0 {
+                self.finish(.success(self.plan))
+            } else {
+                self.finish(.failure(.commandFailed(itemIndex: nil, status: status)))
+            }
+        }
+    }
+
     private func cleanupCurrentFile() {
         guard let item = currentItem else { return }
         switch plan.direction {
@@ -720,5 +803,240 @@ public final class RemoteFileTransferSession {
         self.completion = nil
         process = nil
         completion(result)
+    }
+}
+
+public struct RemoteCrossMachineTransferPlan: Equatable, Sendable {
+    public let sourceMachine: RemoteSSHHost
+    public let destinationMachine: RemoteSSHHost
+    public let sourceDirectory: String
+    public let destinationDirectory: String
+    public let entries: [RemoteDownloadEntry]
+    public let operation: RemoteTransferOperation
+    public let overwrite: Bool
+
+    public init(
+        sourceMachine: RemoteSSHHost,
+        destinationMachine: RemoteSSHHost,
+        sourceDirectory: String,
+        destinationDirectory: String,
+        entries: [RemoteDownloadEntry],
+        operation: RemoteTransferOperation = .copy,
+        overwrite: Bool = false
+    ) {
+        self.sourceMachine = sourceMachine
+        self.destinationMachine = destinationMachine
+        self.sourceDirectory = sourceDirectory
+        self.destinationDirectory = destinationDirectory
+        self.entries = entries
+        self.operation = operation
+        self.overwrite = overwrite
+    }
+}
+
+/// Relays one machine-to-machine copy or move through a private local staging
+/// folder. The destination writes only staging names and renames after success;
+/// a move removes source names only after every destination file succeeds.
+@MainActor
+public final class RemoteCrossMachineTransferSession {
+    private let plan: RemoteCrossMachineTransferPlan
+    private let launcher: any RemoteSFTPLaunching
+    private var tempFolder: URL?
+    private var downloadSession: RemoteFileTransferSession?
+    private var uploadSession: RemoteFileTransferSession?
+    private var cleanupProcess: (any RemoteSFTPProcess)?
+    private var completion:
+        ((Result<RemoteCrossMachineTransferPlan, RemoteTransferFailure>) -> Void)?
+    private var cancelled = false
+
+    public var onProgress: ((RemoteTransferProgress) -> Void)?
+
+    public init(
+        plan: RemoteCrossMachineTransferPlan,
+        launcher: any RemoteSFTPLaunching = ProcessRemoteSFTPLauncher()
+    ) {
+        self.plan = plan
+        self.launcher = launcher
+    }
+
+    public var isRunning: Bool { completion != nil }
+
+    public func start(
+        completion: @escaping @MainActor (Result<RemoteCrossMachineTransferPlan, RemoteTransferFailure>) -> Void
+    ) {
+        guard self.completion == nil else { return }
+        self.completion = completion
+        cancelled = false
+        do {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("davinci-cross-transfer-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            tempFolder = folder
+
+            let downloadPlan = try RemoteDownloadPlanner().plan(
+                entries: plan.entries,
+                machine: plan.sourceMachine,
+                remoteDirectory: plan.sourceDirectory,
+                into: folder,
+                overwrite: true
+            )
+            let download = RemoteFileTransferSession(plan: downloadPlan, launcher: launcher)
+            downloadSession = download
+            download.onProgress = { [weak self] progress in
+                self?.onProgress?(progress)
+            }
+            download.start { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case let .failure(error):
+                    self.finish(.failure(error))
+                case .success:
+                    self.startUpload()
+                }
+            }
+        } catch {
+            finish(.failure(.localWriteFailed(itemIndex: nil)))
+        }
+    }
+
+    public func cancel() {
+        guard completion != nil else { return }
+        cancelled = true
+        downloadSession?.cancel()
+        uploadSession?.cancel()
+        cleanupProcess?.terminate()
+    }
+
+    private func startUpload() {
+        guard completion != nil else { return }
+        guard !cancelled else {
+            finish(.failure(.cancelled))
+            return
+        }
+        guard let folder = tempFolder else {
+            finish(.failure(.localWriteFailed(itemIndex: nil)))
+            return
+        }
+
+        var roots = Set<URL>()
+        for entry in plan.entries where !entry.isDirectory {
+            let components = (try? RemoteFilePath.relativeComponents(entry.relativePath)) ?? []
+            if let first = components.first {
+                roots.insert(folder.appendingPathComponent(first, isDirectory: entry.relativePath.contains("/")))
+            }
+        }
+        for entry in plan.entries where entry.isDirectory {
+            let components = (try? RemoteFilePath.relativeComponents(entry.relativePath)) ?? []
+            if let first = components.first {
+                roots.insert(folder.appendingPathComponent(first, isDirectory: true))
+            }
+        }
+
+        do {
+            let uploadPlan = try RemoteUploadPlanner().plan(
+                localItems: roots.sorted { $0.path < $1.path },
+                machine: plan.destinationMachine,
+                remoteDirectory: plan.destinationDirectory,
+                overwrite: plan.overwrite
+            )
+            let transferPlan: RemoteTransferPlan
+            if case .move = plan.operation {
+                transferPlan = RemoteTransferPlan(
+                    direction: uploadPlan.direction,
+                    operation: .copy,
+                    machine: uploadPlan.machine,
+                    remoteDirectory: uploadPlan.remoteDirectory,
+                    localFolder: uploadPlan.localFolder,
+                    directories: uploadPlan.directories,
+                    items: uploadPlan.items,
+                    overwrite: uploadPlan.overwrite
+                )
+            } else {
+                transferPlan = uploadPlan
+            }
+
+            let upload = RemoteFileTransferSession(plan: transferPlan, launcher: launcher)
+            uploadSession = upload
+            upload.onProgress = { [weak self] progress in
+                self?.onProgress?(progress)
+            }
+            upload.start { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case let .failure(error):
+                    self.finish(.failure(error))
+                case .success:
+                    if self.plan.operation == .move {
+                        self.removeCrossMachineMoveSources()
+                    } else {
+                        self.finish(.success(self.plan))
+                    }
+                }
+            }
+        } catch {
+            finish(.failure(.localWriteFailed(itemIndex: nil)))
+        }
+    }
+
+    private func removeCrossMachineMoveSources() {
+        var batch = ""
+        for entry in plan.entries.reversed() where !entry.isDirectory {
+            guard let path = try? RemoteUploadPlanner.join(
+                directory: plan.sourceDirectory,
+                relative: entry.relativePath
+            ) else { continue }
+            if let command = try? RemoteSFTPBatch.removeFile(path) {
+                batch += command
+            }
+        }
+        for entry in plan.entries.sorted(by: {
+            $0.relativePath.split(separator: "/").count > $1.relativePath.split(separator: "/").count
+        }).filter(\.isDirectory) {
+            guard let path = try? RemoteUploadPlanner.join(
+                directory: plan.sourceDirectory,
+                relative: entry.relativePath
+            ) else { continue }
+            if let command = try? RemoteSFTPBatch.removeDirectory(path) {
+                batch += command
+            }
+        }
+
+        guard !batch.isEmpty else {
+            finish(.success(plan))
+            return
+        }
+        do {
+            let process = try launcher.launch(
+                RemoteSFTPCommand(machine: plan.sourceMachine, batch: batch)
+            )
+            cleanupProcess = process
+            process.onExit = { [weak self] status in
+                guard let self else { return }
+                self.cleanupProcess = nil
+                if self.cancelled {
+                    self.finish(.failure(.cancelled))
+                } else if status == 0 {
+                    self.finish(.success(self.plan))
+                } else {
+                    self.finish(.failure(.commandFailed(itemIndex: nil, status: status)))
+                }
+            }
+        } catch {
+            finish(.failure(.launchFailed(itemIndex: nil)))
+        }
+    }
+
+    public var stagedFolder: URL? { tempFolder }
+
+    private func finish(_ result: Result<RemoteCrossMachineTransferPlan, RemoteTransferFailure>) {
+        guard let completion else { return }
+        self.completion = nil
+        completion(result)
+        if let folder = tempFolder {
+            tempFolder = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        downloadSession = nil
+        uploadSession = nil
     }
 }
