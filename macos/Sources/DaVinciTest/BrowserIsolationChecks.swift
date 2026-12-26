@@ -8,6 +8,26 @@ private final class BrowserAsyncResult {
     var finished = false
 }
 
+/// Passes each navigation to the isolation delegate and keeps the policy it
+/// returned, so a check can wait for the decision instead of a fixed delay.
+@MainActor
+private final class RecordingNavigationDelegate: NSObject, WKNavigationDelegate {
+    private let isolation = BrowserIsolationNavigationDelegate()
+    private(set) var decisions: [(url: URL?, policy: WKNavigationActionPolicy)] = []
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        let url = navigationAction.request.url
+        isolation.webView(webView, decidePolicyFor: navigationAction) { policy in
+            self.decisions.append((url, policy))
+            decisionHandler(policy)
+        }
+    }
+}
+
 @MainActor
 enum BrowserIsolationChecks {
     static func run(_ check: (String, Bool) -> Void) {
@@ -275,7 +295,7 @@ enum BrowserIsolationChecks {
     private static func hostilePageChecks(_ check: (String, Bool) -> Void) {
         let configuration = BrowserIsolation.makeConfiguration(kind: .privatePane)
         let uiDelegate = BrowserIsolationUIDelegate()
-        let navigationDelegate = BrowserIsolationNavigationDelegate()
+        let navigationDelegate = RecordingNavigationDelegate()
         let view = WKWebView(
             frame: NSRect(x: 0, y: 0, width: 640, height: 480),
             configuration: configuration
@@ -319,8 +339,21 @@ enum BrowserIsolationChecks {
         )
 
         view.load(URLRequest(url: URL(fileURLWithPath: "/etc/passwd")))
-        spin(0.5)
-        check("isolation: hostile file navigation is cancelled", view.url?.isFileURL != true)
+        // Wait for the policy's decision, not a fixed delay: before it lands,
+        // `view.url` says nothing about whether the navigation was refused.
+        func fileDecisions() -> [WKNavigationActionPolicy] {
+            navigationDelegate.decisions.filter { $0.url?.isFileURL == true }.map(\.policy)
+        }
+        check(
+            "isolation: hostile file navigation reaches the policy",
+            wait(10) { !fileDecisions().isEmpty && !view.isLoading }
+        )
+        check(
+            "isolation: hostile file navigation is cancelled",
+            !fileDecisions().isEmpty
+                && fileDecisions().allSatisfy { $0 == .cancel }
+                && view.url?.isFileURL != true
+        )
     }
 
     private static let hostileProbe = """
