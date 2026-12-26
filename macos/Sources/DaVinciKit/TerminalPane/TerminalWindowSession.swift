@@ -476,11 +476,9 @@ public final class TerminalWindowSession: NSObject {
             return
         }
         guard didSeeConnected else { return }
-        presentSessionFailure(
-            title: "The background service is unreachable",
-            detail: "The connection to the background service was lost.",
-            actionTitle: "Reconnect"
-        )
+                   presentFailure(.interrupted(detail: endpoint == .local
+            ? "The connection to the background service was lost."
+            : "The connection to the remote machine was lost."))
     }
 
     /// Apply the terminal font and palette from `config.toml` to every live
