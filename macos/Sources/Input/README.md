@@ -44,6 +44,27 @@ other buttons, `mouseMoved` and `scrollWheel` to the mouse controller. Set
 layers. The view is its own `pasteSink`: it sends Edit > Paste up the
 responder chain, so the host pastes through the same path as the menu item.
 
+## Dragging a selection out
+
+`TerminalInputView` is an `NSDraggingSource`. A host sets
+`selectionDragSource` (the pane does) and a press can start a drag of the
+selected text:
+
+- Only a plain single left click, with mouse reporting off, on a cell inside the
+  selection is held back. Shift (extend), Option (block), Control, Command,
+  double and triple clicks, and any press while a program has mouse reporting
+  on, reach the mouse controller untouched.
+- The held press waits for the pointer to move `selectionDragThreshold`
+  points. A release first replays the press, so a click on the selection
+  collapses it exactly as before. If the text is gone when the threshold is
+  crossed, the press is replayed and the gesture is an ordinary selection drag.
+- One session carries one `NSString`: no file, URL or file promise, so no
+  source file exists. The mask is copy only.
+- Ending the session, finished or cancelled, only clears the gesture. It
+  never touches the selection, the clipboard or the program.
+
+`selectionDragStarter` replaces the AppKit call so a test can count sessions.
+
 ## Integration
 
 P7.1's `TerminalView` owns drawing. Put it in `TerminalInputView` as

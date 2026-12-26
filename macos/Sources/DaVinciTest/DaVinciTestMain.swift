@@ -129,6 +129,7 @@ struct DaVinciTestMain {
         BrowserLoadingChecks.run(check)
         DragDropChecks.run(check)
         FileDropChecks.run(check)
+        SelectionDragChecks.run(check)
         UndoChecks.run(check)
         DirectoryChecks.run(check)
         FindChecks.run(check)
