@@ -115,6 +115,8 @@ pub const Frame = extern struct {
     images: [*c]const Image,
     image_bytes: usize,
     image_data: [*c]const u8,
+    mouse_tracking_mode: u32,
+    mouse_sgr_enabled: u32,
 };
 
 comptime {
@@ -130,6 +132,8 @@ comptime {
     std.debug.assert(@offsetOf(Frame, "size") == 0);
     std.debug.assert(@offsetOf(Frame, "sequence") == 64);
     std.debug.assert(@offsetOf(Frame, "row_ids") == 72);
+    std.debug.assert(@offsetOf(Frame, "mouse_tracking_mode") == 160);
+    std.debug.assert(@offsetOf(Frame, "mouse_sgr_enabled") == 164);
     std.debug.assert(@sizeOf(ViewSize) == 16);
     std.debug.assert(@offsetOf(ViewSize, "cols") == 8);
     std.debug.assert(@sizeOf(RemoteDiagnostic) == 24);
@@ -150,7 +154,9 @@ test "ABI structs have the documented sizes" {
     try testing.expectEqual(@as(usize, 24), @sizeOf(Mouse));
     try testing.expectEqual(@as(usize, 32), @sizeOf(Selection));
     try testing.expectEqual(@as(usize, 24), @sizeOf(SearchResult));
-    try testing.expectEqual(@as(usize, 160), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 168), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 160), @offsetOf(Frame, "mouse_tracking_mode"));
+    try testing.expectEqual(@as(usize, 164), @offsetOf(Frame, "mouse_sgr_enabled"));
 }
 
 test "remote diagnostic ABI layout matches the header" {
