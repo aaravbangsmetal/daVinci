@@ -7,7 +7,9 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 swiftc -O -o "$work/rfb-decoder-tests" \
     "$here/RFBWire.swift" "$here/RFBFramebuffer.swift" "$here/RFBHandshake.swift" \
     "$here/RFBModularArithmetic.swift" "$here/RFBAppleAuthentication.swift" \
-    "$here/RFBZRLE.swift" \
+    "$here/RFBZRLE.swift" "$here/RFBTight.swift" \
     "$here/Tests/RFBDecoderTests.swift" "$here/Tests/RFBHandshakeTests.swift" \
-    "$here/Tests/RFBAppleAuthenticationTests.swift" "$here/Tests/RFBZRLETests.swift"
-"$work/rfb-decoder-tests" "$here/../../../tests/fuzz/corpus/rfb"
+    "$here/Tests/RFBAppleAuthenticationTests.swift" "$here/Tests/RFBZRLETests.swift" \
+    "$here/Tests/RFBTightTests.swift"
+corpus="$here/../../../tests/fuzz/corpus"
+"$work/rfb-decoder-tests" "$corpus/rfb" "$corpus/rfb-updates"

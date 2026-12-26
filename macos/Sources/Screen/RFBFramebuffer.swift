@@ -12,8 +12,9 @@ struct RFBFramebuffer {
     let width: Int
     let height: Int
     private(set) var pixels: [UInt32]
-    // Shared by copies of this value: there is one zlib stream per connection.
+    // Shared by copies of this value: zlib streams belong to the connection.
     private var inflater: RFBInflater?
+    private var tightStreams = [RFBInflater?](repeating: nil, count: RFBTight.streamCount)
     private var streamFailed = false
 
     static func validateDimensions(width: Int, height: Int) throws {
@@ -105,6 +106,10 @@ struct RFBFramebuffer {
                     compressed, limit: RFBZRLE.maximumDecodedBytes(width: w, height: h))
                 try RFBZRLE.decode(data, x: x, y: y, width: w, height: h,
                                    frameWidth: width, pixels: &next)
+            case 7:
+                try RFBTight.decode(&reader, x: x, y: y, width: w, height: h,
+                                    frameWidth: width, pixels: &next,
+                                    streams: &tightStreams, touchedStream: &touchedStream)
             default:
                 throw RFBDecodeError.unsupportedEncoding
             }

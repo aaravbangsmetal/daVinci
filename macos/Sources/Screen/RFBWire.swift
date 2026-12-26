@@ -158,8 +158,9 @@ enum RFBWire {
 
     // Advertise only the encodings this draft can decode.
     static let setEncodings: [UInt8] = [
-        2, 0, 0, 3,
+        2, 0, 0, 4,
         0, 0, 0, 16, // ZRLE
+        0, 0, 0, 7, // Tight, without a JPEG quality level
         0, 0, 0, 1, // CopyRect
         0, 0, 0, 0, // Raw
     ]

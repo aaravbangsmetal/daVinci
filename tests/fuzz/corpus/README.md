@@ -39,6 +39,8 @@ See the [remote corpus notes](remote/README.md).
 `rfb/*.hex` are generated RFB handshake streams a hostile screen-sharing
 server could send. The Swift replay test feeds each one whole, byte by byte
 and split at every position. See the [RFB corpus notes](rfb/README.md).
+`rfb-updates/*.hex` are generated framebuffer updates for the decoders; see
+the [update corpus notes](rfb-updates/README.md).
 
 ## Terminal mirror
 

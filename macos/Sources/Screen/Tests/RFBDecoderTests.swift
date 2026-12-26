@@ -66,8 +66,8 @@ func handshakeFixtures() throws {
         _ = try RFBWire.serverDimensions(be16(65535) + Array(initMessage.dropFirst(2)))
     }
     try expect(RFBWire.setPixelFormat.count == 20, "SetPixelFormat wire length")
-    try expect(RFBWire.setEncodings == [2, 0, 0, 3, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0],
-               "ZRLE, CopyRect and Raw are advertised, in that order")
+    try expect(RFBWire.setEncodings == [2, 0, 0, 4, 0, 0, 0, 16, 0, 0, 0, 7, 0, 0, 0, 1, 0, 0, 0, 0],
+               "ZRLE, Tight, CopyRect and Raw are advertised, in that order, with no JPEG quality")
 }
 
 func rawAndCopyFixtures() throws {
@@ -118,7 +118,7 @@ func malformedFixtures() throws {
     let invalid: [([UInt8], RFBDecodeError)] = [
         (update([raw, rectangle(2, 0, 1, 1, 0, rawPixels([1]))]), .invalidRectangle),
         (update([raw, rectangle(0, 0, 1, 1, 1, be16(2) + be16(0))]), .invalidRectangle),
-        (update([raw, rectangle(0, 0, 1, 1, 7, [])]), .unsupportedEncoding),
+        (update([raw, rectangle(0, 0, 1, 1, 5, [])]), .unsupportedEncoding),
         (update([raw, rectangle(0, 0, 1, 1, 16, [])]), .truncated),
         (update([rectangle(0, 0, 0, 1, 0, [])]), .invalidRectangle),
         (update([rectangle(0, 0, 1, 1, 0, [1, 2, 3])]), .truncated),
@@ -190,12 +190,13 @@ struct DecoderTests {
         try rawAndCopyFixtures()
         try malformedFixtures()
         try hostileMessageFixtures()
-        guard CommandLine.arguments.count == 2 else {
-            throw TestFailure.failed("usage: rfb-decoder-tests <corpus directory>")
+        guard CommandLine.arguments.count == 3 else {
+            throw TestFailure.failed("usage: rfb-decoder-tests <handshake corpus> <update corpus>")
         }
         try handshakeTests(corpus: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
         try appleAuthenticationTests()
         try zrleFixtures()
-        print("RFB decoder, ZRLE, handshake and Screen Sharing authentication fixtures passed")
+        try tightFixtures(updates: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
+        print("RFB decoder, ZRLE, Tight, handshake and Screen Sharing authentication fixtures passed")
     }
 }
