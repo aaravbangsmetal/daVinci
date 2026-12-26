@@ -1257,14 +1257,16 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         }
     }
     if (tokens.items.len == 0) {
-        printError(options.err, "machine needs list, add, remove, connect, disconnect or open");
+        printError(options.err, "machine needs list, add, remove, connect, disconnect, open, cloud-list or cloud-add");
         return exit_usage;
     }
     const sub = tokens.items[0];
     const rest = tokens.items[1..];
     const method: []const u8 = if (std.mem.eql(u8, sub, "list"))
         "machine.list"
-    else if (std.mem.eql(u8, sub, "add"))
+    else if (std.mem.eql(u8, sub, "cloud-list"))
+        "machine.cloud_list"
+    else if (std.mem.eql(u8, sub, "add") or std.mem.eql(u8, sub, "cloud-add"))
         "machine.add"
     else if (std.mem.eql(u8, sub, "remove"))
         "machine.remove"
@@ -1275,7 +1277,7 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
     else if (std.mem.eql(u8, sub, "open"))
         "machine.open"
     else {
-        printError(options.err, "machine needs list, add, remove, connect, disconnect or open");
+        printError(options.err, "machine needs list, add, remove, connect, disconnect, open, cloud-list or cloud-add");
         return exit_usage;
     };
 
@@ -1297,6 +1299,10 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
             "port"
         else if (std.mem.eql(u8, token, "--identity"))
             "identity"
+        else if (std.mem.eql(u8, token, "--provider"))
+            "provider"
+        else if (std.mem.eql(u8, token, "--instance-id"))
+            "instance_id"
         else if (std.mem.eql(u8, token, "--kind"))
             "kind"
         else if (std.mem.eql(u8, token, "--direction"))
@@ -1340,7 +1346,7 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         }
     }
     if (positional) |value| {
-        const field = if (std.mem.eql(u8, sub, "add"))
+        const field = if (std.mem.eql(u8, sub, "add") or std.mem.eql(u8, sub, "cloud-add"))
             "host"
         else if (std.mem.eql(u8, sub, "remove"))
             "host"
@@ -1355,6 +1361,12 @@ fn execMachine(allocator: std.mem.Allocator, argv: []const []const u8, options: 
         if (field.len != 0 and map.get(field) == null) {
             map.put(allocator, field, .{ .string = value }) catch return outOfMemory(&ctx);
         }
+    }
+    if (std.mem.eql(u8, sub, "cloud-add") and
+        (map.get("provider") == null or map.get("instance_id") == null))
+    {
+        printError(options.err, "machine cloud-add needs --provider and --instance-id");
+        return exit_usage;
     }
     if (std.mem.eql(u8, sub, "add") and map.get("host") == null and map.get("address") == null) {
         printError(options.err, "machine add needs a host or address");
@@ -1518,6 +1530,7 @@ fn tmpDirPath(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) ![]u8 {
 test "machine command routes list, add and connect through the app endpoint" {
     const steps = [_]app_endpoint.FakeApp.Step{
         .{ .method = "machine.list", .reply = .{ .result = "{\"machines\":[{\"id\":\"local\",\"display_name\":\"This Mac\",\"local\":true,\"state\":\"Connected\"}],\"saved\":[{\"host\":\"a@b\"}]}" } },
+        .{ .method = "machine.cloud_list", .reply = .{ .result = "{\"instances\":[],\"providers\":[]}" } },
         .{ .method = "machine.add", .reply = .{ .result = "{\"saved\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.connect", .reply = .{ .result = "{\"machine_id\":\"m\",\"host\":\"a@b\",\"connecting\":true}" } },
     };
@@ -1531,16 +1544,21 @@ test "machine command routes list, add and connect through the app endpoint" {
     defer out2.deinit();
     var out3: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out3.deinit();
+    var out4: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out4.deinit();
     var err_out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer err_out.deinit();
     try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "list" }, .{ .io = testing.io, .out = &out1.writer, .err = &err_out.writer, .app = &conn }));
     try testing.expect(std.mem.indexOf(u8, out1.written(), "saved a@b") != null);
-    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "add", "a@b" }, .{ .io = testing.io, .out = &out2.writer, .err = &err_out.writer, .app = &conn }));
-    try testing.expect(std.mem.indexOf(u8, out2.written(), "add a@b") != null);
-    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "connect", "a@b" }, .{ .io = testing.io, .out = &out3.writer, .err = &err_out.writer, .app = &conn }));
-    try testing.expect(std.mem.indexOf(u8, out3.written(), "connect a@b") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "cloud-list" }, .{ .io = testing.io, .out = &out2.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out2.written(), "instances") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "add", "a@b" }, .{ .io = testing.io, .out = &out3.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out3.written(), "add a@b") != null);
+    try testing.expectEqual(exit_ok, run(testing.allocator, &.{ "machine", "connect", "a@b" }, .{ .io = testing.io, .out = &out4.writer, .err = &err_out.writer, .app = &conn }));
+    try testing.expect(std.mem.indexOf(u8, out4.written(), "connect a@b") != null);
     try testing.expectEqual(steps.len, fake.index);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[1], "\"host\":\"a@b\"") != null);
+    try testing.expectEqualStrings("machine.cloud_list", fake.calls.items[1]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[2], "\"host\":\"a@b\"") != null);
 }
 
 test "embedded schema is valid json and has agent defaults" {

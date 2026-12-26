@@ -1786,11 +1786,16 @@ fn toolWindow(state: *Call) ![]u8 {
 
 fn toolMachine(state: *Call) ![]u8 {
     const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_machine needs op");
-    if (std.mem.eql(u8, op, "list")) return state.appCall("machine.list", "{}");
+    if (std.mem.eql(u8, op, "list")) {
+        return state.appCall("machine.list", "{}");
+    }
+    if (std.mem.eql(u8, op, "cloud-list")) {
+        return state.appCall("machine.cloud_list", "{}");
+    }
     var map: std.json.ObjectMap = .empty;
     defer map.deinit(state.env.allocator);
-    if (std.mem.eql(u8, op, "add")) {
-        inline for (.{ "host", "address", "user", "port", "identity" }) |field| {
+    if (std.mem.eql(u8, op, "add") or std.mem.eql(u8, op, "cloud-add")) {
+        inline for (.{ "host", "address", "user", "port", "identity", "provider", "instance_id", "id" }) |field| {
             if (state.stringArg(field)) |value| {
                 try map.put(state.env.allocator, field, .{ .string = value });
             }
@@ -1824,11 +1829,11 @@ fn toolMachine(state: *Call) ![]u8 {
             try map.put(state.env.allocator, "count", .{ .integer = count });
         }
     } else {
-        return state.fail("invalid_params", "op must be list, add, remove, connect, disconnect or open");
+        return state.fail("invalid_params", "op must be list, add, remove, connect, disconnect, open, cloud-list or cloud-add");
     }
     const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
     defer state.env.allocator.free(params);
-    const method = if (std.mem.eql(u8, op, "add"))
+    const method = if (std.mem.eql(u8, op, "add") or std.mem.eql(u8, op, "cloud-add"))
         "machine.add"
     else if (std.mem.eql(u8, op, "remove"))
         "machine.remove"
@@ -1913,7 +1918,7 @@ const pane_op_values = [_][]const u8{
 const pane_kind_values = [_][]const u8{ "terminal", "browser" };
 const tab_op_values = [_][]const u8{ "new", "close", "rename", "select", "move", "list" };
 const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "list" };
-const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
+const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open", "cloud-list", "cloud-add" };
 const machine_kind_values = [_][]const u8{ "window", "tab", "pane" };
 const worktree_op_values = [_][]const u8{ "add", "list", "remove", "diff", "comment" };
 
@@ -2114,6 +2119,8 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try props.add("user", try typeValue(a, "string", "SSH user when adding"), false);
         try props.add("port", try typeValue(a, "string", "SSH port when adding"), false);
         try props.add("identity", try typeValue(a, "string", "Path to a private key when adding"), false);
+        try props.add("provider", try enumValue(a, "Cloud provider from an installed CLI", &.{ "aws", "gcp", "azure" }), false);
+        try props.add("instance_id", try typeValue(a, "string", "Cloud instance ID returned by cloud-list"), false);
         try props.add("kind", try enumValue(a, "What to open on the machine", &machine_kind_values), false);
         try props.add("count", try typeValue(a, "integer", "How many panes to create"), false);
         try props.add("direction", try enumValue(a, "Split direction", &direction_values), false);
@@ -2346,6 +2353,7 @@ test "tab, window and machine tools route to the app endpoint" {
     const pane_id = "11111111111111111111111111111111";
     const steps = [_]app_endpoint.FakeApp.Step{
         .{ .method = "machine.list", .reply = .{ .result = "{\"machines\":[],\"saved\":[]}" } },
+        .{ .method = "machine.cloud_list", .reply = .{ .result = "{\"instances\":[],\"providers\":[]}" } },
         .{ .method = "machine.add", .reply = .{ .result = "{\"saved\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.remove", .reply = .{ .result = "{\"removed\":true,\"host\":\"a@b\"}" } },
         .{ .method = "machine.connect", .reply = .{ .result = "{\"machine_id\":\"m\",\"connecting\":true}" } },
@@ -2367,6 +2375,7 @@ test "tab, window and machine tools route to the app endpoint" {
 
     const calls = [_]struct { tool: []const u8, arguments: []const u8 }{
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"list\"}" },
+        .{ .tool = "davinci_machine", .arguments = "{\"op\":\"cloud-list\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"add\",\"host\":\"a@b\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"remove\",\"host\":\"a@b\"}" },
         .{ .tool = "davinci_machine", .arguments = "{\"op\":\"connect\",\"host\":\"a@b\"}" },
@@ -2386,11 +2395,12 @@ test "tab, window and machine tools route to the app endpoint" {
         try testing.expect(!result.is_error);
     }
     try testing.expectEqual(steps.len, fake.calls.items.len);
-    try testing.expectEqualStrings("machine.add", fake.calls.items[1]);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[1], "\"a@b\"") != null);
-    try testing.expectEqualStrings("machine.open", fake.calls.items[5]);
-    try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"count\":2") != null);
-    try testing.expectEqualStrings("session.rename", fake.calls.items[11]);
+    try testing.expectEqualStrings("machine.cloud_list", fake.calls.items[1]);
+    try testing.expectEqualStrings("machine.add", fake.calls.items[2]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[2], "\"a@b\"") != null);
+    try testing.expectEqualStrings("machine.open", fake.calls.items[6]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[6], "\"count\":2") != null);
+    try testing.expectEqualStrings("session.rename", fake.calls.items[12]);
 }
 
 test "mcp denied person_only has a clear message" {

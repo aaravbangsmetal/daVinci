@@ -73,7 +73,8 @@ pub const agents_text =
     \\  machine list|add <host>|remove <host>|connect <host>|disconnect <host>
     \\        |open <host> [--window|--tab|--pane] [--count n] [--direction d]
     \\        [--cwd dir] [--command c] [--title t]
-    \\                                          SSH machines and their panes
+    \\        |cloud-list|cloud-add --provider <name> --instance-id <id>
+    \\                                          SSH and cloud machines and their panes
     \\
     \\Options:
     \\  --json                                  Machine-readable output

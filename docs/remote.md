@@ -26,6 +26,21 @@ The other Mac runs the same per-user daemon. Programs live there, so they contin
 
 The other Mac needs Remote Login enabled and an account. For a friend's Mac, recommend a **separate standard account** made for the guest: SSH access is full access to whichever account it uses.
 
+## Cloud provider instances
+
+On the app machine, daVinci discovers AWS, Google Cloud or Azure only when
+that provider's CLI is already present on `PATH`: `aws`, `gcloud` or `az`.
+It runs read-only instance-list commands through the CLI and uses its existing
+sign-in state. Provider credentials, account tokens and CLI configuration are
+not copied or stored by daVinci. The result is a proposal to add an instance's
+public SSH address as a normal saved machine.
+
+Adding, connecting and opening a machine can be done with the keyboard, CLI or
+MCP. DaVinci has no resource-create or resource-delete operation. It must never
+create or delete a billed resource, even if such commands are added to a
+provider CLI; any future destructive provider action needs a separate named,
+targeted confirmation naming the provider, account and resource.
+
 ## The app's connection
 
 A `TerminalWindowSession` targets either the local socket or one SSH host. For a
