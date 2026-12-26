@@ -44,6 +44,14 @@ pub const title_max = 1 * kib;
 pub const path_max = 4 * kib;
 pub const url_max = 8 * kib;
 
+/// `environment.set` (P22.6): the table is small and per-person, so a few
+/// dozen entries is plenty, and the total keeps one request far below the
+/// control payload limit.
+pub const environment_variables_max = 64;
+pub const environment_name_max = 255;
+pub const environment_value_max = path_max;
+pub const environment_bytes_max = 32 * kib;
+
 pub const columns_min = 2;
 pub const columns_max = 2000;
 pub const rows_min = 1;

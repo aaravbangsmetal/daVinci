@@ -13,6 +13,7 @@ pub const WaitKind = schema.WaitKind;
 pub const Object = schema.Object;
 pub const SubscriptionOptions = schema.SubscriptionOptions;
 pub const readSubscriptionOptions = schema.readSubscriptionOptions;
+pub const validEnvironmentName = schema.validEnvironmentName;
 
 /// Shared object grammar for every JSON control payload. The handshake and
 /// event producers select their own field schemas.
