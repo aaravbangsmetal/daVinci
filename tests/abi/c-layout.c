@@ -36,7 +36,9 @@ _Static_assert(offsetof(davinci_frame, graphemes) == 104, "graphemes");
 _Static_assert(offsetof(davinci_frame, codepoints) == 120, "codepoints");
 _Static_assert(offsetof(davinci_frame, images) == 136, "images");
 _Static_assert(offsetof(davinci_frame, image_data) == 152, "image data");
-_Static_assert(sizeof(davinci_frame) == 160, "frame size");
+_Static_assert(offsetof(davinci_frame, mouse_tracking_mode) == 160, "mouse tracking mode");
+_Static_assert(offsetof(davinci_frame, mouse_sgr_enabled) == 164, "mouse SGR mode");
+_Static_assert(sizeof(davinci_frame) == 168, "frame size");
 
 _Static_assert(DAVINCI_CLIENT_ABI_VERSION == 1, "ABI version");
 _Static_assert(DAVINCI_OK == 0, "status starts at zero");

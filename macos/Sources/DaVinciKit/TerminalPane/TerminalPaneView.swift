@@ -682,8 +682,15 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private func apply(frame: TerminalFrame) {
         let next = TerminalFrameContent(frame: frame)
         mouse.alternateScreen = frame.screen == .alternate
+        switch frame.mouseTrackingMode {
+        case 1: mouse.tracking = .x10
+        case 2: mouse.tracking = .normal
+        case 3: mouse.tracking = .button
+        case 4: mouse.tracking = .any
+        default: mouse.tracking = .none
+        }
         surface.scrollsHistory = frame.screen != .alternate
-        surface.mouseReportingEnabled = mouse.tracking.reportsButtons
+        surface.mouseReportingEnabled = frame.mouseReportingEnabled
         guard next != content else { return }
         content = next
         if retained.merge(next.lines) {
@@ -700,6 +707,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
     private func resetInteraction() {
         content = .empty
         contentVersion &+= 1
+        mouse.tracking = .none
         retained.removeAll()
         selection.clear()
         scroll = ScrollModel(viewportLines: 0, totalLines: 0)
@@ -707,6 +715,7 @@ public final class TerminalPaneView: TerminalInputView, TerminalFrameSource, Ter
         lastPasteChunkCount = 0
         surface.selectionHighlights = []
         surface.findHighlights = []
+        surface.mouseReportingEnabled = false
         surface.isFindActive = false
         surface.scrollsHistory = true
         findController?.hide()
