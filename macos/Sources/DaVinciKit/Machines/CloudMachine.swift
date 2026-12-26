@@ -230,12 +230,12 @@ public enum CloudMachineCatalog {
         )
     }
 
-    static func runCommand(
+    public static func runCommand(
         executableURL: URL,
         arguments: [String],
         environment: [String: String],
-        timeout: TimeInterval = commandTimeout,
-        maximumOutputBytes: Int = defaultMaximumOutputBytes
+        timeout: TimeInterval = 5,
+        maximumOutputBytes: Int = 32 * 1024 * 1024
     ) -> Data? {
         let process = Process()
         process.executableURL = executableURL
