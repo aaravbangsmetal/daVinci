@@ -34,6 +34,14 @@ frames. The same protocol replay test decodes them; the client-level outcomes
 are enforced by [`src/client/hostile-test.zig`](../../../src/client/hostile-test.zig).
 See the [remote corpus notes](remote/README.md).
 
+## Screen server (P32.1)
+
+`rfb/*.hex` are generated RFB handshake streams a hostile screen-sharing
+server could send. The Swift replay test feeds each one whole, byte by byte
+and split at every position. See the [RFB corpus notes](rfb/README.md).
+`rfb-updates/*.hex` are generated framebuffer updates for the decoders; see
+the [update corpus notes](rfb-updates/README.md).
+
 ## Terminal mirror
 
 `mirror/*.hex` are synthetic VT scripts. The replay test in
