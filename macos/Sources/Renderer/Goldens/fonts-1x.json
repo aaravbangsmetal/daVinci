@@ -52,9 +52,9 @@
           "advance" : 39,
           "font" : "PingFangSC-Regular",
           "glyphs" : [
-            "gid208",
-            "gid411",
-            "gid294"
+            "gid207",
+            "gid410",
+            "gid293"
           ],
           "source" : "system-fallback",
           "text" : "日本語"
