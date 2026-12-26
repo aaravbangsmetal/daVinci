@@ -32,3 +32,13 @@ daVinci bundles four static faces of [JetBrains Mono 2.304](https://github.com/J
 The font is licensed under the SIL Open Font License 1.1, which allows redistribution when the license accompanies the fonts. The license text is at [third_party/fonts/jetbrains-mono/OFL.txt](third_party/fonts/jetbrains-mono/OFL.txt), and `scripts/bundle` copies it next to the fonts in the app bundle.
 
 Project names belong to their owners. Use of a dependency does not imply endorsement.
+
+## Proposed iOS client dependency (P33.2)
+
+[SwiftNIO SSH 0.15.5](https://github.com/apple/swift-nio-ssh/tree/0.15.5),
+copyright Apple Inc. and the SwiftNIO project authors, is licensed under the
+[Apache License 2.0](https://github.com/apple/swift-nio-ssh/blob/0.15.5/LICENSE.txt).
+The [package manifest](https://github.com/apple/swift-nio-ssh/blob/0.15.5/Package.swift)
+declares SwiftNIO, Swift Crypto and Swift Atomics. The proposed library is
+pending approval. Include the license texts and notices for the resolved
+dependency tree with the companion app when integrating it.
