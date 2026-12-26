@@ -221,6 +221,12 @@ public struct RemoteUploadPlanner {
         )
     }
 
+    /// A file URL spells `é` as two characters. Linux keeps names as bytes, so
+    /// that would be a different file from the one typed or already there.
+    private static func remoteName(_ url: URL) -> String? {
+        RemoteFilePath.safeName(url.lastPathComponent.precomposedStringWithCanonicalMapping)
+    }
+
     private struct LocalEntry {
         let relativePath: String
         let url: URL

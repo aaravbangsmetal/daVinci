@@ -64,7 +64,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "DaVinci",
-            dependencies: ["DaVinciKit"],
+            dependencies: ["DaVinciKit", "BrowserPane"],
             path: "Sources/DaVinci",
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
