@@ -416,6 +416,7 @@ Every header in every row uses the same height.
 | `paneMinimumWidth` | 280 | a pane's layout slot's minimum width |
 | `windowDefault` | 1440 × 860 | the window's default content size |
 | `windowMinimum` | 640 × 420 | the smallest a window may be dragged |
+| `statusOverlayMaxWidth` | 560 | maximum content column width of the full-window status overlay |
 
 ### Settings shell
 
@@ -1472,9 +1473,17 @@ settles in about 0.4 s; the token is the pace people perceive.
   `NSVisualEffectView(.popover)` below.
 - Radius `Radius.overlay`. No hand-made shadow, rim or border.
 - Undo toast: 32 pt tall, 13 pt message, 11 pt countdown.
-- A window-level failure or connection state is never a page or a full-window
-  overlay. `PaneFailureOverlay` stays inside one pane when a single pane's
-  program ends; the window shows a toast in the recipe below.
+- **Status overlay (`TerminalStatusOverlay`).** Used only as a full-window
+  overlay for daemon-startup or initial-pane failures where no terminal
+  session can be shown. Its content is a centred vertical `NSStackView`
+  inside `GlassSurface`, inset by `Space.xxxl` and capped at
+  `Size.statusOverlayMaxWidth` (560 pt), using `Font.title3` (`Text.primary`)
+  for the title, `Font.callout` (`Text.secondary`) for the detail, `Space.m`
+  between them, and `Space.xl` before the optional rounded action button.
+- **Runtime failures vs. startup overlay.** Runtime window-level failures and
+  connection states never use a full-window overlay—they appear as toasts in
+  the recipe below so existing panes stay visible. `PaneFailureOverlay` stays
+  inside one pane when a single pane's program ends.
 - **Pointer.** Chrome takes the arrow; only editable text and the terminal
   grid take the I-beam. AppKit does not clip a view's cursor rects to the
   views drawn above it, so a terminal cuts two things out of its I-beam: every

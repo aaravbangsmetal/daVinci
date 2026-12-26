@@ -351,6 +351,8 @@ public enum DesignTokens {
         /// The default window content size and the smallest it can be dragged.
         public static let windowDefault = NSSize(width: 1440, height: 860)
         public static let windowMinimum = NSSize(width: 640, height: 420)
+        /// The widest a full-window status overlay's content column may grow.
+        public static let statusOverlayMaxWidth: CGFloat = 560
     }
 
     /// Text bounds that are part of the contract rather than a protocol
