@@ -156,16 +156,34 @@ fn locateSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
         return allocator.dupe(u8, cwd_path);
     } else |_| {}
 
+    return locateBundledSkill(allocator, options);
+}
+
+fn locateBundledSkill(allocator: std.mem.Allocator, options: Options) ![]u8 {
     const exe = executablePath(allocator, options) catch return error.SkillNotFound;
     defer allocator.free(exe);
 
     const dir = std.fs.path.dirname(exe) orelse "";
-    const candidates = [_][]const u8{
-        try std.fmt.allocPrint(allocator, "{s}/../skills/davinci/SKILL.md", .{dir}),
-        try std.fmt.allocPrint(allocator, "{s}/../../skills/davinci/SKILL.md", .{dir}),
-        try std.fmt.allocPrint(allocator, "{s}/../Resources/skills/davinci/SKILL.md", .{dir}),
-        try std.fmt.allocPrint(allocator, "{s}/../../Resources/skills/davinci/SKILL.md", .{dir}),
-    };
+    var candidates: [4][]u8 = undefined;
+    var candidate_count: usize = 0;
+
+    errdefer {
+        while (candidate_count > 0) {
+            candidate_count -= 1;
+            allocator.free(candidates[candidate_count]);
+        }
+    }
+
+    candidates[0] = try std.fmt.allocPrint(allocator, "{s}/../skills/davinci/SKILL.md", .{dir});
+    candidate_count += 1;
+    candidates[1] = try std.fmt.allocPrint(allocator, "{s}/../../skills/davinci/SKILL.md", .{dir});
+    candidate_count += 1;
+    candidates[2] = try std.fmt.allocPrint(allocator, "{s}/../Resources/skills/davinci/SKILL.md", .{dir});
+    candidate_count += 1;
+    candidates[3] = try std.fmt.allocPrint(allocator, "{s}/../../Resources/skills/davinci/SKILL.md", .{dir});
+    candidate_count += 1;
+
+    candidate_count = 0;
     defer for (candidates) |candidate| allocator.free(candidate);
 
     for (candidates) |candidate| {
@@ -910,6 +928,58 @@ fn readOptional(allocator: std.mem.Allocator, path: []const u8) !?[]u8 {
     };
 }
 
+test "locate bundled skill uses the configured executable path" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var env = try TestEnv.init(testing.allocator, &tmp);
+    defer env.deinit(testing.allocator);
+
+    const root = env.home;
+
+    const bin_dir = try std.fs.path.join(testing.allocator, &.{
+        root, "Contents", "Resources", "bin",
+    });
+    defer testing.allocator.free(bin_dir);
+
+    const skill_dir = try std.fs.path.join(testing.allocator, &.{
+        root, "Contents", "Resources", "skills", "davinci",
+    });
+    defer testing.allocator.free(skill_dir);
+
+    try std.Io.Dir.cwd().createDirPath(testing.io, bin_dir);
+    try std.Io.Dir.cwd().createDirPath(testing.io, skill_dir);
+
+    const skill_file = try std.fs.path.join(testing.allocator, &.{
+        skill_dir, "SKILL.md",
+    });
+    defer testing.allocator.free(skill_file);
+
+    try std.Io.Dir.cwd().writeFile(testing.io, .{
+        .sub_path = skill_file,
+        .data = "test skill",
+    });
+
+    const executable = try std.fs.path.join(testing.allocator, &.{
+        bin_dir, "davinci",
+    });
+    defer testing.allocator.free(executable);
+
+    var options = env.options(executable);
+    options.skill_path = null;
+
+    const found = try locateBundledSkill(testing.allocator, options);
+    defer testing.allocator.free(found);
+
+    const expected = try std.fmt.allocPrint(
+        testing.allocator,
+        "{s}/../skills/davinci/SKILL.md",
+        .{bin_dir},
+    );
+    defer testing.allocator.free(expected);
+
+    try testing.expectEqualStrings(expected, found);
+}
 test "setup first install writes every config, skill and codex env_vars in a temp home" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
