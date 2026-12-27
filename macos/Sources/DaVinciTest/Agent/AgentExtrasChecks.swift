@@ -9,6 +9,7 @@ enum AgentExtrasChecks {
         imageRendererChecks(check)
         liveChecks(check)
         eventsChecks(check)
+        filesChecks(check)
         AgentFocusEventBridge.shared.stop()
         AppEndpoint.stop()
     }
@@ -258,6 +259,124 @@ enum AgentExtrasChecks {
                 && received.first?.data?["key"]?.stringValue == "pane.spacing"
                 && received.dropFirst().first?.data?["action"]?.stringValue == "split-right"
                 && received.last?.data?["pane"]?.stringValue == pane
+        )
+    }
+
+    // MARK: - files.*
+
+    private static func filesChecks(_ check: (String, Bool) -> Void) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-files-agent-tests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            AgentFilesTestHooks.openHandler = nil
+            AgentFilesTestHooks.paneMachineResolver = nil
+            AgentConsentGate.shared.answerPrompt = nil
+            AgentConsentGate.shared.reset()
+        }
+
+        let helloURL = dir.appendingPathComponent("hello.txt")
+        let hiddenURL = dir.appendingPathComponent(".secret")
+        let binURL = dir.appendingPathComponent("data.bin")
+        let subURL = dir.appendingPathComponent("sub", isDirectory: true)
+        let linkURL = dir.appendingPathComponent("link")
+        try? Data("hello world".utf8).write(to: helloURL)
+        try? Data("hidden".utf8).write(to: hiddenURL)
+        try? Data([0x00, 0x01, 0x02]).write(to: binURL)
+        try? FileManager.default.createDirectory(at: subURL, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: subURL)
+
+        let listed = handle("files.list", .object(["path": .string(dir.path)]))
+        let names = listed?.value?["entries"]?.arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
+        let kindsByName: [String: String] = Dictionary(
+            uniqueKeysWithValues: (listed?.value?["entries"]?.arrayValue ?? []).compactMap { entry in
+                guard let name = entry["name"]?.stringValue, let kind = entry["kind"]?.stringValue else { return nil }
+                return (name, kind)
+            }
+        )
+        check(
+            "agent files: files.list hides dotfiles by default and does not follow symlinks",
+            names.contains("hello.txt") && names.contains("sub") && !names.contains(".secret")
+                && kindsByName["link"] == "symlink" && kindsByName["sub"] == "directory"
+        )
+
+        let listedHidden = handle("files.list", .object(["path": .string(dir.path), "show_hidden": .bool(true), "filter": .string("sec")]))
+        let hiddenNames = listedHidden?.value?["entries"]?.arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
+        check("agent files: files.list show_hidden and filter work", hiddenNames == [".secret"])
+
+        var openedPath: String?
+        AgentFilesTestHooks.openHandler = { url, _ in
+            openedPath = url.path
+            return true
+        }
+        let opened = handle("files.open", .object(["path": .string(helloURL.path), "reveal": .bool(true)]))
+        check(
+            "agent files: files.open opens existing path",
+            opened?.value?["opened"]?.boolValue == true && openedPath == helloURL.standardizedFileURL.path
+        )
+        let missingOpen = handle("files.open", .object(["path": .string(dir.appendingPathComponent("nope").path)]))
+        check("agent files: files.open missing path returns not_found", missingOpen?.error?.code == "not_found")
+
+        let previewText = handle("files.preview", .object(["path": .string(helloURL.path), "max_bytes": .number(5)]))
+        check(
+            "agent files: files.preview returns bounded UTF-8 text",
+            previewText?.value?["preview"]?.stringValue == "hello"
+                && previewText?.value?["encoding"]?.stringValue == "utf-8"
+                && previewText?.value?["truncated"]?.boolValue == true
+        )
+        let previewBin = handle("files.preview", .object(["path": .string(binURL.path)]))
+        check(
+            "agent files: files.preview marks binary files without decoding",
+            previewBin?.value?["encoding"]?.stringValue == "binary"
+                && previewBin?.value?["preview"] == .null
+        )
+
+        let copyDest = dir.appendingPathComponent("copy.txt")
+        let copied = handle("files.copy", .object(["source": .string(helloURL.path), "destination": .string(copyDest.path)]))
+        check(
+            "agent files: files.copy copies locally within the pane machine",
+            copied?.value?["copied"]?.boolValue == true
+                && (try? String(contentsOf: copyDest, encoding: .utf8)) == "hello world"
+        )
+
+        let remotePane = String(repeating: "b", count: 32)
+        AgentFilesTestHooks.paneMachineResolver = { pane in
+            pane == remotePane ? "remote-1" : "local"
+        }
+        AgentConsentGate.shared.answerPrompt = { _ in false }
+        let deniedCopy = handle(
+            "files.copy",
+            .object([
+                "pane": .string(remotePane),
+                "source": .string(helloURL.path),
+                "destination": .string(dir.appendingPathComponent("denied.txt").path),
+                "source_machine": .string("local"),
+                "destination_machine": .string("local"),
+            ])
+        )
+        check(
+            "agent files: files.copy outside pane machine is refused when denied",
+            deniedCopy?.error?.code == "denied" && deniedCopy?.error?.message == "needs_person"
+        )
+
+        AgentConsentGate.shared.answerPrompt = { _ in true }
+        let grantedDest = dir.appendingPathComponent("granted.txt")
+        let grantedCopy = handle(
+            "files.copy",
+            .object([
+                "pane": .string(remotePane),
+                "source": .string(helloURL.path),
+                "destination": .string(grantedDest.path),
+                "source_machine": .string("local"),
+                "destination_machine": .string("local"),
+            ])
+        )
+        check(
+            "agent files: files.copy outside pane machine succeeds when granted",
+            grantedCopy?.value?["copied"]?.boolValue == true
+                && grantedCopy?.value?["granted"]?.boolValue == true
+                && FileManager.default.fileExists(atPath: grantedDest.path)
         )
     }
 }

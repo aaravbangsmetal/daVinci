@@ -267,6 +267,7 @@ fn dispatch(state: *Call, tool: []const u8) ![]u8 {
     if (std.mem.eql(u8, tool, "davinci_tab")) return toolTab(state);
     if (std.mem.eql(u8, tool, "davinci_window")) return toolWindow(state);
     if (std.mem.eql(u8, tool, "davinci_machine")) return toolMachine(state);
+    if (std.mem.eql(u8, tool, "davinci_files")) return toolFiles(state);
     return state.fail("unknown_tool", "no such tool");
 }
 
@@ -1841,6 +1842,56 @@ fn toolMachine(state: *Call) ![]u8 {
     return state.appCall(method, params);
 }
 
+fn toolFiles(state: *Call) ![]u8 {
+    const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_files needs op");
+    var map: std.json.ObjectMap = .empty;
+    defer map.deinit(state.env.allocator);
+    if (state.stringArg("pane") orelse state.env.pane) |pane| {
+        try map.put(state.env.allocator, "pane", .{ .string = pane });
+    }
+
+    if (std.mem.eql(u8, op, "list")) {
+        if (state.stringArg("path")) |path| try map.put(state.env.allocator, "path", .{ .string = path });
+        if (state.boolArg("show_hidden")) |v| try map.put(state.env.allocator, "show_hidden", .{ .bool = v });
+        if (state.stringArg("sort")) |sort| try map.put(state.env.allocator, "sort", .{ .string = sort });
+        if (state.boolArg("descending")) |v| try map.put(state.env.allocator, "descending", .{ .bool = v });
+        if (state.stringArg("filter")) |filter| try map.put(state.env.allocator, "filter", .{ .string = filter });
+        if (state.intArg("limit")) |limit| try map.put(state.env.allocator, "limit", .{ .integer = limit });
+        const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+        defer state.env.allocator.free(params);
+        return state.appCall("files.list", params);
+    }
+    if (std.mem.eql(u8, op, "open")) {
+        const path = state.stringArg("path") orelse return state.fail("invalid_params", "davinci_files open needs path");
+        try map.put(state.env.allocator, "path", .{ .string = path });
+        if (state.boolArg("reveal")) |v| try map.put(state.env.allocator, "reveal", .{ .bool = v });
+        const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+        defer state.env.allocator.free(params);
+        return state.appCall("files.open", params);
+    }
+    if (std.mem.eql(u8, op, "preview")) {
+        const path = state.stringArg("path") orelse return state.fail("invalid_params", "davinci_files preview needs path");
+        try map.put(state.env.allocator, "path", .{ .string = path });
+        if (state.intArg("max_bytes")) |max_bytes| try map.put(state.env.allocator, "max_bytes", .{ .integer = max_bytes });
+        const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+        defer state.env.allocator.free(params);
+        return state.appCall("files.preview", params);
+    }
+    if (std.mem.eql(u8, op, "copy")) {
+        const source = state.stringArg("source") orelse return state.fail("invalid_params", "davinci_files copy needs source");
+        const destination = state.stringArg("destination") orelse return state.fail("invalid_params", "davinci_files copy needs destination");
+        try map.put(state.env.allocator, "source", .{ .string = source });
+        try map.put(state.env.allocator, "destination", .{ .string = destination });
+        if (state.stringArg("source_machine")) |v| try map.put(state.env.allocator, "source_machine", .{ .string = v });
+        if (state.stringArg("destination_machine")) |v| try map.put(state.env.allocator, "destination_machine", .{ .string = v });
+        if (state.boolArg("overwrite")) |v| try map.put(state.env.allocator, "overwrite", .{ .bool = v });
+        const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+        defer state.env.allocator.free(params);
+        return state.appCall("files.copy", params);
+    }
+    return state.fail("invalid_params", "davinci_files op must be list, open, preview or copy");
+}
+
 fn nowMs() u64 {
     var time: std.c.timespec = undefined;
     if (std.c.clock_gettime(.MONOTONIC, &time) != 0) return 0;
@@ -1915,6 +1966,8 @@ const tab_op_values = [_][]const u8{ "new", "close", "rename", "select", "move",
 const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "list" };
 const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
 const machine_kind_values = [_][]const u8{ "window", "tab", "pane" };
+const files_op_values = [_][]const u8{ "list", "open", "preview", "copy" };
+const files_sort_values = [_][]const u8{ "name", "size", "modified", "kind" };
 const worktree_op_values = [_][]const u8{ "add", "list", "remove", "diff", "comment" };
 
 fn anyValue(a: std.mem.Allocator, description: []const u8) !std.json.Value {
@@ -2124,6 +2177,29 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try list.append(a, .{
             .name = "davinci_machine",
             .description = "daVinci: machines and SSH - list, add or remove an SSH host, connect, disconnect or open a pane or window",
+            .schema = try props.finish(),
+        });
+    }
+    {
+        var props = Props.init(a);
+        try props.add("op", try enumValue(a, "Operation", &files_op_values), true);
+        try props.add("pane", try typeValue(a, "string", "Target pane ID"), false);
+        try props.add("path", try typeValue(a, "string", "Directory or file path for list, open or preview"), false);
+        try props.add("show_hidden", try typeValue(a, "boolean", "Include hidden files when listing"), false);
+        try props.add("sort", try enumValue(a, "Sort field for list", &files_sort_values), false);
+        try props.add("descending", try typeValue(a, "boolean", "Reverse sort order for list"), false);
+        try props.add("filter", try typeValue(a, "string", "Substring filter for list"), false);
+        try props.add("limit", try typeValue(a, "integer", "Maximum entries for list"), false);
+        try props.add("reveal", try typeValue(a, "boolean", "Reveal in Finder instead of opening"), false);
+        try props.add("max_bytes", try typeValue(a, "integer", "Maximum preview bytes"), false);
+        try props.add("source", try typeValue(a, "string", "Source path for copy"), false);
+        try props.add("destination", try typeValue(a, "string", "Destination path for copy"), false);
+        try props.add("source_machine", try typeValue(a, "string", "Source machine ID (defaults to pane machine)"), false);
+        try props.add("destination_machine", try typeValue(a, "string", "Destination machine ID (writes outside pane machine require consent)"), false);
+        try props.add("overwrite", try typeValue(a, "boolean", "Replace existing destination on copy"), false);
+        try list.append(a, .{
+            .name = "davinci_files",
+            .description = "daVinci: files - list, open, preview and copy files",
             .schema = try props.finish(),
         });
     }
@@ -2391,6 +2467,46 @@ test "tab, window and machine tools route to the app endpoint" {
     try testing.expectEqualStrings("machine.open", fake.calls.items[5]);
     try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"count\":2") != null);
     try testing.expectEqualStrings("session.rename", fake.calls.items[11]);
+}
+
+test "davinci_files dispatches list, open, preview, and copy to the app endpoint" {
+    const steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "files.list", .reply = .{ .result = "{\"path\":\"/tmp\",\"entries\":[]}" } },
+        .{ .method = "files.open", .reply = .{ .result = "{\"opened\":true}" } },
+        .{ .method = "files.preview", .reply = .{ .result = "{\"preview\":\"hi\",\"truncated\":false}" } },
+        .{ .method = "files.copy", .reply = .{ .result = "{\"copied\":true}" } },
+    };
+    var fake = app_endpoint.FakeApp.init(testing.allocator, &steps);
+    defer fake.deinit();
+    var conn = try app_endpoint.init(testing.allocator, fake.stream(), .mcp, null, null);
+    defer conn.deinit();
+    const env: Env = .{ .allocator = testing.allocator, .io = testing.io, .app = &conn };
+
+    const calls = [_]struct { arguments: []const u8 }{
+        .{ .arguments = "{\"op\":\"list\",\"path\":\"/tmp\",\"limit\":10}" },
+        .{ .arguments = "{\"op\":\"open\",\"path\":\"/tmp/a.txt\",\"reveal\":true}" },
+        .{ .arguments = "{\"op\":\"preview\",\"path\":\"/tmp/a.txt\",\"max_bytes\":64}" },
+        .{ .arguments = "{\"op\":\"copy\",\"source\":\"/tmp/a.txt\",\"destination\":\"/tmp/b.txt\",\"destination_machine\":\"remote-1\"}" },
+    };
+    for (calls) |entry| {
+        const result = call(env, "davinci_files", entry.arguments);
+        defer testing.allocator.free(result.json);
+        try testing.expect(!result.is_error);
+    }
+    try testing.expectEqual(steps.len, fake.calls.items.len);
+    try testing.expectEqualStrings("files.list", fake.calls.items[0]);
+    try testing.expectEqualStrings("files.open", fake.calls.items[1]);
+    try testing.expectEqualStrings("files.preview", fake.calls.items[2]);
+    try testing.expectEqualStrings("files.copy", fake.calls.items[3]);
+    try testing.expect(std.mem.indexOf(u8, fake.params.items[3], "\"destination_machine\":\"remote-1\"") != null);
+
+    const missing_path = call(env, "davinci_files", "{\"op\":\"open\"}");
+    defer testing.allocator.free(missing_path.json);
+    try testing.expect(missing_path.is_error);
+
+    const missing_dest = call(env, "davinci_files", "{\"op\":\"copy\",\"source\":\"/tmp/a.txt\"}");
+    defer testing.allocator.free(missing_dest.json);
+    try testing.expect(missing_dest.is_error);
 }
 
 test "mcp denied person_only has a clear message" {
