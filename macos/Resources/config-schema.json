@@ -1,223 +1,223 @@
 {
-  "keys" : [
+  "keys": [
     {
-      "default" : "system",
-      "description" : "daVinci's own windows and menus; system follows macOS.",
-      "key" : "appearance",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "system",
+      "description": "daVinci's own windows and menus; system follows macOS.",
+      "key": "appearance",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "system",
         "light",
         "dark"
       ]
     },
     {
-      "default" : true,
-      "description" : "Restore each window's size and position from the last run.",
-      "key" : "window.restoreFrames",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Restore each window's size and position from the last run.",
+      "key": "window.restoreFrames",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "Menlo",
-      "description" : "The terminal font family; an empty string selects SF Mono.",
-      "key" : "terminal.font.family",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Menlo",
+      "description": "The terminal font family; an empty string selects SF Mono.",
+      "key": "terminal.font.family",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : 12,
-      "description" : "Terminal font size in points.",
-      "key" : "terminal.font.size",
-      "live" : true,
-      "max" : 72,
-      "min" : 8,
-      "personOnly" : false,
-      "type" : "double"
+      "default": 12,
+      "description": "Terminal font size in points.",
+      "key": "terminal.font.size",
+      "live": true,
+      "max": 72,
+      "min": 8,
+      "personOnly": false,
+      "type": "double"
     },
     {
-      "default" : "",
-      "description" : "Terminal font weight from 1 through 1000; empty keeps the chosen face's own weight.",
-      "key" : "terminal.font.weight",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "",
+      "description": "Terminal font weight from 1 through 1000; empty keeps the chosen face's own weight.",
+      "key": "terminal.font.weight",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : "",
-      "description" : "A face of the family by PostScript name or style name.",
-      "key" : "terminal.font.style",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "",
+      "description": "A face of the family by PostScript name or style name.",
+      "key": "terminal.font.style",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : 0,
-      "description" : "A percentage adjustment to the face's own line.",
-      "key" : "terminal.font.lineHeight",
-      "live" : true,
-      "max" : 100,
-      "min" : -20,
-      "personOnly" : false,
-      "type" : "double"
+      "default": 0,
+      "description": "A percentage adjustment to the face's own line.",
+      "key": "terminal.font.lineHeight",
+      "live": true,
+      "max": 100,
+      "min": -20,
+      "personOnly": false,
+      "type": "double"
     },
     {
-      "default" : 85,
-      "description" : "A percentage of the drawn glyph ink, from 60 through 140.",
-      "key" : "terminal.font.thickness",
-      "live" : true,
-      "max" : 140,
-      "min" : 60,
-      "personOnly" : false,
-      "type" : "double"
+      "default": 85,
+      "description": "A percentage of the drawn glyph ink, from 60 through 140.",
+      "key": "terminal.font.thickness",
+      "live": true,
+      "max": 140,
+      "min": 60,
+      "personOnly": false,
+      "type": "double"
     },
     {
-      "default" : "Daylight",
-      "description" : "The theme that paints the light appearance, by its theme name.",
-      "key" : "theme.light",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Daylight",
+      "description": "The theme that paints the light appearance, by its theme name.",
+      "key": "theme.light",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : "Midnight",
-      "description" : "The theme that paints the dark appearance, by its theme name.",
-      "key" : "theme.dark",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Midnight",
+      "description": "The theme that paints the dark appearance, by its theme name.",
+      "key": "theme.dark",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : true,
-      "description" : "Derive the 256-colour grey ramp (232-255) from the theme so it follows light and dark.",
-      "key" : "terminal.palette.adaptiveGreys",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Derive the 256-colour grey ramp (232-255) from the theme so it follows light and dark.",
+      "key": "terminal.palette.adaptiveGreys",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Save terminal text between runs so a pane can restore its screen and scrollback.",
-      "key" : "history.save",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Save terminal text between runs so a pane can restore its screen and scrollback.",
+      "key": "history.save",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Open a window when daVinci starts.",
-      "key" : "window.showOnLaunch",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Open a window when daVinci starts.",
+      "key": "window.showOnLaunch",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Copy text to the clipboard as soon as a mouse selection ends.",
-      "key" : "terminal.copyOnSelect",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Copy text to the clipboard as soon as a mouse selection ends.",
+      "key": "terminal.copyOnSelect",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Dim panes that do not have keyboard focus when two or more are visible.",
-      "key" : "pane.dimInactive",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Dim panes that do not have keyboard focus when two or more are visible.",
+      "key": "pane.dimInactive",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : 0.45000000000000001,
-      "description" : "How far an inactive pane recedes, from 0 through 0.6.",
-      "key" : "pane.dimAmount",
-      "live" : true,
-      "max" : 0.59999999999999998,
-      "min" : 0,
-      "personOnly" : false,
-      "type" : "double"
+      "default": 0.45,
+      "description": "How far an inactive pane recedes, from 0 through 0.6.",
+      "key": "pane.dimAmount",
+      "live": true,
+      "max": 0.6,
+      "min": 0,
+      "personOnly": false,
+      "type": "double"
     },
     {
-      "default" : "comfortable",
-      "description" : "Space between pane cards: comfortable or compact.",
-      "key" : "pane.spacing",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "comfortable",
+      "description": "Space between pane cards: comfortable or compact.",
+      "key": "pane.spacing",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "comfortable",
         "compact"
       ]
     },
     {
-      "default" : true,
-      "description" : "Tint the window and Settings chrome with the active terminal theme's background.",
-      "key" : "window.tintWithTheme",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Tint the window and Settings chrome with the active terminal theme's background.",
+      "key": "window.tintWithTheme",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "glass",
-      "description" : "Draw pane paper as glass over the window material or as opaque paper.",
-      "key" : "pane.material",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "glass",
+      "description": "Draw pane paper as glass over the window material or as opaque paper.",
+      "key": "pane.material",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "glass",
         "paper"
       ]
     },
     {
-      "default" : "focused",
-      "description" : "Show the pane header controls on the focused pane and hover, or on every pane.",
-      "key" : "pane.headerControls",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "focused",
+      "description": "Show the pane header controls on the focused pane and hover, or on every pane.",
+      "key": "pane.headerControls",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "focused",
         "always"
       ]
     },
     {
-      "default" : "text",
-      "description" : "Terminal cursor colour: the terminal text colour or the system accent colour.",
-      "key" : "terminal.cursor.color",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "text",
+      "description": "Terminal cursor colour: the terminal text colour or the system accent colour.",
+      "key": "terminal.cursor.color",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "text",
         "accent"
       ]
     },
     {
-      "default" : "block",
-      "description" : "Cursor shape: block, bar or underline.",
-      "key" : "terminal.cursor.style",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "block",
+      "description": "Cursor shape: block, bar or underline.",
+      "key": "terminal.cursor.style",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "block",
         "bar",
         "underline"
       ]
     },
     {
-      "default" : "normal",
-      "description" : "Cursor blink speed: off, slow, normal or fast.",
-      "key" : "terminal.cursor.blink",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "normal",
+      "description": "Cursor blink speed: off, slow, normal or fast.",
+      "key": "terminal.cursor.blink",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "off",
         "slow",
         "normal",
@@ -225,90 +225,90 @@
       ]
     },
     {
-      "default" : false,
-      "description" : "Draw the chosen cursor shape even when a program asks for another one.",
-      "key" : "terminal.cursor.forceStyle",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Draw the chosen cursor shape even when a program asks for another one.",
+      "key": "terminal.cursor.forceStyle",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Lift terminal text that fails the readable-contrast floor against its own cell background.",
-      "key" : "terminal.colors.minimumContrast",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Lift terminal text that fails the readable-contrast floor against its own cell background.",
+      "key": "terminal.colors.minimumContrast",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Interpret theme and program colours in Display P3 instead of sRGB.",
-      "key" : "terminal.colors.displayP3",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Interpret theme and program colours in Display P3 instead of sRGB.",
+      "key": "terminal.colors.displayP3",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Hide the pointer while typing until the mouse moves.",
-      "key" : "terminal.mouse.hideWhileTyping",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Hide the pointer while typing until the mouse moves.",
+      "key": "terminal.mouse.hideWhileTyping",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "system",
-      "description" : "How ssh finds keys: system, none or custom.",
-      "key" : "ssh.agent",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "system",
+      "description": "How ssh finds keys: system, none or custom.",
+      "key": "ssh.agent",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "system",
         "none",
         "custom"
       ]
     },
     {
-      "default" : "",
-      "description" : "An absolute socket path, used when ssh.agent is custom.",
-      "key" : "ssh.agentSocket",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "",
+      "description": "An absolute socket path, used when ssh.agent is custom.",
+      "key": "ssh.agentSocket",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : false,
-      "description" : "Show diagnostics in Settings > Developer.",
-      "key" : "developer.mode",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Show diagnostics in Settings > Developer.",
+      "key": "developer.mode",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Let agents drive daVinci over the local app endpoint.",
-      "key" : "agent.endpoint",
-      "live" : true,
-      "personOnly" : true,
-      "type" : "bool"
+      "default": true,
+      "description": "Let agents drive daVinci over the local app endpoint.",
+      "key": "agent.endpoint",
+      "live": true,
+      "personOnly": true,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Set up installed agents automatically when daVinci starts.",
-      "key" : "agents.autoSetup",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Set up installed agents automatically when daVinci starts.",
+      "key": "agents.autoSetup",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "bottom-right",
-      "description" : "Where an in-app toast sits.",
-      "key" : "notifications.position",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "bottom-right",
+      "description": "Where an in-app toast sits.",
+      "key": "notifications.position",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "top-left",
         "top-centre",
         "top-right",
@@ -318,171 +318,834 @@
       ]
     },
     {
-      "default" : true,
-      "description" : "Master switch for program activity notifications.",
-      "key" : "notifications.system",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Master switch for program activity notifications.",
+      "key": "notifications.system",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Master switch for program activity Dock badges.",
-      "key" : "notifications.badge",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Master switch for program activity Dock badges.",
+      "key": "notifications.badge",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Master switch for program activity sounds.",
-      "key" : "notifications.sound",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Master switch for program activity sounds.",
+      "key": "notifications.sound",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : 70,
-      "description" : "Sound volume for program activity sounds.",
-      "key" : "notifications.volume",
-      "live" : true,
-      "max" : 100,
-      "min" : 0,
-      "personOnly" : false,
-      "type" : "int"
+      "default": 70,
+      "description": "Sound volume for program activity sounds.",
+      "key": "notifications.volume",
+      "live": true,
+      "max": 100,
+      "min": 0,
+      "personOnly": false,
+      "type": "int"
     },
     {
-      "default" : false,
-      "description" : "Notify while a program reports working activity.",
-      "key" : "notifications.working.system",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Notify while a program reports working activity.",
+      "key": "notifications.working.system",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Badge the Dock while a program reports working activity.",
-      "key" : "notifications.working.badge",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Badge the Dock while a program reports working activity.",
+      "key": "notifications.working.badge",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Play a sound while a program reports working activity.",
-      "key" : "notifications.working.sound",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Play a sound while a program reports working activity.",
+      "key": "notifications.working.sound",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "Glass",
-      "description" : "Sound name for working activity.",
-      "key" : "notifications.working.soundName",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Glass",
+      "description": "Sound name for working activity.",
+      "key": "notifications.working.soundName",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : true,
-      "description" : "Notify while a program reports failed activity.",
-      "key" : "notifications.failed.system",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Notify while a program reports failed activity.",
+      "key": "notifications.failed.system",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Badge the Dock while a program reports failed activity.",
-      "key" : "notifications.failed.badge",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Badge the Dock while a program reports failed activity.",
+      "key": "notifications.failed.badge",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Play a sound while a program reports failed activity.",
-      "key" : "notifications.failed.sound",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Play a sound while a program reports failed activity.",
+      "key": "notifications.failed.sound",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "Glass",
-      "description" : "Sound name for failed activity.",
-      "key" : "notifications.failed.soundName",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Glass",
+      "description": "Sound name for failed activity.",
+      "key": "notifications.failed.soundName",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : true,
-      "description" : "Notify while a program reports done activity.",
-      "key" : "notifications.done.system",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Notify while a program reports done activity.",
+      "key": "notifications.done.system",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : true,
-      "description" : "Badge the Dock while a program reports done activity.",
-      "key" : "notifications.done.badge",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": true,
+      "description": "Badge the Dock while a program reports done activity.",
+      "key": "notifications.done.badge",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : false,
-      "description" : "Play a sound while a program reports done activity.",
-      "key" : "notifications.done.sound",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "bool"
+      "default": false,
+      "description": "Play a sound while a program reports done activity.",
+      "key": "notifications.done.sound",
+      "live": true,
+      "personOnly": false,
+      "type": "bool"
     },
     {
-      "default" : "Glass",
-      "description" : "Sound name for done activity.",
-      "key" : "notifications.done.soundName",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "Glass",
+      "description": "Sound name for done activity.",
+      "key": "notifications.done.soundName",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : "loopback",
-      "description" : "Which web links open in a browser pane: loopback or all.",
-      "key" : "browser.openLinks",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "enum",
-      "values" : [
+      "default": "loopback",
+      "description": "Which web links open in a browser pane: loopback or all.",
+      "key": "browser.openLinks",
+      "live": true,
+      "personOnly": false,
+      "type": "enum",
+      "values": [
         "loopback",
         "all"
       ]
     },
     {
-      "default" : "claude {task}",
-      "description" : "Command line for an agent; {task} is shell-quoted.",
-      "key" : "agents.claude.command",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "claude {task}",
+      "description": "Command line for an agent; {task} is shell-quoted.",
+      "key": "agents.claude.command",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : "codex {task}",
-      "description" : "Command line for an agent; {task} is shell-quoted.",
-      "key" : "agents.codex.command",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "codex {task}",
+      "description": "Command line for an agent; {task} is shell-quoted.",
+      "key": "agents.codex.command",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     },
     {
-      "default" : "opencode --prompt {task}",
-      "description" : "Command line for an agent; {task} is shell-quoted.",
-      "key" : "agents.opencode.command",
-      "live" : true,
-      "personOnly" : false,
-      "type" : "string"
+      "default": "opencode --prompt {task}",
+      "description": "Command line for an agent; {task} is shell-quoted.",
+      "key": "agents.opencode.command",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for About daVinci; a chord or \"none\".",
+      "key": "shortcut.about",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Check for Updates…; a chord or \"none\".",
+      "key": "shortcut.check-for-updates",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+,",
+      "description": "Keyboard shortcut for Settings…; a chord or \"none\".",
+      "key": "shortcut.settings",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+k",
+      "description": "Keyboard shortcut for Command Palette…; a chord or \"none\".",
+      "key": "shortcut.finder",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Show Main Window; a chord or \"none\".",
+      "key": "shortcut.show-main-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+h",
+      "description": "Keyboard shortcut for Hide daVinci; a chord or \"none\".",
+      "key": "shortcut.hide",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+h",
+      "description": "Keyboard shortcut for Hide Others; a chord or \"none\".",
+      "key": "shortcut.hide-others",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Show All; a chord or \"none\".",
+      "key": "shortcut.show-all",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+q",
+      "description": "Keyboard shortcut for Quit daVinci; a chord or \"none\".",
+      "key": "shortcut.quit",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+n",
+      "description": "Keyboard shortcut for New Window; a chord or \"none\".",
+      "key": "shortcut.new-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+w",
+      "description": "Keyboard shortcut for Close Window; a chord or \"none\".",
+      "key": "shortcut.close-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+m",
+      "description": "Keyboard shortcut for Minimize Window; a chord or \"none\".",
+      "key": "shortcut.minimize-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Zoom Window; a chord or \"none\".",
+      "key": "shortcut.zoom-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+f",
+      "description": "Keyboard shortcut for Toggle Full Screen; a chord or \"none\".",
+      "key": "shortcut.toggle-full-screen",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Bring All to Front; a chord or \"none\".",
+      "key": "shortcut.bring-all-to-front",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+`",
+      "description": "Keyboard shortcut for Next Window; a chord or \"none\".",
+      "key": "shortcut.next-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+`",
+      "description": "Keyboard shortcut for Previous Window; a chord or \"none\".",
+      "key": "shortcut.previous-window",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Minimize All Windows; a chord or \"none\".",
+      "key": "shortcut.minimize-all-windows",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+n",
+      "description": "Keyboard shortcut for New Session; a chord or \"none\".",
+      "key": "shortcut.new-tab",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+w",
+      "description": "Keyboard shortcut for Close Session; a chord or \"none\".",
+      "key": "shortcut.close-session",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Rename Session…; a chord or \"none\".",
+      "key": "shortcut.rename-session",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "ctrl+tab",
+      "description": "Keyboard shortcut for Next Session; a chord or \"none\".",
+      "key": "shortcut.next-tab",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "ctrl+shift+tab",
+      "description": "Keyboard shortcut for Previous Session; a chord or \"none\".",
+      "key": "shortcut.previous-tab",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for First Session; a chord or \"none\".",
+      "key": "shortcut.first-session",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Last Session; a chord or \"none\".",
+      "key": "shortcut.last-session",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+1",
+      "description": "Keyboard shortcut for Session 1; a chord or \"none\".",
+      "key": "shortcut.open-session-1",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+2",
+      "description": "Keyboard shortcut for Session 2; a chord or \"none\".",
+      "key": "shortcut.open-session-2",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+3",
+      "description": "Keyboard shortcut for Session 3; a chord or \"none\".",
+      "key": "shortcut.open-session-3",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+4",
+      "description": "Keyboard shortcut for Session 4; a chord or \"none\".",
+      "key": "shortcut.open-session-4",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+5",
+      "description": "Keyboard shortcut for Session 5; a chord or \"none\".",
+      "key": "shortcut.open-session-5",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+6",
+      "description": "Keyboard shortcut for Session 6; a chord or \"none\".",
+      "key": "shortcut.open-session-6",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+7",
+      "description": "Keyboard shortcut for Session 7; a chord or \"none\".",
+      "key": "shortcut.open-session-7",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+8",
+      "description": "Keyboard shortcut for Session 8; a chord or \"none\".",
+      "key": "shortcut.open-session-8",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+9",
+      "description": "Keyboard shortcut for Session 9; a chord or \"none\".",
+      "key": "shortcut.open-session-9",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+o",
+      "description": "Keyboard shortcut for Go to Directory…; a chord or \"none\".",
+      "key": "shortcut.go-to-directory",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+d",
+      "description": "Keyboard shortcut for Split Right; a chord or \"none\".",
+      "key": "shortcut.split-right",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+d",
+      "description": "Keyboard shortcut for Split Down; a chord or \"none\".",
+      "key": "shortcut.split-down",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Split Left; a chord or \"none\".",
+      "key": "shortcut.split-left",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Split Up; a chord or \"none\".",
+      "key": "shortcut.split-up",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+w",
+      "description": "Keyboard shortcut for Close Pane; a chord or \"none\".",
+      "key": "shortcut.close-pane",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+t",
+      "description": "Keyboard shortcut for Reopen Closed Pane; a chord or \"none\".",
+      "key": "shortcut.reopen-closed-pane",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+return",
+      "description": "Keyboard shortcut for Zoom Pane; a chord or \"none\".",
+      "key": "shortcut.zoom-pane",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+=",
+      "description": "Keyboard shortcut for Equalize Panes; a chord or \"none\".",
+      "key": "shortcut.equalize-panes",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+left",
+      "description": "Keyboard shortcut for Focus Pane Left; a chord or \"none\".",
+      "key": "shortcut.focus-left",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+right",
+      "description": "Keyboard shortcut for Focus Pane Right; a chord or \"none\".",
+      "key": "shortcut.focus-right",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+up",
+      "description": "Keyboard shortcut for Focus Pane Above; a chord or \"none\".",
+      "key": "shortcut.focus-up",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+opt+down",
+      "description": "Keyboard shortcut for Focus Pane Below; a chord or \"none\".",
+      "key": "shortcut.focus-down",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+]",
+      "description": "Keyboard shortcut for Focus Next Pane; a chord or \"none\".",
+      "key": "shortcut.focus-next-pane",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+[",
+      "description": "Keyboard shortcut for Focus Previous Pane; a chord or \"none\".",
+      "key": "shortcut.focus-previous-pane",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+left",
+      "description": "Keyboard shortcut for Move Divider Left; a chord or \"none\".",
+      "key": "shortcut.resize-pane-left",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+right",
+      "description": "Keyboard shortcut for Move Divider Right; a chord or \"none\".",
+      "key": "shortcut.resize-pane-right",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+up",
+      "description": "Keyboard shortcut for Move Divider Up; a chord or \"none\".",
+      "key": "shortcut.resize-pane-up",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+ctrl+down",
+      "description": "Keyboard shortcut for Move Divider Down; a chord or \"none\".",
+      "key": "shortcut.resize-pane-down",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Dim Inactive Panes; a chord or \"none\".",
+      "key": "shortcut.toggle-dim-inactive-panes",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Use Glass Panes; a chord or \"none\".",
+      "key": "shortcut.toggle-glass-panes",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Always Show Pane Header Controls; a chord or \"none\".",
+      "key": "shortcut.toggle-pane-header-controls",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+f",
+      "description": "Keyboard shortcut for Find…; a chord or \"none\".",
+      "key": "shortcut.find",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+g",
+      "description": "Keyboard shortcut for Find Next; a chord or \"none\".",
+      "key": "shortcut.find-next",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+g",
+      "description": "Keyboard shortcut for Find Previous; a chord or \"none\".",
+      "key": "shortcut.find-previous",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+e",
+      "description": "Keyboard shortcut for Use Selection for Find; a chord or \"none\".",
+      "key": "shortcut.use-selection-for-find",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+=",
+      "description": "Keyboard shortcut for Increase Font Size; a chord or \"none\".",
+      "key": "shortcut.increase-font-size",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+-",
+      "description": "Keyboard shortcut for Decrease Font Size; a chord or \"none\".",
+      "key": "shortcut.decrease-font-size",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+0",
+      "description": "Keyboard shortcut for Actual Size; a chord or \"none\".",
+      "key": "shortcut.reset-font-size",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+c",
+      "description": "Keyboard shortcut for Copy; a chord or \"none\".",
+      "key": "shortcut.copy",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+v",
+      "description": "Keyboard shortcut for Paste; a chord or \"none\".",
+      "key": "shortcut.paste",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+a",
+      "description": "Keyboard shortcut for Select All; a chord or \"none\".",
+      "key": "shortcut.select-all",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+up",
+      "description": "Keyboard shortcut for Scroll to Top; a chord or \"none\".",
+      "key": "shortcut.scroll-to-top",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+down",
+      "description": "Keyboard shortcut for Scroll to Bottom; a chord or \"none\".",
+      "key": "shortcut.scroll-to-bottom",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "opt+page-up",
+      "description": "Keyboard shortcut for Scroll Page Up; a chord or \"none\".",
+      "key": "shortcut.scroll-page-up",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "opt+page-down",
+      "description": "Keyboard shortcut for Scroll Page Down; a chord or \"none\".",
+      "key": "shortcut.scroll-page-down",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Server; a chord or \"none\".",
+      "key": "shortcut.settings-server",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for General; a chord or \"none\".",
+      "key": "shortcut.settings-general",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Interface; a chord or \"none\".",
+      "key": "shortcut.settings-interface",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Terminal; a chord or \"none\".",
+      "key": "shortcut.settings-terminal",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Shortcuts; a chord or \"none\".",
+      "key": "shortcut.settings-shortcuts",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Notifications; a chord or \"none\".",
+      "key": "shortcut.settings-notifications",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Agents Settings…; a chord or \"none\".",
+      "key": "shortcut.agents-settings",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Remote Hosts; a chord or \"none\".",
+      "key": "shortcut.settings-remote-hosts",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Developer; a chord or \"none\".",
+      "key": "shortcut.settings-developer",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Add Remote Host…; a chord or \"none\".",
+      "key": "shortcut.add-remote-host",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "cmd+shift+/",
+      "description": "Keyboard shortcut for daVinci Help; a chord or \"none\".",
+      "key": "shortcut.help",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Keyboard Shortcuts; a chord or \"none\".",
+      "key": "shortcut.keyboard-shortcuts",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
+    },
+    {
+      "default": "none",
+      "description": "Keyboard shortcut for Diagnostics; a chord or \"none\".",
+      "key": "shortcut.diagnostics",
+      "live": true,
+      "personOnly": false,
+      "type": "string"
     }
-  ],
-  "version" : 1
+  ]
 }

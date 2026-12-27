@@ -55,8 +55,15 @@ enum AgentConfigAccess {
         }
     }
 
-    static func validatedCandidate(key: String, rendered: String) throws -> AppConfig {
-        let text = "\(key) = \(rendered)\n"
+    static func validatedCandidate(key: String, rendered: String, at url: URL? = nil) throws -> AppConfig {
+        let text: String
+        if key.hasPrefix("shortcut.") {
+            let fileURL = url ?? Self.fileURL()
+            let existing = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+            text = ConfigTextPatch.applying([ConfigEdit(key: key, value: rendered)], to: existing)
+        } else {
+            text = "\(key) = \(rendered)\n"
+        }
         do {
             return try ConfigLoader.parse(Data(text.utf8))
         } catch let error as ConfigError {

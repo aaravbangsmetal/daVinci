@@ -20,6 +20,10 @@ enum ConfigSchemaChecks {
             "config schema: every key appears once",
             entries.count > 40 && Set(keys).count == keys.count
         )
+        check(
+            "config schema: every shortcut action appears as shortcut.<action>",
+            ShortcutAction.allCases.allSatisfy { keys.contains("shortcut.\($0.rawValue)") }
+        )
         let defaults = AppConfig.default
         let defaultsOK = entries.allSatisfy { entry in
             guard let read = ConfigSchema.read(entry.key, from: defaults) else { return false }
@@ -412,6 +416,54 @@ enum ConfigSchemaChecks {
         check(
             "config schema: config.get reads an agent command",
             readBack?.result?["values"]?["agents.claude.command"]?.stringValue == "claude {task} --x"
+        )
+
+        // Shortcut rebindings round-trip through config.set/get/undo, update shortcuts, and reject invalid/conflicting chords.
+        let bindAbout = pumpRequest(client,
+            "config.set",
+            .object(["key": .string("shortcut.about"), "value": .string("cmd+opt+a")])
+        )
+        check(
+            "config schema: config.set binds shortcut.about",
+            bindAbout?.result?["applied"]?.boolValue == true
+                && store.config.shortcuts.binding(for: .about)?.description == "cmd+opt+a"
+        )
+        let badShortcut = pumpRequest(client,
+            "config.set",
+            .object(["key": .string("shortcut.about"), "value": .string("not-a-key")])
+        )
+        check(
+            "config schema: invalid shortcut chord is rejected",
+            badShortcut?.error?.code == "invalid_params"
+        )
+        let conflictShortcut = pumpRequest(client,
+            "config.set",
+            .object(["key": .string("shortcut.split-down"), "value": .string("cmd+d")])
+        )
+        check(
+            "config schema: conflicting shortcut chord is rejected",
+            conflictShortcut?.error?.code == "invalid_params"
+        )
+        let undoAbout = pumpRequest(client, "config.undo", .object([:]))
+        check(
+            "config schema: config.undo restores shortcut.about to none",
+            undoAbout?.result?["undone"]?.boolValue == true
+                && store.config.shortcuts.binding(for: .about) == nil
+        )
+        let unbindRight = pumpRequest(client,
+            "config.set",
+            .object(["key": .string("shortcut.split-right"), "value": .string("none")])
+        )
+        let rebindDown = pumpRequest(client,
+            "config.set",
+            .object(["key": .string("shortcut.split-down"), "value": .string("cmd+d")])
+        )
+        check(
+            "config schema: unbinding split-right frees cmd+d for split-down",
+            unbindRight?.result?["applied"]?.boolValue == true
+                && rebindDown?.result?["applied"]?.boolValue == true
+                && store.config.shortcuts.binding(for: .splitRight) == nil
+                && store.config.shortcuts.binding(for: .splitDown)?.description == "cmd+d"
         )
     }
 }

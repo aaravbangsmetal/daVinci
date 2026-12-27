@@ -59,7 +59,7 @@ Much of this exists today. `davinci new|split|close|send|read|wait|open|run` alr
 | `effect` | `read`, `view`, `change`, `input` or `destructive` ([Consent](#consent-and-safety)) |
 | `undo` | how it is undone, or that it can't be |
 
-**Settings** already follow "no fake settings": every control reads and writes a real config key. `config.schema` is generated from the loader. It gives each key's type, allowed values or range, default, and whether it applies live. `config.set` validates with the same loader, writes the same file atomically, and returns what was applied. The app's live reload picks it up, so a person and an agent can never lose each other's edits (P13.4).
+**Settings** already follow "no fake settings": every control reads and writes a real config key. `config.schema` is generated from the loader. It gives each key's type, allowed values or range, default, and whether it applies live, including every `shortcut.<action>` rebinding key (validated for chord syntax and conflicts through `ShortcutRegistry`). `config.set` validates with the same loader, writes the same file atomically, and returns what was applied. The app's live reload picks it up (including live menu shortcuts), so a person and an agent can never lose each other's edits (P13.4).
 
 ### The app endpoint
 

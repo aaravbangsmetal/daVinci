@@ -837,6 +837,34 @@ public enum ConfigSchema {
                 }
             )
         }
+
+        for action in ShortcutAction.allCases {
+            let defaultChord = action.defaultBinding?.description ?? "none"
+            rows.append(
+                rawEntry(
+                    "shortcut.\(action.rawValue)",
+                    type: .string,
+                    default: .string(defaultChord),
+                    "Keyboard shortcut for \(action.title); a chord or \"none\"."
+                ) { config in
+                    .string(config.shortcuts.binding(for: action)?.description ?? "none")
+                } apply: { config, raw, key, line in
+                    let binding: ShortcutBinding?
+                    do {
+                        binding = try ShortcutFile.binding(from: raw)
+                    } catch let error as ShortcutBindingError {
+                        throw ConfigError(line: line, reason: "\(key) \(error.description)")
+                    }
+                    let load = config.shortcuts.applying([
+                        ShortcutOverride(line: line, action: action, binding: binding)
+                    ])
+                    if let error = load.errors.first {
+                        throw ConfigError(line: line, reason: error.reason)
+                    }
+                    config.shortcuts = load.registry
+                }
+            )
+        }
         return rows
     }
 }
