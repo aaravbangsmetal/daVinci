@@ -46,6 +46,17 @@ struct DaVinciTestMain {
             exit(pointerFailures == 0 ? 0 : 1)
         }
 
+        // `DAVINCI_ONLY_PARITY=1` runs only the P19.9 parity gate.
+        if ProcessInfo.processInfo.environment["DAVINCI_ONLY_PARITY"] == "1" {
+            var parityFailures = 0
+            AgentParityChecks.run { name, condition in
+                print(condition ? "ok: \(name)" : "FAIL: \(name)")
+                if !condition { parityFailures += 1 }
+            }
+            print(parityFailures == 0 ? "all parity checks passed" : "\(parityFailures) parity check(s) failed")
+            exit(parityFailures == 0 ? 0 : 1)
+        }
+
         // `--design` renders the chrome offscreen and checks its pixels only.
         if CommandLine.arguments.contains("--design") {
             var failures = DesignRenderChecks.run(arguments: CommandLine.arguments)
@@ -96,6 +107,16 @@ struct DaVinciTestMain {
             "ABI clipboard write parts offset",
             MemoryLayout<davinci_clipboard_write>.offset(of: \.parts) == 16
         )
+        check("ABI remote diagnostic is 24 bytes", MemoryLayout<davinci_remote_diagnostic>.size == 24)
+        check("ABI remote diagnostic size offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.size) == 0)
+        check("ABI remote diagnostic kind offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.kind) == 8)
+        check("ABI remote diagnostic reserved offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.reserved) == 12)
+        check("ABI remote diagnostic text_len offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.text_len) == 16)
+        check("ABI remote diagnostic none is 0", DAVINCI_REMOTE_DIAGNOSTIC_NONE.rawValue == 0)
+        check("ABI remote diagnostic stderr is 1", DAVINCI_REMOTE_DIAGNOSTIC_STDERR.rawValue == 1)
+        check("ABI remote diagnostic host key changed is 2", DAVINCI_REMOTE_DIAGNOSTIC_HOST_KEY_CHANGED.rawValue == 2)
+        check("ABI remote diagnostic host key unknown is 3", DAVINCI_REMOTE_DIAGNOSTIC_HOST_KEY_UNKNOWN.rawValue == 3)
+        check("ABI remote diagnostic auth failed is 4", DAVINCI_REMOTE_DIAGNOSTIC_AUTHENTICATION_FAILED.rawValue == 4)
 
         let window = AppWindow.make(version: version)
         check("window title is empty until a session names it", window.title.isEmpty)
@@ -103,6 +124,7 @@ struct DaVinciTestMain {
 
         AccessibilityChecks.run(check)
         ConfigChecks.run(check)
+        TextThicknessChecks.run(check)
         PaneProgramChecks.run(check)
         PaneHeaderChecks.run(check)
         ThemeChecks.run(check)
@@ -146,12 +168,24 @@ struct DaVinciTestMain {
         RemoteFileChecks.run(check)
         UpdatesChecks.run(check)
         SettingsChecks.run(check)
+        AgentEndpointChecks.run(check)
+        ActionCatalogChecks.run(check)
+        ConfigSchemaChecks.run(check)
+        AgentCommandsChecks.run(check)
+        McpChecks.run(check)
+        AgentsChecks.run(check)
+        WorktreeReviewChecks.run(check)
+        SetupChecks.run(check)
+        ConsentChecks.run(check)
+        AgentParityChecks.run(check)
+        AgentExtrasChecks.run(check)
         GeneralServerDeveloperChecks.run(check)
         NotificationSettingsChecks.run(check)
         LaunchAgentChecks.run(check)
         DaemonUpdateChecks.run(check)
         RemoteInstallChecks.run(check)
         FullScreenTitlebarChecks.run(check)
+        FullScreenPaneLayoutChecks.run(check)
 
         if failures == 0 {
             print("all app-shell tests passed")

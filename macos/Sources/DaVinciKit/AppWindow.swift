@@ -37,8 +37,10 @@ public enum AppWindow {
         window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.isMovableByWindowBackground = false
-        // The base is the behind-window material view; the window itself is
-        // clear so the material can sample the desktop and dim when inactive.
+        // The window itself stays clear so the behind-window material in the
+        // workspace can blur the desktop; the opaque `Surface.window` base is
+        // laid over that material inside the workspace. An opaque window
+        // background would stop the material from seeing the desktop at all.
         window.isOpaque = false
         window.backgroundColor = .clear
         // The content view is full-size, so its minimum is the window minimum;

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Regenerate the command and tool reference in skills/davinci/SKILL.md from
+# `davinci help agents` and the MCP `tools/list` result.
+#
+# Usage: scripts/skill-reference [--check]
+#        scripts/skill-reference --help-file FILE --tools-file JSON [--check]
+#
+# With --check it changes nothing and exits nonzero when the reference is stale.
+
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd)
+skill="$root/skills/davinci/SKILL.md"
+begin_marker='<!-- BEGIN davinci reference -->'
+end_marker='<!-- END davinci reference -->'
+check=0
+help_file=""
+tools_file=""
+die() { printf 'skill-reference: %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --check) check=1; shift ;;
+    --help-file) help_file=$2; shift 2 ;;
+    --tools-file) tools_file=$2; shift 2 ;;
+    -h|--help) echo "usage: scripts/skill-reference [--check] [--help-file FILE --tools-file JSON]"; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -f "$skill" ] || die "missing $skill"
+grep -Fq "$begin_marker" "$skill" || die "missing start marker in $skill"
+grep -Fq "$end_marker" "$skill" || die "missing end marker in $skill"
+
+temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/davinci-skill-ref.XXXXXX")
+trap 'rm -rf "$temp_dir"' EXIT INT TERM
+
+if [ -z "$help_file" ] || [ -z "$tools_file" ]; then
+  printf 'skill-reference: zig build\n' >&2
+  zig build
+  bin="$root/zig-out/bin/davinci"
+  [ -x "$bin" ] || die "missing $bin; did the build run?"
+  "$bin" help agents >"$temp_dir/help.txt"
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | "$bin" mcp >"$temp_dir/tools.out"
+  help_file="$temp_dir/help.txt"
+  tools_file="$temp_dir/tools.out"
+fi
+
+out="$temp_dir/section.md"
+{
+  help_body=$(cat "$help_file")
+  printf '### CLI\n\n```text\n%s\n```\n\n### MCP tools\n\n| Tool | Does |\n|---|---|\n' "$help_body"
+  python3 - "$tools_file" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip().splitlines()
+payload = json.loads(raw[-1])
+tools = payload.get("result", payload).get("tools", [])
+for tool in tools:
+    print(f"| `{tool['name']}` | {tool['description']} |")
+PY
+} >"$out"
+
+begin=$(grep -n -F "$begin_marker" "$skill" | head -n 1 | cut -d: -f1)
+end=$(grep -n -F "$end_marker" "$skill" | head -n 1 | cut -d: -f1)
+[ "$begin" -lt "$end" ] || die "markers are out of order in $skill"
+
+new="$temp_dir/SKILL.md"
+{
+  head -n "$begin" "$skill"
+  cat "$out"
+  tail -n +"$end" "$skill"
+} >"$new"
+
+if [ "$check" = 1 ]; then
+  if ! diff -u "$skill" "$new" >/dev/null; then
+    diff -u "$skill" "$new" >&2 || true
+    die "skills/davinci/SKILL.md reference is stale; run scripts/skill-reference"
+  fi
+  exit 0
+fi
+cp "$new" "$skill"

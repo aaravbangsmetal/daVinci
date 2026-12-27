@@ -63,6 +63,7 @@ an older file without them still loads:
 | `terminal.font.weight` | 1 through 1000, or `""` | `""` | CSS weight of regular text; empty keeps the face's own; bold is the family's "bolder" face; the old names still read as 300, 400 and 500 |
 | `terminal.font.style` | a face's PostScript or style name | `""` | the face inside the family; empty lets the weight choose, else the family's normal face |
 | `terminal.font.lineHeight` | −20 through 100 | `0` | percentage adjustment to the face's own line; the PTY gets the new rows |
+| `terminal.font.thickness` | 60 through 140, clamped | `85` | percentage of the drawn glyph ink; 100 is the face's own mask, and colour and procedural glyphs stay unchanged |
 | `terminal.cursor.style` | `"block"` / `"bar"` / `"underline"` | `"block"` | cursor shape, unless a program chooses one |
 | `terminal.cursor.forceStyle` | `true` / `false` | `false` | keep the chosen shape when a program asks for another; drawing only |
 | `terminal.colors.minimumContrast` | `true` / `false` | `false` | lift a cell foreground that fails the readable-contrast floor |
@@ -94,12 +95,13 @@ for each detected activity state.
 | `notifications.done.sound` | `true` / `false` | `false` | play a sound on Done |
 | `notifications.done.soundName` | a system sound name | `"Glass"` | the sound that plays |
 
-Themes add two more additive keys:
+Themes add three more additive keys:
 
 | Key | Values | Default | Effect |
 |---|---|---|---|
 | `theme.light` | a theme name | `"Daylight"` | the palette that paints the light appearance |
 | `theme.dark` | a theme name | `"Midnight"` | the palette that paints the dark appearance |
+| `terminal.palette.adaptiveGreys` | `true` / `false` | `true` | derive 256-colour greys 232–255 from the theme; false keeps the fixed xterm ramp, and a theme file entry always wins |
 
 The saved-layout schema (`src/persist/snapshot.zig`) and the client C ABI
 (`include/davinci_client.h`) remain version 1 and keep their existing tests.

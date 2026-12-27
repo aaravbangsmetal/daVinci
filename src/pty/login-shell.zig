@@ -16,6 +16,13 @@ pub const Options = struct {
     socket: []const u8,
     /// Null starts in the account's home directory.
     cwd: ?[:0]const u8 = null,
+    /// App-resource override for tests; production discovers the bundled
+    /// scripts beside davincid.
+    zsh_integration_root: ?[:0]const u8 = null,
+    /// Bundled CLI override for tests; production discovers it beside
+    /// davincid. The CLI path is exported as DAVINCI_CLI and its directory is
+    /// put first on PATH.
+    cli_path: ?[:0]const u8 = null,
     size: pty.Size,
 };
 
@@ -85,12 +92,19 @@ fn lookupAccount(
     const account = result orelse return error.AccountNotFound;
     const name = account.name orelse return error.AccountLookup;
     const home = account.dir orelse return error.AccountLookup;
-    const shell = account.shell orelse "";
     return .{
         .name = try allocator.dupeSentinel(u8, std.mem.span(name), 0),
         .home = try allocator.dupeSentinel(u8, std.mem.span(home), 0),
-        .shell = if (shell[0] == 0) "/bin/sh" else try allocator.dupeSentinel(u8, std.mem.span(shell), 0),
+        .shell = try accountShell(allocator, account.shell),
     };
+}
+
+/// passwd(5) assumes the Bourne shell when the record's shell field is empty,
+/// so an account without one starts `/bin/sh` rather than a guessed shell.
+fn accountShell(allocator: Allocator, shell: ?[*:0]const u8) Allocator.Error![:0]const u8 {
+    const value = std.mem.span(shell orelse return "/bin/sh");
+    if (value.len == 0) return "/bin/sh";
+    return allocator.dupeSentinel(u8, value, 0);
 }
 
 /// Start the account shell through `login(1)` so macOS prints its login
@@ -153,6 +167,12 @@ fn prepareBase(
         },
     }
 
+    const cli_path = options.cli_path orelse try bundledCLIPath(allocator);
+    if (cli_path) |path| {
+        if (path.len == 0 or path[0] != '/' or std.mem.indexOfScalar(u8, path, 0) != null)
+            return error.InvalidArgument;
+    }
+
     var env: std.ArrayList([:0]const u8) = .empty;
     // The pane's terminal facts. TERM_PROGRAM_VERSION is omitted because the
     // daemon does not compile the release identity module.
@@ -163,6 +183,9 @@ fn prepareBase(
         try envEntry(allocator, "DAVINCI_PANE", options.pane),
         try envEntry(allocator, "DAVINCI_SOCKET", options.socket),
     });
+    if (cli_path) |path| {
+        try env.append(allocator, try envEntry(allocator, "DAVINCI_CLI", path));
+    }
     // Identity comes from the account record, never from the daemon's
     // environment, so a program sees the account it actually runs as.
     try env.appendSlice(allocator, &.{
@@ -170,8 +193,26 @@ fn prepareBase(
         try envEntry(allocator, "USER", account.name),
         try envEntry(allocator, "LOGNAME", account.name),
         try envEntry(allocator, "SHELL", account.shell),
-        "PATH=" ++ default_path,
     });
+    if (cli_path) |path| {
+        if (std.fs.path.dirname(path)) |dir| {
+            try env.append(allocator, try allocator.printSentinel("PATH={s}:" ++ default_path, .{dir}, 0));
+        } else {
+            try env.append(allocator, "PATH=" ++ default_path);
+        }
+    } else {
+        try env.append(allocator, "PATH=" ++ default_path);
+    }
+
+    if (std.mem.eql(u8, shell_name, "zsh")) {
+        const integration_root = options.zsh_integration_root orelse
+            try bundledZshIntegrationRoot(allocator);
+        if (integration_root) |root| {
+            if (root.len == 0 or root[0] != '/' or std.mem.indexOfScalar(u8, root, 0) != null)
+                return error.InvalidArgument;
+            try env.append(allocator, try envEntry(allocator, "ZDOTDIR", root));
+        }
+    }
 
     // The user's locale, time zone, temporary directory and SSH agent socket
     // are the only facts a pane takes from the daemon's environment. Anything
@@ -200,6 +241,78 @@ fn prepareBase(
         .cwd = options.cwd orelse account.home,
         .size = options.size,
     };
+}
+
+/// The CLI inside the running bundle (`Contents/Resources/bin/davinci`) or the
+/// sibling `davinci` beside a worktree daemon. Null when neither exists, so a
+/// bare daemon still opens panes.
+fn bundledCLIPath(allocator: Allocator) Allocator.Error!?[:0]const u8 {
+    var executable_buffer: [c.PATH_MAX]u8 = undefined;
+    var executable_length: u32 = executable_buffer.len;
+    if (c._NSGetExecutablePath(&executable_buffer, &executable_length) != 0) return null;
+
+    var resolved_executable: [c.PATH_MAX]u8 = undefined;
+    const executable = c.realpath(@ptrCast(&executable_buffer), &resolved_executable) orelse return null;
+    return cliPathFromExecutable(allocator, std.mem.span(executable));
+}
+
+fn cliPathFromExecutable(
+    allocator: Allocator,
+    executable_path: []const u8,
+) Allocator.Error!?[:0]const u8 {
+    const executable_directory = std.fs.path.dirname(executable_path) orelse return null;
+    const bundled = try allocator.printSentinel("{s}/../Resources/bin/davinci", .{executable_directory}, 0);
+    if (try resolvedExecutable(allocator, bundled)) |path| return path;
+    const sibling = try allocator.printSentinel("{s}/davinci", .{executable_directory}, 0);
+    return try resolvedExecutable(allocator, sibling);
+}
+
+fn resolvedExecutable(
+    allocator: Allocator,
+    candidate: [:0]const u8,
+) Allocator.Error!?[:0]const u8 {
+    var resolved_buffer: [c.PATH_MAX]u8 = undefined;
+    const resolved = c.realpath(candidate.ptr, &resolved_buffer) orelse return null;
+    if (c.access(resolved, c.X_OK) != 0) return null;
+    return try allocator.dupeSentinel(u8, std.mem.span(resolved), 0);
+}
+
+fn bundledZshIntegrationRoot(allocator: Allocator) Allocator.Error!?[:0]const u8 {
+    var executable_buffer: [c.PATH_MAX]u8 = undefined;
+    var executable_length: u32 = executable_buffer.len;
+    if (c._NSGetExecutablePath(&executable_buffer, &executable_length) != 0) return null;
+
+    var resolved_executable: [c.PATH_MAX]u8 = undefined;
+    const executable = c.realpath(@ptrCast(&executable_buffer), &resolved_executable) orelse return null;
+    return zshIntegrationRootFromExecutable(allocator, std.mem.span(executable));
+}
+
+fn zshIntegrationRootFromExecutable(
+    allocator: Allocator,
+    executable_path: []const u8,
+) Allocator.Error!?[:0]const u8 {
+    const executable_directory = std.fs.path.dirname(executable_path) orelse return null;
+    const candidate = try allocator.printSentinel(
+        "{s}/../Resources/shell/zsh",
+        .{executable_directory},
+        0,
+    );
+    var root_buffer: [c.PATH_MAX]u8 = undefined;
+    const root = c.realpath(candidate.ptr, &root_buffer) orelse return null;
+    const root_path = std.mem.span(root);
+
+    for ([_][]const u8{
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".zlogin",
+        "zdotdir.zsh",
+        "davinci.zsh",
+    }) |name| {
+        const path = try allocator.printSentinel("{s}/{s}", .{ root_path, name }, 0);
+        if (c.access(path.ptr, c.R_OK) != 0) return null;
+    }
+    return try allocator.dupeSentinel(u8, root_path, 0);
 }
 
 /// launchd's default user path. The login shell's own startup (/etc/zprofile
@@ -295,6 +408,8 @@ test "login shell: pass only the allowlisted environment to a pane" {
         "DAVINCI_PROFILE=dev",
         "DAVINCI_PANE=stale",
         "DAVINCI_SOCKET=stale",
+        "ZDOTDIR=/tmp/daemon-config",
+        "DAVINCI_ZSH_ROOT=/tmp/daemon-config",
         "XPC_SERVICE_NAME=daemon",
         "__CF_USER_TEXT_ENCODING=internal",
         "LAUNCHD_SOCKET=internal",
@@ -321,6 +436,124 @@ test "login shell: pass only the allowlisted environment to a pane" {
     };
     try testing.expectEqual(expected.len, launch.env.len);
     for (expected, launch.env) |entry, actual| try testing.expectEqualStrings(entry, actual);
+}
+
+test "login shell: only a bundled zsh receives the integration ZDOTDIR" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.zsh_integration_root = "/Applications/daVinci.app/Contents/Resources/shell/zsh";
+
+    const zsh = try prepare(arena.allocator(), test_account, options);
+    try testing.expect(hasEnv(
+        zsh.env,
+        "ZDOTDIR=/Applications/daVinci.app/Contents/Resources/shell/zsh",
+    ));
+    try testing.expect(!hasEnv(zsh.env, "DAVINCI_ZSH_ROOT=/tmp/daemon-config"));
+    try testing.expect(!hasEnv(zsh.env, "ZDOTDIR=/tmp/daemon-config"));
+
+    var bash_account = test_account;
+    bash_account.shell = "/bin/bash";
+    const bash = try prepare(arena.allocator(), bash_account, options);
+    try testing.expect(!hasEnv(bash.env, "ZDOTDIR=/Applications/daVinci.app/Contents/Resources/shell/zsh"));
+}
+
+test "login shell: finds bundled zsh resources beside the daemon" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "Contents/MacOS");
+    try tmp.dir.createDirPath(testing.io, "Contents/Resources/shell/zsh");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Contents/MacOS/davincid", .data = "" });
+    for ([_][]const u8{
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".zlogin",
+        "zdotdir.zsh",
+        "davinci.zsh",
+    }) |name| {
+        const path = try std.fmt.allocPrint(testing.allocator, "Contents/Resources/shell/zsh/{s}", .{name});
+        defer testing.allocator.free(path);
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = "" });
+    }
+
+    var tmp_buffer: [c.PATH_MAX]u8 = undefined;
+    const tmp_len = try tmp.dir.realPath(testing.io, &tmp_buffer);
+    const tmp_path = tmp_buffer[0..tmp_len];
+    const executable = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/MacOS/davincid", .{tmp_path});
+    defer testing.allocator.free(executable);
+    const expected = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/Resources/shell/zsh", .{tmp_path});
+    defer testing.allocator.free(expected);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    const root = try zshIntegrationRootFromExecutable(arena.allocator(), executable);
+    try testing.expect(root != null);
+    try testing.expectEqualStrings(expected, root.?);
+
+    try tmp.dir.deleteFile(testing.io, "Contents/Resources/shell/zsh/davinci.zsh");
+    const incomplete = try zshIntegrationRootFromExecutable(arena.allocator(), executable);
+    try testing.expect(incomplete == null);
+}
+
+test "login shell: finds the bundled CLI beside the daemon" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "Contents/MacOS");
+    try tmp.dir.createDirPath(testing.io, "Contents/Resources/bin");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "Contents/MacOS/davincid", .data = "" });
+    {
+        const file = try tmp.dir.createFile(testing.io, "Contents/Resources/bin/davinci", .{
+            .permissions = .fromMode(0o755),
+        });
+        defer file.close(testing.io);
+        try file.writeStreamingAll(testing.io, "#!/bin/sh\n");
+    }
+    var tmp_buffer: [c.PATH_MAX]u8 = undefined;
+    const tmp_len = try tmp.dir.realPath(testing.io, &tmp_buffer);
+    const tmp_path = tmp_buffer[0..tmp_len];
+    const executable = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/MacOS/davincid", .{tmp_path});
+    defer testing.allocator.free(executable);
+    const expected = try std.fmt.allocPrint(testing.allocator, "{s}/Contents/Resources/bin/davinci", .{tmp_path});
+    defer testing.allocator.free(expected);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const cli = try cliPathFromExecutable(arena.allocator(), executable);
+    try testing.expect(cli != null);
+    try testing.expectEqualStrings(expected, cli.?);
+
+    // A worktree layout finds the sibling binary instead.
+    const sibling_dir = try std.fmt.allocPrint(arena.allocator(), "{s}/out/bin", .{tmp_path});
+    try tmp.dir.createDirPath(testing.io, "out/bin");
+    {
+        const file = try tmp.dir.createFile(testing.io, "out/bin/davinci", .{
+            .permissions = .fromMode(0o755),
+        });
+        defer file.close(testing.io);
+        try file.writeStreamingAll(testing.io, "#!/bin/sh\n");
+    }
+    const worktree_daemon = try std.fmt.allocPrint(arena.allocator(), "{s}/out/bin/davincid", .{tmp_path});
+    _ = sibling_dir;
+    const worktree_cli = try cliPathFromExecutable(arena.allocator(), worktree_daemon);
+    const expected_sibling = try std.fmt.allocPrint(arena.allocator(), "{s}/out/bin/davinci", .{tmp_path});
+    try testing.expect(worktree_cli != null);
+    try testing.expectEqualStrings(expected_sibling, worktree_cli.?);
+}
+
+test "login shell: exports DAVINCI_CLI and puts its directory first on PATH" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var options = test_options;
+    options.cli_path = "/Applications/daVinci.app/Contents/Resources/bin/davinci";
+    const launch = try prepare(arena.allocator(), test_account, options);
+    try testing.expect(hasEnv(launch.env, "DAVINCI_CLI=/Applications/daVinci.app/Contents/Resources/bin/davinci"));
+    try testing.expect(hasEnv(
+        launch.env,
+        "PATH=/Applications/daVinci.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    ));
+
+    options.cli_path = "relative/davinci";
+    try testing.expectError(error.InvalidArgument, prepare(arena.allocator(), test_account, options));
 }
 
 test "login shell: pass an absolute TMPDIR and drop a relative SSH agent socket" {
@@ -390,6 +623,35 @@ fn hasEnv(env: []const [:0]const u8, entry: []const u8) bool {
         if (std.mem.eql(u8, actual, entry)) return true;
     }
     return false;
+}
+
+test "login shell: an account record without a shell starts /bin/sh" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try testing.expectEqualStrings("/bin/sh", try accountShell(allocator, null));
+    try testing.expectEqualStrings("/bin/sh", try accountShell(allocator, ""));
+    try testing.expectEqualStrings("/bin/zsh", try accountShell(allocator, "/bin/zsh"));
+
+    var account = test_account;
+    account.shell = try accountShell(allocator, null);
+    const launch = try prepare(allocator, account, test_options);
+    try testing.expectEqualStrings("/bin/sh", launch.argv[4]);
+    try testing.expect(hasEnv(launch.env, "SHELL=/bin/sh"));
+
+    const direct = try prepareDirect(allocator, account, test_options);
+    try testing.expectEqualStrings("/bin/sh", direct.path.?);
+    try testing.expectEqualStrings("-sh", direct.argv[0]);
+    try testing.expect(hasEnv(direct.env, "SHELL=/bin/sh"));
+}
+
+test "login shell: the account shell is copied out of the record" {
+    var record = "/bin/zsh".*;
+    const shell = try accountShell(testing.allocator, &record);
+    defer testing.allocator.free(shell);
+    record[5] = 'X';
+    try testing.expectEqualStrings("/bin/zsh", shell);
 }
 
 test "login shell: the fallback starts the shell directly" {

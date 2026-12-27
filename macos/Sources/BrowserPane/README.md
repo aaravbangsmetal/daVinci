@@ -12,6 +12,11 @@ never loads a page; this target is linked only by the app.
   page, and restored from `BrowserPaneState`.
 - `WebKitBrowserPage` wraps one `WKWebView`. The view is created on first use,
   so layout, restore and a hidden pane do not start a web content process.
+- `BrowserProfileSelection` picks a stable persistent profile identifier or a
+  private, nonpersistent store. The selection is part of `BrowserPaneState`,
+  so split moves, layout restore and undo-close preserve the pane's identity.
+  Panes with the same profile identifier share website data; different IDs do
+  not. Changing the selection rebuilds the page in the selected store.
 - `BrowserAddress` converts typed text to a URL. HTTP(S) and `about:` are
   accepted; `file:`, `javascript:` and other schemes are rejected here.
 
@@ -50,9 +55,12 @@ never loads a page; this target is linked only by the app.
   `http://localhost` and `http://LOCALHOST:80` are one origin.
 - Loopback means `localhost`, any `.localhost` name, the whole `127.0.0.0/8`
   range and `::1`. Lookalike names such as `localhost.example.com` are remote.
-- A loopback URL reuses a browser pane already on that origin. Otherwise the
-  coordinator asks the workspace to split the terminal and load the page
-  beside it. Other URLs, files and mail go to the system default application.
+- With the default `OpenHereLinkPolicy.loopback`, only loopback URLs stay in
+  the app; with `.all` (`browser.openLinks = "all"`), any valid HTTP(S) URL
+  does. A matching URL reuses a browser pane already on that origin; otherwise
+  the coordinator asks the workspace to split the terminal and load the page
+  beside it. Files and non-web schemes always go to the system default
+  application, and a refused pane falls back to it.
 - The workspace supplies open panes and performs placement through
   `OpenHereHost`. The coordinator only decides; it never owns a pane.
 

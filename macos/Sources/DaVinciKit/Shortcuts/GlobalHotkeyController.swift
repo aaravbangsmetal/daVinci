@@ -7,6 +7,10 @@ import Carbon.HIToolbox
 /// public, needs no accessibility trust and leaves no event tap behind.
 @MainActor
 public final class GlobalHotkeyController {
+    /// The one controller the app registers hot keys through, so a second
+    /// Carbon handler cannot replace the first's callback.
+    public static let shared = GlobalHotkeyController()
+
     /// The four-character signature that marks our hot keys.
     private static let signature: OSType = 0x6461_5669
 
@@ -79,15 +83,17 @@ public final class GlobalHotkeyController {
 
     private func installHandler() {
         guard handler == nil else { return }
-        var spec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var specs = [
+            EventTypeSpec(
+                eventClass: OSType(kEventClassKeyboard),
+                eventKind: UInt32(kEventHotKeyPressed)
+            ),
+        ]
         InstallEventHandler(
             GetApplicationEventTarget(),
             Self.callback,
-            1,
-            &spec,
+            specs.count,
+            &specs,
             nil,
             &handler
         )
@@ -107,12 +113,11 @@ public final class GlobalHotkeyController {
         )
         guard status == noErr else { return OSStatus(eventNotHandledErr) }
         MainActor.assumeIsolated {
-            guard let controller = active,
-                  let action = controller.actionsByID[id.id]
-            else { return }
+            guard let controller = active else { return }
             // A Settings recorder owns the next chord; the system hot key
             // stays registered but does not fire while the recorder listens.
             guard !ShortcutRecordingSession.isActive else { return }
+            guard let action = controller.actionsByID[id.id] else { return }
             controller.onAction?(action)
         }
         return noErr

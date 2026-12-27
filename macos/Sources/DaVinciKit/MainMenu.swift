@@ -138,6 +138,14 @@ public enum MainMenuBuilder {
             #endif
         }
         #endif
+        addCommand(
+            to: menu,
+            title: "Agents Settings\u{2026}",
+            command: .agentsSettings,
+            shortcut: .agentsSettings,
+            symbol: "person.2.wave.2",
+            target: commandTarget
+        )
         menu.addItem(.separator())
 
         let hide = menu.addItem(

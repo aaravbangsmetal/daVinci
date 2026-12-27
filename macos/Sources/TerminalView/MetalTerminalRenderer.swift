@@ -67,7 +67,7 @@ public enum MetalTerminalShader {
     struct Uniforms {
         float2 viewport;
         float pixelScale;
-        float padding;
+        float coverageBias;
     };
 
     struct VertexOut {
@@ -101,7 +101,8 @@ public enum MetalTerminalShader {
     fragment float4 quad_fragment(
         VertexOut in [[stage_in]],
         texture2d<float> grayscale [[texture(0)]],
-        texture2d<float> colorPage [[texture(1)]]
+        texture2d<float> colorPage [[texture(1)]],
+        constant Uniforms &uniforms [[buffer(1)]]
     ) {
         if ((in.flags & 1u) == 0u) {
             return in.color;
@@ -119,6 +120,15 @@ public enum MetalTerminalShader {
         float alpha = nearest
             ? grayscale.sample(nearestSampler, in.uv).r
             : grayscale.sample(linearSampler, in.uv).r;
+        // `terminal.font.thickness`: the quadratic window fixes 0 and 1, so
+        // solid stems stay solid and holes stay clear while edges move.
+        if ((in.flags & 8u) == 0u) {
+            alpha = clamp(
+                alpha + uniforms.coverageBias * 4.0 * alpha * (1.0 - alpha),
+                0.0,
+                1.0
+            );
+        }
         return float4(in.color.rgb, in.color.a * alpha);
     }
     """
@@ -151,7 +161,7 @@ public final class MetalTerminalRenderer {
     private struct Uniforms {
         var viewport: SIMD2<Float>
         var pixelScale: Float
-        var padding: Float
+        var coverageBias: Float
     }
 
     /// Build a renderer with an atlas that rasterizes through CoreText. The
@@ -348,10 +358,13 @@ public final class MetalTerminalRenderer {
         var uniforms = Uniforms(
             viewport: SIMD2<Float>(Float(view.width), Float(view.height)),
             pixelScale: Float(scale),
-            padding: 0
+            coverageBias: TerminalFontThickness.bias(
+                for: planner.reference.font.thicknessPercent
+            )
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
 
         var start = 0
         let stride = MemoryLayout<GPUInstance>.stride

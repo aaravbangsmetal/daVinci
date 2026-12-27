@@ -72,16 +72,29 @@ rename. If a rights holder objects, rename rather than argue.
 
 ## Icon
 
-The app ships macOS's generic application icon. The owner chose that the app
-has no custom icon ([D39](decisions.md#d39--no-custom-app-icon)), which
-supersedes the icon part of D34. `scripts/bundle` writes no `CFBundleIconName`
-or `CFBundleIconFile` and copies no `Assets.car` or `.icns`, so the system
-draws the generic icon for the bundle. In-app uses of
-`NSApp.applicationIconImage` show the same generic icon.
+The app icon is the Option-key mark (`⌥`): a `#373737` glyph on a `#181818`
+tile in Apple's macOS app-icon grid. The mark is centred: left 22.3 %, right
+inset 22.3 %, top 26.1 % and bottom inset 26.1 % of the tile, with no
+gradient, glow or border beyond what the system adds.
+[D106](decisions.md#d106--the-option-key-mark-is-the-app-icon) records the
+artwork and supersedes the earlier logo artwork of
+[D101](decisions.md#d101--the-davinci-logo-is-the-app-icon), which replaced the
+generic icon of [D39](decisions.md#d39--no-custom-app-icon).
 
-There is no icon artwork in `brand/` or a separate icon pipeline. The site's
-wordmark and product illustration are inline SVG in `site/index.html`, so no
-image file is copied beside the page.
+`scripts/gen-app-icon` draws the mark with Core Graphics into
+`brand/AppIcon.icon` (an Icon Composer document), compiles that with `actool`
+into `brand/Assets.car` and `brand/AppIcon.icns` with every 1x and 2x size
+from 16 through 1024, and writes the site favicon. Regenerating needs Xcode 26
+or later for `actool` and `iconutil`; the generated files are committed, so
+`scripts/bundle` and CI need only the Command Line Tools.
+
+`scripts/bundle`, for release and development profiles alike, copies
+`Assets.car` and `AppIcon.icns` into `Contents/Resources` and writes
+`CFBundleIconName` and `CFBundleIconFile` as `AppIcon`. About, first run and
+Settings read `NSApp.applicationIconImage`, so they show the same icon. The
+site's wordmark and product illustration are inline SVG in `site/index.html`
+using `brand/daVinci-logo.svg`; `site/favicon.svg` with `site/favicon.png`
+carry the app icon instead.
 
 ## Site
 

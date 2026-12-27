@@ -3,6 +3,15 @@
 
 const std = @import("std");
 const c = std.c;
+
+/// `_NSGetExecutablePath` keeps returning the launch path after the file is
+/// removed, so a failed `access` means the program is gone.
+fn executableExists() bool {
+    var buffer: [c.PATH_MAX]u8 = undefined;
+    var size: u32 = buffer.len;
+    if (c._NSGetExecutablePath(&buffer, &size) != 0) return true;
+    return c.access(@ptrCast(&buffer), c.X_OK) == 0;
+}
 const limits = @import("protocol").limits;
 const protocol = @import("protocol");
 const model = @import("model");
@@ -72,6 +81,10 @@ pub const Spawned = union(enum) {
 pub const StopReason = union(enum) {
     signal: c_int,
     request,
+    /// This daemon's program file was deleted or replaced on disk, so it can
+    /// no longer start a pane. With no live pane it stops, and the next client
+    /// starts the installed daemon in its place.
+    executable_missing,
 };
 
 /// A control response must fit `limits.control_json_max`. JSON escaping can
@@ -265,6 +278,24 @@ pub const Service = struct {
             }
         }
         return count;
+    }
+
+    /// A pane that cannot start leaves the client with nothing to show. When
+    /// the cause is this daemon's own program having been deleted (a moved or
+    /// rebuilt install, or a removed build folder), keeping the daemon alive
+    /// only repeats the failure. With no open window it stops after replying, so
+    /// the client's reconnect starts a daemon that can spawn; with live panes it
+    /// keeps draining them (Rule 5) and says why new panes fail.
+    fn replySpawnFailed(self: *Service, entry: *Peer, request_id: u64) !void {
+        if (!executableExists()) {
+            // Closed panes held only for undo do not count: nobody sees them.
+            if (self.state.windows.items.len == 0 and self.stop_reason == null) {
+                self.stop_reason = .executable_missing;
+                return self.replyError(entry, request_id, "internal", "The background service was moved or deleted and is restarting. Try again.");
+            }
+            return self.replyError(entry, request_id, "internal", "The background service was moved or deleted. Quit daVinci's sessions and reopen it to start new panes.");
+        }
+        return self.replyError(entry, request_id, "internal", "The pane could not be started.");
     }
 
     pub fn paneCount(self: *const Service) usize {
@@ -697,12 +728,20 @@ pub const Service = struct {
                     attachment.dead = true;
                     return;
                 };
-                // Credit is consumed only when the owner actually queues the
-                // live bytes. A full window leaves the chunk in place until
-                // an acknowledgment arrives.
-                if (!live_stream.canSend(chunk.bytes.len)) return;
+                // Credit is consumed only when the owner actually queues live
+                // OUTPUT bytes. Resize frames advance the sequence and share
+                // the bookkeeping bound, but consume zero output credit.
+                const message_type: protocol.MessageType = switch (chunk.kind) {
+                    .output => .output,
+                    .resize => .resize,
+                };
+                const credited: u64 = switch (chunk.kind) {
+                    .output => chunk.bytes.len,
+                    .resize => 0,
+                };
+                if (!live_stream.canSend(credited)) return;
                 entry.connection.queue(self.allocator, .{
-                    .message_type = .output,
+                    .message_type = message_type,
                     .stream_id = attachment.attachment.stream_id,
                     .sequence = chunk.sequence,
                     .payload = chunk.bytes,
@@ -714,10 +753,9 @@ pub const Service = struct {
                     },
                 };
                 const sequence = chunk.sequence;
-                const length = chunk.bytes.len;
                 entry.live.pop(self.allocator, attachment.attachment.stream_id);
                 if (live_stream.opted_in) {
-                    live_stream.recordSendAt(self.allocator, sequence, length, peer.monotonicMs()) catch {
+                    live_stream.recordSendAt(self.allocator, sequence, credited, peer.monotonicMs()) catch {
                         attachment.dead = true;
                         return;
                     };
@@ -796,6 +834,7 @@ pub const Service = struct {
                 .@"pane.close" => try self.closePane(entry, request.request_id, call.params),
                 .@"pane.focus" => try self.focusPane(entry, request.request_id, call.params),
                 .@"pane.undo" => try self.undoClose(entry, request.request_id, call.params),
+                .@"pane.resize" => try self.resizePane(entry, request.request_id, call.params),
                 .@"pane.read" => try self.readPane(entry, request.request_id, call.params),
                 .@"pane.info" => try self.infoPane(entry, request.request_id, call.params),
                 .@"pane.send" => try self.sendPane(entry, request.request_id, call.params),
@@ -908,7 +947,7 @@ pub const Service = struct {
         const ids = self.state.id_generator.forRevision(3, self.state.revision);
 
         var spawned = self.spawnForPane(spec, ids[2]) catch
-            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+            return self.replySpawnFailed(entry, request_id);
         defer abortSpawned(spawned);
 
         _ = (try self.applyAction(entry, request_id, .{ .create_window = .{
@@ -949,7 +988,7 @@ pub const Service = struct {
         const ids = self.state.id_generator.forRevision(2, self.state.revision);
 
         var spawned = self.spawnForPane(spec, ids[1]) catch
-            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+            return self.replySpawnFailed(entry, request_id);
         defer abortSpawned(spawned);
 
         _ = (try self.applyAction(entry, request_id, .{ .new_tab = .{
@@ -1004,7 +1043,7 @@ pub const Service = struct {
         const ids = self.state.id_generator.forRevision(2, self.state.revision);
 
         var spawned = self.spawnForPane(spec, ids[1]) catch
-            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+            return self.replySpawnFailed(entry, request_id);
         defer abortSpawned(spawned);
 
         _ = (try self.applyAction(entry, request_id, .{ .new_tab = .{
@@ -1034,7 +1073,7 @@ pub const Service = struct {
         const ids = self.state.id_generator.forRevision(2, self.state.revision);
 
         var spawned = self.spawnForPane(spec, ids[1]) catch
-            return self.replyError(entry, request_id, "internal", "The pane could not be started.");
+            return self.replySpawnFailed(entry, request_id);
         defer abortSpawned(spawned);
 
         _ = (try self.applyAction(entry, request_id, .{ .split_pane = .{
@@ -1337,6 +1376,40 @@ pub const Service = struct {
                 }
             },
         }
+    }
+
+    fn resizePane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
+        const pane_id = jsonId(params, "pane_id") orelse
+            return self.replyError(entry, request_id, "invalid_params", "The pane ID is invalid.");
+        const view_size = jsonViewSize(params) orelse
+            return self.replyError(entry, request_id, "invalid_params", "The view size is invalid.");
+        view_size.validate() catch
+            return self.replyError(entry, request_id, "invalid_params", "The view size is invalid.");
+        const node = self.state.findPane(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (node.node.body.pane.content != .terminal)
+            return self.replyError(entry, request_id, "unsupported", "Only terminal panes can resize.");
+        const pane = self.findPaneById(pane_id) orelse
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+        if (pane.closed)
+            return self.replyError(entry, request_id, "not_found", "Pane not found.");
+
+        const size = view_size.terminalSize();
+        if (!std.meta.eql(pane.size, size)) {
+            if (pane.sequence() == std.math.maxInt(u64))
+                return self.replyError(entry, request_id, "limit_exceeded", "The pane sequence is exhausted.");
+            paneApplyViewSize(pane, size) catch |err| switch (err) {
+                error.InvalidSize => return self.replyError(entry, request_id, "invalid_params", "The view size is invalid."),
+                else => return self.replyError(entry, request_id, "internal", "The pane could not be resized."),
+            };
+            pane.publishResize(size) catch |err| switch (err) {
+                error.PaneClosed => return self.replyError(entry, request_id, "not_found", "Pane not found."),
+                error.SequenceExhausted => return self.replyError(entry, request_id, "limit_exceeded", "The pane sequence is exhausted."),
+                else => return self.replyError(entry, request_id, "internal", "The pane could not publish the resize."),
+            };
+        }
+        const Empty = struct {};
+        try self.replyResult(entry, request_id, Empty{});
     }
 
     fn attachPane(self: *Service, entry: *Peer, request_id: u64, params: protocol.control.Object) !void {
@@ -1704,8 +1777,10 @@ fn readThemeParams(params: std.json.ObjectMap) ?terminal.Theme {
     const scheme: terminal.ColorScheme = std.meta.stringToEnum(terminal.ColorScheme, scheme_text) orelse return null;
 
     const palette_value = params.get("palette") orelse return null;
-    if (palette_value != .array or palette_value.array.items.len != 16) return null;
-    var palette: [16]terminal.ThemeColor = undefined;
+    if (palette_value != .array) return null;
+    const count = palette_value.array.items.len;
+    if (count < terminal.Theme.min_palette_len or count > terminal.Theme.max_palette_len) return null;
+    var palette: [terminal.Theme.max_palette_len]terminal.ThemeColor = @splat(.{ .r = 0, .g = 0, .b = 0 });
     for (palette_value.array.items, 0..) |entry, index| {
         if (entry != .string) return null;
         palette[index] = parseThemeColor(entry.string) orelse return null;
@@ -1716,6 +1791,7 @@ fn readThemeParams(params: std.json.ObjectMap) ?terminal.Theme {
         .background = background,
         .cursor = cursor,
         .palette = palette,
+        .palette_len = @intCast(count),
         .scheme = scheme,
     };
 }
@@ -1734,13 +1810,15 @@ fn parseThemeColor(text: []const u8) ?terminal.ThemeColor {
 }
 
 fn themeFromRecord(record: persist.ThemeRecord) terminal.Theme {
-    var palette: [16]terminal.ThemeColor = undefined;
-    for (record.palette, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
+    var palette: [terminal.Theme.max_palette_len]terminal.ThemeColor = @splat(.{ .r = 0, .g = 0, .b = 0 });
+    const slice = record.paletteSlice();
+    for (slice, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
     return .{
         .foreground = .{ .r = record.foreground.r, .g = record.foreground.g, .b = record.foreground.b },
         .background = .{ .r = record.background.r, .g = record.background.g, .b = record.background.b },
         .cursor = .{ .r = record.cursor.r, .g = record.cursor.g, .b = record.cursor.b },
         .palette = palette,
+        .palette_len = @intCast(slice.len),
         .scheme = switch (record.scheme) {
             .light => .light,
             .dark => .dark,
@@ -1749,13 +1827,15 @@ fn themeFromRecord(record: persist.ThemeRecord) terminal.Theme {
 }
 
 fn themeRecord(value: terminal.Theme) persist.ThemeRecord {
-    var palette: [16]persist.ThemeColor = undefined;
-    for (value.palette, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
+    var palette: [persist.ThemeRecord.max_palette_len]persist.ThemeColor = @splat(.{ .r = 0, .g = 0, .b = 0 });
+    const slice = value.paletteSlice();
+    for (slice, 0..) |color, index| palette[index] = .{ .r = color.r, .g = color.g, .b = color.b };
     return .{
         .foreground = .{ .r = value.foreground.r, .g = value.foreground.g, .b = value.foreground.b },
         .background = .{ .r = value.background.r, .g = value.background.g, .b = value.background.b },
         .cursor = .{ .r = value.cursor.r, .g = value.cursor.g, .b = value.cursor.b },
         .palette = palette,
+        .palette_len = @intCast(slice.len),
         .scheme = switch (value.scheme) {
             .light => .light,
             .dark => .dark,
@@ -1965,13 +2045,40 @@ fn paneEncodeReadySnapshot(context: *anyopaque, allocator: std.mem.Allocator, ma
 fn onPaneOutput(context: *anyopaque, sequence: u64, event: panes.Event) bool {
     const attachment: *Attachment = @ptrCast(@alignCast(context));
     if (attachment.dead) return false;
-    const bytes = switch (event) {
-        .output => |value| value,
+    var resize_buffer: [8]u8 = undefined;
+    const kind: slow_clients.Kind = switch (event) {
+        .output => .output,
+        .resize => .resize,
     };
-    const result = attachment.live.append(
+    const bytes: []const u8 = switch (event) {
+        .output => |value| value,
+        .resize => |size| blk: {
+            const cell_w = std.math.cast(u16, size.cell_width_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            const cell_h = std.math.cast(u16, size.cell_height_px) orelse {
+                attachment.dead = true;
+                return false;
+            };
+            break :blk protocol.binary.encode(&resize_buffer, .{
+                .resize = .{
+                    .cols = size.grid.columns,
+                    .rows = size.grid.rows,
+                    .cell_w = cell_w,
+                    .cell_h = cell_h,
+                },
+            }) catch {
+                attachment.dead = true;
+                return false;
+            };
+        },
+    };
+    const result = attachment.live.appendKind(
         attachment.allocator,
         attachment.attachment.stream_id,
         sequence,
+        kind,
         bytes,
         peer.monotonicMs(),
     ) catch {
@@ -2792,6 +2899,182 @@ test "windowed attach records live output so its acknowledgment keeps the client
     try testing.expectEqual(@as(usize, 1), service.peerCount());
 }
 
+test "pane.resize updates a live pane without a new stream or snapshot" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-resize.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
+    const listener = try socket.Listener.open(home_path, 4);
+    var service = try testService(listener);
+    defer service.deinit();
+    const client = try openTestClient(&service, home_path);
+    defer _ = c.close(client);
+
+    var buffer: [8192]u8 = undefined;
+    var pane_id: [32]u8 = undefined;
+    {
+        const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+        defer parsed.deinit();
+        try copyId(parsed.value.object.get("result").?.object, "pane_id", &pane_id);
+    }
+
+    const attach_req = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":2,\"method\":\"pane.attach\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}},\"subscription\":{{\"initial_window_bytes\":65536,\"screen_only\":false,\"compression\":false}}}}}}", .{pane_id});
+    defer testing.allocator.free(attach_req);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = attach_req }));
+
+    var stream_id: u64 = 0;
+    var saw_end = false;
+    const attach_deadline = peer.monotonicMs() + 2_000;
+    while (!saw_end and peer.monotonicMs() < attach_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                stream_id = jsonU64(parsed.value.object.get("result").?.object, "stream_id").?;
+            },
+            .snapshot_end => saw_end = true,
+            else => {},
+        };
+    }
+    try testing.expect(saw_end);
+    try testing.expect(stream_id != 0);
+
+    const runtime = service.findPaneById(try model.Id.parseHex(&pane_id)).?;
+    try runtime.processOutput("before\n");
+    service.pumpAllAttachments();
+
+    const resize_req = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":3,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":100,\"rows\":30,\"cell_w\":9,\"cell_h\":18}}}}}}", .{pane_id});
+    defer testing.allocator.free(resize_req);
+    try writeAll(client, try protocol.encode(&buffer, .{ .message_type = .request, .payload = resize_req }));
+
+    var saw_result = false;
+    var saw_snapshot = false;
+    var saw_resize = false;
+    var resize_sequence: u64 = 0;
+    var last_sequence: u64 = 0;
+    var output_bytes: u64 = 0;
+    const resize_deadline = peer.monotonicMs() + 2_000;
+    while ((!saw_result or !saw_resize) and peer.monotonicMs() < resize_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .response => {
+                const parsed = try protocol.control.parseObject(testing.allocator, frame.payload);
+                defer parsed.deinit();
+                try testing.expectEqual(@as(u64, 3), jsonU64(parsed.value.object, "request_id").?);
+                try testing.expectEqual(@as(usize, 0), parsed.value.object.get("result").?.object.count());
+                saw_result = true;
+            },
+            .snapshot_begin, .snapshot_chunk, .snapshot_end => saw_snapshot = true,
+            .resize => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                const decoded = try protocol.binary.decode(.resize, frame.payload);
+                try testing.expectEqual(@as(u16, 100), decoded.resize.cols);
+                try testing.expectEqual(@as(u16, 30), decoded.resize.rows);
+                try testing.expectEqual(@as(u16, 9), decoded.resize.cell_w);
+                try testing.expectEqual(@as(u16, 18), decoded.resize.cell_h);
+                resize_sequence = frame.header.sequence;
+                last_sequence = frame.header.sequence;
+                saw_resize = true;
+            },
+            .output => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                last_sequence = frame.header.sequence;
+                output_bytes += frame.payload.len;
+            },
+            else => {},
+        };
+    }
+    try testing.expect(saw_result);
+    try testing.expect(!saw_snapshot);
+    try testing.expect(saw_resize);
+    try testing.expectEqual(@as(u16, 100), runtime.size.grid.columns);
+    try testing.expectEqual(@as(u16, 30), runtime.size.grid.rows);
+
+    try runtime.processOutput("after\n");
+    service.pumpAllAttachments();
+
+    const after_deadline = peer.monotonicMs() + 2_000;
+    while (last_sequence <= resize_sequence and peer.monotonicMs() < after_deadline) {
+        var frames: std.ArrayList(protocol.Frame) = .empty;
+        defer freeFrames(testing.allocator, &frames);
+        try service.step(&wait);
+        readFrames(&service, client, testing.allocator, &frames) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        for (frames.items) |frame| switch (frame.header.message_type) {
+            .snapshot_begin, .snapshot_chunk, .snapshot_end => saw_snapshot = true,
+            .output => {
+                try testing.expectEqual(stream_id, frame.header.stream_id);
+                last_sequence = frame.header.sequence;
+                output_bytes += frame.payload.len;
+            },
+            else => {},
+        };
+    }
+    try testing.expect(!saw_snapshot);
+    try testing.expect(last_sequence > resize_sequence);
+
+    // Resize consumes zero output credit, so acking the post-resize sequence
+    // with only output payload bytes must keep the connection open.
+    var ack_buffer: [16]u8 = undefined;
+    const ack = try protocol.binary.encode(&ack_buffer, .{ .output_ack = .{
+        .highest_sequence_applied = last_sequence,
+        .total_output_bytes_consumed = output_bytes,
+    } });
+    try writeAll(client, try protocol.encode(&buffer, .{
+        .message_type = .output_ack,
+        .stream_id = stream_id,
+        .payload = ack,
+    }));
+    try service.step(&wait);
+    try testing.expectEqual(@as(usize, 1), service.peerCount());
+
+    // Error paths: unknown pane, out-of-range size, and browser pane.
+    {
+        const bad_pane = try callControl(&service, client, &buffer, "{\"request_id\":4,\"method\":\"pane.resize\",\"params\":{\"pane_id\":\"11111111111111111111111111111111\",\"view_size\":{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}");
+        defer bad_pane.deinit();
+        try expectResultCode(bad_pane, "not_found");
+    }
+    {
+        const bad_size = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":5,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":1,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{pane_id});
+        defer testing.allocator.free(bad_size);
+        const parsed = try callControl(&service, client, &buffer, bad_size);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "invalid_params");
+    }
+    {
+        const split_browser = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":6,\"method\":\"pane.split\",\"params\":{{\"pane_id\":\"{s}\",\"direction\":\"right\",\"new_pane\":{{\"kind\":\"browser\",\"url\":\"https://example.com\"}}}}}}", .{pane_id});
+        defer testing.allocator.free(split_browser);
+        const created = try callControl(&service, client, &buffer, split_browser);
+        defer created.deinit();
+        var browser_id: [32]u8 = undefined;
+        try copyId(created.value.object.get("result").?.object, "pane_id", &browser_id);
+        const browser_resize = try std.fmt.allocPrint(testing.allocator, "{{\"request_id\":7,\"method\":\"pane.resize\",\"params\":{{\"pane_id\":\"{s}\",\"view_size\":{{\"cols\":80,\"rows\":24,\"cell_w\":8,\"cell_h\":16}}}}}}", .{browser_id});
+        defer testing.allocator.free(browser_resize);
+        const parsed = try callControl(&service, client, &buffer, browser_resize);
+        defer parsed.deinit();
+        try expectResultCode(parsed, "unsupported");
+    }
+}
+
 test "service routes PTY output through the pane authority and replies" {
     var home: [64:0]u8 = undefined;
     const template = "/private/tmp/davinci-pane-service.XXXXXX";
@@ -2893,11 +3176,11 @@ fn waitForScreen(service: *Service, pane: *panes.Pane, needle: []const u8) !void
     return error.Timeout;
 }
 
-const test_theme: terminal.Theme = .{
-    .foreground = .{ .r = 0xE6, .g = 0xE9, .b = 0xEC },
-    .background = .{ .r = 0x1C, .g = 0x1C, .b = 0x1C },
-    .cursor = .{ .r = 0x7F, .g = 0xD1, .b = 0xC1 },
-    .palette = .{
+const test_theme: terminal.Theme = terminal.Theme.initAnsi(
+    .{ .r = 0xE6, .g = 0xE9, .b = 0xEC },
+    .{ .r = 0x1C, .g = 0x1C, .b = 0x1C },
+    .{ .r = 0x7F, .g = 0xD1, .b = 0xC1 },
+    .{
         .{ .r = 0x01, .g = 0x02, .b = 0x03 },
         .{ .r = 0x11, .g = 0x12, .b = 0x13 },
         .{ .r = 0x21, .g = 0x22, .b = 0x23 },
@@ -2915,8 +3198,8 @@ const test_theme: terminal.Theme = .{
         .{ .r = 0xE1, .g = 0xE2, .b = 0xE3 },
         .{ .r = 0xF1, .g = 0xF2, .b = 0xF3 },
     },
-    .scheme = .dark,
-};
+    .dark,
+);
 
 const theme_request = "{\"request_id\":20,\"method\":\"theme.set\",\"params\":{\"foreground\":\"#e6e9ec\",\"background\":\"#1c1c1c\",\"cursor\":\"#7fd1c1\",\"palette\":[\"#010203\",\"#111213\",\"#212223\",\"#313233\",\"#414243\",\"#515253\",\"#616263\",\"#717273\",\"#818283\",\"#919293\",\"#a1a2a3\",\"#b1b2b3\",\"#c1c2c3\",\"#d1d2d3\",\"#e1e2e3\",\"#f1f2f3\"],\"scheme\":\"dark\"}}";
 
@@ -3436,6 +3719,33 @@ test "a persisted theme answers a pane created before any client connects" {
 test "CLIPBOARD frames reach only the active opted-in peer and never a non-opted-in mirror" {
     var home: [64:0]u8 = undefined;
     const template = "/private/tmp/davinci-clipboard.XXXXXX";
+fn buildThemeRequest(allocator: std.mem.Allocator, request_id: u64, count: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var head_buf: [256]u8 = undefined;
+    const head = try std.fmt.bufPrint(
+        &head_buf,
+        "{{\"request_id\":{d},\"method\":\"theme.set\",\"params\":{{\"foreground\":\"#e6e9ec\",\"background\":\"#1c1c1c\",\"cursor\":\"#7fd1c1\",\"palette\":[",
+        .{request_id},
+    );
+    try out.appendSlice(allocator, head);
+    for (0..count) |i| {
+        if (i != 0) try out.append(allocator, ',');
+        const color = switch (i) {
+            16 => "\"#123456\"",
+            232 => "\"#deadbe\"",
+            255 => "\"#cafe42\"",
+            else => "\"#010203\"",
+        };
+        try out.appendSlice(allocator, color);
+    }
+    try out.appendSlice(allocator, "],\"scheme\":\"dark\"}}");
+    return out.toOwnedSlice(allocator);
+}
+
+test "theme.set accepts 256 palette entries, answers OSC 4 for 16-255, persists and rejects invalid counts" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-theme256.XXXXXX";
     @memcpy(home[0..template.len], template);
     home[template.len] = 0;
     const made = mkdtemp(&home) orelse return error.TempDirectory;
@@ -3618,4 +3928,67 @@ test "CLIPBOARD frames reach only the active opted-in peer and never a non-opted
         }
     }
     try testing.expect(saw_clipboard);
+    {
+        const listener = try socket.Listener.open(home_path, 4);
+        const state_fd = try openStateDir(home_path);
+        defer _ = c.close(state_fd);
+        var spawner: MultiDeviceSpawn = .{};
+        defer spawner.deinit();
+        var service = try Service.init(testing.allocator, listener, .{
+            .daemon_id = @splat(5),
+            .spawn = .{ .context = &spawner, .run = MultiDeviceSpawn.run },
+            .theme_store = persist.ThemeStore.init(state_fd),
+        });
+        defer service.deinit();
+        const client = try openTestClient(&service, home_path);
+        defer _ = c.close(client);
+
+        var buffer: [8192]u8 = undefined;
+        {
+            const parsed = try callControl(&service, client, &buffer, "{\"request_id\":1,\"method\":\"window.create\",\"params\":{}}");
+            defer parsed.deinit();
+            try testing.expect(parsed.value.object.get("result") != null);
+        }
+        try rawDescriptor(spawner.slaves[0]);
+
+        const req_256 = try buildThemeRequest(testing.allocator, 20, 256);
+        defer testing.allocator.free(req_256);
+        {
+            const declared = try callControl(&service, client, &buffer, req_256);
+            defer declared.deinit();
+            try testing.expect(declared.value.object.get("result") != null);
+        }
+
+        try expectSlaveReply(&service, spawner.slaves[0], "\x1b]4;16;?\x1b\\", "\x1b]4;16;rgb:1212/3434/5656\x1b\\");
+        try expectSlaveReply(&service, spawner.slaves[0], "\x1b]4;232;?\x1b\\", "\x1b]4;232;rgb:dede/adad/bebe\x1b\\");
+        try expectSlaveReply(&service, spawner.slaves[0], "\x1b]4;255;?\x1b\\", "\x1b]4;255;rgb:caca/fefe/4242\x1b\\");
+
+        // Invalid lengths (15 and 257) return invalid_params and leave the active 256-entry theme intact.
+        for ([_]usize{ 15, 257 }, 0..) |bad_len, idx| {
+            const bad_req = try buildThemeRequest(testing.allocator, 30 + idx, bad_len);
+            defer testing.allocator.free(bad_req);
+            const rejected = try callControl(&service, client, &buffer, bad_req);
+            defer rejected.deinit();
+            try expectResultCode(rejected, "invalid_params");
+        }
+        try expectSlaveReply(&service, spawner.slaves[0], "\x1b]4;232;?\x1b\\", "\x1b]4;232;rgb:dede/adad/bebe\x1b\\");
+    }
+
+    // Restarting the daemon restores all 256 palette entries before any client connects.
+    const listener = try socket.Listener.open(home_path, 4);
+    const state_fd = try openStateDir(home_path);
+    defer _ = c.close(state_fd);
+    var service = try Service.init(testing.allocator, listener, .{
+        .daemon_id = @splat(6),
+        .theme_store = persist.ThemeStore.init(state_fd),
+    });
+    defer service.deinit();
+    try testing.expectEqual(ThemeLoad.loaded, service.themeLoad());
+
+    const opened = try pty.Pty.openWithSlave(.{ .cols = 80, .rows = 24 }, null);
+    defer _ = c.close(opened.slave);
+    try rawDescriptor(opened.slave);
+    _ = try service.adoptDevicePane(model.Id.fromInt(0x78), opened.pty);
+    try expectSlaveReply(&service, opened.slave, "\x1b]4;232;?\x1b\\", "\x1b]4;232;rgb:dede/adad/bebe\x1b\\");
+    try expectSlaveReply(&service, opened.slave, "\x1b]4;255;?\x1b\\", "\x1b]4;255;rgb:caca/fefe/4242\x1b\\");
 }

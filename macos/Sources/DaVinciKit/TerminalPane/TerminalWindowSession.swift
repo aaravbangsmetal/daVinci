@@ -59,10 +59,11 @@ public enum TerminalDaemonLocator {
         return nil
     }
 
-    /// Starts the daemon and waits briefly for its socket. The daemon owns the
-    /// child process; this app never waits for it after launch.
+    /// Starts the daemon unless one answers at `path`, then waits briefly for
+    /// it to listen. The daemon owns the child process; this app never waits
+    /// for it after launch.
     public static func ensureDaemon(at path: String) throws {
-        if FileManager.default.fileExists(atPath: path) { return }
+        guard shouldStartDaemon(after: probe(path)) else { return }
         guard let executable = daemonExecutable() else { throw LocatorError.daemonMissing }
 
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -86,12 +87,63 @@ public enum TerminalDaemonLocator {
         )
         try process.run()
 
+        // A stale socket file stays until the new daemon replaces it, so only
+        // an accepted connection means the daemon is ready.
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return }
+            if probe(path) == .listening { return }
             usleep(50_000)
         }
         throw LocatorError.startTimeout
+    }
+
+    /// What a connection attempt to the daemon socket found.
+    enum SocketProbe: Equatable, Sendable {
+        case listening
+        case missing
+        /// The file exists but nothing accepts on it: a daemon that exited
+        /// without removing its socket left it behind.
+        case stale
+        /// Any other failure, such as a path too long for a socket address or
+        /// a file the app may not open.
+        case unreachable
+    }
+
+    /// A missing or stale socket needs a daemon. A new daemon takes the
+    /// runtime lock and replaces a stale socket itself, the same way
+    /// `davincid bridge` starts one. Any other failure is left for the
+    /// client's own connect to report.
+    static func shouldStartDaemon(after probe: SocketProbe) -> Bool {
+        switch probe {
+        case .missing, .stale: true
+        case .listening, .unreachable: false
+        }
+    }
+
+    /// Connects to `path` once and closes the connection straight away.
+    static func probe(_ path: String) -> SocketProbe {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard !bytes.isEmpty, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            return .unreachable
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return .unreachable }
+        defer { close(fd) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        if result == 0 { return .listening }
+        switch errno {
+        case ENOENT: return .missing
+        case ECONNREFUSED: return .stale
+        default: return .unreachable
+        }
     }
 
     /// The daemon's environment reaches every pane, so it must not carry the
@@ -162,7 +214,6 @@ public final class TerminalWindowSession: NSObject {
 
     public let containerView = NSView(frame: .zero)
     public let contentView: NSView = PaneContentView(frame: .zero)
-    public let firstRunView = FirstRunView()
     public let paneView: TerminalPaneView
     public let client: DavinciClient
     public let endpoint: Endpoint
@@ -259,6 +310,7 @@ public final class TerminalWindowSession: NSObject {
     /// A faster timer for panes whose program reports progress.
     private var paneProgressTimer: Timer?
     private var paneInfoInFlight = false
+    private var layoutCheckInFlight = false
     private let programNamer = PaneProgramNamer()
     /// False once the daemon answers `unsupported`, so an older daemon is
     /// asked only once.
@@ -272,6 +324,10 @@ public final class TerminalWindowSession: NSObject {
     /// True after the daemon connection first reached ready, so a later drop
     /// is a change of state rather than the first attempt.
     private var didSeeConnected = false
+    /// A daemon whose program was deleted stops when asked for a pane, and
+    /// the next start launches the installed one. One quiet retry covers that
+    /// hand-over, so the person sees a pane instead of a failure toast.
+    private var retriedPaneCreation = false
 
     public init(
         endpoint: Endpoint = .local,
@@ -289,7 +345,6 @@ public final class TerminalWindowSession: NSObject {
 
         contentView.autoresizingMask = [.width, .height]
         containerView.addSubview(contentView)
-        containerView.addSubview(firstRunView)
         paneView.frame = contentView.bounds
         paneView.autoresizingMask = [.width, .height]
         // A pane is only shown inside a workspace card. Until the first
@@ -297,7 +352,6 @@ public final class TerminalWindowSession: NSObject {
         // terminal can flash with a smaller inset than the pane gap.
         paneView.isHidden = true
         contentView.addSubview(paneView)
-        firstRunView.isHidden = true
 
         client.setWakeHandler { [weak self] in
             self?.refreshAll()
@@ -331,13 +385,12 @@ public final class TerminalWindowSession: NSObject {
 
     public func attach(to window: NSWindow) {
         self.window = window
+        AgentWindowRegistry.shared.register(session: self, window: window)
         containerView.autoresizingMask = [.width, .height]
         window.contentView = containerView
         let bounds = containerView.bounds
-        for child in [contentView, firstRunView] {
-            child.frame = bounds
-            child.autoresizingMask = [.width, .height]
-        }
+        contentView.frame = bounds
+        contentView.autoresizingMask = [.width, .height]
         containerView.layoutSubtreeIfNeeded()
         window.layoutIfNeeded()
         applyWindowBase()
@@ -356,13 +409,6 @@ public final class TerminalWindowSession: NSObject {
         for workspace in tabWorkspaces.values {
             workspace.view.windowButtonsFrame = chrome?.buttonsFrame(in: workspace.view)
         }
-    }
-
-    /// Show the first-run explanation instead of connecting straight away. The
-    /// one button starts a shell; it is the only choice on a cold launch.
-    public func showFirstRun(onStart: @escaping () -> Void) {
-        firstRunView.onStart = onStart
-        firstRunView.show()
     }
 
     /// Reachable from a test hook and from a remote connection failure. The
@@ -474,8 +520,9 @@ public final class TerminalWindowSession: NSObject {
         syncTheme()
     }
 
-    /// The window base is the behind-window material in the workspace, so the
-    /// window itself stays clear even when the app applies a theme colour.
+    /// The window stays clear so the workspace's behind-window material can
+    /// blur the desktop; the opaque `Surface.window` base is laid over that
+    /// material inside the workspace.
     private func applyWindowBase() {
         guard let window else { return }
         window.isOpaque = false
@@ -555,8 +602,12 @@ public final class TerminalWindowSession: NSObject {
                 weight: config.terminalFontWeight,
                 face: config.terminalFontStyle,
                 lineHeightPercent: config.terminalFontLineHeight,
+                thicknessPercent: config.terminalFontThickness,
                 theme: dark ? .dark : .light
             )
+            var palette = view.surface.renderer.palette
+            palette.adaptiveGreys = config.adaptiveGreys
+            view.surface.apply(palette)
         } else {
             view.apply(theme: dark ? .dark : .light)
         }
@@ -574,7 +625,6 @@ public final class TerminalWindowSession: NSObject {
     public func start() {
         guard !started else { return }
         started = true
-        firstRunView.hide()
         scheduleConnectingToast()
         let client = self.client
         let endpoint = self.endpoint
@@ -606,6 +656,7 @@ public final class TerminalWindowSession: NSObject {
         cancelConnectingToast()
         switch result {
         case let .ready(layout):
+            retriedPaneCreation = false
             let reattached = didSeeConnected
             isReady = true
             didSeeConnected = true
@@ -625,6 +676,13 @@ public final class TerminalWindowSession: NSObject {
             syncTheme(force: true)
             onConnectionStateChange?(.connected)
         case let .failure(failure):
+            if case .invalidLayout = failure, case .local = endpoint, !retriedPaneCreation {
+                retriedPaneCreation = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.start()
+                }
+                return
+            }
             let presented = failure.terminalFailure
             FileHandle.standardError.write(
                 Data("daVinci: terminal setup failed: \(presented.title) — \(presented.detail)\n".utf8)
@@ -869,7 +927,103 @@ public final class TerminalWindowSession: NSObject {
             reloadFromDaemon()
             return
         }
+        if failure.code == "not_found" {
+            followDaemonLayout()
+            return
+        }
         showError(title: failure.title, detail: failure.detail)
+    }
+
+    /// The daemon sends no layout events. Another client's close (the CLI, an
+    /// agent, a script) would otherwise leave panes here that the daemon no
+    /// longer has, and acting on one fails with not_found. A changed revision
+    /// reads the listing and drops only what is gone, so the split tree of
+    /// what remains is kept.
+    private func followDaemonLayout() {
+        guard isReady, !layoutCheckInFlight, daemonWindowID != nil else { return }
+        layoutCheckInFlight = true
+        let client = self.client
+        let known = daemonRevision
+        controlQueue.async { [weak self] in
+            var list: [String: Any]?
+            if let status = try? client.request(method: "server.status", timeout: 2),
+               let revision = (status["revision"] as? NSNumber)?.uint64Value,
+               revision != known
+            {
+                list = try? client.request(method: "window.list", timeout: 2)
+            }
+            Task { @MainActor in
+                self?.layoutCheckInFlight = false
+                if let list { self?.applyOutsideChanges(list) }
+            }
+        }
+    }
+
+    private func applyOutsideChanges(_ list: [String: Any]) {
+        guard let windowID = daemonWindowID else { return }
+        let revision = (list["revision"] as? NSNumber)?.uint64Value ?? 0
+        // A listing no newer than a result this window already applied says nothing new.
+        guard revision > daemonRevision else { return }
+        daemonRevision = revision
+        let shown = tabs.map { tab in
+            (
+                tabID: tab.daemonTabID,
+                paneIDs: tabWorkspaces[tab.daemonTabID]?.view.splitLayout.paneIDs.map(\.description)
+                    ?? tab.paneIDs
+            )
+        }
+        let gone = DaemonLayoutChanges(windowList: list, windowID: windowID, shown: shown)
+        guard !gone.isEmpty else { return }
+        let selectedTabID = currentTab?.daemonTabID
+        if !gone.windowGone {
+            for paneID in gone.paneIDs {
+                dropPane(paneID)
+            }
+            for tabID in gone.tabIDs {
+                removeWorkspace(tabID)
+                tabs.removeAll { $0.daemonTabID == tabID }
+            }
+        }
+        if gone.windowGone || (tabs.isEmpty && !gone.hasAdditions) {
+            for tab in tabs {
+                removeWorkspace(tab.daemonTabID)
+            }
+            tabs.removeAll()
+            daemonWindowID = nil
+            selectedTabIndex = 0
+            updateWindowTitle()
+            notifyUpdate()
+            closeEmptyWindow()
+            return
+        }
+        selectedTabIndex = selectedTabID.flatMap { id in
+            tabs.firstIndex { $0.daemonTabID == id }
+        } ?? max(0, min(selectedTabIndex, tabs.count - 1))
+        // A pane another client added has no place in this window's tree, so
+        // only a tab that gained one is rebuilt from the listing.
+        if gone.hasAdditions,
+           let layout = DaemonTabLayout.parse(windowList: list, preferredPaneID: selectedPaneID),
+           layout.windowID == windowID
+        {
+            applyLayout(layout, selectLast: false)
+            return
+        }
+        dismissControlFailure()
+        showSelectedTab(focus: window?.isKeyWindow == true)
+        notifyUpdate()
+    }
+
+    private func dropPane(_ paneID: String) {
+        guard let pane = WorkspaceID(paneID),
+              let index = tabs.firstIndex(where: {
+                  tabWorkspaces[$0.daemonTabID]?.view.splitLayout.contains(pane) == true
+              }),
+              let workspace = tabWorkspaces[tabs[index].daemonTabID]
+        else { return }
+        try? workspace.view.closePane(pane)
+        detachView(paneID: paneID)
+        tabs[index].paneIDs.removeAll { $0 == paneID }
+        workspace.view.flushResizes()
     }
 
     private func reloadFromDaemon() {
@@ -1048,6 +1202,9 @@ public final class TerminalWindowSession: NSObject {
                         revision: revision
                     )
                 }
+            } catch let DavinciClientError.daemon(code, _) where code == "not_found" {
+                // Another client already closed it; catch up instead of reporting.
+                Task { @MainActor in self?.followDaemonLayout() }
             } catch {
                 Task { @MainActor in
                     self?.reportControlFailure("The pane could not be closed", error: error)
@@ -1205,7 +1362,11 @@ public final class TerminalWindowSession: NSObject {
     }
 
     @objc private func shortcutFired(_ notification: Notification) {
-        guard window?.isKeyWindow == true,
+        // An agent invoke addresses one session explicitly; a keyboard chord
+        // applies only to the key window.
+        let agentTarget = notification.userInfo?["agentTarget"] as? ObjectIdentifier
+        if let agentTarget, agentTarget != ObjectIdentifier(self) { return }
+        guard window?.isKeyWindow == true || agentTarget != nil,
               let action = notification.object as? ShortcutAction
         else { return }
         switch action {
@@ -1261,7 +1422,9 @@ public final class TerminalWindowSession: NSObject {
     }
 
     @objc private func menuCommandFired(_ notification: Notification) {
-        guard window?.isKeyWindow == true,
+        let agentTarget = notification.userInfo?["agentTarget"] as? ObjectIdentifier
+        if let agentTarget, agentTarget != ObjectIdentifier(self) { return }
+        guard window?.isKeyWindow == true || agentTarget != nil,
               let raw = notification.object as? String,
               let command = MenuCommand(rawValue: raw),
               let workspace = selectedWorkspaceView
@@ -1317,6 +1480,15 @@ public final class TerminalWindowSession: NSObject {
     /// so background tabs keep their mirrors without paying for a layout pass.
     private func workspace(for tab: TerminalTab) -> TabSplitWorkspace? {
         if let existing = tabWorkspaces[tab.daemonTabID] {
+            if existing.view.splitLayout.paneIDs.map(\.description) != tab.paneIDs,
+               let layout = Self.makeLayout(paneIDs: tab.paneIDs)
+            {
+                existing.view.setLayout(layout)
+                for paneID in tab.paneIDs where paneViews[paneID] == nil {
+                    _ = ensurePaneView(paneID, in: existing)
+                }
+                existing.view.flushResizes()
+            }
             return existing
         }
         guard let layout = Self.makeLayout(paneIDs: tab.paneIDs) else { return nil }
@@ -1649,7 +1821,10 @@ public final class TerminalWindowSession: NSObject {
             ? DesignTokens.Poll.paneInfoLocal
             : DesignTokens.Poll.paneInfoRemote
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshPaneInfo() }
+            MainActor.assumeIsolated {
+                self?.followDaemonLayout()
+                self?.refreshPaneInfo()
+            }
         }
         timer.tolerance = interval * 0.3
         RunLoop.main.add(timer, forMode: .common)
@@ -1910,9 +2085,12 @@ public final class TerminalWindowSession: NSObject {
                 if case .status(DAVINCI_NOT_CONNECTED.rawValue) = error {
                     // A retry reuses the SSH connection the client already owns.
                 } else {
-                    return .failure(.unreachable(describeRemote(error)))
+                    return .failure(.unreachable(describeRemote(error, diagnostic: client.remoteDiagnostic())))
                 }
             } catch {
+                if let diagnostic = client.remoteDiagnostic(), !diagnostic.text.isEmpty {
+                    return .failure(.unreachable(diagnostic.text))
+                }
                 return .failure(.unreachable("The SSH transport could not start."))
             }
         }
@@ -1922,13 +2100,18 @@ public final class TerminalWindowSession: NSObject {
             do {
                 list = try client.request(method: "window.list")
             } catch let error as DavinciClientError {
-                if isRemote { return .failure(.unreachable(describeRemote(error))) }
+                if isRemote {
+                    return .failure(.unreachable(describeRemote(error, diagnostic: client.remoteDiagnostic())))
+                }
                 if case let .daemon(code, _) = error, code == "unsupported" {
                     return .failure(.unsupported(describe(error)))
                 }
                 return .failure(.daemon(describe(error)))
             } catch {
                 if isRemote {
+                    if let diagnostic = client.remoteDiagnostic(), !diagnostic.text.isEmpty {
+                        return .failure(.unreachable(diagnostic.text))
+                    }
                     return .failure(.unreachable("The machine did not answer the daemon request."))
                 }
                 return .failure(.daemon("The daemon did not answer window.list."))
@@ -2030,10 +2213,16 @@ public final class TerminalWindowSession: NSObject {
         }
     }
 
-    /// Remote failures name the cause without repeating the host, which is
-    /// already in the window title. The transport keeps host-key and auth
-    /// details; the window only needs to say what to check.
-    nonisolated private static func describeRemote(_ error: DavinciClientError) -> String {
+    /// Remote failures prefer the sanitized SSH stderr diagnostic when one was
+    /// captured, and fall back to status sentences otherwise. The host name is
+    /// omitted because the window title or toast already carries it.
+    nonisolated private static func describeRemote(
+        _ error: DavinciClientError,
+        diagnostic: RemoteDiagnostic? = nil
+    ) -> String {
+        if let diagnostic, !diagnostic.text.isEmpty {
+            return diagnostic.text
+        }
         switch error {
         case .status(DAVINCI_INVALID_ARGUMENT.rawValue):
             return "The machine name is not a valid SSH destination."
@@ -2210,5 +2399,76 @@ private final class PaneContentView: NSView {
         for subview in subviews {
             subview.frame = bounds
         }
+    }
+}
+
+// MARK: - Agent calls (P19.2 / P19.8)
+
+public extension TerminalWindowSession {
+    /// Reload the mirror after an agent changed the daemon directly.
+    func agentReload() { reloadFromDaemon() }
+
+    /// Run one daemon control request off the main thread on the serial
+    /// control queue and return its result as UTF-8 JSON data.
+    func agentRequest(method: String, paramsJSON: Data) async throws -> Data {
+        let client = self.client
+        return try await withCheckedThrowingContinuation { continuation in
+            controlQueue.async {
+                do {
+                    let params =
+                        paramsJSON.isEmpty
+                        ? [:]
+                        : ((try JSONSerialization.jsonObject(with: paramsJSON) as? [String: Any]) ?? [:])
+                    let result = try client.request(method: method, params: params)
+                    continuation.resume(returning: try JSONSerialization.data(withJSONObject: result))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// The daemon window ID this app window mirrors, once known.
+    var agentWindowID: String? { daemonWindowID }
+
+    /// The zoomed pane, when the selected tab is showing one pane alone.
+    var agentZoomedPaneID: String? {
+        guard let workspace = selectedWorkspaceView, workspace.splitLayout.zoomed else {
+            return nil
+        }
+        return selectedPaneID
+    }
+
+    /// Whether this session shows `paneID` in one of its tabs.
+    func ownsAgentPane(_ paneID: String) -> Bool {
+        tabs.contains { $0.paneIDs.contains(paneID) }
+    }
+
+    /// Live title, directory and program for one pane. Never terminal text.
+    func agentPaneDetails(paneID: String) -> AgentPaneDetails? {
+        guard let tab = tabs.first(where: { $0.paneIDs.contains(paneID) }) else { return nil }
+        let header = paneHeader(tabID: tab.daemonTabID, paneID: paneID)
+        let info = paneInfo[paneID]
+        let program = info.flatMap {
+            programNamer.displayName(for: $0, readsFiles: endpoint == .local)
+        }
+        return AgentPaneDetails(
+            title: header.title,
+            cwd: info?.cwd ?? tab.tab.title.directory,
+            program: program
+        )
+    }
+
+    /// The pane kind the daemon model reports. The app's terminal panes are
+    /// the ones this session mirrors.
+    func agentPaneKind(paneID: String) -> String {
+        ownsAgentPane(paneID) ? "terminal" : "browser"
+    }
+
+    /// The program running in a pane's foreground, when the poll has an
+    /// answer. Used by consent to name a destructive target.
+    func agentProgramName(paneID: String) -> String? {
+        guard let info = paneInfo[paneID] else { return nil }
+        return programNamer.displayName(for: info, readsFiles: endpoint == .local)
     }
 }
