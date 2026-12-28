@@ -664,7 +664,20 @@ test "environment.set accepts a bounded table of distinct, unreserved names" {
     defer gpa.free(long_value);
     try expectRequest("environment.set", long_value, false);
 
-    // Each value fits on its own; together they pass the total.
+    // V0...V7 each have a two-byte name. Eight values of 4094 bytes
+    // put the decoded name/value total exactly at 32 KiB.
+    const exact_total = try buildEnvironmentParams(gpa, 8, limits.environment_value_max - 2);
+    defer gpa.free(exact_total);
+    try expectRequest("environment.set", exact_total, true);
+
+    // Add one byte to only the final value, before the closing quote.
+    // Every individual value still fits; only the aggregate exceeds the limit.
+    const value_end = exact_total.len - 4;
+    const one_over = try std.mem.concat(gpa, u8, &.{ exact_total[0..value_end], "x", exact_total[value_end..] });
+    defer gpa.free(one_over);
+    try expectRequest("environment.set", one_over, false);
+
+    // Each value fits on its own; together they exceed the total.
     const entries = limits.environment_bytes_max / limits.environment_value_max + 1;
     const too_large = try buildEnvironmentParams(gpa, entries, limits.environment_value_max);
     defer gpa.free(too_large);
