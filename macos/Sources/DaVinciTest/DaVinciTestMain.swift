@@ -165,6 +165,7 @@ struct DaVinciTestMain {
         AgentCommandsChecks.run(check)
         McpChecks.run(check)
         AgentsChecks.run(check)
+        WorktreeReviewChecks.run(check)
         SetupChecks.run(check)
         ConsentChecks.run(check)
         AgentParityChecks.run(check)

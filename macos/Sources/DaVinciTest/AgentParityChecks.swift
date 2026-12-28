@@ -9,6 +9,7 @@ import Foundation
 enum AgentParityChecks {
     static func run(_ check: (String, Bool) -> Void) {
         catalogChecks(check)
+        paneKindChecks(check)
         mcpChecks(check)
         AgentFocusEventBridge.shared.stop()
         AppEndpoint.stop()
@@ -111,6 +112,23 @@ enum AgentParityChecks {
         )
     }
 
+    // MARK: - pane kinds
+
+    /// P28.3: every pane kind has `pane.read` and `pane.act` on the app endpoint
+    /// and a path through `davinci_pane` in MCP. `AgentPaneKind.init(workspace:)`
+    /// switches exhaustively over `WorkspacePaneKind`, so a new pane kind fails
+    /// to compile until it is added here and to the MCP kind enum.
+    private static func paneKindChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "agent parity: every pane kind has pane.read and pane.act handlers",
+            AgentPaneAgents.everyKindHasHandler
+        )
+        check(
+            "agent parity: pane.read and pane.act are registered app methods",
+            AgentRouter.shared.handles("pane.read") && AgentRouter.shared.handles("pane.act")
+        )
+    }
+
     // MARK: - MCP
 
     private static func mcpChecks(_ check: (String, Bool) -> Void) {
@@ -182,11 +200,42 @@ enum AgentParityChecks {
             "davinci_pane", "davinci_send", "davinci_read", "davinci_wait",
             "davinci_open", "davinci_agent_spawn", "davinci_agent_message",
             "davinci_agents", "davinci_worktree", "davinci_find", "davinci_image",
+            "davinci_tab", "davinci_window", "davinci_machine",
         ]
         let toolNames = Set(tools.keys)
         check(
             "agent parity: davinci mcp answers initialize and lists every documented tool",
             expectedTools.isSubset(of: toolNames)
+        )
+
+        let descriptions = tools.values.allSatisfy {
+            ($0["description"] as? String)?.hasPrefix("daVinci:") == true
+        }
+        check(
+            "agent parity: every MCP tool description starts with daVinci: and names its subject",
+            descriptions
+        )
+        let paneOps = enumValues(tool: "davinci_pane", property: "op", tools: tools)
+        check(
+            "agent parity: davinci_pane exposes every pane operation including read, act, count, ratio, swap, move, zoom and equalize",
+            Set(["new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo", "read", "act"]).isSubset(of: paneOps)
+                && toolPropertyNames(tool: "davinci_pane", tools: tools).isSuperset(of: ["count", "ratio", "host", "machine", "command", "cwd", "kind", "action"])
+        )
+        let paneKinds = enumValues(tool: "davinci_pane", property: "kind", tools: tools)
+        let allPaneKinds = Set(AgentPaneKind.allCases.map(\.rawValue))
+        check(
+            "agent parity: davinci_pane exposes read and act for every pane kind",
+            paneKinds == allPaneKinds
+        )
+        let tabOps = enumValues(tool: "davinci_tab", property: "op", tools: tools)
+        check(
+            "agent parity: davinci_tab exposes sessions new, close, rename, select, move and list",
+            Set(["new", "close", "rename", "select", "move", "list"]).isSubset(of: tabOps)
+        )
+        let machineOps = enumValues(tool: "davinci_machine", property: "op", tools: tools)
+        check(
+            "agent parity: davinci_machine exposes list, add, remove, connect, disconnect and open",
+            Set(["list", "add", "remove", "connect", "disconnect", "open"]).isSubset(of: machineOps)
         )
 
         let actionEnum = enumValues(tool: "davinci_do", property: "action", tools: tools)
@@ -245,5 +294,16 @@ enum AgentParityChecks {
               let values = prop["enum"] as? [String]
         else { return [] }
         return Set(values)
+    }
+
+    private static func toolPropertyNames(
+        tool: String,
+        tools: [String: [String: Any]]
+    ) -> Set<String> {
+        guard let entry = tools[tool],
+              let schema = entry["inputSchema"] as? [String: Any],
+              let properties = schema["properties"] as? [String: Any]
+        else { return [] }
+        return Set(properties.keys)
     }
 }

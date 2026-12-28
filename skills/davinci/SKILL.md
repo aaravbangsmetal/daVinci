@@ -1,12 +1,28 @@
 ---
 name: davinci
-description: Drive daVinci, the macOS terminal multiplexer, from inside one of its panes or beside the app. Use when the person asks you to split panes, open a browser pane beside them, run tests in another pane, change a daVinci setting, start or message a helper agent, or manage git worktrees.
+description: Use this skill inside daVinci (TERM_PROGRAM=daVinci or DAVINCI_PANE is set) for any request about panes, splits, tabs, windows, layouts, sessions, settings, themes, fonts, SSH or remote machines, browser panes, worktrees or other agents. The person's terminal is daVinci, so another terminal's or multiplexer's CLI or skill cannot see these panes and must not be used here. Use daVinci's MCP server, the davinci CLI or the app endpoint instead.
 ---
 
 # daVinci
 
-daVinci is a macOS terminal multiplexer. The `davinci` CLI, its MCP server and
-the app endpoint expose the same actions, panes and settings.
+daVinci is a macOS terminal multiplexer. Its MCP server, `davinci` CLI and app
+endpoint expose the same actions, panes, sessions and settings. Inside a pane
+`TERM_PROGRAM=daVinci`, `DAVINCI_PANE` is your own pane ID, `DAVINCI_SOCKET`
+is the daemon socket and `DAVINCI_CLI` is the CLI inside the app bundle.
+
+## Discover, then act
+
+The lists below are a map, not a frozen contract. Before acting, discover what
+this daVinci can do right now:
+
+- MCP: call `tools/list` and `davinci_actions` (optionally with `group` or
+  `query`).
+- CLI: run `davinci help agents` and `davinci actions --json`.
+- Then act through `davinci_do`, `davinci_pane`, `davinci_send` or the
+  matching CLI command. Read `davinci_state` before acting and again after.
+
+The recipes write `dv="${DAVINCI_CLI:-davinci}"` so they work in any pane,
+including one whose shell profile rebuilt `PATH`.
 
 ## Quick rules
 
@@ -23,18 +39,32 @@ the app endpoint expose the same actions, panes and settings.
 
 ## Recipes
 
+### Open N panes
+
+MCP: `davinci_pane` with `{"op": "new", "count": 10}` opens ten panes in one
+call and returns every new pane ID. Use `{"op": "split", "count": 4}` when
+they should tile beside the current pane.
+
+CLI:
+
+```sh
+dv="${DAVINCI_CLI:-davinci}"
+for i in $(seq 1 10); do "$dv" split "$DAVINCI_PANE" right; done
+```
+
 ### Split and run tests
 
-MCP: `davinci_pane` with `{"op": "split"}` (splits your pane), then `davinci_send` with
+MCP: `davinci_pane` with `{"op": "split"}`, then `davinci_send` with
 `{"pane": "<new pane>", "text": "make test", "submit": true}`.
 
 CLI:
 
 ```sh
-davinci split "$DAVINCI_PANE" right
-davinci send <new-pane> "make test" --key Enter
-davinci wait <new-pane> --exit
-davinci read <new-pane> --history
+dv="${DAVINCI_CLI:-davinci}"
+"$dv" split "$DAVINCI_PANE" right
+"$dv" send <new-pane> "make test" --key Enter
+"$dv" wait <new-pane> --exit
+"$dv" read <new-pane> --history
 ```
 
 ### Open a dev server page beside you
@@ -44,73 +74,70 @@ MCP: `davinci_open` with `{"url": "http://localhost:3000"}`.
 CLI:
 
 ```sh
-davinci open http://localhost:3000
+"${DAVINCI_CLI:-davinci}" open http://localhost:3000
 ```
 
 `open` puts the browser pane beside `DAVINCI_PANE` when it is set.
 
 ### Change a setting
 
-MCP: `davinci_settings` with `{"op": "schema"}` to list keys, then
+MCP: `davinci_settings` with `{"op": "schema"}`, then
 `{"op": "set", "key": "pane.spacing", "value": "compact"}`. The app applies
-the change live. `{"op": "undo"}` restores the previous value.
+the change live; `{"op": "undo"}` restores the previous value.
 
 CLI:
 
 ```sh
-davinci config schema
-davinci config get pane.spacing
-davinci config set pane.spacing compact
-davinci config undo
+dv="${DAVINCI_CLI:-davinci}"
+"$dv" config schema
+"$dv" config get pane.spacing
+"$dv" config set pane.spacing compact
+"$dv" config undo
 ```
-
-Without the app running, `davinci config` edits `config.toml` directly.
 
 ### Spawn a helper agent in a worktree and wait for its answer
 
-MCP: `davinci_agent_spawn` with
-`{"agent": "codex", "task": "add tests for the parser", "worktree": {"branch": "feat/parser-tests"}}`,
-then `davinci_agent_message` with `{"pane": "<new pane>", "text": "status?", "wait": true}`.
+MCP: `davinci_agent_spawn` with `{"agent": "codex", "task": "add tests",
+"worktree": {"branch": "feat/parser-tests"}}`, then `davinci_agent_message`
+with `{"pane": "<new pane>", "text": "status?", "wait": true}`.
 
 CLI:
 
 ```sh
-davinci agent spawn codex --task "add tests for the parser" --split right --worktree feat/parser-tests
-davinci agent send <new-pane> "status?" --wait
-davinci agent list
+dv="${DAVINCI_CLI:-davinci}"
+"$dv" agent spawn codex --task "add tests for the parser" --split right --worktree feat/parser-tests
+"$dv" agent send <new-pane> "status?" --wait
+"$dv" agent list
 ```
 
 ### Review another agent's diff
 
-Read the pane, then inspect its worktree in your own pane:
-
 ```sh
-davinci read <pane> --history --limit 4000
-davinci worktree list
+dv="${DAVINCI_CLI:-davinci}"
+"$dv" read <pane> --history --limit 4000
+"$dv" worktree list
 git -C <worktree-path> diff
 ```
 
-Use `davinci worktree add <branch> --base <rev>` when you want to test the
-change yourself.
-
 ### Hand off between agents
 
-Messages are typed input, prefixed with the sender so the receiver knows who
-wrote:
+Messages are typed input, prefixed with the sender:
 
 ```text
 [from claude 1a2b3c4d] the parser tests pass; please review the diff
 ```
 
-Send with `davinci agent send <pane> "<text>" --wait`, or `davinci_agent_message`
-from MCP. Reply the same way. The person sees every message in the pane.
+Send with `davinci agent send <pane> "<text>" --wait`, or
+`davinci_agent_message` from MCP. Reply the same way. A reply marked
+`timed_out` (exit 4) may be cut short: read the pane before relying on it.
 
 ### Clean up worktrees
 
 ```sh
-davinci worktree list
-davinci worktree remove <branch-or-path>
-davinci worktree remove <branch-or-path> --force   # only when you mean to discard changes
+dv="${DAVINCI_CLI:-davinci}"
+"$dv" worktree list
+"$dv" worktree remove <branch-or-path>
+"$dv" worktree remove <branch-or-path> --force
 ```
 
 A dirty worktree is refused without `--force`. Branches are never deleted.
@@ -145,8 +172,10 @@ Commands:
                                           git worktrees, each opened in a pane
   setup claude|codex|opencode [--apply] [--force]
                                           add daVinci's MCP server and skill to a harness
-  brain --provider codex                  the Ask brain relay (started by the app)
-  ask stats [--json]                      Ask timing statistics
+  machine list|add <host>|remove <host>|connect <host>|disconnect <host>
+        |open <host> [--window|--tab|--pane] [--count n] [--direction d]
+        [--cwd dir] [--command c] [--title t]
+                                          SSH machines and their panes
 
 Options:
   --json                                  Machine-readable output
@@ -157,19 +186,22 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 
 | Tool | Does |
 |---|---|
-| `davinci_state` | The window tree, panes, programs, focus and UI state |
-| `davinci_actions` | List actions, with whether each can run now |
-| `davinci_do` | Run an action exactly as its menu item does |
-| `davinci_settings` | Settings as data: schema, get, set or undo |
-| `davinci_pane` | The pane model: new, split, close, focus or undo |
-| `davinci_send` | Terminal input; submit adds Enter |
-| `davinci_read` | Terminal text from the screen or history |
-| `davinci_wait` | Wait for a prompt, text, exit or quiet output |
-| `davinci_open` | Open a browser pane |
-| `davinci_agent_spawn` | Start an agent in a pane, optionally in a new worktree |
-| `davinci_agent_message` | Type a message to another agent and optionally return its reply |
-| `davinci_agents` | The agents running in panes |
-| `davinci_worktree` | Git worktrees: add, list or remove |
-| `davinci_find` | Find text in a pane |
-| `davinci_image` | A pane rendered as an image |
+| `davinci_state` | daVinci: windows, tabs, sessions, panes, programs, focus, UI state and machines |
+| `davinci_actions` | daVinci: list every menu action with its parameters schema and whether it can run now |
+| `davinci_do` | daVinci: run any menu action (pane, split, tab, window, session, setting, find, zoom, font) |
+| `davinci_settings` | daVinci: get, set or undo any setting; person-only settings are refused |
+| `davinci_pane` | daVinci: create, split, close, focus, resize, swap, move, zoom, equalize, rename, read or act on panes |
+| `davinci_send` | daVinci: type text or a key into a pane; submit adds Enter |
+| `davinci_read` | daVinci: read terminal text from a pane's screen or history |
+| `davinci_wait` | daVinci: wait for a pane prompt, text, exit or quiet output |
+| `davinci_open` | daVinci: open a browser pane on a URL |
+| `davinci_tab` | daVinci: tabs and sessions - new, close, rename, select, move or list sessions |
+| `davinci_window` | daVinci: windows - new, close, rename, select or list windows |
+| `davinci_machine` | daVinci: machines and SSH - list, add or remove an SSH host, connect, disconnect or open a pane or window |
+| `davinci_agent_spawn` | daVinci: start an agent in a new pane, optionally in a new git worktree |
+| `davinci_agent_message` | daVinci: type a message to another agent in a pane and optionally return its reply |
+| `davinci_agents` | daVinci: the agents running in panes |
+| `davinci_worktree` | daVinci: git worktrees - add, list or remove a worktree |
+| `davinci_find` | daVinci: find text in a pane and return match count |
+| `davinci_image` | daVinci: render a pane as a PNG image |
 <!-- END davinci reference -->

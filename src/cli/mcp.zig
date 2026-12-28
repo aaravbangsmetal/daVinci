@@ -12,6 +12,9 @@ const agents = @import("agents.zig");
 const agent_commands = @import("agent-commands.zig");
 const version = @import("version.zig");
 
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+
 // The Quick rules section of skills/davinci/SKILL.md, compiled into the binary.
 // A test checks it still matches the skill file.
 const quick_rules_text =
@@ -27,6 +30,14 @@ const quick_rules_text =
     \\- Every action is visible to the person. Say what you are about to do in one line.
 ;
 
+// The MCP `initialize` instructions start with the same framing as the skill's
+// frontmatter, so an agent knows which terminal it is in before its first call.
+const framing_text =
+    \\Inside daVinci (TERM_PROGRAM=daVinci or DAVINCI_PANE is set), this server controls the person's terminal: panes, splits, tabs, windows, layouts, sessions, settings, themes, fonts, SSH and remote machines, browser panes, worktrees and other agents. The person's terminal is daVinci, so another terminal's or multiplexer's CLI or skill cannot see these panes and must not be used here. Use daVinci's own tools: discover them with tools/list and davinci_actions rather than relying on a frozen list.
+;
+
+const initialize_text = framing_text ++ "\n\n" ++ quick_rules_text;
+
 pub const newest_protocol_version = "2025-06-18";
 const supported_protocol_versions = [_][]const u8{ "2024-11-05", "2025-03-26", "2025-06-18" };
 
@@ -35,12 +46,21 @@ pub const Options = struct {
     connector: ?connection.Connector = null,
     /// A ready app connection for tests. Null connects when the app runs.
     app: ?*app_endpoint.AppConnection = null,
+    /// Tests that exercise the no-app path turn this off so a local app
+    /// socket never changes their answer.
+    connect_app: bool = true,
     pane: ?[]const u8 = null,
 };
 
-/// The MCP `instructions`: the Quick rules section of the skill.
+/// The skill's Quick rules section; a test keeps it in step with the skill file.
 pub fn quickRules() []const u8 {
     return quick_rules_text;
+}
+
+/// The MCP `instructions`: the daVinci framing followed by the skill's Quick
+/// rules.
+pub fn initializeInstructions() []const u8 {
+    return initialize_text;
 }
 
 fn chooseProtocolVersion(client_version: ?[]const u8) []const u8 {
@@ -99,11 +119,55 @@ pub fn serve(
 
 fn appPointer(allocator: std.mem.Allocator, options: Options, owned: *?app_endpoint.AppConnection) ?*app_endpoint.AppConnection {
     if (options.app) |provided| return provided;
+    if (!options.connect_app) return null;
     if (owned.* == null) {
         owned.* = app_endpoint.connectAs(allocator, .mcp, null, options.pane) catch null;
         if (owned.* == null) return null;
     }
     return &owned.*.?;
+}
+
+fn callTool(
+    allocator: std.mem.Allocator,
+    options: Options,
+    owned_app: *?app_endpoint.AppConnection,
+    name: []const u8,
+    arguments_json: []const u8,
+) mcp_tools.ToolResult {
+    return mcp_tools.call(.{
+        .allocator = allocator,
+        .io = options.io,
+        .connector = options.connector,
+        .app = appPointer(allocator, options, owned_app),
+        .pane = options.pane,
+    }, name, arguments_json);
+}
+
+fn dropApp(owned: *?app_endpoint.AppConnection) void {
+    if (owned.*) |*conn| conn.deinit();
+    owned.* = null;
+}
+
+const AppLoss = enum { kept, dropped, unsent };
+
+/// A transport error code means the owned app connection is dead. A failed
+/// write never reached the app; a failed read might have, so it is not resent.
+fn lostApp(allocator: std.mem.Allocator, options: Options, outcome: mcp_tools.ToolResult) AppLoss {
+    if (!outcome.is_error or options.app != null) return .kept;
+    const parsed = std.json.parseFromSlice(std.json.Value, allocator, outcome.json, .{}) catch return .kept;
+    defer parsed.deinit();
+    if (parsed.value != .object) return .kept;
+    const failure = parsed.value.object.get("error") orelse return .kept;
+    if (failure != .object) return .kept;
+    const code = failure.object.get("code") orelse return .kept;
+    if (code != .string) return .kept;
+    if (std.mem.eql(u8, code.string, "Write")) return .unsent;
+    if (std.mem.eql(u8, code.string, "Read") or std.mem.eql(u8, code.string, "EndOfStream") or
+        std.mem.eql(u8, code.string, "Protocol"))
+    {
+        return .dropped;
+    }
+    return .kept;
 }
 
 fn handleLine(
@@ -208,14 +272,20 @@ fn handleLine(
             try allocator.dupe(u8, "{}");
         defer allocator.free(arguments_json);
 
-        const app = appPointer(allocator, options, owned_app);
-        const outcome = mcp_tools.call(.{
-            .allocator = allocator,
-            .io = options.io,
-            .connector = options.connector,
-            .app = app,
-            .pane = options.pane,
-        }, name_value.string, arguments_json);
+        var outcome = callTool(allocator, options, owned_app, name_value.string, arguments_json);
+        switch (lostApp(allocator, options, outcome)) {
+            .kept => {},
+            .dropped => dropApp(owned_app),
+            // The app closed the connection before reading the request (it
+            // quit, restarted or dropped an idle client), so nothing ran and
+            // the call is safe to send once more on a new connection.
+            .unsent => {
+                dropApp(owned_app);
+                allocator.free(outcome.json);
+                outcome = callTool(allocator, options, owned_app, name_value.string, arguments_json);
+                if (lostApp(allocator, options, outcome) != .kept) dropApp(owned_app);
+            },
+        }
         defer allocator.free(outcome.json);
         const result = try toolCallResult(allocator, outcome);
         defer allocator.free(result);
@@ -230,14 +300,14 @@ fn initializeResult(allocator: std.mem.Allocator, client_version: ?[]const u8) !
     const Result = struct {
         protocolVersion: []const u8,
         capabilities: struct { tools: struct {} },
-        serverInfo: struct { name: []const u8, version: []const u8 },
+        serverInfo: struct { name: []const u8, title: []const u8, version: []const u8 },
         instructions: []const u8,
     };
     return std.json.Stringify.valueAlloc(allocator, Result{
         .protocolVersion = chooseProtocolVersion(client_version),
         .capabilities = .{ .tools = .{} },
-        .serverInfo = .{ .name = "davinci", .version = version.version },
-        .instructions = quickRules(),
+        .serverInfo = .{ .name = "davinci", .title = "daVinci", .version = version.version },
+        .instructions = initializeInstructions(),
     }, .{});
 }
 
@@ -326,8 +396,10 @@ fn toolCallResult(allocator: std.mem.Allocator, outcome: mcp_tools.ToolResult) !
 
     var code: []const u8 = "error";
     var text: []const u8 = "the call failed";
-    if (std.json.parseFromSlice(std.json.Value, allocator, outcome.json, .{ .parse_numbers = false })) |parsed| {
-        defer parsed.deinit();
+    // code and text point into the parsed tree, so it lives until the message is built.
+    const parsed_or_null = std.json.parseFromSlice(std.json.Value, allocator, outcome.json, .{ .parse_numbers = false }) catch null;
+    defer if (parsed_or_null) |parsed| parsed.deinit();
+    if (parsed_or_null) |parsed| {
         if (parsed.value == .object) {
             if (parsed.value.object.get("error")) |error_value| {
                 if (error_value == .object) {
@@ -340,7 +412,7 @@ fn toolCallResult(allocator: std.mem.Allocator, outcome: mcp_tools.ToolResult) !
                 }
             }
         }
-    } else |_| {}
+    }
 
     const message = try std.fmt.allocPrint(allocator, "error: {s}: {s}", .{ code, text });
     defer allocator.free(message);
@@ -410,6 +482,9 @@ test "initialize answers with a supported protocol version and instructions" {
     try testing.expect(std.mem.indexOf(u8, first, "\"protocolVersion\":\"2024-11-05\"") != null);
     try testing.expect(std.mem.indexOf(u8, first, "\"name\":\"davinci\"") != null);
     try testing.expect(std.mem.indexOf(u8, first, "DAVINCI_PANE") != null);
+    try testing.expect(std.mem.indexOf(u8, first, "TERM_PROGRAM=daVinci") != null);
+    try testing.expect(std.mem.indexOf(u8, first, "another terminal's or multiplexer's CLI or skill cannot see these panes") != null);
+    try testing.expect(std.mem.indexOf(u8, first, "\"title\":\"daVinci\"") != null);
     try testing.expectEqualStrings("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}", second);
     try testing.expect(split.next() == null);
 }
@@ -422,13 +497,53 @@ test "unknown method is a json-rpc error and tools/call failure is a result" {
     );
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    serve(testing.allocator, &in, &out.writer, .{ .io = testing.io });
+    serve(testing.allocator, &in, &out.writer, .{ .io = testing.io, .connect_app = false });
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"code\":-32601") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"isError\":true") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"code\":-32700") != null);
 }
 
+test "a tool error's text names its code and message" {
+    const json = try testing.allocator.dupe(u8, "{\"error\":{\"code\":\"invalid_params\",\"message\":\"needs a pane\"}}");
+    defer testing.allocator.free(json);
+    const result = try toolCallResult(testing.allocator, .{ .json = json, .is_error = true });
+    defer testing.allocator.free(result);
+    try testing.expect(std.mem.indexOf(u8, result, "\"text\":\"error: invalid_params: needs a pane\"") != null);
+}
+
+test "a lost app connection is resent only when the request was never written" {
+    const options: Options = .{ .io = testing.io };
+    const cases = [_]struct { json: []const u8, want: AppLoss }{
+        .{ .json = "{\"error\":{\"code\":\"Write\",\"message\":\"\"}}", .want = .unsent },
+        .{ .json = "{\"error\":{\"code\":\"EndOfStream\",\"message\":\"\"}}", .want = .dropped },
+        .{ .json = "{\"error\":{\"code\":\"not_found\",\"message\":\"no pane\"}}", .want = .kept },
+    };
+    for (cases) |case| {
+        const json = try testing.allocator.dupe(u8, case.json);
+        defer testing.allocator.free(json);
+        try testing.expectEqual(case.want, lostApp(testing.allocator, options, .{ .json = json, .is_error = true }));
+    }
+}
+
 test "scripted stdio session calls every tool against fake app and daemon" {
+    var temp_state = testing.tmpDir(.{});
+    defer temp_state.cleanup();
+    var state_dir_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const state_dir_len = try temp_state.dir.realPath(testing.io, &state_dir_buffer);
+    const state_dir = try testing.allocator.dupeSentinel(u8, state_dir_buffer[0..state_dir_len], 0);
+    defer testing.allocator.free(state_dir);
+    const previous_state_dir = if (std.c.getenv("DAVINCI_STATE_DIR")) |value|
+        try testing.allocator.dupeSentinel(u8, std.mem.span(value), 0)
+    else
+        null;
+    defer if (previous_state_dir) |value| {
+        _ = setenv("DAVINCI_STATE_DIR", value.ptr, 1);
+        testing.allocator.free(value);
+    } else {
+        _ = unsetenv("DAVINCI_STATE_DIR");
+    };
+    if (setenv("DAVINCI_STATE_DIR", state_dir.ptr, 1) != 0) return error.TestSetup;
+
     const pane_id = "11111111111111111111111111111111";
     const app_steps = [_]app_endpoint.FakeApp.Step{
         .{ .method = "actions.list", .reply = .{ .result = "{\"actions\":[{\"id\":\"split-right\"}]}" } },
@@ -437,6 +552,11 @@ test "scripted stdio session calls every tool against fake app and daemon" {
         .{ .method = "actions.list", .reply = .{ .result = "{\"actions\":[]}" } },
         .{ .method = "actions.invoke", .reply = .{ .result = "{\"ran\":true}" } },
         .{ .method = "config.schema", .reply = .{ .result = "{\"keys\":[]}" } },
+        .{ .method = "app.sync", .reply = .{ .result = "{\"synced\":1}" } },
+        .{ .method = "app.state", .reply = .{ .result = "{\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"11111111111111111111111111111111\"},{\"pane_id\":\"22222222222222222222222222222222\"},{\"pane_id\":\"33333333333333333333333333333333\"},{\"pane_id\":\"44444444444444444444444444444444\"}]}]}]}" } },
+        .{ .method = "app.sync", .reply = .{ .result = "{\"synced\":1}" } },
+        .{ .method = "app.sync", .reply = .{ .result = "{\"synced\":1}" } },
+        .{ .method = "app.state", .reply = .{ .result = "{\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"11111111111111111111111111111111\"},{\"pane_id\":\"22222222222222222222222222222222\"},{\"pane_id\":\"33333333333333333333333333333333\"},{\"pane_id\":\"44444444444444444444444444444444\"}]}]}]}" } },
         .{ .method = "ui.find", .reply = .{ .result = "{\"matches\":0}" } },
         .{ .method = "pane.image", .reply = .{ .result = "{\"png_base64\":\"\",\"width\":1,\"height\":1}" } },
     };
@@ -515,7 +635,7 @@ test "scripted stdio session calls every tool against fake app and daemon" {
         tool_count += 1;
         cursor = cursor[found + "\"inputSchema\"".len ..];
     }
-    try testing.expectEqual(@as(usize, 15), tool_count);
+    try testing.expectEqual(@as(usize, 18), tool_count);
     try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_settings\"") != null);
 

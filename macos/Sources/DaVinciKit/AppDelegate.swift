@@ -108,6 +108,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         machines.openSettings = { [weak self] section in self?.showSettings(section: section) }
         machines.shortcuts = configStore?.config.shortcuts ?? .defaults
         self.machines = machines
+        AgentWindowRegistry.shared.machineController = { [weak machines] in machines }
 
         let container = NSView(frame: window.contentLayoutRect)
         if let session = try? TerminalWindowSession() {
@@ -958,6 +959,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             AppEndpoint.start()
         } else {
             AppEndpoint.stop()
+        }
+        if config.agentAutoSetup {
+            AgentAutoSetup.shared.start(commands: config.agentCommands)
+        } else {
+            AgentAutoSetup.shared.stop()
         }
     }
 

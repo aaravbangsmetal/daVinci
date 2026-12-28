@@ -155,9 +155,30 @@ public final class AgentConsentGate {
                 return result == .allowed ? nil : refuse(result, reason: "needs_person")
             }
             return nil
-        case "ui.find", "pane.image":
+        case "machine.connect", "machine.open":
+            let label = Self.agentLabel(context)
+            let host = params["host"]?.stringValue ?? "a remote machine"
+            let what =
+                method == "machine.connect"
+                ? "connect to \(host)"
+                : "open a pane on \(host)"
+            let result = await ask(
+                Prompt(agent: label, message: "Allow \(label) to \(what)?", pane: nil),
+                context: context
+            )
+            return result == .allowed ? nil : refuse(result, reason: "needs_person")
+        case "ui.find", "pane.image", "pane.read":
             guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
             return await requireContentGrant(pane: target, context: context)
+        case "pane.act":
+            let action = params["action"]?.stringValue ?? ""
+            guard ["send", "key", "type", "click"].contains(action) else { return nil }
+            guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
+            return await requireInputGrant(
+                pane: target,
+                context: context,
+                verb: action == "send" || action == "key" ? "type in" : "act in"
+            )
         case "consent.input":
             return nil
         default:
