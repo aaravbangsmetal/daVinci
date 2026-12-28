@@ -140,6 +140,37 @@ func malformedFixtures() throws {
     }
 }
 
+// A valid compressed prefix can advance a connection-long inflater even
+// when the enclosing update is rejected at its final boundary. Pixels roll
+// back, but the compression state cannot, so that decoder must stay closed.
+func compressedUpdateRollbackFixtures(updates: URL) throws {
+    let fixtures: [(String, Int, Int, [UInt8])] = [
+        ("ZRLE", 70, 66, zrleFirstUpdate),
+        ("Tight", 100, 100, try corpusBytes(updates, "tight-first")),
+    ]
+    let original = update([rectangle(0, 0, 1, 1, 0, rawPixels([0x00123456]))])
+    for (label, width, height, message) in fixtures {
+        var frame = try RFBFramebuffer(width: width, height: height)
+        try frame.applyUpdate(original)
+        let before = frame.pixels
+        try expectError(.trailingBytes) { try frame.applyUpdate(message + [0]) }
+        try expect(frame.pixels == before, "\(label): valid prefix must not publish a partial frame")
+        try expectError(.unexpectedMessage) { try frame.applyUpdate(original) }
+        try expect(frame.pixels == before, "\(label): rejected follow-up must not change the frame")
+    }
+
+    // A Tight fill uses no inflater when the control byte requests no reset.
+    // The same trailing-byte error is recoverable in that case.
+    var frame = try RFBFramebuffer(width: 1, height: 1)
+    try frame.applyUpdate(original)
+    let before = frame.pixels
+    let fill = update([rectangle(0, 0, 1, 1, 7, [0x80, 0xAB, 0xCD, 0xEF])])
+    try expectError(.trailingBytes) { try frame.applyUpdate(fill + [0]) }
+    try expect(frame.pixels == before, "uncompressed Tight fill rolls back")
+    try frame.applyUpdate(fill)
+    try expect(frame.pixels == [0x00ABCDEF], "uncompressed Tight fill remains usable")
+}
+
 struct FixtureRandom {
     var state: UInt64 = 0x2c924ec77be0c237
 
@@ -196,7 +227,9 @@ struct DecoderTests {
         try handshakeTests(corpus: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
         try appleAuthenticationTests()
         try zrleFixtures()
-        try tightFixtures(updates: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
+        let updateCorpus = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+        try tightFixtures(updates: updateCorpus)
+        try compressedUpdateRollbackFixtures(updates: updateCorpus)
         print("RFB decoder, ZRLE, Tight, handshake and Screen Sharing authentication fixtures passed")
     }
 }
