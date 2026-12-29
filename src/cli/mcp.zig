@@ -635,9 +635,10 @@ test "scripted stdio session calls every tool against fake app and daemon" {
         tool_count += 1;
         cursor = cursor[found + "\"inputSchema\"".len ..];
     }
-    try testing.expectEqual(@as(usize, 18), tool_count);
+    try testing.expectEqual(@as(usize, 19), tool_count);
     try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_settings\"") != null);
+    try testing.expect(std.mem.indexOf(u8, tools_line, "\"name\":\"davinci_files\"") != null);
 
     var calls: usize = 0;
     while (lines.next()) |line| {

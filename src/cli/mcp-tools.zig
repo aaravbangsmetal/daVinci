@@ -2355,12 +2355,13 @@ test "tools list has the documented tools and enum schemas" {
     defer parsed.deinit();
     const root = objectField(parsed.value).?;
     const tools = root.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 18), tools.len);
+    try testing.expectEqual(@as(usize, 19), tools.len);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_settings\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_tab\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_window\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_machine\"") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_files\"") != null);
 }
 
 test "call without an app reports a readable error result" {
