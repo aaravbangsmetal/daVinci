@@ -715,11 +715,15 @@ test "login shell: current account resolves to a spawn request" {
 }
 
 test "login shell: zsh uses login startup and gets PATH and UTF-8 in a PTY" {
-    try checkShell("/bin/zsh", ".zprofile",
-        \\[[ -o login && -o interactive ]] && command -v stty >/dev/null &&
-        \\  locale charmap | grep -qx UTF-8
-        \\exit $?
-    , null, &.{});
+    const harness = @import("spawn-test.zig");
+    for (0..200) |_| {
+        try checkShell("/bin/zsh", ".zprofile",
+            \\[[ -o login && -o interactive ]] && command -v stty >/dev/null &&
+            \\  locale charmap | grep -qx UTF-8
+            \\exit $?
+        , null, &.{});
+        try harness.expectNoChildren();
+    }
 }
 
 test "login shell: bash uses login startup and gets PATH and UTF-8 in a PTY" {

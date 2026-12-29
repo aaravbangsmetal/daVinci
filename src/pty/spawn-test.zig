@@ -149,7 +149,7 @@ pub fn expectExitedZero(status: u32) !void {
 }
 
 /// No child of this process is left unreaped.
-fn expectNoChildren() !void {
+pub fn expectNoChildren() !void {
     const rc = c.waitpid(-1, null, c.W.NOHANG);
     try testing.expectEqual(@as(c.pid_t, -1), rc);
     try testing.expectEqual(c.E.CHILD, c.errno(rc));
@@ -396,18 +396,20 @@ test "spawn: child has only descriptors 0, 1 and 2" {
 }
 
 test "spawn: missing cwd fails at the spawn step and leaks nothing" {
-    const fds_before = openFdCount();
-    var diag: Diagnostic = undefined;
-    try testing.expectError(error.Spawn, spawn(testing.allocator, .{
-        .argv = &.{"/bin/pwd"},
-        .env = &test_env,
-        .cwd = "/nonexistent/davinci-p1.1-test",
-        .size = default_size,
-    }, &diag));
-    try testing.expectEqual(pty_mod.Step.spawn, diag.step);
-    try testing.expectEqual(c.E.NOENT, diag.errno);
-    try testing.expectEqual(fds_before, openFdCount());
-    try expectNoChildren();
+    for (0..200) |_| {
+        const fds_before = openFdCount();
+        var diag: Diagnostic = undefined;
+        try testing.expectError(error.Spawn, spawn(testing.allocator, .{
+            .argv = &.{"/bin/pwd"},
+            .env = &test_env,
+            .cwd = "/nonexistent/davinci-p1.1-test",
+            .size = default_size,
+        }, &diag));
+        try testing.expectEqual(pty_mod.Step.spawn, diag.step);
+        try testing.expectEqual(c.E.NOENT, diag.errno);
+        try testing.expectEqual(fds_before, openFdCount());
+        try expectNoChildren();
+    }
 }
 
 test "spawn: missing executable fails at the exec step and leaks nothing" {
