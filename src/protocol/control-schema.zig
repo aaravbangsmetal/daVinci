@@ -101,7 +101,7 @@ pub fn validResult(method: Method, result: Object, wait_kind: ?WaitKind) bool {
         .@"pane.undo" => fields(result, &.{ required("restored_id", .id), required("kind", .close_kind), revision }),
         .@"pane.resize", .@"pane.send", .@"pane.detach", .@"server.stop" => true,
         .@"pane.read" => fields(result, &.{ required("text", .text), required("truncated", .boolean) }),
-        .@"pane.info" => fields(result, &.{ optional("name", .title), optional("executable", .path), optional("cwd", .path), optional("title", .title) }),
+        .@"pane.info" => fields(result, &.{ optional("name", .title), optional("executable", .path), optional("cwd", .path), optional("title", .title), optional("bell_count", .uint64), optional("exit", .exit_status) }),
         .@"pane.wait" => validWaitResult(result, wait_kind orelse return false),
         .@"pane.attach" => fields(result, &.{ stream_id, required("epoch", .uint32), optional("output_window_bytes", .window_bytes) }),
     };
@@ -333,8 +333,11 @@ fn validRgb(text: []const u8) bool {
     return true;
 }
 
+pub const min_palette_len: usize = 16;
+pub const max_palette_len: usize = 256;
+
 fn validPalette(entries: []const Value) bool {
-    if (entries.len != 16) return false;
+    if (entries.len < min_palette_len or entries.len > max_palette_len) return false;
     for (entries) |entry| {
         if (entry != .string or !validRgb(entry.string)) return false;
     }

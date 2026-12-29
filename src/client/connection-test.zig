@@ -787,7 +787,7 @@ fn appendSnapshotRest(
     try appendFrame(list, allocator, .snapshot_end, stream_id, 0, &.{});
 }
 
-fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
+fn requestColsForMethod(allocator: std.mem.Allocator, bytes: []const u8, method: protocol.control.Method) ![]u16 {
     var columns: std.ArrayList(u16) = .empty;
     errdefer columns.deinit(allocator);
     var frames: std.ArrayList(protocol.Frame) = .empty;
@@ -801,7 +801,7 @@ fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
             .call => |call| call,
             .rejected => continue,
         };
-        if (call.method != .@"pane.attach") continue;
+        if (call.method != method) continue;
         const size = call.params.get("view_size") orelse return error.InvalidResult;
         if (size != .object) return error.InvalidResult;
         const cols = switch (size.object.get("cols") orelse return error.InvalidResult) {
@@ -817,13 +817,53 @@ fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
     return columns.toOwnedSlice(allocator);
 }
 
+fn attachRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
+    return requestColsForMethod(allocator, bytes, .@"pane.attach");
+}
+
+fn resizeRequestCols(allocator: std.mem.Allocator, bytes: []const u8) ![]u16 {
+    return requestColsForMethod(allocator, bytes, .@"pane.resize");
+}
+
+fn appendEmptyResponse(list: *std.ArrayList(u8), allocator: std.mem.Allocator, request_id: u64) !void {
+    const payload = try std.fmt.allocPrint(allocator, "{{\"request_id\":{d},\"result\":{{}}}}", .{request_id});
+    defer allocator.free(payload);
+    try appendFrame(list, allocator, .response, 0, 0, payload);
+}
+
+fn appendErrorResponse(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    request_id: u64,
+    code: []const u8,
+    message: []const u8,
+) !void {
+    const payload = try std.fmt.allocPrint(
+        allocator,
+        "{{\"request_id\":{d},\"error\":{{\"code\":\"{s}\",\"message\":\"{s}\"}}}}",
+        .{ request_id, code, message },
+    );
+    defer allocator.free(payload);
+    try appendFrame(list, allocator, .response, 0, 0, payload);
+}
+
+fn appendResizeFrame(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    sequence: u64,
+    size: attach.ViewSize,
+) !void {
+    var payload: [8]u8 = undefined;
+    const encoded = try protocol.binary.encode(&payload, .{ .resize = size.wire() });
+    try appendFrame(list, allocator, .resize, stream_id, sequence, encoded);
+}
+
 test "a size change during an attach waits for the response and applies the latest size" {
     const view_41: attach.ViewSize = .{ .cols = 41, .rows = 12, .cell_w = 8, .cell_h = 16 };
     const view_42: attach.ViewSize = .{ .cols = 42, .rows = 12, .cell_w = 8, .cell_h = 16 };
     const snapshot = try makeSnapshot(testing.allocator, "first\r\n");
     defer testing.allocator.free(snapshot);
-    const second_snapshot = try makeSnapshot(testing.allocator, "second\r\n");
-    defer testing.allocator.free(second_snapshot);
 
     const peer = try test_support.Memory.init(testing.allocator);
     defer peer.deinit();
@@ -858,21 +898,25 @@ test "a size change during an attach waits for the response and applies the late
     try testing.expectEqual(@as(usize, 0), report.disconnected);
     try testing.expectEqual(@as(usize, 0), report.gaps);
 
-    const follow_up = try attachRequestCols(testing.allocator, peer.written());
+    const follow_up_attach = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(follow_up_attach);
+    try testing.expectEqual(@as(usize, 0), follow_up_attach.len);
+    const follow_up = try resizeRequestCols(testing.allocator, peer.written());
     defer testing.allocator.free(follow_up);
     try testing.expectEqualSlices(u16, &.{view_42.cols}, follow_up);
 
     var second: std.ArrayList(u8) = .empty;
     defer second.deinit(testing.allocator);
-    try appendAttachResponse(&second, testing.allocator, 1, 5, 8);
-    try appendSnapshot(&second, testing.allocator, 5, 20, 8, second_snapshot);
+    try appendEmptyResponse(&second, testing.allocator, 1);
+    try appendResizeFrame(&second, testing.allocator, stream, 1, view_42);
     try peer.push(second.items);
     try pump(&conn, 4000, 2, &report);
     try testing.expectEqual(@as(usize, 0), report.disconnected);
     try testing.expectEqual(@as(usize, 0), report.gaps);
-    try testing.expectEqual(@as(usize, 2), report.attached);
+    try testing.expectEqual(@as(usize, 1), report.attached);
     try testing.expectEqual(connection.State.ready, conn.state);
     try testing.expectEqual(view_42.cols, conn.session.view_size.cols);
+    try testing.expectEqual(view_42.cols, conn.attached_size.cols);
 }
 
 test "a size change during a snapshot does not discard it" {
@@ -904,7 +948,7 @@ test "a size change during a snapshot does not discard it" {
     try testing.expectEqual(session.State.snapshotting, conn.session.state);
 
     // A layout pass during a snapshot must not throw it away; the newest size
-    // follows after the screen is restored.
+    // follows via pane.resize after the screen is restored.
     try conn.setAttach(.{ .pane_id = pane, .view_size = view_42 }, 3000);
     try testing.expectEqual(@as(usize, 0), peer.written().len);
 
@@ -914,9 +958,83 @@ test "a size change during a snapshot does not discard it" {
     try peer.push(rest.items);
     try pump(&conn, 4000, 1, &report);
     try testing.expectEqual(@as(usize, 0), report.disconnected);
-    const requested = try attachRequestCols(testing.allocator, peer.written());
+    const reattaches = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(reattaches);
+    try testing.expectEqual(@as(usize, 0), reattaches.len);
+    const requested = try resizeRequestCols(testing.allocator, peer.written());
     defer testing.allocator.free(requested);
     try testing.expectEqualSlices(u16, &.{view_42.cols}, requested);
+}
+
+test "a live resize keeps the stream and falls back to reattach if unsupported" {
+    const view_50: attach.ViewSize = .{ .cols = 50, .rows = 14, .cell_w = 8, .cell_h = 16 };
+    const view_60: attach.ViewSize = .{ .cols = 60, .rows = 16, .cell_w = 8, .cell_h = 16 };
+    const view_70: attach.ViewSize = .{ .cols = 70, .rows = 18, .cell_w = 8, .cell_h = 16 };
+    const snapshot = try makeSnapshot(testing.allocator, "live\r\n");
+    defer testing.allocator.free(snapshot);
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try appendWelcome(&script, testing.allocator);
+    try appendAttachResponse(&script, testing.allocator, 0, stream, epoch);
+    try appendSnapshot(&script, testing.allocator, stream, 0, epoch, snapshot);
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    try pump(&conn, 1000, 3, &report);
+    try testing.expect(conn.session.isLive());
+    peer.clearWritten();
+
+    // Two drags while the first resize is in flight coalesce to one follow-up.
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_50 }, 2000);
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_60 }, 2000);
+    try pump(&conn, 2000, 1, &report);
+    const first_resizes = try resizeRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(first_resizes);
+    try testing.expectEqualSlices(u16, &.{view_50.cols}, first_resizes);
+
+    peer.clearWritten();
+    var reply: std.ArrayList(u8) = .empty;
+    defer reply.deinit(testing.allocator);
+    try appendEmptyResponse(&reply, testing.allocator, 1);
+    try appendResizeFrame(&reply, testing.allocator, stream, 1, view_50);
+    try appendOutput(&reply, testing.allocator, stream, 2, "kept\r\n");
+    try peer.push(reply.items);
+    try pump(&conn, 2100, 2, &report);
+    const second_resizes = try resizeRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(second_resizes);
+    try testing.expectEqualSlices(u16, &.{view_60.cols}, second_resizes);
+    try testing.expectEqual(@as(usize, 1), report.attached);
+    const text = try mirrorText(&conn, testing.allocator);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.indexOf(u8, text, "kept") != null);
+
+    // An older daemon answering unsupported triggers one fallback reattach.
+    peer.clearWritten();
+    var unsupported_reply: std.ArrayList(u8) = .empty;
+    defer unsupported_reply.deinit(testing.allocator);
+    try appendErrorResponse(&unsupported_reply, testing.allocator, 2, "unsupported", "Not implemented.");
+    try peer.push(unsupported_reply.items);
+    try pump(&conn, 2200, 2, &report);
+    const fallback_attaches = try attachRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(fallback_attaches);
+    try testing.expectEqualSlices(u16, &.{view_60.cols}, fallback_attaches);
+    try testing.expect(!conn.resize_supported);
+
+    // Once disabled, later size changes skip pane.resize.
+    try conn.setAttach(.{ .pane_id = pane, .view_size = view_70 }, 2300);
+    const skipped_resizes = try resizeRequestCols(testing.allocator, peer.written());
+    defer testing.allocator.free(skipped_resizes);
+    try testing.expectEqual(@as(usize, 0), skipped_resizes.len);
 }
 
 test "a pane change during an attach ignores the old reply and attaches the new pane" {

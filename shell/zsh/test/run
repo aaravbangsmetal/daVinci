@@ -11,6 +11,7 @@ set -u
 
 root=$(CDPATH= cd -- "${0:A:h}/.." && pwd -P) || exit 1
 launch=$root/launch
+shell=${DAVINCI_ZSH_SHELL:-/bin/zsh}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-zsh-test.XXXXXX") || exit 1
 trap 'rm -rf -- "$tmp"' EXIT INT TERM
 
@@ -125,6 +126,40 @@ assert_contains "$saved_history" "HISTORY-OLD" "existing history survives the se
 assert_contains "$saved_history" "HISTORY-NEW" "new history is saved to the user's file"
 assert_no_runtime_dirs "$work/runtime" "history shell removes its temporary ZDOTDIR"
 
+# 2a. Options and variables a user startup file sets stay set. Powerlevel10k's
+# instant prompt unsets prompt_cr in .zshrc and checks it at the first prompt.
+work=$tmp/options
+mkdir -p "$work/home" "$work/runtime"
+cat > "$work/home/.zshenv" <<'EOF'
+setopt extended_glob
+typeset ENV_PLAIN=env-kept
+EOF
+cat > "$work/home/.zshrc" <<'EOF'
+unsetopt prompt_cr
+setopt no_beep
+typeset RC_PLAIN=rc-kept
+local_like=rc-global
+PROMPT='options> '
+EOF
+print -r -- 'setopt auto_cd' > "$work/home/.zlogin"
+printf '%s\n' \
+  '[[ -o prompt_cr ]] && print -r -- PROMPT_CR-ON || print -r -- PROMPT_CR-OFF' \
+  '[[ -o beep ]] && print -r -- BEEP-ON || print -r -- BEEP-OFF' \
+  '[[ -o extended_glob ]] && print -r -- EXTGLOB-ON || print -r -- EXTGLOB-OFF' \
+  '[[ -o auto_cd ]] && print -r -- AUTOCD-ON || print -r -- AUTOCD-OFF' \
+  'print -r -- "VARS=${ENV_PLAIN-}:${RC_PLAIN-}:${local_like-}"' \
+  'exit 0' |
+  HOME="$work/home" TMPDIR="$work/runtime" "$launch" -l -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "options shell exits cleanly"
+assert_contains "$out" "PROMPT_CR-OFF" "unsetopt in the user's .zshrc survives startup"
+assert_contains "$out" "BEEP-OFF" "setopt in the user's .zshrc survives startup"
+assert_contains "$out" "EXTGLOB-ON" "setopt in the user's .zshenv survives startup"
+assert_contains "$out" "AUTOCD-ON" "setopt in the user's .zlogin survives startup"
+assert_contains "$out" "VARS=env-kept:rc-kept:rc-global" "plain typeset in user startup files stays global"
+assert_no_runtime_dirs "$work/runtime" "options shell removes its temporary ZDOTDIR"
+
 # 2b. A login shell reads and saves history from the user's directory too.
 work=$tmp/login-history
 mkdir -p "$work/home" "$work/runtime"
@@ -217,7 +252,42 @@ else
 fi
 assert_no_runtime_dirs "$work/runtime" "marks shell removes its temporary ZDOTDIR"
 
-# 4b. OSC 7 encodes every byte of a multi-byte path.
+# 4b. A pane points ZDOTDIR at the packaged wrappers without running launch.
+work=$tmp/bundled-pane
+mkdir -p "$work/home" "$work/runtime" "$work/dir with space" "$work/zsh"
+for file in .zshenv .zprofile .zshrc .zlogin; do
+  cp "$root/wrappers/$file" "$work/zsh/$file"
+done
+cp "$root/zdotdir.zsh" "$root/davinci.zsh" "$work/zsh/"
+print -r -- "PROMPT='bundled> '" > "$work/home/.zshrc"
+printf '%s\n' \
+  'cd "$TEST_DIR"' \
+  'echo BUNDLED-PANE-COMMAND' \
+  'print -r -- "GUARD=$_DAVINCI_SHELL_INTEGRATION"' \
+  'print -r -- "POST-ZDOTDIR=${ZDOTDIR-<unset>}"' \
+  'print -r -- "POST-HISTFILE=${HISTFILE-<unset>}"' \
+  'exit 0' |
+  HOME="$work/home" ZDOTDIR="$work/zsh" TEST_DIR="$work/dir with space" TMPDIR="$work/runtime" \
+    "$shell" -l -i > "$work/out" 2>&1
+rc=$?
+out=$(<"$work/out")
+assert_eq "$rc" 0 "bundled pane shell exits cleanly"
+assert_contains "$out" "GUARD=zsh" "bundled pane loads the zsh integration"
+assert_contains "$out" "$mark_a" "bundled pane marks the prompt"
+assert_contains "$out" "$mark_b" "bundled pane marks command input"
+assert_contains "$out" "$mark_c" "bundled pane marks command output"
+assert_contains "$out" "$osc7" "bundled pane reports its working directory"
+assert_contains "$out" "dir%20with%20space" "bundled pane encodes directory spaces"
+assert_contains "$out" "POST-ZDOTDIR=<unset>" "bundled pane restores the default ZDOTDIR"
+assert_no_runtime_dirs "$work/runtime" "bundled pane creates no temporary ZDOTDIR"
+assert_not_contains "$out" "POST-HISTFILE=$work/zsh/" "bundled pane never keeps history beside the wrappers"
+if [[ -r /etc/zshrc ]] && grep -q 'HISTFILE=.*ZDOTDIR' /etc/zshrc; then
+  # macOS's /etc/zshrc derives HISTFILE from ZDOTDIR while the wrappers own it.
+  assert_contains "$out" "POST-HISTFILE=$work/home/.zsh_history" "bundled pane keeps history in the user's home"
+  assert_eq "$(find "$work/zsh" -name '.zsh_history' -print -quit)" "" "bundled pane writes no history into the wrapper directory"
+fi
+
+# 4c. OSC 7 encodes every byte of a multi-byte path.
 work=$tmp/utf8
 mkdir -p "$work/home" "$work/runtime" "$work/dir é"
 print -r -- "PROMPT='utf8> '" > "$work/home/.zshrc"

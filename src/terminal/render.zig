@@ -143,7 +143,38 @@ fn cellColor(
         else => colorOr(cells, data, fallback),
     };
 }
+fn cellBgColor(
+    cells: c.GhosttyRenderStateRowCells,
+    raw: c.GhosttyCell,
+    color: c.GhosttyStyleColor,
+    fallback: u32,
+) Error!u32 {
+    if (color.tag == c.GHOSTTY_STYLE_COLOR_NONE) {
+        var content_tag: c.GhosttyCellContentTag = undefined;
+        try check(c.ghostty_cell_get(
+            raw,
+            c.GHOSTTY_CELL_DATA_CONTENT_TAG,
+            &content_tag,
+        ));
 
+        if (content_tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+            var palette: c.GhosttyColorPaletteIndex = undefined;
+            try check(c.ghostty_cell_get(
+                raw,
+                c.GHOSTTY_CELL_DATA_COLOR_PALETTE,
+                &palette,
+            ));
+            return color_palette_bit | @as(u32, palette);
+        }
+    }
+
+    return cellColor(
+        cells,
+        color,
+        c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
+        fallback,
+    );
+}
 fn errorFrom(result: c.GhosttyResult) Error {
     check(result) catch |err| return err;
     return error.UnexpectedEngineResult;
@@ -280,7 +311,7 @@ fn copyCell(
     return .{
         .text = text,
         .fg = try cellColor(cells, style.fg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, default_fg),
-        .bg = try cellColor(cells, style.bg_color, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, default_bg),
+        .bg = try cellBgColor(cells, raw, style.bg_color, default_bg),
         .style = style.flags,
         .width = width,
         .flags = flags,
