@@ -11,6 +11,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case terminal
     case shortcuts
     case notifications
+    case agents
     case developer
 
     var id: String { rawValue }
@@ -23,6 +24,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: "Terminal"
         case .shortcuts: "Shortcuts"
         case .notifications: "Notifications"
+        case .agents: "Agents"
         case .machines: "Remote Hosts"
         case .developer: "Developer"
         }
@@ -43,6 +45,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: nil
         case .shortcuts: "command"
         case .notifications: "bell.badge.fill"
+        case .agents: "person.2.wave.2"
         case .machines: "network"
         case .developer: "hammer.fill"
         }
@@ -63,6 +66,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .interface: .system(DesignTokens.Color.settingsTileIndigo)
         case .terminal: .graphite
         case .notifications: .system(DesignTokens.Color.settingsTileRed)
+        case .agents: .system(DesignTokens.Color.settingsTileGreen)
         case .developer: .system(DesignTokens.Color.settingsTileBlue)
         }
     }
@@ -89,6 +93,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .terminal: 10 / DesignTokens.Settings.tileSymbol
         case .shortcuts: 14 / DesignTokens.Settings.tileSymbol
         case .notifications: 12.5 / DesignTokens.Settings.tileSymbol
+        case .agents: 9 / DesignTokens.Settings.tileSymbol
         case .developer: 11.5 / DesignTokens.Settings.tileSymbol
         }
     }
@@ -108,6 +113,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         // The 2× render put the bell 1 px right and 2 px low, and the
         // hammer's colour-style ink 1 px low; both correct by 0.5 pt.
         case .notifications: CGSize(width: -0.5, height: -0.5)
+        case .agents: .zero
         case .developer: CGSize(width: 0, height: -0.5)
         }
     }
@@ -127,7 +133,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             .restoreWindowFrames,
         ]
         case .terminal: [
-            .fontFamily, .fontStyle, .fontSize, .fontLineHeight,
+            .fontFamily, .fontStyle, .fontSize, .fontLineHeight, .fontThickness,
             .copyOnSelect, .saveHistory, .cursorColor, .cursorStyle,
             .cursorBlink, .cursorForceStyle, .minimumContrast, .displayP3,
             .hidePointerWhileTyping,
@@ -137,6 +143,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             .notificationPosition, .notificationSystem, .notificationBadge,
             .notificationSounds, .notificationVolume,
         ]
+        case .agents: [.agentsAutoSetup]
         case .shortcuts: []
         case .developer: [.developerMode]
         }
@@ -151,7 +158,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     static let groups: [[SettingsPane]] = [
         [.general, .machines],
         [.interface],
-        [.terminal, .shortcuts, .notifications],
+        [.terminal, .shortcuts, .notifications, .agents],
         [.developer],
     ]
 
@@ -164,6 +171,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             ["window", "restore", "position", "size", "appearance", "tint", "theme", "spacing", "dim"]
         case .terminal: [
             "family", "size", "line", "height", "monospaced", "weight", "text",
+            "thickness", "stroke", "lighter",
             "cursor", "selection", "history", "scrollback", "contrast", "display", "p3",
         ]
         case .shortcuts:
@@ -174,6 +182,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
             "dock", "sound", "volume", "working", "needs attention", "failed", "done",
             "permission", "system",
         ]
+        case .agents: ["agents", "mcp", "setup", "harness", "skill", "preview"]
         case .machines: ["ssh", "remote", "machines", "host", "identity", "key", "connect", "agent"]
         case .developer: ["config", "toml", "file", "finder", "socket", "diagnostics", "debug", "log"]
         }
@@ -205,6 +214,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case fontStyle
     case fontSize
     case fontLineHeight
+    case fontThickness
     case copyOnSelect
     case saveHistory
     case cursorColor
@@ -222,6 +232,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case notificationBadge
     case notificationSounds
     case notificationVolume
+    case agentsAutoSetup
 
     var keywords: [String] {
         switch self {
@@ -237,6 +248,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .fontStyle: ["font", "style", "face", "weight", "regular", "bold"]
         case .fontSize: ["font", "size", "points", "text"]
         case .fontLineHeight: ["line", "height", "spacing", "leading", "rows"]
+        case .fontThickness: ["thickness", "stroke", "weight", "lighter", "ink", "text"]
         case .copyOnSelect: ["copy", "selection", "clipboard"]
         case .saveHistory: ["save", "history", "scrollback", "restore"]
         case .cursorColor: ["cursor", "colour", "color", "accent", "text"]
@@ -254,6 +266,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .notificationBadge: ["badge", "dock", "icon", "count"]
         case .notificationSounds: ["sound", "audio", "alert", "play"]
         case .notificationVolume: ["volume", "sound", "loud", "quiet"]
+        case .agentsAutoSetup: ["agent", "agents", "setup", "automatic", "auto", "mcp", "skill", "harness"]
         }
     }
 }

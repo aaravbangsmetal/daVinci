@@ -41,7 +41,7 @@ enum SettingsChecks {
         let expected = [
             ["general", "machines"],
             ["interface"],
-            ["terminal", "shortcuts", "notifications"],
+            ["terminal", "shortcuts", "notifications", "agents"],
             ["developer"],
         ]
         check(
@@ -50,8 +50,8 @@ enum SettingsChecks {
         )
         check(
             "settings sidebar: every section appears once",
-            SettingsView.sectionNames.count == 8
-                && Set(SettingsView.sectionNames).count == 8
+            SettingsView.sectionNames.count == 9
+                && Set(SettingsView.sectionNames).count == 9
         )
 
         let sections = SettingsView.sectionNames
@@ -88,7 +88,8 @@ enum SettingsChecks {
             symbols == [
                 "server.rack", "gear", "network",
                 "rectangle.split.2x1.fill", "command",
-                "bell.badge.fill", "hammer.fill",
+                "bell.badge.fill", "person.2.wave.2",
+                "hammer.fill",
             ]
         )
         check(
@@ -134,7 +135,8 @@ enum SettingsChecks {
             "settings sidebar: the section order follows the contract",
             SettingsView.sectionNames == [
                 "server", "general", "machines", "interface",
-                "terminal", "shortcuts", "notifications", "developer",
+                "terminal", "shortcuts", "notifications", "agents",
+                "developer",
             ]
         )
     }

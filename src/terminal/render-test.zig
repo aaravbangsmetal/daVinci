@@ -91,6 +91,25 @@ test "render copy keeps default and palette colours for the viewer's theme" {
     try testing.expectEqual(@as(u32, 0x010203), direct.fg);
     try testing.expectEqual(render.color_default, direct.bg);
 }
+test "render copy keeps palette colours for erased backgrounds" {
+    const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);
+    defer mirror.deinit();
+    try mirror.write("\x1b[48;5;236m\x1b[K\r\n\x1b[44m\x1b[K");
+
+    const state = try root.RenderState.init(testing.allocator);
+    defer state.deinit();
+    var frame = try copyFrame(mirror, state);
+    defer frame.deinit();
+
+    try testing.expectEqual(
+        render.color_palette_bit | 236,
+        frame.cellAt(0, 0).bg,
+    );
+    try testing.expectEqual(
+        render.color_palette_bit | 4,
+        frame.cellAt(0, 1).bg,
+    );
+}
 
 test "clean makes the next copy report only new dirt" {
     const mirror = try root.Mirror.init(testing.allocator, test_size, test_limits);

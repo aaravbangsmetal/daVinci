@@ -182,6 +182,22 @@ if [ -n "$cli" ]; then
   fi
 fi
 
+# The CLI copies this skill into each harness during setup; it travels inside
+# the app bundle so `davinci setup` works wherever the app was moved.
+skills_dir="$bundle/Contents/Resources/skills/davinci"
+mkdir -p "$skills_dir"
+cp "$root/skills/davinci/SKILL.md" "$skills_dir/SKILL.md"
+
+# The daemon uses these login-shell wrappers as ZDOTDIR for bundled zsh panes.
+# Keep the support files beside them so the user's ZDOTDIR is restored after
+# startup and history remains in the user's home directory.
+zsh_dir="$bundle/Contents/Resources/shell/zsh"
+mkdir -p "$zsh_dir"
+for startup in .zshenv .zprofile .zshrc .zlogin; do
+  cp "$root/shell/zsh/wrappers/$startup" "$zsh_dir/$startup"
+done
+cp "$root/shell/zsh/zdotdir.zsh" "$root/shell/zsh/davinci.zsh" "$zsh_dir/"
+
 if [ "$launch_agent" = 1 ]; then
   [ -n "$daemon" ] || die "--launch-agent needs --daemon"
   case $bundle_id in
@@ -219,8 +235,13 @@ for font in \
   cp "$source" "$fonts_dir/$font"
 done
 
-# The app ships no custom icon: macOS draws its generic application icon for
-# the bundle (D39). No icon key and no compiled icon resource is written.
+# Every bundle carries the same app icon (D101). brand/ holds the compiled
+# icon, so assembling a bundle needs no Xcode; Info.plist names it below.
+for icon_file in Assets.car AppIcon.icns; do
+  icon_source="$root/brand/$icon_file"
+  [ -f "$icon_source" ] || die "missing app icon resource: $icon_source"
+  cp "$icon_source" "$bundle/Contents/Resources/$icon_file"
+done
 
 plist="$bundle/Contents/Info.plist"
 {
@@ -232,6 +253,8 @@ plist="$bundle/Contents/Info.plist"
   printf '\t<key>CFBundleDisplayName</key><string>%s</string>\n' "$(xml_escape "$name")"
   printf '\t<key>CFBundleExecutable</key><string>%s</string>\n' "$(xml_escape "$exe")"
   printf '\t<key>CFBundleIdentifier</key><string>%s</string>\n' "$(xml_escape "$bundle_id")"
+  printf '\t<key>CFBundleIconFile</key><string>AppIcon</string>\n'
+  printf '\t<key>CFBundleIconName</key><string>AppIcon</string>\n'
   printf '\t<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n'
   printf '\t<key>CFBundleName</key><string>%s</string>\n' "$(xml_escape "$name")"
   printf '\t<key>CFBundlePackageType</key><string>APPL</string>\n'
@@ -253,7 +276,7 @@ plist="$bundle/Contents/Info.plist"
   # capture only after a site request. Location is deliberately absent because
   # WebKit offers no public per-site geolocation callback (P12.3).
   printf '\t<key>NSCameraUsageDescription</key><string>daVinci uses the camera only when you allow it for a site in a browser pane.</string>\n'
-  printf '\t<key>NSMicrophoneUsageDescription</key><string>daVinci uses the microphone only when you allow it for a site in a browser pane.</string>\n'
+  printf '\t<key>NSMicrophoneUsageDescription</key><string>daVinci uses the microphone only for a site you allow in a browser pane.</string>\n'
   printf '\t<key>NSDesktopFolderUsageDescription</key><string>daVinci needs access to your Desktop only when a terminal or browser pane asks for files there.</string>\n'
   printf '\t<key>NSDocumentsFolderUsageDescription</key><string>daVinci needs access to your Documents folder only when a terminal or browser pane asks for files there.</string>\n'
   printf '\t<key>NSDownloadsFolderUsageDescription</key><string>daVinci needs access to your Downloads folder only when a terminal or browser pane asks for files there.</string>\n'

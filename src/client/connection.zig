@@ -149,6 +149,14 @@ const PendingAttach = struct {
     size: attach.ViewSize,
 };
 
+/// The newest live `pane.resize` request in flight. Only one runs at a time;
+/// further drag updates wait for this reply and then send the latest size.
+const PendingResize = struct {
+    request_id: u64,
+    pane_id: u128,
+    size: attach.ViewSize,
+};
+
 const OutgoingFrame = struct {
     bytes: []u8,
     offset: usize = 0,
@@ -186,6 +194,10 @@ pub const Connection = struct {
     version: u32 = 0,
     engine_matches: bool = false,
     pending_attach: ?PendingAttach = null,
+    pending_resize: ?PendingResize = null,
+    /// Cleared if the daemon answers `unsupported` or `unknown_method` to
+    /// `pane.resize`, falling back to `pane.attach` for older daemons.
+    resize_supported: bool = true,
     /// The view size the daemon applied for the current subscription.
     attached_size: attach.ViewSize = .{ .cols = 0, .rows = 0 },
     next_request_id: u64 = 0,
@@ -493,14 +505,18 @@ pub const Connection = struct {
     }
 
     /// Queues one already-encoded client input event with the next client
-    /// counter. KEY, PASTE and INPUT share the counter so their order is the
-    /// order the daemon applies them.
+    /// counter. KEY, PASTE, FOCUS and INPUT share the counter so their order is
+    /// the order the daemon applies them.
     pub fn sendInputPayload(self: *Connection, message_type: protocol.MessageType, bytes: []const u8) !void {
         if (self.state != .ready) return error.NotConnected;
         switch (message_type) {
             .input, .key, .mouse, .paste, .focus => {},
             else => return error.InvalidInput,
         }
+        // Focus can change with no user input, including while a reconnected
+        // client waits for its attach reply. The daemon closes a connection
+        // that sends input for stream 0, so refuse the report here.
+        if (message_type == .focus and self.session.stream_id == 0) return error.NotAttached;
         if (bytes.len == 0 and message_type == .input) return;
         if (bytes.len > protocol.limits.frame_payload_max) return error.PayloadTooLarge;
         const sequence = self.next_input_sequence;
@@ -523,15 +539,20 @@ pub const Connection = struct {
             self.session.view_size = options_attach.view_size;
         }
         if (self.state == .ready) {
-            // A live mirror must take a fresh snapshot to apply a new view
-            // size: the daemon only learns the size from pane.attach. An
-            // unchanged attach is a no-op, so layout passes do not churn.
             const changed = if (value) |options_attach| blk: {
                 const old = previous orelse break :blk true;
                 break :blk old.pane_id != options_attach.pane_id or
                     !std.meta.eql(old.view_size, options_attach.view_size);
             } else false;
+            const same_pane = if (value) |options_attach| blk: {
+                const old = previous orelse break :blk false;
+                break :blk old.pane_id == options_attach.pane_id;
+            } else false;
             if (changed and value != null) {
+                if (same_pane and self.session.isLive() and self.pending_attach == null and self.resize_supported) {
+                    self.maybeResize();
+                    return;
+                }
                 // A snapshot already in flight is allowed to finish. Asking
                 // again on every layout step would discard it forever under a
                 // continuous drag; the newest size follows once it is live.
@@ -539,7 +560,10 @@ pub const Connection = struct {
                     // A response with no snapshot frame yet is not a transfer
                     // in progress; the next attach replaces it.
                     .snapshotting => {},
-                    else => self.session.requestReattach(),
+                    else => {
+                        self.pending_resize = null;
+                        self.session.requestReattach();
+                    },
                 }
             }
             self.reattach_at = now_ms;
@@ -575,6 +599,8 @@ pub const Connection = struct {
         self.version = 0;
         self.engine_matches = false;
         self.pending_attach = null;
+        self.pending_resize = null;
+        self.resize_supported = true;
         self.next_request_id = 0;
         self.next_input_sequence = 1;
         self.exit_reported = false;
@@ -735,6 +761,20 @@ pub const Connection = struct {
     fn handleResponse(self: *Connection, frame: protocol.Frame, now_ms: u64) !void {
         // A response to a request this connection no longer waits for, or one
         // it never sent, is untrusted: ignore it instead of ending the link.
+        if (self.pending_resize) |pending_resize| {
+            const pending: protocol.control.PendingRequest = .{
+                .request_id = pending_resize.request_id,
+                .method = .@"pane.resize",
+            };
+            const response = protocol.control.decodeResponse(self.allocator, self.version, frame, pending) catch |err| switch (err) {
+                error.UnexpectedRequestId => return,
+                else => return error.InvalidResponse,
+            };
+            defer response.deinit();
+            self.pending_resize = null;
+            self.handleResizeResponse(pending_resize, &response, now_ms);
+            return;
+        }
         const pending_attach = self.pending_attach orelse return;
         const pending: protocol.control.PendingRequest = .{
             .request_id = pending_attach.request_id,
@@ -791,6 +831,41 @@ pub const Connection = struct {
         } });
     }
 
+    fn handleResizeResponse(
+        self: *Connection,
+        pending: PendingResize,
+        response: *const protocol.control.Response,
+        now_ms: u64,
+    ) void {
+        if (response.outcome == .failure) {
+            if (response.outcome.failure.code) |code| switch (code) {
+                .unsupported, .unknown_method => {
+                    self.resize_supported = false;
+                    const wanted = self.options.attach orelse return;
+                    if (wanted.pane_id == pending.pane_id and self.session.isLive() and
+                        !std.meta.eql(wanted.view_size, self.attached_size))
+                    {
+                        self.session.requestReattach();
+                        self.reattach_at = now_ms;
+                        self.maybeAttach(now_ms);
+                    }
+                    return;
+                },
+                else => {},
+            };
+            return;
+        }
+        if (self.session.pane_id == pending.pane_id) {
+            self.attached_size = pending.size;
+        }
+        const wanted = self.options.attach orelse return;
+        if (wanted.pane_id == pending.pane_id and self.session.isLive() and
+            !std.meta.eql(wanted.view_size, self.attached_size))
+        {
+            self.maybeResize();
+        }
+    }
+
     fn handleUpdate(self: *Connection, update: session_mod.Update, now_ms: u64) !void {
         if (update.gap) |reason| {
             self.pushEvent(.{ .gap = .{
@@ -832,9 +907,14 @@ pub const Connection = struct {
         // arrived while its request was in flight, so the settled grid wins.
         if (self.options.attach) |wanted| {
             if (self.session.isLive() and !std.meta.eql(wanted.view_size, self.attached_size)) {
-                self.session.requestReattach();
-                self.reattach_at = now_ms;
-                self.maybeAttach(now_ms);
+                if (self.resize_supported and self.pending_attach == null) {
+                    self.maybeResize();
+                } else {
+                    self.pending_resize = null;
+                    self.session.requestReattach();
+                    self.reattach_at = now_ms;
+                    self.maybeAttach(now_ms);
+                }
             }
         }
         self.maybeAck();
@@ -890,6 +970,7 @@ pub const Connection = struct {
         if (now_ms < self.reattach_at) return;
         const options_attach = self.options.attach orelse return;
 
+        self.pending_resize = null;
         const screen_only = self.catch_up and !self.history_requested;
         const request_id = self.next_request_id;
         self.next_request_id +%= 1;
@@ -912,6 +993,27 @@ pub const Connection = struct {
             .request_id = request_id,
             .pane_id = options_attach.pane_id,
             .size = options_attach.view_size,
+        };
+    }
+
+    fn maybeResize(self: *Connection) void {
+        if (self.state != .ready) return;
+        if (!self.resize_supported) return;
+        if (!self.session.isLive()) return;
+        if (self.pending_attach != null or self.pending_resize != null) return;
+        const wanted = self.options.attach orelse return;
+        if (wanted.pane_id != self.session.pane_id) return;
+        if (std.meta.eql(wanted.view_size, self.attached_size)) return;
+
+        const request_id = self.next_request_id;
+        self.next_request_id +%= 1;
+        const payload = encodeResizeRequest(self.allocator, request_id, wanted.pane_id, wanted.view_size) catch return;
+        defer self.allocator.free(payload);
+        self.queueFrame(.request, 0, 0, payload, .administrative) catch return;
+        self.pending_resize = .{
+            .request_id = request_id,
+            .pane_id = wanted.pane_id,
+            .size = wanted.view_size,
         };
     }
 
@@ -1001,6 +1103,7 @@ pub const Connection = struct {
         self.catch_up = self.session.mirror != null;
         self.session.disconnected();
         self.pending_attach = null;
+        self.pending_resize = null;
         self.frame_started = null;
         self.flow_window = null;
         self.last_ack = null;
@@ -1056,6 +1159,34 @@ pub const Connection = struct {
         };
     }
 };
+
+fn encodeResizeRequest(
+    allocator: std.mem.Allocator,
+    request_id: u64,
+    pane_id: u128,
+    view_size: attach.ViewSize,
+) ![]u8 {
+    try view_size.validate();
+    var pane_text: [32]u8 = undefined;
+    if (!id.writeHexId(pane_id, &pane_text)) return error.InvalidPaneId;
+    const Params = struct {
+        pane_id: []const u8,
+        view_size: attach.ViewSize,
+    };
+    const Message = struct {
+        request_id: u64,
+        method: []const u8,
+        params: Params,
+    };
+    return std.json.Stringify.valueAlloc(allocator, Message{
+        .request_id = request_id,
+        .method = "pane.resize",
+        .params = .{
+            .pane_id = &pane_text,
+            .view_size = view_size,
+        },
+    }, .{});
+}
 
 fn seedForMachine(machine: id.MachineId) u64 {
     return @as(u64, @truncate(machine)) ^ @as(u64, @truncate(machine >> 64));

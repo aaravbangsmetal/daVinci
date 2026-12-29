@@ -15,6 +15,7 @@ public enum FinderCommand: String, CaseIterable, Sendable {
     case previousTab = "previous-tab"
     case find = "find"
     case finder = "finder"
+    case agentsSettings = "agents-settings"
     case toggleFullScreen = "toggle-full-screen"
 
     public var title: String {
@@ -28,6 +29,7 @@ public enum FinderCommand: String, CaseIterable, Sendable {
         case .previousTab: "Previous Tab"
         case .find: "Find in Terminal"
         case .finder: "Command Palette"
+        case .agentsSettings: "Agents Settings"
         case .toggleFullScreen: "Toggle Full Screen"
         }
     }
@@ -43,6 +45,7 @@ public enum FinderCommand: String, CaseIterable, Sendable {
         case .previousTab: "Select the previous tab"
         case .find: "Search screen and history"
         case .finder: "Search every pane, tab, window, directory and command"
+        case .agentsSettings: "Open Settings on Agents"
         case .toggleFullScreen: "Fill the screen with this window"
         }
     }
@@ -58,6 +61,7 @@ public enum FinderCommand: String, CaseIterable, Sendable {
         case .previousTab: ["tab", "back", "cycle"]
         case .find: ["search", "text", "history"]
         case .finder: ["command", "palette", "search", "jump"]
+        case .agentsSettings: ["agents", "mcp", "setup", "settings"]
         case .toggleFullScreen: ["window", "screen", "zoom"]
         }
     }

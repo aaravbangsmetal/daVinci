@@ -38,6 +38,8 @@ Chrome uses system controls (`NSButton`, `NSSearchField`, `NSTableView`, `NSTool
 
 Implement `NSTextInputClient` before declaring text input complete. Preserve physical key, produced text, modifiers, repeat and IME preedit. App shortcuts win; other keys go to the daemon as events and are encoded there. Use `@preconcurrency NSTextInputClient` in Swift 6 mode. Support secure keyboard entry, dead keys, Option behavior, bracketed paste, mouse modes, focus events, drag selection and VoiceOver.
 
+A pane reports focus to the daemon when its card is focused, its window is key and its tab is showing. It reports changes only, and only after its stream has delivered a frame. The daemon passes a report on only while the program has enabled mode 1004.
+
 ## Remote
 
 SSH runs as a child of the app's client, never of the daemon. See [remote](remote.md). `RemoteInstall` prepares a consent proposal, verifies the bundled signed universal daemon and its uploaded copy, installs it under the remote account's `Application Support` by version, and starts it through a `gui/$UID` LaunchAgent. No step uses `sudo` or writes under `/Applications`; a failed copy does not reach launchd.

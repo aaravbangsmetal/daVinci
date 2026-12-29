@@ -24,7 +24,6 @@ pub const max_host_bytes = 255;
 pub const max_jump_bytes = 1024;
 pub const max_diagnostic_line = 4096;
 const diagnostic_drain_budget = 64 * 1024;
-const terminate_wait_ms = 200;
 
 /// What the UI should do with one line of SSH's stderr.
 pub const DiagnosticKind = enum {
@@ -64,6 +63,9 @@ pub const Options = struct {
     /// Command the remote shell runs. P17.2 replaces the path after install.
     remote_command: []const []const u8 = &.{ "davincid", "bridge" },
     diagnostics: ?DiagnosticSink = null,
+    /// Test seam. How long `close` waits for ssh to exit before killing it.
+    /// Anything ssh would still have written to stderr by then is lost.
+    terminate_wait_ms: u64 = 200,
 };
 
 pub const ValidateError = error{
@@ -226,8 +228,16 @@ fn read(context: *anyopaque, buffer: []u8) transport_mod.Error!usize {
         switch (c.errno(count)) {
             .AGAIN => return transport_mod.Error.WouldBlock,
             .INTR => continue,
-            .CONNRESET, .NOTCONN => return transport_mod.Error.EndOfStream,
-            else => return transport_mod.Error.Failed,
+            .CONNRESET, .NOTCONN => {
+                drainDiagnostics(self);
+                flushLine(self);
+                return transport_mod.Error.EndOfStream;
+            },
+            else => {
+                drainDiagnostics(self);
+                flushLine(self);
+                return transport_mod.Error.Failed;
+            },
         }
     }
 }
@@ -245,8 +255,16 @@ fn write(context: *anyopaque, bytes: []const u8) transport_mod.Error!usize {
         switch (c.errno(count)) {
             .AGAIN => return transport_mod.Error.WouldBlock,
             .INTR => continue,
-            .PIPE, .CONNRESET, .NOTCONN => return transport_mod.Error.EndOfStream,
-            else => return transport_mod.Error.Failed,
+            .PIPE, .CONNRESET, .NOTCONN => {
+                drainDiagnostics(self);
+                flushLine(self);
+                return transport_mod.Error.EndOfStream;
+            },
+            else => {
+                drainDiagnostics(self);
+                flushLine(self);
+                return transport_mod.Error.Failed;
+            },
         }
     }
 }
@@ -256,8 +274,6 @@ fn closeContext(context: *anyopaque) void {
     if (self.closed) return;
     self.closed = true;
 
-    drainDiagnostics(self);
-    flushLine(self);
     if (self.stdin_fd >= 0) {
         _ = c.close(self.stdin_fd);
         self.stdin_fd = -1;
@@ -266,11 +282,12 @@ fn closeContext(context: *anyopaque) void {
         _ = c.close(self.stdout_fd);
         self.stdout_fd = -1;
     }
-    if (self.stderr_fd >= 0) {
-        _ = c.close(self.stderr_fd);
-        self.stderr_fd = -1;
-    }
+    drainDiagnostics(self);
     terminateChild(self);
+    // Catch stderr emitted after stdout closes while the child is exiting.
+    drainDiagnostics(self);
+    flushLine(self);
+    closeStderr(self);
     self.arena.deinit();
     const allocator = self.allocator;
     allocator.destroy(self);
@@ -380,7 +397,7 @@ fn terminateChild(self: *Session) void {
     _ = c.kill(self.pid, .TERM);
     var status: c_int = 0;
     var waited: u64 = 0;
-    while (waited < terminate_wait_ms) : (waited += 5) {
+    while (waited < self.options.terminate_wait_ms) : (waited += 5) {
         if (c.waitpid(self.pid, &status, wno_hang) != 0) {
             self.reaped = true;
             return;

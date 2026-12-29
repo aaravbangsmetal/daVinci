@@ -57,6 +57,8 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     /// no window at all.
     public var windowSession: ((NSWindow) -> TerminalWindowSession?)?
     public var makeLocalWindow: (() -> NSWindow?)?
+    /// Open Settings on one section by its raw name, from the command palette.
+    public var openSettings: ((String) -> Void)?
     /// The live shortcut registry, so a rebuilt Sessions menu shows the chords
     /// a user recorded.
     public var shortcuts: ShortcutRegistry = .defaults
@@ -446,7 +448,21 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             NSApp.activate()
             windowMenu?.refresh()
             return true
-        case .focusPane, .selectTab, .openDirectory, .runCommand:
+        case let .runCommand(name):
+            guard let action = ShortcutAction(rawValue: name) else { return false }
+            switch action {
+            case .agentsSettings:
+                guard let openSettings else { return false }
+                openSettings(SettingsPane.agents.rawValue)
+                return true
+            default:
+                if let section = action.settingsSection, let openSettings {
+                    openSettings(section)
+                    return true
+                }
+                return false
+            }
+        case .focusPane, .selectTab, .openDirectory:
             return false
         }
     }

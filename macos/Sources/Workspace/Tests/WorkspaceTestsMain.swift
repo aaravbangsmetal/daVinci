@@ -1153,8 +1153,10 @@ struct WorkspaceTestsMain {
                 && buttons[3].toolTip == "Close (⌥⌘W)"
         )
         reporter.check(
-            "pane header: controls rest in the secondary text colour",
-            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+            "pane header: controls rest in the dimmed dark tint",
+            buttons.allSatisfy {
+                sameColor($0.contentTintColor, expectedRestControlTint(focused, button: $0))
+            }
         )
         focused.setHeaderHoveredForCheck(true)
         reporter.check(
@@ -1177,7 +1179,9 @@ struct WorkspaceTestsMain {
         focused.setHeaderHoveredForCheck(false)
         reporter.check(
             "pane header: leaving hover restores the resting tint",
-            buttons.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
+            buttons.allSatisfy {
+                sameColor($0.contentTintColor, expectedRestControlTint(focused, button: $0))
+            }
         )
         reporter.check(
             "pane header: a resting control has no fill",
@@ -1512,6 +1516,42 @@ struct WorkspaceTestsMain {
         return resolved
     }
 
+    /// The at-rest glyph tint: in dark, the composited secondary label
+    /// blended toward the live paper by the token fraction; light and
+    /// Increase Contrast keep `secondaryLabelColor`.
+    @MainActor
+    private static func expectedRestControlTint(
+        _ card: WorkspacePaneCardView,
+        button: NSView
+    ) -> NSColor? {
+        var expected: NSColor?
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            guard dark, !WorkspaceMotion.increaseContrast else {
+                expected = .secondaryLabelColor
+                return
+            }
+            let paper = card.paperColor.usingColorSpace(.sRGB) ?? card.paperColor
+            let secondary = NSColor.secondaryLabelColor.usingColorSpace(.sRGB)
+                ?? NSColor.secondaryLabelColor
+            let alpha = secondary.alphaComponent
+            let composited = NSColor(
+                srgbRed: secondary.redComponent * alpha + paper.redComponent * (1 - alpha),
+                green: secondary.greenComponent * alpha + paper.greenComponent * (1 - alpha),
+                blue: secondary.blueComponent * alpha + paper.blueComponent * (1 - alpha),
+                alpha: 1
+            )
+            let fraction = min(max(WorkspaceChrome.current.headerControlRestBlend, 0), 1)
+            expected = NSColor(
+                srgbRed: composited.redComponent * (1 - fraction) + paper.redComponent * fraction,
+                green: composited.greenComponent * (1 - fraction) + paper.greenComponent * fraction,
+                blue: composited.blueComponent * (1 - fraction) + paper.blueComponent * fraction,
+                alpha: 1
+            )
+        }
+        return expected
+    }
+
     /// The circular fill a control should draw: the card's live paper blended
     /// toward the label by the token fraction.
     @MainActor
@@ -1530,14 +1570,18 @@ struct WorkspaceTestsMain {
     }
 
     @MainActor
-    private static func sameColor(_ lhs: NSColor?, _ rhs: NSColor?) -> Bool {
+    private static func sameColor(
+        _ lhs: NSColor?,
+        _ rhs: NSColor?,
+        tolerance: CGFloat = 0.01
+    ) -> Bool {
         guard let left = lhs?.usingColorSpace(.sRGB),
               let right = rhs?.usingColorSpace(.sRGB)
         else { return lhs == nil && rhs == nil }
-        return abs(left.redComponent - right.redComponent) < 0.01
-            && abs(left.greenComponent - right.greenComponent) < 0.01
-            && abs(left.blueComponent - right.blueComponent) < 0.01
-            && abs(left.alphaComponent - right.alphaComponent) < 0.01
+        return abs(left.redComponent - right.redComponent) < tolerance
+            && abs(left.greenComponent - right.greenComponent) < tolerance
+            && abs(left.blueComponent - right.blueComponent) < tolerance
+            && abs(left.alphaComponent - right.alphaComponent) < tolerance
     }
 
     @MainActor
@@ -1617,6 +1661,11 @@ struct WorkspaceTestsMain {
             "chrome: glass draws the paper at the token alpha",
             focused.paperAlpha == WorkspaceChrome.current.paneTintAlpha
         )
+        reporter.check(
+            "chrome: the glass paper is translucent at the token alpha",
+            (0.70..<0.85).contains(WorkspaceChrome.current.paneTintAlpha)
+                && WorkspaceChrome.fallback.paneTintAlpha == WorkspaceChrome.current.paneTintAlpha
+        )
         WorkspaceMotion.reduceTransparencyOverride = true
         focused.refreshForAccessibilityDisplay()
         reporter.check(
@@ -1688,13 +1737,13 @@ struct WorkspaceTestsMain {
             "chrome: focus shades one paper instead of lifting it",
             focused.paperColor == WorkspaceChrome.current.focusedPaper
                 && other.paperColor == WorkspaceChrome.current.panePaper
-                && !sameColor(focused.paperColor, other.paperColor)
+                && !sameColor(focused.paperColor, other.paperColor, tolerance: 0.003)
                 && focusedHeader.luminance < unfocusedHeader.luminance
         )
         let lift = unfocusedHeader.luminance - focusedHeader.luminance
         reporter.check(
             "chrome: the unfocused pane is only slightly lighter",
-            lift >= 4 && lift <= 6.01,
+            lift >= 1 && lift <= 3.01,
             "focused \(focusedHeader.text) unfocused \(unfocusedHeader.text) lift \(lift)"
         )
 
@@ -2112,7 +2161,7 @@ struct WorkspaceTestsMain {
             view.layoutSubtreeIfNeeded()
             defer { window.close() }
 
-            let baseColor = WorkspaceChrome.current.focusVeil
+            let baseColor = WorkspaceChrome.fallbackWindowTone
             view.setWindowBaseForCheck(baseColor, appearance: dark)
             window.displayIfNeeded()
             CATransaction.flush()
@@ -2516,13 +2565,26 @@ struct WorkspaceTestsMain {
         )
         reporter.check(
             "focus: the focused pane is shaded darker than the others",
-            !sameColor(focused.paperColor, unfocused.paperColor)
+            !sameColor(focused.paperColor, unfocused.paperColor, tolerance: 0.003)
                 && focused.paperColor == WorkspaceChrome.current.focusedPaper,
             "\(focused.paperColor) vs \(unfocused.paperColor)"
         )
+        var veilAndBase: (NSColor?, NSColor?) = (nil, nil)
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            veilAndBase = (
+                WorkspaceChrome.current.focusVeil.usingColorSpace(.sRGB),
+                WorkspaceChrome.fallbackWindowTone.usingColorSpace(.sRGB)
+            )
+        }
+        let veilTone = veilAndBase.0
+        let baseTone = veilAndBase.1
         reporter.check(
-            "focus: the veil is the window base tone",
-            sameColor(WorkspaceChrome.current.focusVeil, WorkspaceChrome.fallbackWindowTone)
+            "focus: the veil is the window base tone at the dark share",
+            veilTone != nil && baseTone != nil
+                && abs((veilTone?.redComponent ?? 1) - (baseTone?.redComponent ?? 0)) < 0.01
+                && abs((veilTone?.greenComponent ?? 1) - (baseTone?.greenComponent ?? 0)) < 0.01
+                && abs((veilTone?.blueComponent ?? 1) - (baseTone?.blueComponent ?? 0)) < 0.01
+                && abs((veilTone?.alphaComponent ?? 0) - 0.80) < 0.01
         )
         reporter.check(
             "focus: the top inset matches the side inset",
@@ -2578,9 +2640,80 @@ struct WorkspaceTestsMain {
         WorkspaceMotion.increaseContrastOverride = false
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
-            "chrome: a card draws one plain separator hairline at rest",
+            "chrome: a card draws one plain hairline at rest",
             abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
         )
+        edgeView.appearance = NSAppearance(named: .darkAqua)
+        WorkspaceMotion.increaseContrastOverride = false
+        edgeView.paneMaterial = .glass
+        edgeView.refreshForAccessibilityDisplay()
+        var glassBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            glassBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a dark glass card draws the shared dimmed edge",
+            sameColor(glassBorder, WorkspacePaneEdgeStyle.fallback.color, tolerance: 0.01)
+                && abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
+        )
+        let darkEdge = rgb(WorkspacePaneEdgeStyle.fallback.color, in: NSAppearance(named: .darkAqua)!)
+        let darkGap = rgb(WorkspaceChrome.fallbackWindowTone, in: NSAppearance(named: .darkAqua)!)
+        let darkPaper = rgb(WorkspaceChrome.fallbackFocusedPaper, in: NSAppearance(named: .darkAqua)!)
+        let darkLift = darkEdge.luminance - darkGap.luminance
+        let darkStep = darkEdge.luminance - darkPaper.luminance
+        reporter.check(
+            "chrome: the dark border sits above the gap and paper in the dimmer band",
+            darkLift >= 6 && darkStep >= 12 && darkStep <= 22,
+            "edge \(darkEdge.text) gap \(darkGap.text) paper \(darkPaper.text) lift \(darkLift) step \(darkStep)"
+        )
+        edgeView.paneMaterial = .paper
+        edgeView.refreshForAccessibilityDisplay()
+        var paperBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            paperBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a dark paper card draws the same shared edge",
+            sameColor(paperBorder, WorkspacePaneEdgeStyle.fallback.color, tolerance: 0.01)
+                && sameColor(paperBorder, glassBorder, tolerance: 0.01)
+                && abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
+        )
+        let lightEdge = rgb(WorkspacePaneEdgeStyle.fallback.glassColor, in: NSAppearance(named: .aqua)!)
+        let lightGap = rgb(WorkspaceChrome.fallbackWindowTone, in: NSAppearance(named: .aqua)!)
+        let lightDrop = lightGap.luminance - lightEdge.luminance
+        reporter.check(
+            "chrome: the light glass edge is a quiet grey below the gap",
+            lightDrop >= 4 && lightDrop <= 16 && lightEdge.luminance < rgb(WorkspaceChrome.fallbackPanePaper, in: NSAppearance(named: .aqua)!).luminance,
+            "edge \(lightEdge.text) gap \(lightGap.text) drop \(lightDrop)"
+        )
+        edgeView.appearance = NSAppearance(named: .aqua)
+        edgeView.paneMaterial = .paper
+        edgeView.refreshForAccessibilityDisplay()
+        var lightPaperBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            lightPaperBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a light paper card keeps the separator hairline",
+            sameColor(lightPaperBorder, resolvedColor(.separatorColor, in: edgeView), tolerance: 0.01)
+                && abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
+        )
+        edgeView.paneMaterial = .glass
+        edgeView.refreshForAccessibilityDisplay()
+        var lightGlassBorder: NSColor?
+        edgeView.effectiveAppearance.performAsCurrentDrawingAppearance {
+            lightGlassBorder = edgeView.layer?.borderColor.map { NSColor(cgColor: $0) } ?? nil
+        }
+        reporter.check(
+            "chrome: a light glass card keeps the quiet glass line",
+            sameColor(
+                lightGlassBorder,
+                resolvedColor(WorkspacePaneEdgeStyle.fallback.glassColor, in: edgeView),
+                tolerance: 0.01
+            )
+                && abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.glassWidth) < 0.01
+        )
+        edgeView.appearance = NSAppearance(named: .darkAqua)
         WorkspaceMotion.increaseContrastOverride = true
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
@@ -2590,7 +2723,7 @@ struct WorkspaceTestsMain {
         WorkspaceMotion.increaseContrastOverride = false
         edgeView.refreshForAccessibilityDisplay()
         reporter.check(
-            "chrome: the plain hairline returns at rest",
+            "chrome: the glass hairline returns at rest",
             abs(borderWidth(of: edgeView) - WorkspacePaneEdgeStyle.fallback.width) < 0.01
         )
 

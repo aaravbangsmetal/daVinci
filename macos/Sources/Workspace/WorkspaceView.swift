@@ -176,6 +176,10 @@ public final class SplitWorkspaceView: NSView {
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
+    /// The opaque `Surface.window` base laid over the full-window material.
+    /// The material blurs the desktop; the base at `windowBaseAlpha` leaves
+    /// only a faint 3–8 level shift of its light, never a sharp edge.
+    private let windowTint = NSView()
     /// A token fill behind the material for offscreen renders, where
     /// WindowServer cannot draw a material. `NSBox` draws it through the
     /// normal view tree, so `cacheDisplay` includes it too.
@@ -232,17 +236,21 @@ public final class SplitWorkspaceView: NSView {
         coalescer.send = { [weak self] size in
             self?.resizeSink?(size)
         }
-        material.material = .windowBackground
+        // Mirrors `DesignTokens.Glass.windowSurfaceMaterial`: the material
+        // samples and blurs the desktop behind the window on every release.
+        material.material = .headerView
         material.blendingMode = .behindWindow
         // The cards keep the same tone when the window is inactive, so the
         // window base must not fall back to the flat inactive fill either.
         material.state = .active
-        // The window's Surface.window background shows through the material at
-        // this alpha so the gap takes the token tone while keeping a little
-        // of the system material's wallpaper tint.
-        material.alphaValue = WorkspaceChrome.current.windowBaseAlpha
+        material.alphaValue = 1
         material.autoresizingMask = [.width, .height]
+        windowTint.wantsLayer = true
+        windowTint.autoresizingMask = [.width, .height]
+        windowTint.setAccessibilityElement(false)
+        material.addSubview(windowTint)
         addSubview(material)
+        updateWindowBaseTint()
         zoomHost.isHidden = true
         // The host is placed by frame; a generated autoresizing constraint
         // from a zero-size view would pin the window to its current size.
@@ -285,6 +293,12 @@ public final class SplitWorkspaceView: NSView {
         updateFrames()
     }
 
+    /// The live window state, so a button measurement that arrives between
+    /// AppKit's full-screen flag and its notification never seeds the header.
+    private var windowIsFullScreen: Bool {
+        isFullScreen || (window?.styleMask.contains(.fullScreen) ?? false)
+    }
+
     @available(*, unavailable)
     public required init?(coder: NSCoder) {
         nil
@@ -295,7 +309,32 @@ public final class SplitWorkspaceView: NSView {
     public override func layout() {
         super.layout()
         material.frame = bounds
+        updateWindowBaseTint()
         updateFrames()
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateWindowBaseTint()
+    }
+
+    /// The window base tone laid over the full-window material. It reads the
+    /// same `Surface.window` tone as the focus veil, so a theme or appearance
+    /// change reaches the gap and the cards together.
+    private func updateWindowBaseTint() {
+        windowTint.frame = material.bounds
+        let alpha = WorkspaceChrome.current.windowBaseAlpha
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let veil = WorkspaceChrome.current.focusVeil.usingColorSpace(.sRGB)
+                ?? WorkspaceChrome.current.focusVeil
+            let base = NSColor(
+                srgbRed: veil.redComponent,
+                green: veil.greenComponent,
+                blue: veil.blueComponent,
+                alpha: alpha
+            )
+            windowTint.layer?.backgroundColor = base.cgColor
+        }
     }
 
     public override func viewDidEndLiveResize() {
@@ -717,7 +756,7 @@ public final class SplitWorkspaceView: NSView {
     /// them. The card keeps the one window gap on every side, so the buttons
     /// only shape the header row, never the outer inset. Nothing is moved.
     private func refreshHeaderMetrics() {
-        guard !isFullScreen,
+        guard !windowIsFullScreen,
               let buttons = windowButtonsFrame,
               let style = effectiveCardStyle
         else { return }
@@ -741,6 +780,7 @@ public final class SplitWorkspaceView: NSView {
         material.isHidden = color != nil
         guard let color else {
             windowBaseForCheck.removeFromSuperview()
+            updateWindowBaseTint()
             return
         }
         windowBaseForCheck.frame = bounds
@@ -754,7 +794,9 @@ public final class SplitWorkspaceView: NSView {
             addSubview(windowBaseForCheck, positioned: .below, relativeTo: material)
         }
         appearance.performAsCurrentDrawingAppearance {
-            let resolved = color.usingColorSpace(.sRGB) ?? color
+            // The offscreen render has no desktop behind it, so it paints the
+            // window tone opaque.
+            let resolved = (color.usingColorSpace(.sRGB) ?? color).withAlphaComponent(1)
             windowBaseForCheck.fillColor = resolved
             wantsLayer = true
             layer?.backgroundColor = resolved.cgColor
@@ -766,6 +808,10 @@ public final class SplitWorkspaceView: NSView {
     /// Test access: the behind-window material's activity state. The cards
     /// and the gap keep one tone when the window resigns key.
     var windowBaseStateForCheck: NSVisualEffectView.State { material.state }
+    /// Test access: the full-window behind-window material and the opaque
+    /// base tint laid over it.
+    var windowBaseMaterialForCheck: NSVisualEffectView { material }
+    var windowBaseTintAlphaForCheck: CGFloat { windowTint.layer?.backgroundColor?.alpha ?? 0 }
 
     /// Test access: a split view's divider coordinate in its own bounds.
     func dividerPositionForCheck(_ split: WorkspaceID) -> CGFloat? {
@@ -1407,10 +1453,10 @@ public final class SplitWorkspaceView: NSView {
         _ placements: [WorkspacePanePlacement],
         style: WorkspacePaneCardStyle
     ) {
-        let buttons = isFullScreen ? nil : windowButtonsFrame
+        let buttons = windowIsFullScreen ? nil : windowButtonsFrame
         for placement in placements {
             guard let card = cards[placement.pane] else { continue }
-            let isTopRow = !isFullScreen && placement.rect.y <= 0
+            let isTopRow = !windowIsFullScreen && placement.rect.y <= 0
             card.isTitleBarRow = isTopRow
             let isTopLeft = isTopRow && placement.rect.x <= 0
             if isTopLeft, let buttons {

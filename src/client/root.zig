@@ -76,6 +76,19 @@ export fn davinci_client_connect_remote(
     return .ok;
 }
 
+export fn davinci_client_remote_diagnostic(
+    client: ?*Client,
+    out_info: ?*abi.RemoteDiagnostic,
+    buffer: ?[*]u8,
+    capacity: usize,
+) abi.Status {
+    const value = client orelse return .invalid_argument;
+    const info = out_info orelse return .invalid_argument;
+    if (info.size < @sizeOf(abi.RemoteDiagnostic)) return .invalid_argument;
+    value.remoteDiagnostic(info, buffer, capacity) catch |err| return statusFor(err);
+    return .ok;
+}
+
 export fn davinci_client_request(
     client: ?*Client,
     request_id: u64,
@@ -195,6 +208,12 @@ export fn davinci_client_send_text(
     const value = client orelse return .invalid_argument;
     if (bytes == null and len != 0) return .invalid_argument;
     value.sendText(stream_id, if (len == 0) &.{} else bytes.?[0..len]) catch |err| return statusFor(err);
+    return .ok;
+}
+
+export fn davinci_client_send_focus(client: ?*Client, stream_id: u64, focused: u8) abi.Status {
+    const value = client orelse return .invalid_argument;
+    value.sendFocus(stream_id, focused != 0) catch |err| return statusFor(err);
     return .ok;
 }
 
@@ -366,6 +385,14 @@ test "the remote entry point validates its arguments" {
     );
 }
 
+test "the focus entry point validates its client and stream" {
+    try std.testing.expectEqual(abi.Status.invalid_argument, davinci_client_send_focus(null, 1, 1));
+
+    const client = try Client.init(std.testing.allocator, null);
+    defer client.deinit();
+    try std.testing.expectEqual(abi.Status.not_found, davinci_client_send_focus(client, 1, 1));
+}
+
 test "client sees terminal and protocol" {
     try std.testing.expectEqualStrings("terminal", terminal.module_name);
     try std.testing.expectEqualStrings("protocol", protocol.module_name);
@@ -374,4 +401,97 @@ test "client sees terminal and protocol" {
 test "the client engine build matches the daemon's pinned identifier" {
     try std.testing.expect(protocol.handshake.validEngineId(connection.engine_build_id));
     try std.testing.expectEqualStrings("libghostty-vt-1.0.2", connection.engine_build_id);
+}
+
+test "the remote diagnostic entry point validates args and copies in two calls" {
+    const testing = std.testing;
+    var info: abi.RemoteDiagnostic = .{
+        .size = @sizeOf(abi.RemoteDiagnostic),
+        .kind = 99,
+        .reserved = 0xdeadbeef,
+        .text_len = 99,
+    };
+
+    try testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_remote_diagnostic(null, &info, null, 0),
+    );
+
+    const client = try Client.init(testing.allocator, null);
+    defer client.deinit();
+
+    try testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_remote_diagnostic(client, null, null, 0),
+    );
+
+    var tiny: abi.RemoteDiagnostic = .{
+        .size = @sizeOf(abi.RemoteDiagnostic) - 1,
+        .kind = 0,
+        .reserved = 0,
+        .text_len = 0,
+    };
+    try testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_remote_diagnostic(client, &tiny, null, 0),
+    );
+
+    tiny.size = 0;
+    try testing.expectEqual(
+        abi.Status.invalid_argument,
+        davinci_client_remote_diagnostic(client, &tiny, null, 0),
+    );
+
+    // Empty state returns OK with NONE, zero reserved, and zero length.
+    try testing.expectEqual(
+        abi.Status.ok,
+        davinci_client_remote_diagnostic(client, &info, null, 0),
+    );
+    try testing.expectEqual(@backingInt(abi.RemoteDiagnosticKind.none), info.kind);
+    try testing.expectEqual(@as(u32, 0), info.reserved);
+    try testing.expectEqual(@as(usize, 0), info.text_len);
+
+    var empty_buf: [1]u8 = undefined;
+    try testing.expectEqual(
+        abi.Status.ok,
+        davinci_client_remote_diagnostic(client, &info, &empty_buf, 0),
+    );
+    try testing.expectEqual(@backingInt(abi.RemoteDiagnosticKind.none), info.kind);
+    try testing.expectEqual(@as(u32, 0), info.reserved);
+    try testing.expectEqual(@as(usize, 0), info.text_len);
+
+    const expected = "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @";
+    client.remote_diagnostic.record(
+        .host_key_changed,
+        "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+    );
+    info.reserved = 0xdeadbeef;
+    try testing.expectEqual(
+        abi.Status.ok,
+        davinci_client_remote_diagnostic(client, &info, null, 0),
+    );
+    try testing.expectEqual(@backingInt(abi.RemoteDiagnosticKind.host_key_changed), info.kind);
+    try testing.expectEqual(@as(u32, 0), info.reserved);
+    try testing.expectEqual(expected.len, info.text_len);
+
+    var small: [expected.len - 1]u8 = undefined;
+    info.reserved = 0xdeadbeef;
+    try testing.expectEqual(
+        abi.Status.limit_exceeded,
+        davinci_client_remote_diagnostic(client, &info, &small, small.len),
+    );
+    try testing.expectEqual(@backingInt(abi.RemoteDiagnosticKind.host_key_changed), info.kind);
+    try testing.expectEqual(@as(u32, 0), info.reserved);
+    try testing.expectEqual(expected.len, info.text_len);
+
+    var full: [expected.len]u8 = undefined;
+    info.reserved = 0xdeadbeef;
+    try testing.expectEqual(
+        abi.Status.ok,
+        davinci_client_remote_diagnostic(client, &info, &full, full.len),
+    );
+    try testing.expectEqual(@backingInt(abi.RemoteDiagnosticKind.host_key_changed), info.kind);
+    try testing.expectEqual(@as(u32, 0), info.reserved);
+    try testing.expectEqual(expected.len, info.text_len);
+    try testing.expectEqualStrings(expected, &full);
 }

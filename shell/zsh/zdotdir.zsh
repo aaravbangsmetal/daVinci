@@ -1,8 +1,9 @@
 # Startup helpers for the temporary ZDOTDIR launch.
 #
 # The launcher points ZDOTDIR at a temporary directory holding our wrappers.
-# Each wrapper calls _davinci_source_startup for the matching user file, so the
-# user's files run in zsh's normal order with their original ZDOTDIR visible.
+# Each wrapper sources the matching user file between _davinci_enter_startup
+# and _davinci_leave_startup, so the user's files run in zsh's normal order,
+# with their own options and their original ZDOTDIR visible.
 # The temporary directory is removed once zsh has read its last startup file.
 
 # zsh derives a default HISTFILE from ZDOTDIR after .zshenv runs. Record whether
@@ -10,6 +11,9 @@
 # directory before the temporary one is removed with the history inside it.
 if (( ! ${+_DAVINCI_ZSH_HISTFILE_CAPTURED} )); then
   _DAVINCI_ZSH_HISTFILE_CAPTURED=1
+  # The wrapper directory: the launcher's temporary one, or the app bundle's
+  # when the daemon points ZDOTDIR at it directly.
+  _DAVINCI_ZSH_WRAPPER_ROOT=${ZDOTDIR-}
   if [[ ${+HISTFILE} -eq 0 && -n ${ZDOTDIR-} ]]; then
     _DAVINCI_ZSH_AUTO_HISTFILE=1
   else
@@ -17,30 +21,33 @@ if (( ! ${+_DAVINCI_ZSH_HISTFILE_CAPTURED} )); then
   fi
 fi
 
-_davinci_source_startup() {
+# The wrappers source each user file themselves, at the top level. Sourcing it
+# from inside a function would run it under this function's emulation and
+# LOCAL_OPTIONS, so every setopt in the user's file would be undone on return
+# and a plain typeset or local there would vanish with the function. These two
+# helpers only switch ZDOTDIR around that source.
+_davinci_enter_startup() {
   emulate -L zsh
   local startup=${1-}
-  local wrapper_dir=${ZDOTDIR-}
   local user_dir
-  local had_user=0
 
+  typeset -g _davinci_wrapper_dir=${ZDOTDIR-}
   if (( ${+DAVINCI_ZSH_USER_ZDOTDIR} )); then
     user_dir=${DAVINCI_ZSH_USER_ZDOTDIR}
-    had_user=1
-  else
-    user_dir=${HOME-}
-  fi
-
-  if (( had_user )); then
     ZDOTDIR=$user_dir
   else
+    user_dir=${HOME-}
     unset ZDOTDIR
   fi
 
-  local user_file="${user_dir}/.${startup}"
-  if [[ -n $user_dir && -r $user_file ]]; then
-    source "$user_file"
+  typeset -g _davinci_startup_file=
+  if [[ -n $user_dir && -r ${user_dir}/.${startup} ]]; then
+    _davinci_startup_file=${user_dir}/.${startup}
   fi
+}
+
+_davinci_leave_startup() {
+  emulate -L zsh
 
   # A user file may move ZDOTDIR. Later startup files must then come from the
   # new directory, just as they would without integration.
@@ -51,8 +58,9 @@ _davinci_source_startup() {
     unset DAVINCI_ZSH_USER_ZDOTDIR
   fi
 
-  ZDOTDIR=$wrapper_dir
+  ZDOTDIR=${_davinci_wrapper_dir-}
   export ZDOTDIR
+  unset _davinci_startup_file _davinci_wrapper_dir
 }
 
 _davinci_cleanup_zdotdir() {
@@ -84,12 +92,13 @@ _davinci_install_cleanup() {
 _davinci_finish_zdotdir() {
   emulate -L zsh
 
-  # If zsh took its default HISTFILE from the temporary ZDOTDIR, move it back
-  # so the user's history is read and saved after the temporary directory is
-  # removed. An explicit HISTFILE the user set is left alone.
-  local tmp=${DAVINCI_ZSH_TMPDIR-}
+  # If HISTFILE was derived from the wrapper ZDOTDIR (zsh's default, or
+  # /etc/zshrc's ${ZDOTDIR:-$HOME}), move it back so the user's history is read
+  # and saved in their own directory, never in a temporary directory or the app
+  # bundle. An explicit HISTFILE the user set is left alone.
+  local root=${_DAVINCI_ZSH_WRAPPER_ROOT-}
   if (( ${_DAVINCI_ZSH_AUTO_HISTFILE:-0} )) &&
-     [[ -n $tmp && ${HISTFILE-} == "$tmp/.zsh_history" ]]; then
+     [[ -n $root && ${HISTFILE-} == "$root/.zsh_history" ]]; then
     local user_dir=${DAVINCI_ZSH_USER_ZDOTDIR-}
     [[ -n $user_dir ]] || user_dir=${HOME-}
     if [[ -n $user_dir ]]; then
