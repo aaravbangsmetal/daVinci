@@ -12,6 +12,11 @@ never loads a page; this target is linked only by the app.
   page, and restored from `BrowserPaneState`.
 - `WebKitBrowserPage` wraps one `WKWebView`. The view is created on first use,
   so layout, restore and a hidden pane do not start a web content process.
+- `BrowserProfileSelection` picks a stable persistent profile identifier or a
+  private, nonpersistent store. The selection is part of `BrowserPaneState`,
+  so split moves, layout restore and undo-close preserve the pane's identity.
+  Panes with the same profile identifier share website data; different IDs do
+  not. Changing the selection rebuilds the page in the selected store.
 - `BrowserAddress` converts typed text to a URL. HTTP(S) and `about:` are
   accepted; `file:`, `javascript:` and other schemes are rejected here.
 

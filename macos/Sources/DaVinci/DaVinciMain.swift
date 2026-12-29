@@ -1,4 +1,5 @@
 import AppKit
+import BrowserPane
 import DaVinciKit
 
 @main

@@ -172,8 +172,10 @@ Commands:
                                           git worktrees, each opened in a pane
   setup claude|codex|opencode [--apply] [--force]
                                           add daVinci's MCP server and skill to a harness
-  brain --provider codex                  the Ask brain relay (started by the app)
-  ask stats [--json]                      Ask timing statistics
+  machine list|add <host>|remove <host>|connect <host>|disconnect <host>
+        |open <host> [--window|--tab|--pane] [--count n] [--direction d]
+        [--cwd dir] [--command c] [--title t]
+                                          SSH machines and their panes
 
 Options:
   --json                                  Machine-readable output
@@ -184,19 +186,22 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 
 | Tool | Does |
 |---|---|
-| `davinci_state` | The window tree, panes, programs, focus and UI state |
-| `davinci_actions` | List actions, with whether each can run now |
-| `davinci_do` | Run an action exactly as its menu item does |
-| `davinci_settings` | Settings as data: schema, get, set or undo |
-| `davinci_pane` | The pane model: new, split, close, focus or undo |
-| `davinci_send` | Terminal input; submit adds Enter |
-| `davinci_read` | Terminal text from the screen or history |
-| `davinci_wait` | Wait for a prompt, text, exit or quiet output |
-| `davinci_open` | Open a browser pane |
-| `davinci_agent_spawn` | Start an agent in a pane, optionally in a new worktree |
-| `davinci_agent_message` | Type a message to another agent and optionally return its reply |
-| `davinci_agents` | The agents running in panes |
-| `davinci_worktree` | Git worktrees: add, list or remove |
-| `davinci_find` | Find text in a pane |
-| `davinci_image` | A pane rendered as an image |
+| `davinci_state` | daVinci: windows, tabs, sessions, panes, programs, focus, UI state and machines |
+| `davinci_actions` | daVinci: list every menu action with its parameters schema and whether it can run now |
+| `davinci_do` | daVinci: run any menu action (pane, split, tab, window, session, setting, find, zoom, font) |
+| `davinci_settings` | daVinci: get, set or undo any setting; person-only settings are refused |
+| `davinci_pane` | daVinci: create, split, close, focus, resize, swap, move, zoom, equalize, rename, read or act on panes |
+| `davinci_send` | daVinci: type text or a key into a pane; submit adds Enter |
+| `davinci_read` | daVinci: read terminal text from a pane's screen or history |
+| `davinci_wait` | daVinci: wait for a pane prompt, text, exit or quiet output |
+| `davinci_open` | daVinci: open a browser pane on a URL |
+| `davinci_tab` | daVinci: tabs and sessions - new, close, rename, select, move or list sessions |
+| `davinci_window` | daVinci: windows - new, close, rename, select or list windows |
+| `davinci_machine` | daVinci: machines and SSH - list, add or remove an SSH host, connect, disconnect or open a pane or window |
+| `davinci_agent_spawn` | daVinci: start an agent in a new pane, optionally in a new git worktree |
+| `davinci_agent_message` | daVinci: type a message to another agent in a pane and optionally return its reply |
+| `davinci_agents` | daVinci: the agents running in panes |
+| `davinci_worktree` | daVinci: git worktrees - add, list or remove a worktree |
+| `davinci_find` | daVinci: find text in a pane and return match count |
+| `davinci_image` | daVinci: render a pane as a PNG image |
 <!-- END davinci reference -->
