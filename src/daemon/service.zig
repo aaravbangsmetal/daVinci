@@ -3719,33 +3719,6 @@ test "a persisted theme answers a pane created before any client connects" {
 test "CLIPBOARD frames reach only the active opted-in peer and never a non-opted-in mirror" {
     var home: [64:0]u8 = undefined;
     const template = "/private/tmp/davinci-clipboard.XXXXXX";
-fn buildThemeRequest(allocator: std.mem.Allocator, request_id: u64, count: usize) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var head_buf: [256]u8 = undefined;
-    const head = try std.fmt.bufPrint(
-        &head_buf,
-        "{{\"request_id\":{d},\"method\":\"theme.set\",\"params\":{{\"foreground\":\"#e6e9ec\",\"background\":\"#1c1c1c\",\"cursor\":\"#7fd1c1\",\"palette\":[",
-        .{request_id},
-    );
-    try out.appendSlice(allocator, head);
-    for (0..count) |i| {
-        if (i != 0) try out.append(allocator, ',');
-        const color = switch (i) {
-            16 => "\"#123456\"",
-            232 => "\"#deadbe\"",
-            255 => "\"#cafe42\"",
-            else => "\"#010203\"",
-        };
-        try out.appendSlice(allocator, color);
-    }
-    try out.appendSlice(allocator, "],\"scheme\":\"dark\"}}");
-    return out.toOwnedSlice(allocator);
-}
-
-test "theme.set accepts 256 palette entries, answers OSC 4 for 16-255, persists and rejects invalid counts" {
-    var home: [64:0]u8 = undefined;
-    const template = "/private/tmp/davinci-theme256.XXXXXX";
     @memcpy(home[0..template.len], template);
     home[template.len] = 0;
     const made = mkdtemp(&home) orelse return error.TempDirectory;
@@ -3928,6 +3901,41 @@ test "theme.set accepts 256 palette entries, answers OSC 4 for 16-255, persists 
         }
     }
     try testing.expect(saw_clipboard);
+}
+
+fn buildThemeRequest(allocator: std.mem.Allocator, request_id: u64, count: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var head_buf: [256]u8 = undefined;
+    const head = try std.fmt.bufPrint(
+        &head_buf,
+        "{{\"request_id\":{d},\"method\":\"theme.set\",\"params\":{{\"foreground\":\"#e6e9ec\",\"background\":\"#1c1c1c\",\"cursor\":\"#7fd1c1\",\"palette\":[",
+        .{request_id},
+    );
+    try out.appendSlice(allocator, head);
+    for (0..count) |i| {
+        if (i != 0) try out.append(allocator, ',');
+        const color = switch (i) {
+            16 => "\"#123456\"",
+            232 => "\"#deadbe\"",
+            255 => "\"#cafe42\"",
+            else => "\"#010203\"",
+        };
+        try out.appendSlice(allocator, color);
+    }
+    try out.appendSlice(allocator, "],\"scheme\":\"dark\"}}");
+    return out.toOwnedSlice(allocator);
+}
+
+test "theme.set accepts 256 palette entries, answers OSC 4 for 16-255, persists and rejects invalid counts" {
+    var home: [64:0]u8 = undefined;
+    const template = "/private/tmp/davinci-theme256.XXXXXX";
+    @memcpy(home[0..template.len], template);
+    home[template.len] = 0;
+    const made = mkdtemp(&home) orelse return error.TempDirectory;
+    const home_path = std.mem.span(made);
+    defer std.Io.Dir.cwd().deleteTree(testing.io, home_path) catch {};
+
     {
         const listener = try socket.Listener.open(home_path, 4);
         const state_fd = try openStateDir(home_path);

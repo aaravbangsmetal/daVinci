@@ -277,7 +277,6 @@ pub const Client = struct {
         const machine = randomMachine();
         const connection = self.app.add(.{
             .machine = machine,
-            .connector = context.connector.connection(),
             .clipboard_write = false,
             .connector = .{ .context = context, .connect = connectRemoteStream },
         }) catch |err| {

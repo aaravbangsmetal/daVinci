@@ -483,6 +483,20 @@ test "a non-opted-in client never stages clipboard writes" {
         .{ .mime = "text/plain", .data = "blocked" },
     });
     try memory.push(script.items);
+    memory.setEof(false);
+
+    const client = try core.Client.init(allocator, null);
+    defer client.deinit();
+    client.connection = try client.app.add(.{
+        .machine = 12,
+        .transport = memory.transport(),
+    });
+    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
+    try waitForMirror(client);
+    for (0..20) |_| try client.app.step(0);
+    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
+}
+
 fn sleepMs(ms: u64) void {
     const request: std.c.timespec = .{
         .sec = @intCast(ms / 1000),
@@ -754,13 +768,6 @@ test "focus changes keep their order with typed input" {
     const client = try core.Client.init(allocator, null);
     defer client.deinit();
     client.connection = try client.app.add(.{
-        .machine = 12,
-        .transport = memory.transport(),
-    });
-    const handle = try client.attach(std.mem.readInt(u128, &pane(1), .big), requested());
-    try waitForMirror(client);
-    for (0..20) |_| try client.app.step(0);
-    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
         .machine = 1,
         .transport = memory.transport(),
     });

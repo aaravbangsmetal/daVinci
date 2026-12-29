@@ -436,6 +436,8 @@ test "the clipboard C ABI entry points validate arguments and release null safel
     try std.testing.expectEqual(abi.Status.not_found, davinci_client_take_clipboard(client, 1, &out));
     davinci_client_release_clipboard(client, null);
     davinci_client_release_clipboard(null, null);
+}
+
 test "the remote diagnostic entry point validates args and copies in two calls" {
     const testing = std.testing;
     var info: abi.RemoteDiagnostic = .{

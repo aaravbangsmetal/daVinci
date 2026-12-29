@@ -227,23 +227,23 @@ test "clipboard callback denies writes when no view is attached and rejects malf
     req.contents_len = valid.len;
 
     // No active view: denied before staging any bytes.
-    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED, enqueueClipboard(queue, req));
+    try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED), enqueueClipboard(queue, req));
     try std.testing.expectEqual(@as(usize, 0), queue.event_count);
 
     // Active view accepts a multi-part write and an empty clear write.
     queue.setActiveView(11);
-    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS, enqueueClipboard(queue, req));
+    try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS), enqueueClipboard(queue, req));
     var clear = std.mem.zeroes(c.GhosttyClipboardWrite);
     clear.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
     clear.contents = null;
     clear.contents_len = 0;
-    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS, enqueueClipboard(queue, clear));
+    try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS), enqueueClipboard(queue, clear));
     try std.testing.expectEqual(@as(usize, 2), queue.event_count);
 
     // Null contents with nonzero length is rejected.
     var bad_null = clear;
     bad_null.contents_len = 1;
-    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, bad_null));
+    try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA), enqueueClipboard(queue, bad_null));
 
     // Malformed MIME types (empty, control char, NUL, non-ASCII) are rejected.
     const bad_mimes = [_][]const u8{ "", "text/plain\n", "text/\x00plain", "text/\x80plain" };
@@ -253,7 +253,7 @@ test "clipboard callback denies writes when no view is attached and rejects malf
         bad.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
         bad.contents = &one[0];
         bad.contents_len = 1;
-        try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, bad));
+        try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA), enqueueClipboard(queue, bad));
     }
 
     // Oversized data is rejected without staging.
@@ -265,6 +265,6 @@ test "clipboard callback denies writes when no view is attached and rejects malf
     big_req.location = c.GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
     big_req.contents = &big[0];
     big_req.contents_len = 1;
-    try std.testing.expectEqual(c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA, enqueueClipboard(queue, big_req));
+    try std.testing.expectEqual(@as(c.GhosttyClipboardWriteResult, c.GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA), enqueueClipboard(queue, big_req));
     try std.testing.expectEqual(@as(usize, 2), queue.event_count);
 }
