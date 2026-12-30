@@ -1130,14 +1130,50 @@ func waitForElement(
     return found
 }
 
+/// True once the app has stayed frontmost with the same focused window for
+/// half a second. The quick-connect panel closes when it loses key focus and
+/// hides when the app deactivates, so a menu press during launch or a window
+/// switch can open a panel that is gone before it is seen.
+func waitForSettledFocus(_ application: AXUIElement, seconds: Double) -> Bool {
+    var previous: AXUIElement?
+    var repeats = 0
+    return waitFor({
+        guard boolAttribute(application, kAXFrontmostAttribute) == true,
+              let focused = elementAttribute(application, kAXFocusedWindowAttribute)
+        else {
+            previous = nil
+            repeats = 0
+            return false
+        }
+        if let last = previous, CFEqual(last, focused) {
+            repeats += 1
+        } else {
+            previous = focused
+            repeats = 0
+        }
+        return repeats >= 5
+    }, seconds: seconds)
+}
+
+/// Tells a lost panel from one that never opened, without printing any text
+/// the app shows.
+func focusDetail(_ application: AXUIElement) -> String {
+    let frontmost = boolAttribute(application, kAXFrontmostAttribute) == true
+    let focused = elementAttribute(application, kAXFocusedWindowAttribute) != nil
+    return "app frontmost: \(frontmost), focused window: \(focused)"
+}
+
 /// File › Add Remote Host… must open the quick-connect panel with the field
 /// focused; typing a host must show its SSH row, and Escape must dismiss.
 func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
-    // Earlier checks can leave another menu or window active. Wait for the
-    // target application to own keyboard focus before dispatching the menu.
+    // Launch and earlier checks can still be moving focus. Wait for it to
+    // settle in the target application before dispatching the menu.
     _ = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    guard waitBool(application, kAXFrontmostAttribute, equals: true, seconds: 3) else {
-        report.fail("quick.connect.open", "daVinci did not become frontmost")
+    guard waitForSettledFocus(application, seconds: 10) else {
+        report.fail(
+            "quick.connect.open",
+            "daVinci focus did not settle; \(focusDetail(application))"
+        )
         return
     }
     guard firstElement(withIdentifier: "quick-connect.field", in: application) == nil else {
@@ -1175,8 +1211,9 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
         return
     }
     guard waitForElement("quick-connect.field", in: application, seconds: 5) != nil else {
+        let detail = focusDetail(application)
         pressKey(53)
-        report.fail("quick.connect.open", "no quick-connect field appeared")
+        report.fail("quick.connect.open", "no quick-connect field appeared; \(detail)")
         return
     }
     report.pass("quick.connect.open")
@@ -1202,10 +1239,22 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
     }
     report.pass("quick.connect.focus")
 
-    typeUnicode("deploy@build.example")
+    let host = "deploy@build.example"
+    typeUnicode(host)
     guard let row = waitForElement("quick-connect.row.connect", in: application, seconds: 3) else {
+        let detail: String
+        if let field = firstElement(withIdentifier: "quick-connect.field", in: application) {
+            let received = stringAttribute(field, kAXValueAttribute)?.count ?? 0
+            detail = "the field received \(received) of \(host.count) characters"
+        } else {
+            detail = "the panel closed while typing"
+        }
+        let focus = focusDetail(application)
         pressKey(53)
-        report.fail("quick.connect.row", "no row appeared for a valid host")
+        report.fail(
+            "quick.connect.row",
+            "no row appeared for a valid host; \(detail); \(focus)"
+        )
         return
     }
     let label = stringAttribute(row, kAXDescriptionAttribute)
