@@ -9,11 +9,13 @@ import Workspace
 enum AgentPaneKind: String, CaseIterable, Sendable {
     case terminal
     case browser
+    case screen
 
     init(workspace: WorkspacePaneKind) {
         switch workspace {
         case .terminal: self = .terminal
         case .browser: self = .browser
+        case .screen: self = .screen
         }
     }
 }
@@ -182,6 +184,7 @@ enum AgentPaneAgents {
         switch kind {
         case .terminal: TerminalPaneKindAgent()
         case .browser: BrowserPaneKindAgent()
+        case .screen: ScreenPaneKindAgent()
         }
     }
 

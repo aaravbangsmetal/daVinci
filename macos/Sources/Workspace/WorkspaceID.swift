@@ -94,6 +94,7 @@ public enum WorkspaceDirection: String, CaseIterable, Equatable, Sendable {
 public enum WorkspacePaneKind: String, Equatable, Sendable {
     case terminal
     case browser
+    case screen
 }
 
 public enum WorkspaceError: Error, Equatable, Sendable {

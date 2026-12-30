@@ -45,15 +45,20 @@ pub const Direction = enum {
     }
 };
 
-pub const PaneKind = enum { terminal, browser };
+pub const PaneKind = enum { terminal, browser, screen };
 
 pub const Content = union(PaneKind) {
     terminal,
     browser: Browser,
+    screen: Screen,
 };
 
 pub const Browser = struct {
     url: []const u8,
+};
+
+pub const Screen = struct {
+    host: []const u8,
 };
 
 pub const Pane = struct {
@@ -110,6 +115,7 @@ pub const NewPane = struct {
 pub const NewContent = union(PaneKind) {
     terminal,
     browser: []const u8,
+    screen: []const u8,
 };
 
 pub const Action = union(enum) {
@@ -911,6 +917,7 @@ pub const State = struct {
         const content: Content = switch (spec.content) {
             .terminal => .terminal,
             .browser => |url| .{ .browser = .{ .url = try self.gpa.dupe(u8, url) } },
+            .screen => |host| .{ .screen = .{ .host = try self.gpa.dupe(u8, host) } },
         };
         node.* = .{ .id = id, .parent = null, .body = .{ .pane = .{ .content = content, .title = "", .cwd = cwd } } };
         return node;
@@ -975,6 +982,7 @@ pub const State = struct {
         switch (pane.content) {
             .terminal => {},
             .browser => |b| self.gpa.free(b.url),
+            .screen => |screen| self.gpa.free(screen.host),
         }
         self.gpa.free(pane.title);
         self.gpa.free(pane.cwd);
@@ -1093,5 +1101,6 @@ fn checkNewPane(spec: NewPane) Error!void {
     switch (spec.content) {
         .terminal => {},
         .browser => |url| try checkUrl(url),
+        .screen => |host| try checkUrl(host),
     }
 }

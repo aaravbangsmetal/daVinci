@@ -172,7 +172,12 @@ public final class AgentConsentGate {
             return await requireContentGrant(pane: target, context: context)
         case "pane.act":
             let action = params["action"]?.stringValue ?? ""
-            guard ["send", "key", "type", "click"].contains(action) else { return nil }
+            if action == "capture" {
+                guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
+                return await requireContentGrant(pane: target, context: context)
+            }
+            guard ["send", "key", "type", "click", "pointer", "stop"].contains(action) else { return nil }
+            if action == "stop" { return nil }
             guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
             return await requireInputGrant(
                 pane: target,
