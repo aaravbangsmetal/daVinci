@@ -4,6 +4,16 @@ import Foundation
 
 @MainActor
 enum RenameSheetChecks {
+    private static func activateHostWindow(_ window: NSWindow) {
+        NSApp.setActivationPolicy(.regular)
+        for _ in 0..<10 {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            if window.isKeyWindow || NSApp.isActive { break }
+        }
+    }
+
     static func run(_ check: (String, Bool) -> Void) {
         layoutChecks(check)
         emptyChecks(check)
@@ -23,7 +33,7 @@ enum RenameSheetChecks {
             defer: false
         )
         window.contentViewController = controller
-        window.makeKeyAndOrderFront(nil)
+        activateHostWindow(window)
         controller.view.layoutSubtreeIfNeeded()
         return window
     }
@@ -200,7 +210,7 @@ enum RenameSheetChecks {
             backing: .buffered,
             defer: false
         )
-        window.makeKeyAndOrderFront(nil)
+        activateHostWindow(window)
         return window
     }
 
@@ -377,7 +387,7 @@ enum RenameSheetChecks {
         )
         let field = BorderlessSearchField(frame: NSRect(x: 10, y: 20, width: 200, height: 24))
         window.contentView?.addSubview(field)
-        window.makeKeyAndOrderFront(nil)
+        activateHostWindow(window)
         window.makeFirstResponder(field)
         defer { window.orderOut(nil) }
 
