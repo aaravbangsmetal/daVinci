@@ -283,7 +283,7 @@ enum AgentExtrasChecks {
         let linkURL = dir.appendingPathComponent("link")
         try? Data("hello world".utf8).write(to: helloURL)
         try? Data("hidden".utf8).write(to: hiddenURL)
-        try? Data([0x00, 0x01, 0x02]).write(to: binURL)
+        try? Data([0x00, 0x01, 0x02] as [UInt8]).write(to: binURL)
         try? FileManager.default.createDirectory(at: subURL, withIntermediateDirectories: true)
         try? FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: subURL)
 
@@ -354,7 +354,7 @@ enum AgentExtrasChecks {
             check(
                 "agent files: files.preview marks binary files without decoding",
                 previewBin["encoding"]?.stringValue == "binary"
-                    && previewBin["preview"] == .null
+                    && previewBin["preview"] == JSONValue.null
             )
         } else {
             check("agent files: files.preview marks binary files without decoding", false)

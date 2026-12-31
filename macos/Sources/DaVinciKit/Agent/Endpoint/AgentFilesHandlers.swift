@@ -446,12 +446,12 @@ private enum AgentFilesSupport {
             .isRegularFileKey,
             .fileSizeKey,
         ]
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw AgentError(code: "not_found", message: "no such file or directory")
-        }
         let values = try? url.resourceValues(forKeys: keys)
         if values?.isSymbolicLink == true {
             return PreviewResult(kind: "symlink", size: 0, encoding: nil, text: nil, truncated: false)
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw AgentError(code: "not_found", message: "no such file or directory")
         }
         if values?.isDirectory == true {
             return PreviewResult(kind: "directory", size: 0, encoding: nil, text: nil, truncated: false)
