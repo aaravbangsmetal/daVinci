@@ -44,7 +44,16 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     enum Action {
-        case placement(TabPlacement), dim, split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
+        case toggleSidebar, close(String), placement(TabPlacement), dim, split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
+    }
+
+    static func restoreButton(_ action: @escaping () -> Void) -> NSView {
+        let button = NSHostingView(rootView: NavigationAction(
+            name: "Show Sidebar", symbol: "sidebar.left", activate: action
+        ))
+        button.safeAreaRegions = []
+        button.sizingOptions = []
+        return button
     }
 
     private let host = NSHostingView(rootView: NavigationControls(state: State(), send: { _ in }))
@@ -141,6 +150,7 @@ private struct NavigationControls: View {
     @State private var picker = false
     @State private var filter = false
     @State private var query = ""
+    @State private var searchFocus = 0
     @State private var onlineOnly = false
     @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
@@ -150,8 +160,8 @@ private struct NavigationControls: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                action("Move Tabs to Top", symbol: state.placement == .right ? "sidebar.right" : "sidebar.left",
-                       action: .placement(.top))
+                action("Hide Sidebar", symbol: state.placement == .right ? "sidebar.right" : "sidebar.left",
+                       action: .toggleSidebar)
                 Spacer(minLength: 0)
                 actions
             }
@@ -177,7 +187,7 @@ private struct NavigationControls: View {
                                     if !folded.contains(session.id) {
                                         ForEach(session.panes) { pane in
                                             paneButton(pane)
-                                                .padding(.bottom, pane.id == session.panes.last?.id ? DesignTokens.Space.xs : 0)
+                                                .padding(.bottom, pane.id == session.panes.last?.id ? DesignTokens.Space.s : 0)
                                         }
                                     }
                                 }
@@ -192,7 +202,8 @@ private struct NavigationControls: View {
                             }
                         }
                     }
-                    .padding(.horizontal, DesignTokens.Settings.selectionInset)
+                    .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
+                    .padding(.trailing, state.placement == .sidebar ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                 }
                 .onChange(of: state.focused) {
                     if let selected = state.selected { reveal(selected) }
@@ -254,7 +265,12 @@ private struct NavigationControls: View {
                 } label: {
                     HStack {
                         row(online ? "Online Hosts" : "All Hosts", symbol: online ? "waveform" : "square.stack.3d.up")
-                        if online == onlineOnly && hiddenMachines.isEmpty { Image(systemName: "checkmark").foregroundStyle(.secondary) }
+                        if online == onlineOnly && hiddenMachines.isEmpty {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(.secondary)
+                                .frame(width: DesignTokens.Icon.sidebar)
+                                .padding(.trailing, DesignTokens.Space.m)
+                        }
                     }
                     .frame(height: DesignTokens.Height.row)
                     .contentShape(Rectangle())
@@ -279,19 +295,20 @@ private struct NavigationControls: View {
 
     private func machineToggle(_ host: MachineHost?) -> some View {
         let hidden = membership(host, in: $hiddenMachines)
-        return HStack(spacing: 0) {
-            Button { hidden.wrappedValue.toggle() } label: {
+        return Button { hidden.wrappedValue.toggle() } label: {
+            HStack(spacing: 0) {
                 row(host?.rawValue ?? "This Mac", symbol: host == nil ? "laptopcomputer" : "globe")
+                Image(systemName: hidden.wrappedValue ? "square" : "checkmark.square.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: DesignTokens.Icon.sidebar)
+                    .padding(.trailing, DesignTokens.Space.m)
+                    .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
-            Toggle(host?.rawValue ?? "This Mac", isOn: Binding(
-                get: { !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 }
-            ))
-            .labelsHidden()
-            .toggleStyle(.checkbox)
-            .controlSize(.small)
+            .frame(height: DesignTokens.Height.row)
+            .contentShape(Rectangle())
+            .modifier(NavigationHover())
         }
-        .frame(height: DesignTokens.Height.row)
+        .accessibilityAddTraits(hidden.wrappedValue ? [] : .isSelected)
     }
 
     private func hostButton(_ host: MachineHost) -> some View {
@@ -338,9 +355,9 @@ private struct NavigationControls: View {
     private var pickerButton: some View {
         Button { picker.toggle() } label: {
             HStack(spacing: DesignTokens.Space.m) {
-                Image(systemName: "rectangle.stack")
+                Image(systemName: "rectangle.stack").foregroundStyle(.secondary)
                 Text(verbatim: current?.name ?? "Sessions")
-                    .font(Font(DesignTokens.Font.headline))
+                    .font(Font(DesignTokens.Font.paneTitle))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -359,12 +376,11 @@ private struct NavigationControls: View {
         let hosts = state.hosts.filter { query.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(query) }
         let rows = CGFloat(sessions.count + (state.remote == nil ? 1 : 2)) * DesignTokens.Height.row
         return VStack(spacing: DesignTokens.Space.xs) {
-            TextField("Filter sessions and hosts", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    if let first = sessions.first { choose(.select(first.id)) }
-                    else if let host = hosts.first { choose(.connect(host)) }
-                }
+            SettingsSearchField(text: $query, focusRequests: searchFocus, onSubmit: {
+                if let first = sessions.first { choose(.select(first.id)) }
+                else if let host = hosts.first { choose(.connect(host)) }
+            }, placeholder: "Filter sessions…")
+            .onAppear { searchFocus += 1 }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     HStack(spacing: 0) {
@@ -445,53 +461,98 @@ private struct NavigationControls: View {
     }
 
     private func action(_ name: String, symbol: String, action: WorkspaceNavigation.Action) -> some View {
-        Button { send(action) } label: {
-            Image(systemName: symbol)
-                .font(Font(DesignTokens.Font.body))
-                .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
-                .contentShape(Circle())
-                .modifier(NavigationHover())
-        }
-        .help(name)
-        .accessibilityLabel(name)
+        NavigationAction(name: name, symbol: symbol) { send(action) }
     }
 
     private func paneButton(_ pane: NavigationSession.Program) -> some View {
-        let focused = state.focused == pane.id
-        return Button { send(.focus(pane.id)) } label: {
-            HStack(spacing: DesignTokens.Space.m) {
-                ProgramImage(program: pane)
-                    .accessibilityHidden(true)
-                Text(verbatim: pane.name)
-                    .font(Font(DesignTokens.Font.paneTitle))
-                    .layoutPriority(1)
-                if let directory = pane.directory {
-                    Text(verbatim: directory)
-                        .foregroundStyle(.secondary)
-                        .truncationMode(.middle)
-                }
-            }
-            .padding(.horizontal, DesignTokens.Space.m)
-            .frame(
-                maxWidth: .infinity,
-                minHeight: DesignTokens.Height.settingsRow,
-                alignment: .leading
-            )
-            .contentShape(Rectangle())
-            .modifier(PaneSelection(focused: focused))
+        NavigationPane(pane: pane, focused: state.focused == pane.id, send: send)
+    }
+}
+
+private struct NavigationAction: View {
+    let name: String
+    let symbol: String
+    let activate: () -> Void
+
+    var body: some View {
+        Button(action: activate) {
+            Image(systemName: symbol)
+                .font(Font(DesignTokens.Font.callout).weight(.medium))
+                .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
+                .contentShape(Circle())
+                .modifier(NavigationHover(muted: true))
         }
-        .help([pane.name, pane.directory].compactMap { $0 }.joined(separator: " "))
-        .accessibilityAddTraits(focused ? .isSelected : [])
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+    }
+}
+
+private struct NavigationPane: View {
+    let pane: NavigationSession.Program
+    let focused: Bool
+    let send: (WorkspaceNavigation.Action) -> Void
+    @State private var hovered = false
+
+    private func close() { send(.close(pane.id)) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { send(.focus(pane.id)) } label: {
+                HStack(spacing: DesignTokens.Space.s) {
+                    ProgramImage(program: pane).accessibilityHidden(true)
+                    Text(verbatim: pane.name)
+                        .font(Font(DesignTokens.Font.body).weight(.medium))
+                        .layoutPriority(1)
+                    if let directory = pane.directory {
+                        Text(verbatim: directory)
+                            .foregroundStyle(.secondary)
+                            .truncationMode(.middle)
+                    }
+                }
+                .padding(.leading, DesignTokens.Settings.selectionInset)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.settingsRow, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .help([pane.name, pane.directory].compactMap { $0 }.joined(separator: " "))
+            .accessibilityAddTraits(focused ? .isSelected : [])
+            .accessibilityAction(named: "Close Pane", close)
+            if hovered {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(Font(DesignTokens.Font.caption1))
+                        .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
+                        .contentShape(Circle())
+                        .modifier(NavigationHover(muted: true))
+                }
+                .padding(.trailing, DesignTokens.Space.s)
+                .help("Close Pane")
+                .accessibilityLabel("Close Pane")
+            }
+        }
+        .foregroundStyle(focused || hovered ? Color.primary : Color.secondary)
+        .contentShape(Rectangle())
+        .modifier(PaneSelection(focused: focused))
+        .onHover { hovered = $0 }
+        .contextMenu { Button("Close Pane", action: close) }
     }
 }
 
 private struct NavigationHover: ViewModifier {
     var active = false
+    var muted = false
     @State private var hovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
+        let strong = contrast == .increased
+        let amount = strong ? DesignTokens.Fill.headerControlHoverIncreaseContrast
+            : (active ? DesignTokens.Fill.headerControlPressed : DesignTokens.Fill.headerControlHover)
+        let fade = scheme == .dark && !strong && !hovered ? DesignTokens.Fill.headerControlRestBlend : 0
         content
-            .background(hovered || active ? Color(nsColor: .quaternaryLabelColor) : .clear, in: Capsule())
+            .foregroundStyle(muted ? AnyShapeStyle(Color.secondary.opacity(1 - fade)) : AnyShapeStyle(.foreground))
+            .background(Color.primary.opacity(hovered || active ? amount : 0), in: Capsule())
             .onHover { hovered = $0 }
     }
 }
@@ -511,7 +572,7 @@ private struct NavigationHeader: View {
                     if let symbol { Image(systemName: symbol).frame(width: DesignTokens.Size.settingsTile) }
                     Text(verbatim: title)
                         .font(Font(symbol == nil ? DesignTokens.Font.caption1 : DesignTokens.Font.callout))
-                        .fontWeight(.semibold)
+                        .fontWeight(.medium)
                 }
                 .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
                 .contentShape(Rectangle())
@@ -550,7 +611,7 @@ private struct PaneSelection: ViewModifier {
         if #available(macOS 26, *), focused {
             content.glassEffect(.regular)
         } else {
-            content.foregroundStyle(focused ? Color.accentColor : Color.primary).modifier(NavigationHover())
+            content.modifier(NavigationHover(active: focused))
         }
     }
 }
@@ -568,7 +629,7 @@ private struct ProgramImage: View {
                     ? "terminal" : program.badge.symbol)
             }
         }
-        .frame(width: DesignTokens.Size.settingsTile, height: DesignTokens.Size.settingsTile)
+        .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
         .task(id: IconKey(executable: program.executable, bundleID: program.badge.bundleID)) {
             icon = nil
             let result = await ProgramIconCache.navigationIcon(

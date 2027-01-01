@@ -213,6 +213,10 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private let navigation = WorkspaceNavigation()
+    private var sidebarHidden = false
+    private lazy var sidebarRestore = WorkspaceNavigation.restoreButton { [weak self] in
+        self?.toggleSidebar()
+    }
     public let containerView = NSView(frame: .zero)
     public let contentView: NSView = PaneContentView(frame: .zero)
     public let paneView: TerminalPaneView
@@ -347,6 +351,8 @@ public final class TerminalWindowSession: NSObject {
         contentView.autoresizingMask = [.width, .height]
         containerView.addSubview(contentView)
         containerView.addSubview(navigation)
+        containerView.addSubview(sidebarRestore)
+        sidebarRestore.isHidden = true
         navigation.isHidden = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(reloadNavigationHosts),
@@ -356,6 +362,10 @@ public final class TerminalWindowSession: NSObject {
             guard let self else { return }
             switch action {
             case .create: newTab()
+            case .toggleSidebar: toggleSidebar()
+            case .close(let id):
+                guard let tab = tabs.first(where: { $0.paneIDs.contains(id) }) else { return }
+                closePane(id, in: tab)
             case .placement(let position): (NSApp.delegate as? AppDelegate)?.moveTabs(to: position)
             case .dim: (NSApp.delegate as? AppDelegate)?.perform(.toggleDimInactivePanes)
             case .split(let id):
@@ -458,6 +468,7 @@ public final class TerminalWindowSession: NSObject {
 
     func setTabPlacement(_ next: TabPlacement) {
         guard next != placement else { return }
+        sidebarHidden = false
         placement = next
         window?.toolbarStyle = next == .top ? .unifiedCompact : .unified
         reloadNavigationHosts()
@@ -509,16 +520,42 @@ public final class TerminalWindowSession: NSObject {
         ))
     }
 
+    private func toggleSidebar() {
+        guard placement.isSidebar else { return }
+        sidebarHidden.toggle()
+        updateWindowChromeLayout()
+    }
+
+    private func headerButtons(in view: NSView) -> NSRect? {
+        if placement == .top || (placement == .sidebar && !sidebarHidden) { return nil }
+        guard var buttons = chrome?.buttonsFrame(in: view) else { return nil }
+        if sidebarHidden {
+            buttons.size.width += DesignTokens.Space.m + DesignTokens.Height.row
+        }
+        return buttons
+    }
+
     private func updateWindowChromeLayout() {
-        let area = navigation.arrange(
-            in: containerView.bounds, placement: placement, buttons: chrome?.buttonsFrame(in: containerView),
+        let buttons = chrome?.buttonsFrame(in: containerView)
+        var area = navigation.arrange(
+            in: containerView.bounds, placement: sidebarHidden ? .hidden : placement, buttons: buttons,
             paneGap: config?.paneSpacing.gap ?? DesignTokens.Space.paneGap
         )
+        sidebarRestore.isHidden = !sidebarHidden
+        if sidebarHidden {
+            let size = DesignTokens.Height.row
+            // Full screen has no window controls to reserve space in the first pane.
+            if buttons == nil { area.size.height = max(0, area.height - size) }
+            sidebarRestore.frame = NSRect(
+                x: (buttons?.maxX ?? 0) + DesignTokens.Space.m,
+                y: (buttons?.midY ?? (containerView.bounds.maxY - size / 2)) - size / 2,
+                width: size, height: size
+            )
+        }
         if contentView.frame != area { contentView.frame = area }
         refreshNavigation()
         for workspace in tabWorkspaces.values {
-            workspace.view.windowButtonsFrame = placement == .sidebar || placement == .top
-                ? nil : chrome?.buttonsFrame(in: workspace.view)
+            workspace.view.windowButtonsFrame = headerButtons(in: workspace.view)
         }
     }
 
@@ -1291,14 +1328,16 @@ public final class TerminalWindowSession: NSObject {
         guard let tab = currentTab, let workspace = tabWorkspaces[tab.daemonTabID] else {
             return
         }
-        let layout = workspace.view.splitLayout
-        guard layout.paneCount > 0 else { return }
-        if layout.paneCount == 1 {
+        closePane(workspace.view.focusedPaneID.description, in: tab)
+    }
+
+    private func closePane(_ id: String, in tab: TerminalTab) {
+        guard tab.paneIDs.contains(id) else { return }
+        if tab.paneIDs.count == 1 {
             requestClose(tab: tab)
             return
         }
 
-        let focused = layout.focus.description
         let expected = daemonRevision
         let control = client
         let tabID = tab.daemonTabID
@@ -1306,14 +1345,14 @@ public final class TerminalWindowSession: NSObject {
             do {
                 let result = try Self.closePane(
                     control,
-                    paneID: focused,
+                    paneID: id,
                     expectedRevision: expected
                 )
                 let revision = (result["revision"] as? NSNumber)?.uint64Value ?? 0
                 Task { @MainActor in
                     self?.finishPaneClose(
                         tabID: tabID,
-                        paneID: focused,
+                        paneID: id,
                         revision: revision
                     )
                 }
@@ -1349,10 +1388,11 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private func finishPaneClose(tabID: String, paneID: String, revision: UInt64) {
+        // Background sessions can be listed before they own a workspace.
         guard let workspace = tabWorkspaces[tabID],
               let pane = WorkspaceID(paneID),
               workspace.view.splitLayout.contains(pane)
-        else { return }
+        else { reloadFromDaemon(); return }
         try? workspace.view.closePane(pane)
         detachView(paneID: paneID)
         if let index = tabs.firstIndex(where: { $0.daemonTabID == tabID }) {
@@ -1360,7 +1400,7 @@ public final class TerminalWindowSession: NSObject {
         }
         daemonRevision = revision
         let focused = workspace.view.focusedPaneID.description
-        if let view = paneViews[focused] {
+        if currentTab?.daemonTabID == tabID, let view = paneViews[focused] {
             window?.makeFirstResponder(view)
         }
         workspace.view.flushResizes()
@@ -1645,8 +1685,7 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
-        view.windowButtonsFrame = placement == .sidebar || placement == .top
-            ? nil : chrome?.buttonsFrame(in: view)
+        view.windowButtonsFrame = headerButtons(in: view)
         return workspace
     }
 
@@ -1740,6 +1779,12 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private func reportPaneError(_ error: DavinciClientError) {
+        // A close can retire its stream before the queued resize or refresh
+        // reaches the client. Reconcile the layout without disconnecting SSH.
+        if case .status(DAVINCI_NOT_FOUND.rawValue) = error {
+            followDaemonLayout()
+            return
+        }
         onConnectionStateChange?(.disconnected(reason: .network))
         presentFailure(.interrupted(detail: TerminalWindowSession.describe(error)))
     }

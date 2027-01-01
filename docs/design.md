@@ -2101,3 +2101,9 @@ The horizontal strip shares its inner margin with the pane gutter. Compact
 panes keep the full strip height. Navigation actions use a 28 pt circular
 target, 4 pt separation and body-size symbols. A folded session uses a
 28 pt caption row. An expanded session has 4 pt of space after its panes.
+
+Hiding a sidebar leaves a window-local disclosure beside the traffic lights.
+It preserves the configured edge. Navigation glyphs and hover states use the
+pane header tones. The machine and session groups use one shared leading
+edge and matching trailing clearance. A hovered pane offers Close Pane at
+the trailing edge. The session picker uses the Settings search field.
