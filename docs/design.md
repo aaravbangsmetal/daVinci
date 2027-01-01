@@ -280,6 +280,7 @@ blended toward `labelColor`, not fixed colours.
 | `Fill.pressed` | `NSColor.tertiarySystemFill` | pointer press on chrome |
 | `Fill.selected` | `NSColor.tertiarySystemFill` | the selected quick-connect row |
 | `Fill.headerControlHover` | 0.06 | how far the card's live paper moves toward `labelColor` under a hovered pane header control |
+| `Fill.darkProgramIconLift` | 0.12 | brightness lift for installed program icons in dark navigation |
 | `Fill.headerControlPressed` | 0.10 | the same step while the control is pressed |
 | `Fill.headerControlHoverIncreaseContrast` | 0.12 | the hover step with Increase Contrast |
 | `Fill.headerControlPressedIncreaseContrast` | 0.18 | the pressed step with Increase Contrast |
@@ -2080,10 +2081,10 @@ A PR that changes chrome without these artefacts is not ready.
 ### Workspace navigation
 
 The 230 pt sidebar can sit on either edge of the window. The machine
-heading folds its sessions and each session folds its panes. Session
-captions and pane rows are 32 pt high, with 10 pt selection insets measured
+heading folds its sessions and each session folds its tabs. Session
+captions and tab rows are 32 pt high, with 10 pt selection insets measured
 from the window edge and the nearest pane. The program icon column is
-22 pt wide. A hovered pane offers Close Pane at the trailing edge.
+22 pt wide. A hovered tab offers Close Tab at the trailing edge.
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The Hidden placement reserves
 no space.
@@ -2106,3 +2107,10 @@ A failed SSH host occupies one sidebar line with a warning symbol and
 the reason in its tooltip and accessibility value. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.
+
+A named session groups daemon tabs in the Mac client. Each tab owns one
+split tree and one navigation row. The plus button or Command-T adds a
+tab to the session. Command-N starts another session. The focused pane
+supplies the label and front icon. Up to two other program icons peek out
+by 4 pt each, vertically in the sidebar and horizontally in a strip. A
+row closes its tab. Pane controls close individual panes.

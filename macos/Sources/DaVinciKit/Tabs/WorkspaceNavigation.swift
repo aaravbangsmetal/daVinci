@@ -7,7 +7,19 @@ private let localMachineSymbol = "macbook.gen2"
 struct NavigationSession: Identifiable, Equatable {
     let id: String
     let name: String
-    let panes: [Program]
+    var tabs: [Tab]
+
+    struct Tab: Identifiable, Equatable {
+        let id: String
+        let panes: [Program]
+        let focused: String?
+
+        var front: Program? { panes.first { $0.id == focused } ?? panes.first }
+        var stack: [Program] {
+            guard let front else { return [] }
+            return [front] + panes.lazy.filter { $0.id != front.id }.prefix(2)
+        }
+    }
 
     struct Program: Identifiable, Equatable {
         let id: String
@@ -29,7 +41,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var placement: TabPlacement = .hidden
         var sessions: [NavigationSession] = []
         var selected: String?
-        var focused: String?
+        var selectedTab: String?
         var clearance: CGFloat = 0
         var headerHeight: CGFloat = DesignTokens.Height.paneHeader
         var hosts: [MachineHost] = []
@@ -45,7 +57,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     enum Action {
-        case toggleSidebar, close(String), placement(TabPlacement), split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
+        case toggleSidebar, close(String), placement(TabPlacement), newTab(String), select(String), activate(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
     }
 
     static func restoreButton(_ action: @escaping () -> Void) -> NSView {
@@ -194,11 +206,11 @@ private struct NavigationControls: View {
                                     NavigationHeader(title: session.name, symbol: nil,
                                                      collapsed: membership(session.id, in: $folded),
                                                      select: { selectSession(session.id) },
-                                                     add: { reveal(session.id); send(.split(session.id)) })
+                                                     add: { reveal(session.id); send(.newTab(session.id)) })
                                         .accessibilityAddTraits(session.id == state.selected ? .isSelected : [])
                                     if !folded.contains(session.id) {
-                                        ForEach(session.panes) { pane in
-                                            paneButton(pane)
+                                        ForEach(session.tabs) { tab in
+                                            tabButton(tab)
                                         }
                                     }
                                 }
@@ -216,11 +228,11 @@ private struct NavigationControls: View {
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                     .padding(.trailing, state.placement == .sidebar ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                 }
-                .onChange(of: state.focused) {
+                .onChange(of: state.selectedTab) {
                     if let selected = state.selected { reveal(selected) }
                 }
-                .onChange(of: state.focused, initial: true) {
-                    if let id = state.focused { proxy.scrollTo(id) }
+                .onChange(of: state.selectedTab, initial: true) {
+                    if let id = state.selectedTab { proxy.scrollTo(id) }
                 }
             }
             HStack(spacing: DesignTokens.Space.xxs) {
@@ -447,16 +459,16 @@ private struct NavigationControls: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
-                        ForEach(current?.panes ?? []) { pane in
-                            paneButton(pane).frame(width: DesignTokens.Size.navigationTab)
+                        ForEach(current?.tabs ?? []) { tab in
+                            tabButton(tab).frame(width: DesignTokens.Size.navigationTab)
                         }
                     }
                     .frame(height: DesignTokens.Height.settingsRow)
                     .background(.quinary, in: Capsule())
                 }
                 .scrollIndicators(.hidden)
-                .onChange(of: state.focused, initial: true) {
-                    if let id = state.focused { proxy.scrollTo(id) }
+                .onChange(of: state.selectedTab, initial: true) {
+                    if let id = state.selectedTab { proxy.scrollTo(id) }
                 }
             }
             actions
@@ -470,7 +482,7 @@ private struct NavigationControls: View {
         HStack(spacing: state.placement.isSidebar ? DesignTokens.Space.xxs : DesignTokens.Space.s) {
             action("Command Palette", symbol: "command", action: .commands)
             if let current {
-                action("Split Right", symbol: "plus", action: .split(current.id))
+                action("New Tab", symbol: "plus", action: .newTab(current.id))
             } else {
                 action("New Session", symbol: "plus", action: .create)
             }
@@ -481,8 +493,12 @@ private struct NavigationControls: View {
         NavigationAction(name: name, symbol: symbol) { send(action) }
     }
 
-    private func paneButton(_ pane: NavigationSession.Program) -> some View {
-        NavigationPane(pane: pane, focused: state.focused == pane.id, send: send)
+    @ViewBuilder
+    private func tabButton(_ tab: NavigationSession.Tab) -> some View {
+        if let pane = tab.front {
+            NavigationTab(tab: tab, pane: pane, sidebar: state.placement.isSidebar,
+                          focused: state.selectedTab == tab.id, send: send)
+        }
     }
 }
 
@@ -505,19 +521,21 @@ private struct NavigationAction: View {
     }
 }
 
-private struct NavigationPane: View {
+private struct NavigationTab: View {
+    let tab: NavigationSession.Tab
     let pane: NavigationSession.Program
+    let sidebar: Bool
     let focused: Bool
     let send: (WorkspaceNavigation.Action) -> Void
     @State private var hovered = false
 
-    private func close() { send(.close(pane.id)) }
+    private func close() { send(.close(tab.id)) }
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { send(.focus(pane.id)) } label: {
+            Button { send(.activate(tab.id)) } label: {
                 HStack(spacing: DesignTokens.Space.s) {
-                    ProgramImage(program: pane).accessibilityHidden(true)
+                    ProgramStack(programs: tab.stack, sidebar: sidebar).accessibilityHidden(true)
                     Text(verbatim: pane.name)
                         .font(Font(DesignTokens.Font.body).weight(.medium))
                         .layoutPriority(1)
@@ -533,7 +551,7 @@ private struct NavigationPane: View {
             }
             .help([pane.name, pane.directory].compactMap { $0 }.joined(separator: " "))
             .accessibilityAddTraits(focused ? .isSelected : [])
-            .accessibilityAction(named: "Close Pane", close)
+            .accessibilityAction(named: "Close Tab", close)
             if hovered {
                 Button(action: close) {
                     Image(systemName: "xmark")
@@ -543,15 +561,29 @@ private struct NavigationPane: View {
                         .modifier(NavigationHover(muted: true))
                 }
                 .padding(.trailing, DesignTokens.Space.s)
-                .help("Close Pane")
-                .accessibilityLabel("Close Pane")
+                .help("Close Tab")
+                .accessibilityLabel("Close Tab")
             }
         }
         .foregroundStyle(focused ? Color.primary : Color.secondary)
         .contentShape(Rectangle())
         .modifier(PaneSelection(focused: focused))
         .onHover { hovered = $0 }
-        .contextMenu { Button("Close Pane", action: close) }
+        .contextMenu {
+            if tab.panes.count > 1 {
+                ForEach(tab.panes) { program in
+                    Button { send(.focus(program.id)) } label: {
+                        if program.id == pane.id {
+                            Label(program.name, systemImage: "checkmark")
+                        } else {
+                            Text(verbatim: program.name)
+                        }
+                    }
+                }
+                Divider()
+            }
+            Button("Close Tab", action: close)
+        }
     }
 }
 
@@ -606,13 +638,13 @@ private struct NavigationHeader: View {
                 .contentShape(Rectangle())
             }
             .accessibilityAction(named: collapsed ? "Expand" : "Collapse") { collapsed.toggle() }
-            .accessibilityAction(named: symbol == nil ? "Split Right" : "New Session", add)
+            .accessibilityAction(named: symbol == nil ? "New Tab" : "New Session", add)
             Button(action: add) {
                 Image(systemName: symbol == nil ? "plus.circle" : "rectangle.stack.badge.plus")
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
                     .contentShape(Circle())
             }
-            .accessibilityLabel(symbol == nil ? "Split Right" : "New Session")
+            .accessibilityLabel(symbol == nil ? "New Tab" : "New Session")
             .font(Font(DesignTokens.Font.callout))
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(hovered)
@@ -647,17 +679,48 @@ private struct PaneSelection: ViewModifier {
     }
 }
 
+private struct ProgramStack: View {
+    let programs: [NavigationSession.Program]
+    let sidebar: Bool
+
+    var body: some View {
+        let overlap = DesignTokens.Height.paneControl - DesignTokens.Space.xs
+        let layout = sidebar
+            ? AnyLayout(VStackLayout(spacing: -overlap))
+            : AnyLayout(HStackLayout(spacing: -overlap))
+        layout {
+            ForEach(sidebar ? Array(programs.reversed()) : programs) { program in
+                ProgramImage(program: program)
+                    .zIndex(-Double(programs.firstIndex(of: program) ?? 0))
+            }
+        }
+        .fixedSize()
+    }
+}
+
 private struct ProgramImage: View {
     let program: NavigationSession.Program
     @State private var icon: NSImage?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
             if let icon {
                 Image(nsImage: icon).resizable().scaledToFit()
+                    .brightness(scheme == .dark ? DesignTokens.Fill.darkProgramIconLift : 0)
             } else {
-                Image(systemName: NSImage(systemSymbolName: program.badge.symbol, accessibilityDescription: nil) == nil
-                    ? "terminal" : program.badge.symbol)
+                // Give symbols an opaque app tile so a rear icon never shows
+                // through the front glyph in a multi-pane tab.
+                Image(systemName: "app.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: DesignTokens.Size.settingsTile, height: DesignTokens.Size.settingsTile)
+                    .foregroundStyle(Color(nsColor: .labelColor))
+                    .overlay {
+                        Image(systemName: fallbackSymbol)
+                            .font(Font(DesignTokens.Font.callout))
+                            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                    }
             }
         }
         .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
@@ -668,6 +731,12 @@ private struct ProgramImage: View {
             )
             if !Task.isCancelled { icon = result }
         }
+    }
+
+    private var fallbackSymbol: String {
+        let symbol = program.badge.symbol
+        if symbol == "cursorarrow.square.fill" { return "cube.fill" }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil ? "terminal" : symbol
     }
 
     private struct IconKey: Equatable {

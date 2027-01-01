@@ -75,6 +75,13 @@ struct DaVinciTestMain {
             }
         }
 
+        if CommandLine.arguments.contains("--tab-navigation") {
+            NSApp.setActivationPolicy(.regular)
+            MenuChecks.run(check)
+            ShortcutChecks.run(check)
+            exit(failures == 0 ? 0 : 1)
+        }
+
         if CommandLine.arguments.contains("--connection-toasts") {
             ConnectionToastChecks.run(check)
             exit(failures == 0 ? 0 : 1)

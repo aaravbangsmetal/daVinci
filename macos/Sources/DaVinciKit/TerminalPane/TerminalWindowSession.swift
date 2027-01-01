@@ -364,19 +364,20 @@ public final class TerminalWindowSession: NSObject {
             case .create: newTab()
             case .toggleSidebar: toggleSidebar()
             case .close(let id):
-                guard let tab = tabs.first(where: { $0.paneIDs.contains(id) }) else { return }
-                closePane(id, in: tab)
+                guard let tab = tabs.first(where: { $0.daemonTabID == id }) else { return }
+                requestClose(tab: tab)
             case .placement(let position): (NSApp.delegate as? AppDelegate)?.moveTabs(to: position)
-            case .split(let id):
-                guard let index = tabs.firstIndex(where: { $0.daemonTabID == id }) else { return }
-                if index != selectedTabIndex { selectTab(at: index) }
-                splitFocusedPane(.right)
+            case .newTab(let group): newTab(inSession: group)
             case .addHost: (NSApp.delegate as? AppDelegate)?.perform(.addRemoteHost)
             case .local: (NSApp.delegate as? AppDelegate)?.perform(.showMainWindow)
             case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
             case .connect(let host): (NSApp.delegate as? AppDelegate)?.connectFromSidebar(host, in: window)
             case .hosts: (NSApp.delegate as? AppDelegate)?.perform(.settingsRemoteHosts)
             case .select(let id):
+                if let index = sessionIndices.first(where: { sessionID(at: $0) == id }) {
+                    selectTab(at: index)
+                }
+            case .activate(let id):
                 if let index = tabs.firstIndex(where: { $0.daemonTabID == id }) {
                     selectTab(at: index)
                 }
@@ -479,23 +480,31 @@ public final class TerminalWindowSession: NSObject {
             navigation.update(.init())
             return
         }
-        let selected = currentTab?.daemonTabID
-        let rows = zip(tabs, sessionNames).map { tab, name in
-            let ordered = tabWorkspaces[tab.daemonTabID]?.view.splitLayout.paneIDs.map(\.description)
-                ?? tab.paneIDs
-            return NavigationSession(
-                id: tab.daemonTabID, name: name,
-                panes: placement.isSidebar || tab.daemonTabID == selected ? ordered.map { id in
-                    NavigationSession.Program(
-                        id: id, name: agentProgramName(paneID: id) ?? "Terminal",
-                        executable: endpoint == .local ? paneInfo[id]?.executable : nil,
-                        directory: paneInfo[id]?.cwd.map {
-                            PaneTitle.shortened($0, home: endpoint == .local ? NSHomeDirectory() : "")
-                        },
-                        processName: paneInfo[id]?.name
-                    )
-                } : []
-            )
+        let selected = sessionID(at: selectedTabIndex)
+        var rows: [NavigationSession] = []
+        var indices: [String: Int] = [:]
+        let names = sessionNames
+        for (index, tab) in tabs.enumerated() {
+            guard let group = sessionID(at: index) else { continue }
+            if indices[group] == nil {
+                indices[group] = rows.count
+                rows.append(NavigationSession(id: group, name: names[index], tabs: []))
+            }
+            guard let row = indices[group], placement.isSidebar || group == selected else { continue }
+            let view = tabWorkspaces[tab.daemonTabID]?.view
+            let ordered = view?.splitLayout.paneIDs.map(\.description) ?? tab.paneIDs
+            let programs = ordered.map { id in
+                NavigationSession.Program(
+                    id: id, name: agentProgramName(paneID: id) ?? "Terminal",
+                    executable: endpoint == .local ? paneInfo[id]?.executable : nil,
+                    directory: paneInfo[id]?.cwd.map {
+                        PaneTitle.shortened($0, home: endpoint == .local ? NSHomeDirectory() : "")
+                    },
+                    processName: paneInfo[id]?.name
+                )
+            }
+            rows[row].tabs.append(.init(id: tab.daemonTabID, panes: programs,
+                                        focused: view?.focusedPaneID.description ?? tab.paneID))
         }
         let remote: MachineHost?
         switch endpoint {
@@ -512,7 +521,7 @@ public final class TerminalWindowSession: NSObject {
         }
         let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
-            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
+            placement: placement, sessions: rows, selected: selected, selectedTab: currentTab?.daemonTabID,
             clearance: placement == .top || placement == .sidebar ? buttons?.maxX ?? 0 : 0,
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
@@ -876,10 +885,9 @@ public final class TerminalWindowSession: NSObject {
 
     // MARK: - Sessions
 
-    /// Create a new session (a daemon tab) and select it. A `directory`
-    /// becomes the new shell's working directory; nil leaves it to the
-    /// daemon.
-    public func newTab(directory: String? = nil) {
+    /// Omitting the parent creates an independent named session. Capture
+    /// the requested parent before the daemon responds, even if focus moves.
+    public func newTab(directory: String? = nil, inSession group: String? = nil) {
         guard isReady else {
             if !started { start() }
             return
@@ -897,7 +905,7 @@ public final class TerminalWindowSession: NSObject {
                 index: index,
                 directory: directory
             )
-            Task { @MainActor in self?.applyCreate(outcome) }
+            Task { @MainActor in self?.applyCreate(outcome, group: group) }
         }
     }
 
@@ -912,12 +920,37 @@ public final class TerminalWindowSession: NSObject {
         showSelectedTab(focus: true)
     }
 
-    /// Every session's display name, in daemon order.
+    func sessionID(at index: Int) -> String? {
+        guard tabs.indices.contains(index) else { return nil }
+        return SessionNames.group(for: tabs[index].daemonTabID)
+    }
+
+    // Session menus use the most recently selected tab in each group.
+    private var lastTab: [String: String] = [:]
+    var sessionIndices: [Int] {
+        var order: [String] = []
+        var result: [String: Int] = [:]
+        for (index, tab) in tabs.enumerated() {
+            let group = SessionNames.group(for: tab.daemonTabID)
+            if result[group] == nil {
+                result[group] = index
+                order.append(group)
+            }
+            if lastTab[group] == tab.daemonTabID { result[group] = index }
+        }
+        return order.compactMap { result[$0] }
+    }
+
+    /// Aligned with daemon tab order, including repeated group names.
     public var sessionNames: [String] {
         var taken = Set<String>()
+        var names: [String: String] = [:]
         return tabs.map { tab in
-            let name = SessionNames.name(for: tab.daemonTabID, taken: taken)
+            let group = SessionNames.group(for: tab.daemonTabID)
+            if let name = names[group] { return name }
+            let name = SessionNames.name(for: group, taken: taken)
             taken.insert(name)
+            names[group] = name
             return name
         }
     }
@@ -939,7 +972,7 @@ public final class TerminalWindowSession: NSObject {
         guard tabs.indices.contains(selectedTabIndex) else {
             return .failure(.noSession)
         }
-        let tabID = tabs[selectedTabIndex].daemonTabID
+        let tabID = SessionNames.group(for: tabs[selectedTabIndex].daemonTabID)
         var taken = Set(sessionNames)
         if let current = selectedSessionName {
             taken.remove(current)
@@ -1013,9 +1046,12 @@ public final class TerminalWindowSession: NSObject {
         showSelectedTab(focus: true)
     }
 
-    private func applyCreate(_ outcome: CreateOutcome) {
+    private func applyCreate(_ outcome: CreateOutcome, group: String?) {
         switch outcome {
         case let .created(tab, revision):
+            if let group {
+                SessionNames.assign(tab.daemonTabID, to: group)
+            }
             daemonRevision = revision
             if let index = tabs.firstIndex(where: { $0.daemonTabID == tab.daemonTabID }) {
                 tabs[index] = tab
@@ -1049,6 +1085,8 @@ public final class TerminalWindowSession: NSObject {
             guard let index = tabs.firstIndex(where: { $0.daemonTabID == daemonTabID }) else {
                 return
             }
+            let closingGroup = sessionID(at: index)
+            let wasSelected = index == selectedTabIndex
             removeWorkspace(tabs[index].daemonTabID)
             tabs.remove(at: index)
             if tabs.isEmpty {
@@ -1062,8 +1100,9 @@ public final class TerminalWindowSession: NSObject {
             dismissControlFailure()
             if index < selectedTabIndex {
                 selectedTabIndex -= 1
-            } else if index == selectedTabIndex {
-                selectedTabIndex = min(index, tabs.count - 1)
+            } else if wasSelected {
+                selectedTabIndex = tabs.indices.first { sessionID(at: $0) == closingGroup }
+                    ?? min(index, tabs.count - 1)
             }
             showSelectedTab(focus: true)
         case let .failed(failure):
@@ -1610,6 +1649,7 @@ public final class TerminalWindowSession: NSObject {
             return
         }
         let tab = tabs[selectedTabIndex]
+        lastTab[SessionNames.group(for: tab.daemonTabID)] = tab.daemonTabID
         guard let workspace = workspace(for: tab) else { return }
         for (tabID, other) in tabWorkspaces {
             other.view.isHidden = tabID != tab.daemonTabID
@@ -2022,8 +2062,12 @@ public final class TerminalWindowSession: NSObject {
             paneIDs = visible.filter { paneInfo[$0]?.progress == nil }
             // Sample one inactive pane per normal poll without attaching a
             // mirror or multiplying work on the progress timer.
-            if placement.isSidebar {
-                let other = tabs.filter { $0.daemonTabID != currentTab?.daemonTabID }.flatMap(\.paneIDs)
+            if placement != .hidden {
+                let selected = sessionID(at: selectedTabIndex)
+                let other = tabs.filter {
+                    $0.daemonTabID != currentTab?.daemonTabID &&
+                        (placement.isSidebar || SessionNames.group(for: $0.daemonTabID) == selected)
+                }.flatMap(\.paneIDs)
                 if !other.isEmpty {
                     sidebarPollIndex %= other.count
                     paneIDs.append(other[sidebarPollIndex])

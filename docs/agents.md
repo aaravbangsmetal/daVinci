@@ -81,9 +81,9 @@ These are specified in the [protocol](protocol.md#app-endpoint), which changed f
 
 | Call | Where | What it does |
 |---|---|---|
-| `app.state` | app | key window, focused tab and pane, zoom, find, open sheet or palette, Settings page, appearance, font size; all IDs match the daemon's |
+| `app.state` | app | key window, focused tab and pane, zoom, find, open sheet or palette, Settings page, appearance, font size; tab and pane IDs match the daemon. Each tab also reports its Mac-local `session_id` |
 | `actions.list` | app | the registry, with `available` evaluated for a target |
-| `actions.invoke` `{action, target?, params?}` | app | runs one action exactly as its menu item would |
+| `actions.invoke` `{action, target?, params?}` | app | runs one action exactly as its menu item would. `new-session-tab` joins the current session. The existing `new-tab` starts a session |
 | `config.schema`, `config.get`, `config.set` | app, and the CLI without the app | settings as data |
 | `ui.find` `{pane, query, options}` | app | find in a pane, returning match count and current match |
 | `pane.image` `{pane, scale}` | app | the pane rendered offscreen to PNG, bounded in size |

@@ -2,11 +2,21 @@ import Foundation
 
 /// Stable, human-readable names for daemon sessions.
 ///
-/// A session is a daemon tab. Its name is chosen once from a fixed word list
+/// A session starts with one daemon tab. Its name is chosen from a fixed list
 /// and stored against the daemon tab id, so the same session keeps its name
 /// across relaunches. Names are unique within the app, one lowercase word and
 /// letters only, which also makes them safe to show without quoting.
 public enum SessionNames {
+    // The first tab supplies the stable group key even if it closes first.
+    // Existing tabs without a mapping remain independent named sessions.
+    static func group(for tabID: String) -> String {
+        UserDefaults.standard.string(forKey: "session.group." + tabID) ?? tabID
+    }
+
+    static func assign(_ tabID: String, to group: String) {
+        UserDefaults.standard.set(group, forKey: "session.group." + tabID)
+    }
+
     public static let candidates: [String] = [
         "andromeda", "orion", "lyra", "vega", "altair",
         "rigel", "sirius", "auriga", "cygnus", "draco",

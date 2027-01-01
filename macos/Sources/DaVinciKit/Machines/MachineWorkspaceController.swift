@@ -136,11 +136,12 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
             guard let windowID = bindings[ObjectIdentifier(window)]?.window else { return [] }
             if let session = session(for: window), !session.sessionNames.isEmpty {
                 let selected = session.selectedTabIndex
-                return session.sessionNames.enumerated().map { index, name in
+                let names = session.sessionNames
+                return session.sessionIndices.map { index in
                     MachineSessionSummary(
                         machine: machine,
                         windowID: windowID,
-                        title: name,
+                        title: names[index],
                         tabIndex: index,
                         isSelected: index == selected,
                         isVisible: window.isVisible

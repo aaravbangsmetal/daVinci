@@ -184,6 +184,14 @@ public enum MainMenuBuilder {
         let menu = NSMenu(title: "File")
         addCommand(
             to: menu,
+            title: "New Tab",
+            command: .newTab,
+            shortcut: .newSessionTab,
+            symbol: "plus.square",
+            target: commandTarget
+        )
+        addCommand(
+            to: menu,
             title: "New Session",
             command: .newSession,
             shortcut: .newTab,
@@ -220,14 +228,14 @@ public enum MainMenuBuilder {
 
         addCommand(
             to: menu,
-            title: "Next Session",
+            title: "Next Tab",
             command: .nextTab,
             shortcut: .nextTab,
             target: commandTarget
         )
         addCommand(
             to: menu,
-            title: "Previous Session",
+            title: "Previous Tab",
             command: .previousTab,
             shortcut: .previousTab,
             target: commandTarget
@@ -256,7 +264,7 @@ public enum MainMenuBuilder {
         )
         addCommand(
             to: menu,
-            title: "Close Session",
+            title: "Close Tab",
             command: .closeSession,
             shortcut: .closeSession,
             symbol: "xmark.rectangle",

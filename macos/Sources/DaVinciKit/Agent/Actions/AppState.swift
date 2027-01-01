@@ -56,6 +56,7 @@ enum AgentAppState {
                 tabValues.append(
                     .object([
                         "tab_id": .string(tab.daemonTabID),
+                        "session_id": .string(SessionNames.group(for: tab.daemonTabID)),
                         "title": .string(tabTitle),
                         "panes": .array(paneValues),
                     ])

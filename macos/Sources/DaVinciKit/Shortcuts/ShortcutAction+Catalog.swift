@@ -66,7 +66,7 @@ public extension ShortcutAction {
             .read
 
         // Free, undoable model or config changes.
-        case .newWindow, .newTab, .renameSession, .goToDirectory,
+        case .newWindow, .newTab, .newSessionTab, .renameSession, .goToDirectory,
              .splitRight, .splitDown, .splitLeft, .splitUp, .reopenClosedPane,
              .toggleDimInactivePanes, .toggleGlassPanes, .togglePaneHeaderControls:
             .change
