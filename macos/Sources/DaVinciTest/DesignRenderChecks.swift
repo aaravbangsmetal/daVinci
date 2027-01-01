@@ -644,16 +644,16 @@ enum DesignRenderChecks {
         panel.addSubview(navigation)
         _ = navigation.arrange(in: panel.bounds, placement: .sidebar)
         navigation.update(.init(placement: .sidebar, sessions: [
-            .init(id: "a", name: "orion", tabs: [.init(id: "a1", panes: [
+            .init(id: "a", name: "orion", panes: [
                 .init(id: "1", name: "zsh", executable: nil, directory: "~"),
                 .init(id: "2", name: "Codex", executable: nil, directory: "~/Projects/daVinci"),
                 .init(id: "3", name: "ssh", executable: nil)
-            ], focused: "2")]),
-            .init(id: "b", name: "lyra", tabs: [.init(id: "b1", panes: [
+            ]),
+            .init(id: "b", name: "lyra", panes: [
                 .init(id: "4", name: "Claude Code", executable: nil),
                 .init(id: "5", name: "Cursor", executable: nil)
-            ], focused: "4")])
-        ], selected: "a", selectedTab: "a1",
+            ])
+        ], selected: "a", focused: "2",
             hosts: [MachineHost(rawValue: "build.example")].compactMap { $0 }
         ))
         save(snapshotCached(panel, appearance: appearance), "navigation-\(appearance.name)", in: out)

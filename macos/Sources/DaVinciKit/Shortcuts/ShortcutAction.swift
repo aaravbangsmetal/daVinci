@@ -34,7 +34,6 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
 
     // Session
     case newTab = "new-tab"
-    case newSessionTab = "new-session-tab"
     case closeSession = "close-session"
     case renameSession = "rename-session"
     case nextTab = "next-tab"
@@ -181,7 +180,7 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .newWindow, .closeWindow, .minimizeWindow, .zoomWindow, .toggleFullScreen,
              .bringAllToFront, .nextWindow, .previousWindow, .minimizeAllWindows:
             .window
-        case .newTab, .newSessionTab, .closeSession, .renameSession, .nextTab, .previousTab, .firstSession,
+        case .newTab, .closeSession, .renameSession, .nextTab, .previousTab, .firstSession,
              .lastSession, .openSession1, .openSession2, .openSession3, .openSession4,
              .openSession5, .openSession6, .openSession7, .openSession8, .openSession9,
              .goToDirectory, .addRemoteHost:
@@ -225,11 +224,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .previousWindow: "Previous Window"
         case .minimizeAllWindows: "Minimize All Windows"
         case .newTab: "New Session"
-        case .newSessionTab: "New Tab"
-        case .closeSession: "Close Tab"
+        case .closeSession: "Close Session"
         case .renameSession: "Rename Session\u{2026}"
-        case .nextTab: "Next Tab"
-        case .previousTab: "Previous Tab"
+        case .nextTab: "Next Session"
+        case .previousTab: "Previous Session"
         case .firstSession: "First Session"
         case .lastSession: "Last Session"
         case .openSession1: "Session 1"
@@ -314,11 +312,10 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .previousWindow: "Show the previous window"
         case .minimizeAllWindows: "Minimize every terminal window"
         case .newTab: "Start a session in this window"
-        case .newSessionTab: "Open a tab in the current session"
-        case .closeSession: "Close the tab and its panes"
+        case .closeSession: "End the session and its programs"
         case .renameSession: "Give the session a new name"
-        case .nextTab: "Show the next tab"
-        case .previousTab: "Show the previous tab"
+        case .nextTab: "Show the next session"
+        case .previousTab: "Show the previous session"
         case .firstSession: "Show the first session"
         case .lastSession: "Show the last session"
         case .openSession1, .openSession2, .openSession3, .openSession4, .openSession5,
@@ -403,7 +400,6 @@ public enum ShortcutAction: String, CaseIterable, Hashable, Sendable, Identifiab
         case .nextWindow: ShortcutBinding(.command, .backquote)
         case .previousWindow: ShortcutBinding([.command, .shift], .backquote)
         case .newTab: ShortcutBinding(.command, .n)
-        case .newSessionTab: ShortcutBinding(.command, .t)
         case .closeSession: ShortcutBinding([.command, .shift], .w)
         case .nextTab: ShortcutBinding(.control, .tab)
         case .previousTab: ShortcutBinding([.control, .shift], .tab)

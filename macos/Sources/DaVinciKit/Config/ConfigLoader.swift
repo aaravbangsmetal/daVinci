@@ -211,7 +211,6 @@ public enum ConfigLoader {
     # shortcut.minimize-window = "cmd+m"
     # shortcut.toggle-full-screen = "cmd+ctrl+f"
     # shortcut.new-tab = "cmd+n"
-    # shortcut.new-session-tab = "cmd+t"
     # shortcut.close-session = "cmd+shift+w"
     # shortcut.rename-session = "none"
     # shortcut.next-tab = "ctrl+tab"

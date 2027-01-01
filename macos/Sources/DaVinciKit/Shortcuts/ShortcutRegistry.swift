@@ -87,14 +87,6 @@ extension ShortcutRegistry {
         var next = self
         var errors: [ShortcutConfigError] = []
 
-        // Command-T was available to user bindings before grouped tabs.
-        // Preserve an existing assignment unless the user also binds New Tab.
-        if !overrides.contains(where: { $0.action == .newSessionTab }),
-           let chord = ShortcutAction.newSessionTab.defaultBinding,
-           next.binding(for: .newSessionTab) == chord,
-           overrides.contains(where: { $0.binding == chord }) {
-            next.bindings[.newSessionTab] = nil
-        }
         for override in overrides {
             guard let binding = override.binding else {
                 next.bindings[override.action] = nil

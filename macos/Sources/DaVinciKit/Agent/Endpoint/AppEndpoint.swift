@@ -173,7 +173,7 @@ public enum AppEndpoint {
     private static func createsPanes(_ actionID: String?) -> Bool {
         guard let actionID, let action = ShortcutAction(rawValue: actionID) else { return false }
         switch action {
-        case .splitRight, .splitDown, .splitLeft, .splitUp, .newTab, .newSessionTab, .newWindow,
+        case .splitRight, .splitDown, .splitLeft, .splitUp, .newTab, .newWindow,
              .goToDirectory:
             return true
         default:

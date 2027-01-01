@@ -51,10 +51,10 @@ enum MenuChecks {
         check(
             "menu: File keeps the session list and adds the navigation commands",
             itemTitles(menu.items[1].submenu) == [
-                "New Tab", "New Session", "New Window", "Add Remote Host\u{2026}",
-                "Go to Directory\u{2026}", "Sessions", "Next Tab",
-                "Previous Tab", "First Session", "Last Session",
-                "Rename Session\u{2026}", "Close Tab",
+                "New Session", "New Window", "Add Remote Host\u{2026}",
+                "Go to Directory\u{2026}", "Sessions", "Next Session",
+                "Previous Session", "First Session", "Last Session",
+                "Rename Session\u{2026}", "Close Session",
                 "Close Pane", "Close Window", "Reopen Closed Pane",
             ]
         )
@@ -370,22 +370,6 @@ enum MenuChecks {
         }
         check("menu: New Session reaches the key terminal", twoTabs)
         guard twoTabs else { return }
-
-        let original = session.selectedSessionName
-        perform(.newTab)
-        let grouped = waitUntil {
-            session.tabCount == 3 && session.selectedTabIndex == 2
-                && session.sessionIndices == [0, 2] && session.selectedSessionName == original
-        }
-        check("menu: New Tab stays inside the selected session", grouped)
-        guard grouped else { return }
-        perform(.firstSession)
-        perform(.lastSession)
-        check("menu: returning to a session restores its tab", session.selectedTabIndex == 2)
-        perform(.closeTab)
-        check("menu: closing one tab keeps its session", waitUntil {
-            session.tabCount == 2 && session.selectedSessionName == original
-        })
 
         perform(.firstSession)
         check("menu: First Session selects the first tab", session.selectedTabIndex == 0)

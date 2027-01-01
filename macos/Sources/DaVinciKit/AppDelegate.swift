@@ -383,12 +383,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.sendAction(#selector(FindBarController.showFind(_:)), to: nil, from: nil)
         case .newWindow:
             openMainWindow()
-        case .newSession:
+        case .newSession, .newTab:
             newSession()
-        case .newTab:
-            if let session = activeTerminalSession {
-                session.newTab(inSession: session.sessionID(at: session.selectedTabIndex))
-            }
         case .closeTab, .closeSession:
             activeTerminalSession?.closeSelectedTab()
         case .renameSession:
@@ -402,10 +398,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .previousTab:
             selectRelativeSession(-1)
         case .firstSession:
-            selectSession(1)
+            activeTerminalSession?.selectTab(at: 0)
         case .lastSession:
             if let session = activeTerminalSession, !session.tabs.isEmpty {
-                selectSession(session.sessionIndices.count)
+                session.selectTab(at: session.tabs.count - 1)
             }
         case .splitRight, .splitDown, .splitLeft, .splitUp, .closePane,
              .focusLeft, .focusRight, .focusUp, .focusDown,
@@ -511,9 +507,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     private func selectSession(_ number: Int) {
         guard number > 0, let session = activeTerminalSession,
-              number <= session.sessionIndices.count
+              number <= session.tabs.count
         else { return }
-        session.selectTab(at: session.sessionIndices[number - 1])
+        session.selectTab(at: number - 1)
         activeWindow?.makeKeyAndOrderFront(nil)
     }
 
@@ -781,8 +777,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .nextWindow: .nextWindow
         case .previousWindow: .previousWindow
         case .minimizeAllWindows: .minimizeAll
-        case .newTab: .newSession
-        case .newSessionTab: .newTab
+        case .newTab: .newTab
         case .closeSession: .closeSession
         case .renameSession: .renameSession
         case .nextTab: .nextTab

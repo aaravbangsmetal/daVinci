@@ -134,7 +134,6 @@ public enum DesignTokens {
         /// Increase Contrast strengthens both steps, so the pointer state
         /// stays visible when the system asks for more contrast.
         public static let headerControlHoverIncreaseContrast: CGFloat = 0.12
-        public static let darkProgramIconLift: CGFloat = 0.12
         public static let headerControlPressedIncreaseContrast: CGFloat = 0.18
         /// How far the dark at-rest header-control glyph's `secondaryLabelColor`,
         /// composited over the card's live paper, blends back toward that
