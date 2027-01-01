@@ -356,6 +356,11 @@ public final class TerminalWindowSession: NSObject {
             guard let self else { return }
             switch action {
             case .create: newTab()
+            case .dim: (NSApp.delegate as? AppDelegate)?.perform(.toggleDimInactivePanes)
+            case .split(let id):
+                guard let index = tabs.firstIndex(where: { $0.daemonTabID == id }) else { return }
+                if index != selectedTabIndex { selectTab(at: index) }
+                splitFocusedPane(.right)
             case .addHost: (NSApp.delegate as? AppDelegate)?.perform(.addRemoteHost)
             case .local: (NSApp.delegate as? AppDelegate)?.perform(.showMainWindow)
             case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
@@ -453,6 +458,7 @@ public final class TerminalWindowSession: NSObject {
     func setTabPlacement(_ next: TabPlacement) {
         guard next != placement else { return }
         placement = next
+        window?.toolbarStyle = next == .top ? .unifiedCompact : .unified
         reloadNavigationHosts()
         updateWindowChromeLayout()
     }

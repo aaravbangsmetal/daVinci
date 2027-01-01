@@ -332,6 +332,8 @@ public enum DesignTokens {
 
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
+        public static let navigationSidebar: CGFloat = 230
+        public static let navigationTab: CGFloat = 240
         /// The Settings window's content size in points, measured from the
         /// native Settings frame at 2×.
         public static let settingsWindow = NSSize(width: 899, height: 739)

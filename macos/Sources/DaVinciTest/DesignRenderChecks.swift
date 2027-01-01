@@ -612,8 +612,8 @@ enum DesignRenderChecks {
             let area = navigation.arrange(in: bounds, placement: placement)
             let valid = switch placement {
             case .hidden: navigation.isHidden && area == bounds
-            case .right: area.maxX == bounds.maxX - DesignTokens.Size.settingsSidebar
-            case .sidebar: area.minX == DesignTokens.Size.settingsSidebar
+            case .right: area.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar
+            case .sidebar: area.minX == DesignTokens.Size.navigationSidebar
             case .top: area.maxY == bounds.maxY - DesignTokens.Height.paneHeader
             case .bottom: area.minY == DesignTokens.Height.paneHeader
             }
@@ -624,7 +624,7 @@ enum DesignRenderChecks {
         report("toolbar shares the traffic light centre", navigation.frame.midY == buttons.midY
             && navigation.frame.minY == content.maxY ? [] : ["Title bar overlap"])
         let panel = surface(
-            NSRect(x: 0, y: 0, width: DesignTokens.Size.settingsSidebar, height: bounds.height),
+            NSRect(x: 0, y: 0, width: DesignTokens.Size.navigationSidebar, height: bounds.height),
             appearance: appearance, fill: .windowBackgroundColor
         )
         panel.addSubview(navigation)

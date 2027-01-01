@@ -2080,10 +2080,10 @@ A PR that changes chrome without these artefacts is not ready.
 ### Workspace navigation
 
 The optional left or right sidebar uses the system sidebar material behind the window,
-the Settings sidebar width, a pane header of clearance for window controls
+a pane header of clearance for window controls
 and a scrolling list. Session captions, program icons and machine rows share
-a leading edge. The header identifies the machine and the footer reports
-local or SSH state. The palette and new session buttons use native AppKit
+a leading edge. The header identifies the machine and the footer filters
+local and SSH hosts. The palette and split buttons use native AppKit
 press tracking. The navigation surface shares the pane gutter’s material
 and window tint. Installed apps supply program icons through Launch Services,
 with system symbols for known tools and Terminal for other commands. Top and bottom strips use the pane header height and
@@ -2091,3 +2091,8 @@ horizontal scrolling. A single line holds the session menu, program tabs
 and actions. Pane labels use the pane title font, a fixed sidebar icon slot
 and a secondary, middle-truncated directory. Native glass buttons indicate
 focus where available. Hidden preserves the full pane area.
+
+Workspace navigation uses a 230 pt sidebar, 10 pt selection insets,
+32 pt pane rows and 20 pt program icons. Horizontal tabs share a compact
+tray with a 240 pt maximum per tab. Session and host controls use standard
+popovers. Disclosure and filter state are local to each window.
