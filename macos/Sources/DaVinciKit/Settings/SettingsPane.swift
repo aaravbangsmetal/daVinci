@@ -129,7 +129,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general: [.showWindowOnLaunch]
         case .interface: [
             .appearance, .tintWithTheme, .paneMaterial, .paneSpacing,
-            .dimInactivePanes, .paneDimAmount, .paneHeaderControls,
+            .dimInactivePanes, .paneDimAmount, .paneHeaderControls, .tabPlacement,
             .restoreWindowFrames,
         ]
         case .terminal: [
@@ -208,6 +208,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
     case dimInactivePanes
     case paneDimAmount
     case paneMaterial
+    case tabPlacement
     case paneHeaderControls
     case paneSpacing
     case fontFamily
@@ -242,6 +243,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .dimInactivePanes: ["dim", "inactive", "focus", "unfocused", "panes"]
         case .paneDimAmount: ["dim", "amount", "strength", "inactive", "focus", "panes"]
         case .paneMaterial: ["material", "glass", "paper", "translucent", "transparent", "panes"]
+        case .tabPlacement: ["tabs", "sidebar", "toolbar", "sessions", "placement", "top", "bottom"]
         case .paneHeaderControls: ["header", "controls", "hover", "focused", "always", "panes"]
         case .paneSpacing: ["spacing", "gap", "comfortable", "compact", "panes"]
         case .fontFamily: ["font", "family", "choose", "monospaced"]

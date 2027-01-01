@@ -212,6 +212,7 @@ public final class TerminalWindowSession: NSObject {
         case remote(MachineHost)
     }
 
+    private let navigation = WorkspaceNavigation()
     public let containerView = NSView(frame: .zero)
     public let contentView: NSView = PaneContentView(frame: .zero)
     public let paneView: TerminalPaneView
@@ -344,6 +345,26 @@ public final class TerminalWindowSession: NSObject {
 
         contentView.autoresizingMask = [.width, .height]
         containerView.addSubview(contentView)
+        containerView.addSubview(navigation)
+        navigation.isHidden = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reloadNavigationHosts),
+            name: MachineWorkspaceController.didChangeNotification, object: nil
+        )
+        navigation.send = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .create: newTab()
+            case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
+            case .connect(let host): (NSApp.delegate as? AppDelegate)?.connectFromSidebar(host, in: window)
+            case .hosts: (NSApp.delegate as? AppDelegate)?.perform(.settingsRemoteHosts)
+            case .select(let id):
+                if let index = tabs.firstIndex(where: { $0.daemonTabID == id }) {
+                    selectTab(at: index)
+                }
+            case .focus(let id): focusPane(id)
+            }
+        }
         paneView.frame = contentView.bounds
         paneView.autoresizingMask = [.width, .height]
         // A pane is only shown inside a workspace card. Until the first
@@ -404,9 +425,63 @@ public final class TerminalWindowSession: NSObject {
 
     /// Hand every workspace the buttons' current frame so the top row can
     /// follow the title bar when it moves.
+    private var navigationHosts: [MachineHost] = []
+    private var hostLoad: Task<Void, Never>?
+
+    @objc private func reloadNavigationHosts() {
+        hostLoad?.cancel()
+        guard placement == .sidebar else { return }
+        hostLoad = Task { [weak self] in
+            let hosts = await Task.detached(priority: .utility) {
+                SavedMachineStore.load().map(\.host)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            var seen = Set<MachineHost>()
+            navigationHosts = hosts.filter { seen.insert($0).inserted }
+            refreshNavigation()
+        }
+    }
+
+    private var placement: TabPlacement = .hidden
+
+    func setTabPlacement(_ next: TabPlacement) {
+        guard next != placement else { return }
+        placement = next
+        reloadNavigationHosts()
+        updateWindowChromeLayout()
+    }
+
+    private func refreshNavigation() {
+        guard placement != .hidden else {
+            navigation.update(.init())
+            return
+        }
+        let selected = currentTab?.daemonTabID
+        let rows = zip(tabs, sessionNames).map { tab, name in
+            NavigationSession(
+                id: tab.daemonTabID, name: name,
+                panes: placement == .sidebar && tab.daemonTabID == selected ? tab.paneIDs.map { id in
+                    NavigationSession.Program(
+                        id: id, name: agentProgramName(paneID: id) ?? "Terminal",
+                        executable: endpoint == .local ? paneInfo[id]?.executable : nil
+                    )
+                } : []
+            )
+        }
+        navigation.update(.init(
+            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
+            clearance: placement == .top ? chrome?.buttonsFrame(in: containerView)?.maxX ?? 0 : 0,
+            hosts: navigationHosts
+        ))
+    }
+
     private func updateWindowChromeLayout() {
+        let area = navigation.arrange(in: containerView.bounds, placement: placement)
+        if contentView.frame != area { contentView.frame = area }
+        refreshNavigation()
         for workspace in tabWorkspaces.values {
-            workspace.view.windowButtonsFrame = chrome?.buttonsFrame(in: workspace.view)
+            workspace.view.windowButtonsFrame = placement == .sidebar || placement == .top
+                ? nil : chrome?.buttonsFrame(in: workspace.view)
         }
     }
 
@@ -487,6 +562,7 @@ public final class TerminalWindowSession: NSObject {
     /// pane and remember it for tabs opened later.
     public func apply(config: AppConfig, theme: SystemTheme) {
         self.config = config
+        setTabPlacement(config.tabPlacement)
         self.theme = theme
         applyWindowBase()
         applyAppearance(to: paneView)
@@ -1526,7 +1602,8 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
-        view.windowButtonsFrame = chrome?.buttonsFrame(in: view)
+        view.windowButtonsFrame = placement == .sidebar || placement == .top
+            ? nil : chrome?.buttonsFrame(in: view)
         return workspace
     }
 
@@ -1732,6 +1809,7 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private func notifyUpdate() {
+        refreshNavigation()
         for workspace in tabWorkspaces.values {
             workspace.view.refreshHeaders()
         }
@@ -1919,6 +1997,7 @@ public final class TerminalWindowSession: NSObject {
             paneProgressTimer = nil
         }
         var answered = false
+        var programChanged = false
         for (paneID, info) in answers {
             // A failed or empty answer keeps the last name and title. Only a
             // real foreground answer replaces them, so the header never drops
@@ -1931,6 +2010,9 @@ public final class TerminalWindowSession: NSObject {
             paneInfoAnswerID[paneID, default: 0] += 1
             answered = true
             if paneInfo[paneID] != next {
+                if paneInfo[paneID]?.name != next.name || paneInfo[paneID]?.executable != next.executable {
+                    programChanged = true
+                }
                 paneInfo[paneID] = next
             }
             if previousProgress != next.progress, let uuid = UUID(uuidString: paneID) {
@@ -1952,6 +2034,7 @@ public final class TerminalWindowSession: NSObject {
         }
         updateProgressPolling()
         if answered {
+            if programChanged && placement == .sidebar { refreshNavigation() }
             selectedWorkspaceView?.refreshHeaders()
         }
     }

@@ -1568,7 +1568,7 @@ private final class HeaderButton: NSButton {
 /// Resolves and caches a foreground program's bundle icon. The lookup runs
 /// off the main thread once per bundle; the header redraws when it lands.
 @MainActor
-enum ProgramIconCache {
+public enum ProgramIconCache {
     static let limit = 32
     private struct Box: @unchecked Sendable {
         let image: NSImage?
@@ -1586,7 +1586,7 @@ enum ProgramIconCache {
         return String(path[..<marker.lowerBound]) + ".app"
     }
 
-    static func icon(
+    public static func icon(
         forExecutable path: String?,
         loaded: @escaping @MainActor () -> Void
     ) -> NSImage? {
@@ -1607,7 +1607,7 @@ enum ProgramIconCache {
         return nil
     }
 
-    static func iconIfCached(forExecutable path: String?) -> NSImage? {
+    public static func iconIfCached(forExecutable path: String?) -> NSImage? {
         guard let bundlePath = bundlePath(forExecutable: path) else { return nil }
         return cache[bundlePath]?.image
     }

@@ -113,6 +113,7 @@ public enum ConfigSchema {
         "dimInactivePanes": "pane.dimInactive",
         "paneDimAmount": "pane.dimAmount",
         "paneMaterial": "pane.material",
+        "tabPlacement": "tabs.placement",
         "paneHeaderControls": "pane.headerControls",
         "paneSpacing": "pane.spacing",
         "fontFamily": "terminal.font.family",
@@ -548,6 +549,16 @@ public enum ConfigSchema {
                 "Draw pane paper as glass over the window material or as opaque paper."
             ) { $0.paneMaterial.rawValue } apply: { config, value in
                 if let material = PaneMaterial(rawValue: value) { config.paneMaterial = material }
+            }
+        )
+        rows.append(
+            enumEntry(
+                "tabs.placement",
+                defaults.tabPlacement.rawValue,
+                TabPlacement.allCases.map(\.rawValue),
+                "Show sessions in a sidebar, above or below panes, or hide navigation."
+            ) { $0.tabPlacement.rawValue } apply: { config, value in
+                if let placement = TabPlacement(rawValue: value) { config.tabPlacement = placement }
             }
         )
         rows.append(
