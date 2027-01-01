@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import Workspace
 
+private let localMachineSymbol = "macbook.gen2"
+
 struct NavigationSession: Identifiable, Equatable {
     let id: String
     let name: String
@@ -36,7 +38,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var connections: [MachineHost: MachineConnectionState] = [:]
 
         var machineName: String { remote?.rawValue ?? "This Mac" }
-        var machineSymbol: String { remote == nil ? "laptopcomputer" : "network" }
+        var machineSymbol: String { remote == nil ? localMachineSymbol : "network" }
         var connectionLabel: String {
             guard let remote else { return "Local" }
             return "SSH · " + (connections[remote]?.label ?? remote.displayName)
@@ -103,7 +105,15 @@ final class WorkspaceNavigation: NSVisualEffectView {
         let parts = bounds.divided(atDistance: size, from: edge)
         autoresizingMask = side ? [.height, placement == .right ? .minXMargin : .maxXMargin]
             : [.width, placement == .top ? .minYMargin : .maxYMargin]
-        frame = parts.slice
+        // Paint through the outer pane gutter. Leaving this strip to the
+        // workspace exposes a different material beside the sidebar.
+        var surface = parts.slice
+        if side {
+            let gutter = min(max(0, paneGap), parts.remainder.width)
+            surface.size.width += gutter
+            if placement == .right { surface.origin.x -= gutter }
+        }
+        frame = surface
         host.frame = self.bounds
         // The workspace already insets its outer cards. Share that gutter
         // with the strip so both sides of the tabs have the same clearance.
@@ -131,6 +141,8 @@ private struct NavigationControls: View {
         Group {
             if state.placement.isSidebar {
                 sidebar
+                    .frame(width: DesignTokens.Size.navigationSidebar)
+                    .frame(maxWidth: .infinity, alignment: state.placement == .right ? .trailing : .leading)
             } else if state.placement != .hidden {
                 toolbar
             }
@@ -194,7 +206,7 @@ private struct NavigationControls: View {
                             }
                         }
                         if state.remote != nil && !hiddenMachines.contains(nil) {
-                            Button { send(.local) } label: { row("This Mac", symbol: "laptopcomputer") }
+                            Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
                         }
                         ForEach(state.hosts, id: \.self) { host in
                             if !hiddenMachines.contains(host) && (!onlineOnly || state.connections[host]?.acceptsInput == true) {
@@ -301,7 +313,7 @@ private struct NavigationControls: View {
         let visible = Binding(get: { !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 })
         return HStack(spacing: 0) {
             Button { visible.wrappedValue.toggle() } label: {
-                row(title, symbol: host == nil ? "laptopcomputer" : "globe")
+                row(title, symbol: host == nil ? localMachineSymbol : "globe")
             }
             .accessibilityHidden(true)
             Toggle(title, isOn: visible)
@@ -412,7 +424,7 @@ private struct NavigationControls: View {
                         }
                     }
                     if state.remote != nil {
-                        Button { choose(.local) } label: { row("This Mac", symbol: "laptopcomputer") }
+                        Button { choose(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
                     }
                     ForEach(hosts, id: \.self) { hostButton($0) }
                 }
@@ -569,6 +581,14 @@ private struct NavigationHover: ViewModifier {
     }
 }
 
+/// Hover reveals the actions without changing the label tone. Keep the
+/// same contrast on press, including in inactive windows.
+private struct NavigationHeaderStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.foregroundStyle(.secondary)
+    }
+}
+
 private struct NavigationHeader: View {
     let title: String
     let symbol: String?
@@ -598,7 +618,7 @@ private struct NavigationHeader: View {
             Button(action: add) {
                 Image(systemName: symbol == nil ? "plus.circle" : "rectangle.stack.badge.plus")
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
-                    .modifier(NavigationHover())
+                    .contentShape(Circle())
             }
             .accessibilityLabel(symbol == nil ? "Split Right" : "New Session")
             .font(Font(DesignTokens.Font.callout))
@@ -607,14 +627,14 @@ private struct NavigationHeader: View {
             Button { collapsed.toggle() } label: {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
-                    .modifier(NavigationHover())
+                    .contentShape(Circle())
             }
             .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
             .font(Font(DesignTokens.Font.caption1).weight(.medium))
             .opacity(hovered || collapsed ? 1 : 0)
             .allowsHitTesting(hovered || collapsed)
         }
-        .foregroundStyle(hovered ? Color.primary : Color.secondary)
+        .buttonStyle(NavigationHeaderStyle())
         .padding(.leading, DesignTokens.Settings.selectionInset)
         .padding(.trailing, DesignTokens.Space.xs)
         .frame(height: symbol == nil ? DesignTokens.Height.settingsRow : DesignTokens.Height.paneControl)

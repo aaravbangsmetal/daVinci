@@ -624,6 +624,12 @@ enum DesignRenderChecks {
         report("toolbar shares the traffic light centre", navigation.frame.midY == buttons.midY
             && navigation.frame.minY == content.maxY ? [] : ["Title bar overlap"])
         for gap in [DesignTokens.Space.paneGapCompact, DesignTokens.Space.paneGap] {
+            let left = navigation.arrange(in: bounds, placement: .sidebar, paneGap: gap)
+            report("left sidebar covers gutter \(gap)", navigation.frame.maxX == left.minX + gap
+                && left.minX == DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
+            let right = navigation.arrange(in: bounds, placement: .right, paneGap: gap)
+            report("right sidebar covers gutter \(gap)", navigation.frame.minX == right.maxX - gap
+                && right.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
             let top = navigation.arrange(in: bounds, placement: .top, buttons: buttons, paneGap: gap)
             report("top strip shares pane gutter \(gap)", top.maxY - gap == navigation.frame.minY
                 && navigation.frame.midY == buttons.midY ? [] : ["Unequal tab clearance"])
