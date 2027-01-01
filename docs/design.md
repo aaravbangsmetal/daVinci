@@ -2096,3 +2096,8 @@ Workspace navigation uses a 230 pt sidebar, 10 pt selection insets,
 32 pt pane rows and 20 pt program icons. Horizontal tabs share a compact
 tray with a 240 pt maximum per tab. Session and host controls use standard
 popovers. Disclosure and filter state are local to each window.
+
+The horizontal strip shares its inner margin with the pane gutter. Compact
+panes keep the full strip height. Navigation actions use a 28 pt circular
+target, 4 pt separation and body-size symbols. A folded session uses a
+28 pt caption row. An expanded session has 4 pt of space after its panes.

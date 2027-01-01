@@ -623,6 +623,14 @@ enum DesignRenderChecks {
         let content = navigation.arrange(in: bounds, placement: .top, buttons: buttons)
         report("toolbar shares the traffic light centre", navigation.frame.midY == buttons.midY
             && navigation.frame.minY == content.maxY ? [] : ["Title bar overlap"])
+        for gap in [DesignTokens.Space.paneGapCompact, DesignTokens.Space.paneGap] {
+            let top = navigation.arrange(in: bounds, placement: .top, buttons: buttons, paneGap: gap)
+            report("top strip shares pane gutter \(gap)", top.maxY - gap == navigation.frame.minY
+                && navigation.frame.midY == buttons.midY ? [] : ["Unequal tab clearance"])
+            let bottom = navigation.arrange(in: bounds, placement: .bottom, paneGap: gap)
+            report("bottom strip shares pane gutter \(gap)", bottom.minY + gap == navigation.frame.maxY
+                ? [] : ["Unequal tab clearance"])
+        }
         let panel = surface(
             NSRect(x: 0, y: 0, width: DesignTokens.Size.navigationSidebar, height: bounds.height),
             appearance: appearance, fill: .windowBackgroundColor

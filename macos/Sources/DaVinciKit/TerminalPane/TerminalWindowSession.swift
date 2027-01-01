@@ -356,6 +356,7 @@ public final class TerminalWindowSession: NSObject {
             guard let self else { return }
             switch action {
             case .create: newTab()
+            case .placement(let position): (NSApp.delegate as? AppDelegate)?.moveTabs(to: position)
             case .dim: (NSApp.delegate as? AppDelegate)?.perform(.toggleDimInactivePanes)
             case .split(let id):
                 guard let index = tabs.firstIndex(where: { $0.daemonTabID == id }) else { return }
@@ -501,7 +502,7 @@ public final class TerminalWindowSession: NSObject {
         }
         let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
-            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
+            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID, dimInactive: config?.paneDimInactive ?? false,
             clearance: placement == .top || placement == .sidebar ? buttons?.maxX ?? 0 : 0,
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
@@ -510,7 +511,8 @@ public final class TerminalWindowSession: NSObject {
 
     private func updateWindowChromeLayout() {
         let area = navigation.arrange(
-            in: containerView.bounds, placement: placement, buttons: chrome?.buttonsFrame(in: containerView)
+            in: containerView.bounds, placement: placement, buttons: chrome?.buttonsFrame(in: containerView),
+            paneGap: config?.paneSpacing.gap ?? DesignTokens.Space.paneGap
         )
         if contentView.frame != area { contentView.frame = area }
         refreshNavigation()
@@ -597,7 +599,11 @@ public final class TerminalWindowSession: NSObject {
     /// pane and remember it for tabs opened later.
     public func apply(config: AppConfig, theme: SystemTheme) {
         self.config = config
-        setTabPlacement(config.tabPlacement)
+        if placement == config.tabPlacement {
+            updateWindowChromeLayout()
+        } else {
+            setTabPlacement(config.tabPlacement)
+        }
         self.theme = theme
         applyWindowBase()
         applyAppearance(to: paneView)
