@@ -1603,8 +1603,17 @@ public enum ProgramIconCache {
 
     /// A sidebar and pane card can request the same app during one update.
     /// Share the pending lookup so neither view misses its completion.
-    public static func navigationIcon(forExecutable path: String?, shell: Bool) async -> NSImage? {
-        guard let key = bundlePath(forExecutable: path) ?? (shell ? "shell" : nil) else { return nil }
+    public static func navigationIcon(forExecutable path: String?, bundleID: String?) async -> NSImage? {
+        // Prefer the app for a recognized CLI over a helper or URL handler.
+        let localBundle = bundlePath(forExecutable: path)
+        if let bundleID, bundleID != "com.apple.Terminal" || localBundle == nil {
+            let key = "bundle:" + bundleID
+            let box: Box
+            if let cached = cache[key] { box = cached } else { box = await load(key).value }
+            if let image = box.image { return image }
+            return nil
+        }
+        guard let key = localBundle else { return nil }
         if let cached = cache[key] { return cached.image }
         return await load(key).value.image
     }
@@ -1614,8 +1623,8 @@ public enum ProgramIconCache {
         let task = Task { @MainActor in
             let box = await Task.detached(priority: .utility) {
                 let workspace = NSWorkspace.shared
-                if key == "shell" {
-                    let app = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+                if key.hasPrefix("bundle:") {
+                    let app = workspace.urlForApplication(withBundleIdentifier: String(key.dropFirst("bundle:".count)))
                     return Box(image: app.map { workspace.icon(forFile: $0.path) })
                 }
                 return Box(image: workspace.icon(forFile: key))

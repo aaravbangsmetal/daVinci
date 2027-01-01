@@ -311,6 +311,7 @@ public final class TerminalWindowSession: NSObject {
     /// A faster timer for panes whose program reports progress.
     private var paneProgressTimer: Timer?
     private var paneInfoInFlight = false
+    private var sidebarPollIndex = 0
     private var layoutCheckInFlight = false
     private let programNamer = PaneProgramNamer()
     /// False once the daemon answers `unsupported`, so an older daemon is
@@ -355,7 +356,8 @@ public final class TerminalWindowSession: NSObject {
             guard let self else { return }
             switch action {
             case .create: newTab()
-            case .zoom: performHeaderCommand(.toggleZoom)
+            case .addHost: (NSApp.delegate as? AppDelegate)?.perform(.addRemoteHost)
+            case .local: (NSApp.delegate as? AppDelegate)?.perform(.showMainWindow)
             case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
             case .connect(let host): (NSApp.delegate as? AppDelegate)?.connectFromSidebar(host, in: window)
             case .hosts: (NSApp.delegate as? AppDelegate)?.perform(.settingsRemoteHosts)
@@ -363,7 +365,10 @@ public final class TerminalWindowSession: NSObject {
                 if let index = tabs.firstIndex(where: { $0.daemonTabID == id }) {
                     selectTab(at: index)
                 }
-            case .focus(let id): focusPane(id)
+            case .focus(let id):
+                guard let index = tabs.firstIndex(where: { $0.paneIDs.contains(id) }) else { return }
+                if index != selectedTabIndex { selectTab(at: index) }
+                focusPane(id)
             }
         }
         paneView.frame = contentView.bounds
@@ -431,7 +436,7 @@ public final class TerminalWindowSession: NSObject {
 
     @objc private func reloadNavigationHosts() {
         hostLoad?.cancel()
-        guard placement.isSidebar else { return }
+        guard placement != .hidden else { return }
         hostLoad = Task { [weak self] in
             let hosts = await Task.detached(priority: .utility) {
                 SavedMachineStore.load().map(\.host)
@@ -459,25 +464,41 @@ public final class TerminalWindowSession: NSObject {
         }
         let selected = currentTab?.daemonTabID
         let rows = zip(tabs, sessionNames).map { tab, name in
-            NavigationSession(
+            let ordered = tabWorkspaces[tab.daemonTabID]?.view.splitLayout.paneIDs.map(\.description)
+                ?? tab.paneIDs
+            return NavigationSession(
                 id: tab.daemonTabID, name: name,
-                panes: tab.daemonTabID == selected ? tab.paneIDs.map { id in
+                panes: placement.isSidebar || tab.daemonTabID == selected ? ordered.map { id in
                     NavigationSession.Program(
                         id: id, name: agentProgramName(paneID: id) ?? "Terminal",
                         executable: endpoint == .local ? paneInfo[id]?.executable : nil,
                         directory: paneInfo[id]?.cwd.map {
                             PaneTitle.shortened($0, home: endpoint == .local ? NSHomeDirectory() : "")
-                        }
+                        },
+                        processName: paneInfo[id]?.name
                     )
                 } : []
             )
         }
+        let remote: MachineHost?
+        switch endpoint {
+        case .local: remote = nil
+        case .remote(let host): remote = host
+        }
+        let machines = AgentWindowRegistry.shared.machineController()?.machinesInOrder ?? []
+        var connections: [MachineHost: MachineConnectionState] = [:]
+        var hosts = navigationHosts
+        for machine in machines {
+            guard let host = machine.host else { continue }
+            connections[host] = machine.state
+            if !hosts.contains(host) { hosts.append(host) }
+        }
         let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
             placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
-            clearance: placement == .top ? buttons?.maxX ?? 0 : 0,
+            clearance: placement == .top || placement == .sidebar ? buttons?.maxX ?? 0 : 0,
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
-            hosts: navigationHosts
+            hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
         ))
     }
 
@@ -1562,7 +1583,9 @@ public final class TerminalWindowSession: NSObject {
     /// so background tabs keep their mirrors without paying for a layout pass.
     private func workspace(for tab: TerminalTab) -> TabSplitWorkspace? {
         if let existing = tabWorkspaces[tab.daemonTabID] {
-            if existing.view.splitLayout.paneIDs.map(\.description) != tab.paneIDs,
+            // Tab listings and split traversal use different orders after a
+            // nested split. A reorder must not replace the live axes and ratios.
+            if !tab.hasSamePanes(as: existing.view.splitLayout.paneIDs.map(\.description)),
                let layout = Self.makeLayout(paneIDs: tab.paneIDs)
             {
                 existing.view.setLayout(layout)
@@ -1936,11 +1959,21 @@ public final class TerminalWindowSession: NSObject {
         else { return }
         checkSessionConnection()
         let visible = workspace.splitLayout.paneIDs.map(\.description)
-        let paneIDs: [String]
+        var paneIDs: [String]
         if let only {
             paneIDs = visible.filter(only.contains)
         } else {
             paneIDs = visible.filter { paneInfo[$0]?.progress == nil }
+            // Sample one inactive pane per normal poll without attaching a
+            // mirror or multiplying work on the progress timer.
+            if placement.isSidebar {
+                let other = tabs.filter { $0.daemonTabID != currentTab?.daemonTabID }.flatMap(\.paneIDs)
+                if !other.isEmpty {
+                    sidebarPollIndex %= other.count
+                    paneIDs.append(other[sidebarPollIndex])
+                    sidebarPollIndex += 1
+                }
+            }
         }
         guard !paneIDs.isEmpty else {
             updateProgressPolling()

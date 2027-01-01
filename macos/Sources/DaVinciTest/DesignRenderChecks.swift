@@ -53,6 +53,22 @@ enum DesignRenderChecks {
             }
         }
 
+        let missing = Set(ProgramBadge.catalog.values.map(\.symbol)).filter {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil
+        }
+        report("program symbols", missing.sorted())
+        report("program aliases", [
+            ProgramBadge.catalog.count >= 500,
+            ProgramBadge.resolve(name: "Claude Code", executable: nil) == ProgramBadge.catalog["claude"],
+            ProgramBadge.resolve(name: "unknown", executable: "/bin/codex") == ProgramBadge.catalog["codex"],
+            ProgramBadge.resolve(name: "Cursor Agent", executable: nil) == ProgramBadge.catalog["cursor"],
+            ProgramBadge.resolve(name: "unknown", executable: nil) == .terminal,
+        ].allSatisfy { $0 } ? [] : ["Missing program mapping"])
+        let ids = ["a", "b", "c"].map { String(repeating: $0, count: 32) }
+        let tab = TerminalTab(daemonTabID: String(repeating: "d", count: 32), paneIDs: ids)
+        report("nested split survives a different listing order",
+               tab?.hasSamePanes(as: [ids[0], ids[2], ids[1]]) == true &&
+               tab?.hasSamePanes(as: Array(ids.prefix(2))) == false ? [] : ["Incorrect split membership"])
         for appearance in Appearance.allCases {
             renderNavigation(appearance: appearance, out: out, report: report)
         }
@@ -619,7 +635,10 @@ enum DesignRenderChecks {
                 .init(id: "2", name: "Codex", executable: nil, directory: "~/Projects/daVinci"),
                 .init(id: "3", name: "ssh", executable: nil)
             ]),
-            .init(id: "b", name: "lyra", panes: [])
+            .init(id: "b", name: "lyra", panes: [
+                .init(id: "4", name: "Claude Code", executable: nil),
+                .init(id: "5", name: "Cursor", executable: nil)
+            ])
         ], selected: "a", focused: "2",
             hosts: [MachineHost(rawValue: "build.example")].compactMap { $0 }
         ))

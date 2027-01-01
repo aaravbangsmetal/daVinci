@@ -13,22 +13,10 @@ struct NavigationSession: Identifiable, Equatable {
         let executable: String?
 
         var directory: String? = nil
+        var processName: String? = nil
 
-        var isShell: Bool {
-            ["zsh", "bash", "fish", "sh", "nu"].contains(name.lowercased())
-        }
-
-        var symbol: String {
-            switch name.lowercased() {
-            case _ where isShell: "terminal.fill"
-            case "vim", "nvim", "nano", "emacs": "square.and.pencil"
-            case "ssh", "mosh": "network"
-            case "git", "lazygit": "arrow.triangle.branch"
-            case "codex", "claude", "gemini": "sparkles"
-            case "python", "python3", "node", "swift", "zig": "chevron.left.forwardslash.chevron.right"
-            case "top", "htop", "btop": "waveform.path.ecg"
-            default: "terminal"
-            }
+        var badge: ProgramBadge {
+            ProgramBadge.resolve(name: name, executable: executable, processName: processName)
         }
     }
 }
@@ -43,10 +31,19 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var clearance: CGFloat = 0
         var headerHeight: CGFloat = DesignTokens.Height.paneHeader
         var hosts: [MachineHost] = []
+        var remote: MachineHost?
+        var connections: [MachineHost: MachineConnectionState] = [:]
+
+        var machineName: String { remote?.rawValue ?? "This Mac" }
+        var machineSymbol: String { remote == nil ? "laptopcomputer" : "network" }
+        var connectionLabel: String {
+            guard let remote else { return "Local" }
+            return "SSH · " + (connections[remote]?.label ?? remote.displayName)
+        }
     }
 
     enum Action {
-        case select(String), focus(String), create, commands, hosts, connect(MachineHost), zoom
+        case select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
     }
 
     private let host = NSHostingView(rootView: NavigationControls(state: State(), send: { _ in }))
@@ -55,7 +52,8 @@ final class WorkspaceNavigation: NSVisualEffectView {
 
     init() {
         super.init(frame: .zero)
-        material = DesignTokens.Glass.sidebarMaterial
+        material = DesignTokens.Glass.windowSurfaceMaterial
+        state = .active
         blendingMode = .behindWindow
         // The full-size window already reserves room for the traffic lights.
         // Applying the title bar safe area again pushes this row into the panes.
@@ -117,6 +115,8 @@ private struct NavigationControls: View {
                 toolbar
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: DesignTokens.Surface.window).opacity(DesignTokens.Surface.windowBaseAlpha))
         .font(Font(DesignTokens.Font.body))
         .lineLimit(1)
         .buttonStyle(.plain)
@@ -124,49 +124,80 @@ private struct NavigationControls: View {
 
     private var sidebar: some View {
         VStack(spacing: DesignTokens.Space.xs) {
-            HStack(spacing: DesignTokens.Space.m) {
+            HStack(spacing: DesignTokens.Space.xs) {
                 Spacer()
                 actions
             }
-            .padding(.horizontal, DesignTokens.Space.l)
+            .padding(.horizontal, DesignTokens.Space.m)
+            .padding(.leading, state.clearance)
             .frame(height: state.headerHeight)
-            List {
-                Section("Sessions") {
-                    ForEach(state.sessions) { session in
-                        let selected = session.id == state.selected
-                        Button { send(.select(session.id)) } label: {
-                            row(session.name, symbol: selected ? "folder.fill" : "folder")
-                                .font(Font(selected ? DesignTokens.Font.headline : DesignTokens.Font.body))
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        if selected {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: DesignTokens.Space.xs) {
+                        row(state.machineName, symbol: state.machineSymbol)
+                            .font(Font(DesignTokens.Font.headline))
+                            .help(state.connectionLabel)
+                        ForEach(state.sessions) { session in
+                            Button { send(.select(session.id)) } label: {
+                                Text(verbatim: session.name)
+                                    .font(Font(DesignTokens.Font.callout))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, DesignTokens.Space.m)
+                                    .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl,
+                                           alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityAddTraits(session.id == state.selected ? .isSelected : [])
                             ForEach(session.panes) { pane in
                                 paneButton(pane)
-                                    .padding(.leading, DesignTokens.Space.l)
                             }
                         }
-                    }
-                    Button { send(.create) } label: { row("New Session", symbol: "plus") }
-                }
-                Section("Remote Hosts") {
-                    ForEach(state.hosts, id: \.self) { host in
-                        Button { send(.connect(host)) } label: {
-                            row(host.displayName, symbol: "desktopcomputer")
+                        if state.remote != nil {
+                            Button { send(.local) } label: {
+                                row("This Mac", symbol: "laptopcomputer")
+                            }
                         }
-                        .help(host.rawValue)
+                        ForEach(state.hosts, id: \.self) { host in
+                            hostButton(host)
+                        }
                     }
-                    Button { send(.hosts) } label: { row("Manage Hosts", symbol: "network") }
+                    .padding(.horizontal, DesignTokens.Space.m)
+                }
+                .onChange(of: state.focused, initial: true) {
+                    if let id = state.focused { proxy.scrollTo(id) }
                 }
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            Divider()
-            Button { send(.commands) } label: {
-                row("Command Palette", symbol: "command")
+            HStack(spacing: DesignTokens.Space.xs) {
+                Button { send(.hosts) } label: {
+                    row(state.connectionLabel, symbol: state.machineSymbol)
+                        .font(Font(DesignTokens.Font.callout))
+                }
+                .help("Manage Remote Hosts")
+                action("Add Remote Host", symbol: "globe", action: .addHost)
             }
-            .padding(.horizontal, DesignTokens.Space.xl)
+            .padding(.horizontal, DesignTokens.Space.m)
             .padding(.bottom, DesignTokens.Space.m)
         }
+    }
+
+    private func hostButton(_ host: MachineHost) -> some View {
+        let status = state.connections[host]
+        let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
+        return Button { send(.connect(host)) } label: {
+            HStack(spacing: DesignTokens.Space.xs) {
+                row(host.rawValue, symbol: failed ? "exclamationmark.circle" : "network")
+                if failed {
+                    Text("Retry").font(Font(DesignTokens.Font.callout)).foregroundStyle(.secondary)
+                } else if status?.isReconnecting == true {
+                    ProgressView().controlSize(.small)
+                } else if status?.acceptsInput == true {
+                    Image(systemName: "checkmark.circle")
+                }
+            }
+            .frame(minHeight: DesignTokens.Height.row)
+            .contentShape(Rectangle())
+        }
+        .help(status?.label ?? "Connect via SSH")
     }
 
     private func row(_ title: String, symbol: String) -> some View {
@@ -176,7 +207,7 @@ private struct NavigationControls: View {
                 .accessibilityHidden(true)
             Text(verbatim: title)
         }
-        .foregroundStyle(Color.primary)
+        .padding(.horizontal, DesignTokens.Space.m)
         .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -184,23 +215,36 @@ private struct NavigationControls: View {
     private var toolbar: some View {
         HStack(spacing: DesignTokens.Space.m) {
             Menu {
-                ForEach(state.sessions) { session in
-                    Button { send(.select(session.id)) } label: {
-                        Label(session.name, systemImage: session.id == state.selected ? "checkmark" : "folder")
+                Section(state.machineName) {
+                    ForEach(state.sessions) { session in
+                        Button { send(.select(session.id)) } label: {
+                            if session.id == state.selected {
+                                Label(session.name, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: session.name)
+                            }
+                        }
+                    }
+                }
+                if state.remote != nil { Button("This Mac") { send(.local) } }
+                ForEach(state.hosts, id: \.self) { host in
+                    Button { send(.connect(host)) } label: {
+                        Label(host.rawValue, systemImage: "network")
                     }
                 }
                 Divider()
-                Button("Remote Hosts") { send(.hosts) }
                 Button("New Session") { send(.create) }
+                Button("Add Remote Host…") { send(.addHost) }
+                Button("Manage Remote Hosts…") { send(.hosts) }
             } label: {
-                Label(current?.name ?? "Sessions", systemImage: "folder")
+                Label(current?.name ?? "Sessions", systemImage: state.machineSymbol)
                     .font(Font(DesignTokens.Font.headline))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(maxWidth: DesignTokens.Size.settingsSidebar, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Sessions")
+            .layoutPriority(1)
+            .help(state.machineName + " · " + state.connectionLabel)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: DesignTokens.Space.xs) {
@@ -223,24 +267,13 @@ private struct NavigationControls: View {
 
     @ViewBuilder
     private var actions: some View {
-        if (current?.panes.count ?? 0) > 1 {
-            action("Toggle Pane Zoom", symbol: "arrow.up.left.and.arrow.down.right", action: .zoom)
-        }
-        if !state.placement.isSidebar {
-            action("Command Palette", symbol: "command", action: .commands)
-        }
+        action("Command Palette", symbol: "command", action: .commands)
         action("New Session", symbol: "plus", action: .create)
     }
 
     private func action(_ name: String, symbol: String, action: WorkspaceNavigation.Action) -> some View {
-        Button { send(action) } label: {
-            Image(systemName: symbol)
-                .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
-                .contentShape(Rectangle())
-        }
-        .foregroundStyle(Color.primary)
-        .accessibilityLabel(name)
-        .help(name)
+        NavigationButton(name: name, symbol: symbol) { send(action) }
+            .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
     }
 
     private func paneButton(_ pane: NavigationSession.Program) -> some View {
@@ -293,14 +326,15 @@ private struct ProgramImage: View {
             if let icon {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
-                Image(systemName: program.symbol)
+                Image(systemName: NSImage(systemSymbolName: program.badge.symbol, accessibilityDescription: nil) == nil
+                    ? "terminal" : program.badge.symbol)
             }
         }
         .frame(width: DesignTokens.Icon.sidebar, height: DesignTokens.Icon.sidebar)
-        .task(id: IconKey(executable: program.executable, shell: program.isShell)) {
+        .task(id: IconKey(executable: program.executable, bundleID: program.badge.bundleID)) {
             icon = nil
             let result = await ProgramIconCache.navigationIcon(
-                forExecutable: program.executable, shell: program.isShell
+                forExecutable: program.executable, bundleID: program.badge.bundleID
             )
             if !Task.isCancelled { icon = result }
         }
@@ -308,6 +342,38 @@ private struct ProgramImage: View {
 
     private struct IconKey: Equatable {
         let executable: String?
-        let shell: Bool
+        let bundleID: String?
+    }
+}
+
+
+/// AppKit tracks hover, press, drag-out cancellation and keyboard activation.
+private struct NavigationButton: NSViewRepresentable {
+    let name: String
+    let symbol: String
+    let activate: () -> Void
+
+    final class Coordinator: NSObject {
+        var activate: () -> Void
+        init(_ activate: @escaping () -> Void) { self.activate = activate }
+        @objc func press() { activate() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(activate) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.press))
+        button.bezelStyle = .recessed
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageOnly
+        button.setButtonType(.momentaryPushIn)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.activate = activate
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        button.toolTip = name
+        button.setAccessibilityLabel(name)
     }
 }

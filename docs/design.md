@@ -2081,8 +2081,12 @@ A PR that changes chrome without these artefacts is not ready.
 
 The optional left or right sidebar uses the system sidebar material behind the window,
 the Settings sidebar width, a pane header of clearance for window controls
-and a native sidebar list. Session rows select a tab and indented program
-rows focus a pane. Top and bottom strips use the pane header height and
+and a scrolling list. Session captions, program icons and machine rows share
+a leading edge. The header identifies the machine and the footer reports
+local or SSH state. The palette and new session buttons use native AppKit
+press tracking. The navigation surface shares the pane gutter’s material
+and window tint. Installed apps supply program icons through Launch Services,
+with system symbols for known tools and Terminal for other commands. Top and bottom strips use the pane header height and
 horizontal scrolling. A single line holds the session menu, program tabs
 and actions. Pane labels use the pane title font, a fixed sidebar icon slot
 and a secondary, middle-truncated directory. Native glass buttons indicate
