@@ -95,7 +95,7 @@ private struct NavigationControls: View {
                                     Label {
                                         Text(verbatim: pane.name).lineLimit(1)
                                     } icon: {
-                                        ProgramImage(program: pane)
+                                        ProgramImage(program: pane).id(pane.executable)
                                     }
                                     .padding(.leading, DesignTokens.Space.xl)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,6 +123,7 @@ private struct NavigationControls: View {
                 }
             }
             .listStyle(.sidebar)
+            .labelStyle(NavigationLabelStyle())
             .scrollContentBackground(.hidden)
             .buttonStyle(.plain)
             .padding(.top, DesignTokens.Height.paneHeader)
@@ -165,6 +166,19 @@ private struct NavigationControls: View {
         }
         .foregroundStyle(selected ? Color.accentColor : .primary)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct NavigationLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: DesignTokens.Space.m) {
+            configuration.icon
+                .foregroundStyle(Color.primary)
+                .frame(width: DesignTokens.Icon.sidebar)
+            configuration.title
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
