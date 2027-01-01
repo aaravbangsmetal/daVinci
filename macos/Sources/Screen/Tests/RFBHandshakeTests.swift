@@ -126,6 +126,51 @@ func authenticationHookFixtures() throws {
     }
 }
 
+/// Stands in for stored credentials: alive while any copy of the exchange is.
+final class CredentialToken {}
+
+struct FixtureCredentialAuthentication: RFBAuthentication {
+    let securityType: UInt8 = 30
+    var credential: CredentialToken?
+
+    var expectedServerBytes: Int? { credential == nil ? nil : 4 }
+
+    mutating func receive(_ bytes: [UInt8]) throws -> [UInt8] {
+        credential = nil
+        return [0xAA]
+    }
+}
+
+// An exchange drops its credentials once it has replied. A copy left in the
+// handshake would keep them for the rest of the connection.
+func credentialLifetimeFixtures() throws {
+    func handshake() -> (RFBHandshake, () -> Bool) {
+        let credential = CredentialToken()
+        let value = RFBHandshake(authentications: [
+            FixtureCredentialAuthentication(credential: credential), RFBNoAuthentication(),
+        ])
+        return (value, { [weak credential] in credential != nil })
+    }
+    let version = Array("RFB 003.889\n".utf8)
+
+    var (used, usedIsHeld) = handshake()
+    _ = try used.receive(version + [1, 30])
+    try expect(usedIsHeld(), "the chosen exchange keeps its credentials until it replies")
+    _ = try used.receive([1, 2, 3, 4])
+    try expect(!usedIsHeld(), "no copy of the credentials outlives the reply")
+    _ = try used.receive([0, 0, 0, 0])
+
+    var (unused, unusedIsHeld) = handshake()
+    _ = try unused.receive(version + [1, 1])
+    try expect(!unusedIsHeld(), "credentials for a type not chosen are dropped")
+    _ = try unused.receive([0, 0, 0, 0])
+
+    var (failed, failedIsHeld) = handshake()
+    try expectError(.unsupportedVersion) { _ = try failed.receive(Array("RFB 003.003\n".utf8)) }
+    try expect(!failedIsHeld(), "a failed handshake drops its credentials")
+    try expectError(.unexpectedMessage) { _ = try failed.receive([0]) }
+}
+
 func terminalStateFixtures(corpus: URL) throws {
     var handshake = RFBHandshake(authentications: [RFBNoAuthentication()])
     _ = try handshake.receive(try corpusBytes(corpus, "handshake-none"))
@@ -233,6 +278,7 @@ func handshakeTests(corpus: URL) throws {
     try serverVersionFixtures()
     try noneHandshakeFixtures(corpus: corpus)
     try authenticationHookFixtures()
+    try credentialLifetimeFixtures()
     try terminalStateFixtures(corpus: corpus)
     try corpusReplayFixtures(corpus: corpus)
     try hostileHandshakeFixtures(corpus: corpus)

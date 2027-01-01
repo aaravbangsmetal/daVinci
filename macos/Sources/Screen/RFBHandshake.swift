@@ -51,7 +51,9 @@ struct RFBHandshake {
         case failed
     }
 
-    private let authentications: [any RFBAuthentication]
+    // Emptied once a type is chosen or the handshake fails: these hold
+    // credentials, and only the chosen exchange still needs its own.
+    private var authentications: [any RFBAuthentication]
     private let shared: Bool
     private var state = State.version
     private var buffer: [UInt8] = []
@@ -93,6 +95,7 @@ struct RFBHandshake {
             return outputs
         } catch {
             state = .failed
+            authentications = []
             buffer = []
             throw error
         }
@@ -122,6 +125,7 @@ struct RFBHandshake {
             guard let chosen = authentications.first(where: { offered.contains($0.securityType) }) else {
                 throw RFBDecodeError.noAcceptableSecurityType
             }
+            authentications = []
             outputs.append(.send([chosen.securityType]))
             state = .authenticating(chosen)
             return true
@@ -135,6 +139,9 @@ struct RFBHandshake {
                 throw RFBDecodeError.limitExceeded
             }
             guard buffer.count >= expected else { return false }
+            // Move the exchange out of `state` so it can wipe its secrets in
+            // place rather than in a copy. A throw leaves it failed anyway.
+            state = .failed
             let reply = try authentication.receive(Array(buffer.prefix(expected)))
             consume(expected)
             if !reply.isEmpty { outputs.append(.send(reply)) }
