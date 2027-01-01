@@ -339,21 +339,16 @@ private struct NavigationControls: View {
                     .font(Font(DesignTokens.Font.body))
                     .foregroundStyle(failed ? Color.orange : Color.secondary)
                     .frame(width: DesignTokens.Height.paneControl)
-                VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
-                    Text(verbatim: host.rawValue)
-                        .font(Font(compact ? DesignTokens.Font.callout : DesignTokens.Font.body))
-                        .fontWeight(.medium)
-                        .truncationMode(.middle)
-                    if !compact {
-                        Text(verbatim: detail).font(Font(DesignTokens.Font.caption1))
-                    }
-                }
-                .foregroundStyle(.secondary)
+                Text(verbatim: host.rawValue)
+                    .font(Font(compact ? DesignTokens.Font.callout : DesignTokens.Font.body))
+                    .fontWeight(.medium)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if status?.isReconnecting == true { ProgressView().controlSize(.small) }
             }
             .padding(.horizontal, DesignTokens.Settings.selectionInset)
-            .frame(height: DesignTokens.Height.navigationStrip)
+            .frame(height: compact ? DesignTokens.Height.settingsRow : DesignTokens.Height.row)
             .contentShape(Rectangle())
             .modifier(NavigationHover())
         }
@@ -402,7 +397,7 @@ private struct NavigationControls: View {
     private var sessionPicker: some View {
         let sessions = state.sessions.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         let hosts = state.hosts.filter { query.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(query) }
-        let rows = CGFloat(sessions.count + (state.remote == nil ? 1 : 2)) * DesignTokens.Height.row
+        let rows = sessions.count + hosts.count + (state.remote == nil ? 1 : 2)
         return VStack(spacing: DesignTokens.Space.xs) {
             SessionSearch(text: $query) {
                 if let first = sessions.first { choose(.select(first.id)) }
@@ -430,7 +425,7 @@ private struct NavigationControls: View {
                 }
             }
             .frame(height: min(DesignTokens.Size.navigationTab * 2,
-                               rows + CGFloat(hosts.count) * DesignTokens.Height.navigationStrip))
+                               CGFloat(rows) * DesignTokens.Height.row))
             Divider()
             Button { choose(.create) } label: { row("New Session", symbol: "rectangle.stack.badge.plus") }
             Divider()
