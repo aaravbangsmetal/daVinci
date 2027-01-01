@@ -53,6 +53,9 @@ enum DesignRenderChecks {
             }
         }
 
+        for appearance in Appearance.allCases {
+            renderNavigation(appearance: appearance, out: out, report: report)
+        }
         report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
         report(
             "pane progress: an unchanged value never repaints the indicator",
@@ -506,8 +509,6 @@ enum DesignRenderChecks {
                 in: out
             )
 
-            renderNavigation(appearance: appearance, out: out, report: report)
-
             if let shot = renderPalette(appearance: appearance) {
                 save(shot, "palette-\(appearance.name)", in: out)
                 report("palette \(appearance.name) has no accent chrome", accentProblems(shot, allowed: nil))
@@ -617,7 +618,7 @@ enum DesignRenderChecks {
         ], selected: "a", focused: "2",
             hosts: [MachineHost(rawValue: "build.example")].compactMap { $0 }
         ))
-        save(snapshot(panel, appearance: appearance), "navigation-\(appearance.name)", in: out)
+        save(snapshotCached(panel, appearance: appearance), "navigation-\(appearance.name)", in: out)
     }
 
     private static func outputDirectory(_ arguments: [String]) -> URL {
@@ -2577,6 +2578,11 @@ enum DesignRenderChecks {
         defer { window.contentView = nil }
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        if firstSubview(of: WorkspaceNavigation.self, in: view) != nil {
+            // SwiftUI installs the list row symbols after its first layout pass.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.displayIfNeeded()
+        }
         if let spinner = firstSubview(of: NSProgressIndicator.self, in: view) {
             spinner.startAnimation(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
