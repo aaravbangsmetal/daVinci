@@ -30,7 +30,6 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var sessions: [NavigationSession] = []
         var selected: String?
         var focused: String?
-        var dimInactive = false
         var clearance: CGFloat = 0
         var headerHeight: CGFloat = DesignTokens.Height.paneHeader
         var hosts: [MachineHost] = []
@@ -46,7 +45,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     enum Action {
-        case toggleSidebar, close(String), placement(TabPlacement), dim, split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
+        case toggleSidebar, close(String), placement(TabPlacement), split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
     }
 
     static func restoreButton(_ action: @escaping () -> Void) -> NSView {
@@ -469,8 +468,6 @@ private struct NavigationControls: View {
     @ViewBuilder
     private var actions: some View {
         HStack(spacing: state.placement.isSidebar ? DesignTokens.Space.xxs : DesignTokens.Space.s) {
-            action(state.dimInactive ? "Stop Dimming Inactive Panes" : "Dim Inactive Panes",
-                   symbol: state.dimInactive ? "eye.slash" : "eye", action: .dim)
             action("Command Palette", symbol: "command", action: .commands)
             if let current {
                 action("Split Right", symbol: "plus", action: .split(current.id))

@@ -367,7 +367,6 @@ public final class TerminalWindowSession: NSObject {
                 guard let tab = tabs.first(where: { $0.paneIDs.contains(id) }) else { return }
                 closePane(id, in: tab)
             case .placement(let position): (NSApp.delegate as? AppDelegate)?.moveTabs(to: position)
-            case .dim: (NSApp.delegate as? AppDelegate)?.perform(.toggleDimInactivePanes)
             case .split(let id):
                 guard let index = tabs.firstIndex(where: { $0.daemonTabID == id }) else { return }
                 if index != selectedTabIndex { selectTab(at: index) }
@@ -513,7 +512,7 @@ public final class TerminalWindowSession: NSObject {
         }
         let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
-            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID, dimInactive: config?.paneDimInactive ?? false,
+            placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
             clearance: placement == .top || placement == .sidebar ? buttons?.maxX ?? 0 : 0,
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
