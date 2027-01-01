@@ -596,12 +596,17 @@ enum DesignRenderChecks {
             let area = navigation.arrange(in: bounds, placement: placement)
             let valid = switch placement {
             case .hidden: navigation.isHidden && area == bounds
+            case .right: area.maxX == bounds.maxX - DesignTokens.Size.settingsSidebar
             case .sidebar: area.minX == DesignTokens.Size.settingsSidebar
             case .top: area.maxY == bounds.maxY - DesignTokens.Height.paneHeader
             case .bottom: area.minY == DesignTokens.Height.paneHeader
             }
             report("workspace navigation \(placement)", valid ? [] : ["Incorrect pane area"])
         }
+        let buttons = NSRect(x: 12, y: bounds.maxY - 33, width: 64, height: 14)
+        let content = navigation.arrange(in: bounds, placement: .top, buttons: buttons)
+        report("toolbar shares the traffic light centre", navigation.frame.midY == buttons.midY
+            && navigation.frame.minY == content.maxY ? [] : ["Title bar overlap"])
         let panel = surface(
             NSRect(x: 0, y: 0, width: DesignTokens.Size.settingsSidebar, height: bounds.height),
             appearance: appearance, fill: .windowBackgroundColor
@@ -610,8 +615,8 @@ enum DesignRenderChecks {
         _ = navigation.arrange(in: panel.bounds, placement: .sidebar)
         navigation.update(.init(placement: .sidebar, sessions: [
             .init(id: "a", name: "orion", panes: [
-                .init(id: "1", name: "zsh", executable: nil),
-                .init(id: "2", name: "Codex", executable: nil),
+                .init(id: "1", name: "zsh", executable: nil, directory: "~"),
+                .init(id: "2", name: "Codex", executable: nil, directory: "~/Projects/daVinci"),
                 .init(id: "3", name: "ssh", executable: nil)
             ]),
             .init(id: "b", name: "lyra", panes: [])

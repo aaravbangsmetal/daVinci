@@ -2,7 +2,9 @@ import AppKit
 import TerminalView
 
 public enum TabPlacement: String, CaseIterable, Sendable {
-    case hidden, sidebar, top, bottom
+    case hidden, sidebar, right, top, bottom
+
+    var isSidebar: Bool { self == .sidebar || self == .right }
 }
 
 /// How daVinci's own windows and menus follow the system appearance. Terminal

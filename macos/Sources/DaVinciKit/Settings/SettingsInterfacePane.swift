@@ -7,6 +7,7 @@ import SwiftUI
 struct InterfacePane: View {
     @ObservedObject var model: SettingsModel
     var query = ""
+    @State private var lastLayout: TabPlacement = .top
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -82,18 +83,34 @@ struct InterfacePane: View {
 
             if filter.shows(.tabPlacement) {
                 SettingsSection("Toolbar") {
-                    SettingsControlRow(title: "Tab placement") {
-                        Picker("Tab placement", selection: Binding(
-                            get: { model.tabPlacement },
-                            set: { model.tabPlacement = $0; model.commitTabPlacement() }
-                        )) {
-                            Text("Hidden").tag(TabPlacement.hidden)
-                            Label("Sidebar", systemImage: "sidebar.left").tag(TabPlacement.sidebar)
-                            Label("Top", systemImage: "rectangle.topthird.inset.filled").tag(TabPlacement.top)
-                            Label("Bottom", systemImage: "rectangle.bottomthird.inset.filled").tag(TabPlacement.bottom)
-                        }
-                        .labelsHidden()
+                    SettingsControlRow(title: "Toolbar layout") {
+                        SettingsIconSegmented(
+                            selection: Binding(
+                                get: { model.tabPlacement },
+                                set: { model.tabPlacement = $0; model.commitTabPlacement() }
+                            ),
+                            options: [
+                                .init(value: .top, title: "Above", symbol: "rectangle.topthird.inset.filled"),
+                                .init(value: .sidebar, title: "Left", symbol: "sidebar.left"),
+                                .init(value: .right, title: "Right", symbol: "sidebar.right"),
+                                .init(value: .bottom, title: "Below", symbol: "rectangle.bottomthird.inset.filled")
+                            ]
+                        )
                         .fixedSize()
+                        .padding(.vertical, -DesignTokens.Settings.Segmented.rowCompensation)
+                        .accessibilityLabel("Toolbar layout")
+                    }
+                    SettingsControlRow(title: "Show toolbar") {
+                        Toggle("Show toolbar", isOn: Binding(
+                            get: { model.tabPlacement != .hidden },
+                            set: { visible in
+                                if !visible { lastLayout = model.tabPlacement }
+                                model.tabPlacement = visible ? lastLayout : .hidden
+                                model.commitTabPlacement()
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
                     }
                 }
             }

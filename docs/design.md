@@ -1715,7 +1715,7 @@ or the empty pane paper while the first frame arrives.
     style group with a footnote. The card also carries Tint with theme
     (`window.tintWithTheme`): on, the chrome derives from the terminal palette;
     off, the neutral system grouped tones and the untinted sidebar material.
-    The Toolbar card sets Tab placement (`tabs.placement`).
+    The Toolbar card sets layout and visibility (`tabs.placement`).
     Under it, the Panes card has Pane spacing (Comfortable, Compact;
     `pane.spacing`, one gap value), Pane header controls (`pane.headerControls`)
     and Dim inactive panes (`pane.dimInactive`), then a Customize panes
@@ -2079,8 +2079,11 @@ A PR that changes chrome without these artefacts is not ready.
 
 ### Workspace navigation
 
-The optional sidebar uses the system sidebar material behind the window,
+The optional left or right sidebar uses the system sidebar material behind the window,
 the Settings sidebar width, a pane header of clearance for window controls
 and a native sidebar list. Session rows select a tab and indented program
 rows focus a pane. Top and bottom strips use the pane header height and
-horizontal scrolling. Hidden preserves the full pane area.
+horizontal scrolling. A single line holds the session menu, program tabs
+and actions. Pane labels use the pane title font, a fixed sidebar icon slot
+and a secondary, middle-truncated directory. Native glass buttons indicate
+focus where available. Hidden preserves the full pane area.

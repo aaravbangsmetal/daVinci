@@ -355,6 +355,7 @@ public final class TerminalWindowSession: NSObject {
             guard let self else { return }
             switch action {
             case .create: newTab()
+            case .zoom: performHeaderCommand(.toggleZoom)
             case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
             case .connect(let host): (NSApp.delegate as? AppDelegate)?.connectFromSidebar(host, in: window)
             case .hosts: (NSApp.delegate as? AppDelegate)?.perform(.settingsRemoteHosts)
@@ -430,7 +431,7 @@ public final class TerminalWindowSession: NSObject {
 
     @objc private func reloadNavigationHosts() {
         hostLoad?.cancel()
-        guard placement == .sidebar else { return }
+        guard placement.isSidebar else { return }
         hostLoad = Task { [weak self] in
             let hosts = await Task.detached(priority: .utility) {
                 SavedMachineStore.load().map(\.host)
@@ -460,23 +461,30 @@ public final class TerminalWindowSession: NSObject {
         let rows = zip(tabs, sessionNames).map { tab, name in
             NavigationSession(
                 id: tab.daemonTabID, name: name,
-                panes: placement == .sidebar && tab.daemonTabID == selected ? tab.paneIDs.map { id in
+                panes: tab.daemonTabID == selected ? tab.paneIDs.map { id in
                     NavigationSession.Program(
                         id: id, name: agentProgramName(paneID: id) ?? "Terminal",
-                        executable: endpoint == .local ? paneInfo[id]?.executable : nil
+                        executable: endpoint == .local ? paneInfo[id]?.executable : nil,
+                        directory: paneInfo[id]?.cwd.map {
+                            PaneTitle.shortened($0, home: endpoint == .local ? NSHomeDirectory() : "")
+                        }
                     )
                 } : []
             )
         }
+        let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
             placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
-            clearance: placement == .top ? chrome?.buttonsFrame(in: containerView)?.maxX ?? 0 : 0,
+            clearance: placement == .top ? buttons?.maxX ?? 0 : 0,
+            headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: navigationHosts
         ))
     }
 
     private func updateWindowChromeLayout() {
-        let area = navigation.arrange(in: containerView.bounds, placement: placement)
+        let area = navigation.arrange(
+            in: containerView.bounds, placement: placement, buttons: chrome?.buttonsFrame(in: containerView)
+        )
         if contentView.frame != area { contentView.frame = area }
         refreshNavigation()
         for workspace in tabWorkspaces.values {
@@ -2010,7 +2018,8 @@ public final class TerminalWindowSession: NSObject {
             paneInfoAnswerID[paneID, default: 0] += 1
             answered = true
             if paneInfo[paneID] != next {
-                if paneInfo[paneID]?.name != next.name || paneInfo[paneID]?.executable != next.executable {
+                if paneInfo[paneID]?.name != next.name || paneInfo[paneID]?.executable != next.executable
+                    || paneInfo[paneID]?.cwd != next.cwd {
                     programChanged = true
                 }
                 paneInfo[paneID] = next
@@ -2034,7 +2043,7 @@ public final class TerminalWindowSession: NSObject {
         }
         updateProgressPolling()
         if answered {
-            if programChanged && placement == .sidebar { refreshNavigation() }
+            if programChanged && placement != .hidden { refreshNavigation() }
             selectedWorkspaceView?.refreshHeaders()
         }
     }

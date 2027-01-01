@@ -96,7 +96,7 @@ public enum ConfigLoader {
     # pane.translucent line is still read: true means glass, false means paper.
     # pane.material = "glass"
 
-    # Session navigation: "hidden" (default), "sidebar", "top" or "bottom".
+    # Session navigation: "hidden" (default), "sidebar" (left), "right", "top" or "bottom".
     # tabs.placement = "hidden"
 
     # Show the pane header controls on the focused pane and on hover

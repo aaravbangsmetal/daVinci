@@ -556,7 +556,7 @@ public enum ConfigSchema {
                 "tabs.placement",
                 defaults.tabPlacement.rawValue,
                 TabPlacement.allCases.map(\.rawValue),
-                "Show sessions in a sidebar, above or below panes, or hide navigation."
+                "Place navigation on the left (sidebar), right, top or bottom, or hide it."
             ) { $0.tabPlacement.rawValue } apply: { config, value in
                 if let placement = TabPlacement(rawValue: value) { config.tabPlacement = placement }
             }

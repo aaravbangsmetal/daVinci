@@ -243,7 +243,7 @@ enum SettingsControl: String, CaseIterable, Sendable {
         case .dimInactivePanes: ["dim", "inactive", "focus", "unfocused", "panes"]
         case .paneDimAmount: ["dim", "amount", "strength", "inactive", "focus", "panes"]
         case .paneMaterial: ["material", "glass", "paper", "translucent", "transparent", "panes"]
-        case .tabPlacement: ["tabs", "sidebar", "toolbar", "sessions", "placement", "top", "bottom"]
+        case .tabPlacement: ["tabs", "sidebar", "toolbar", "sessions", "placement", "layout", "above", "below", "left", "right", "top", "bottom"]
         case .paneHeaderControls: ["header", "controls", "hover", "focused", "always", "panes"]
         case .paneSpacing: ["spacing", "gap", "comfortable", "compact", "panes"]
         case .fontFamily: ["font", "family", "choose", "monospaced"]
