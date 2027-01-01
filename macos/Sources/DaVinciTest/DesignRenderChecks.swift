@@ -614,8 +614,8 @@ enum DesignRenderChecks {
             case .hidden: navigation.isHidden && area == bounds
             case .right: area.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar
             case .sidebar: area.minX == DesignTokens.Size.navigationSidebar
-            case .top: area.maxY == bounds.maxY - DesignTokens.Height.paneHeader
-            case .bottom: area.minY == DesignTokens.Height.paneHeader
+            case .top: area.maxY == bounds.maxY - DesignTokens.Height.navigationStrip
+            case .bottom: area.minY == DesignTokens.Height.navigationStrip
             }
             report("workspace navigation \(placement)", valid ? [] : ["Incorrect pane area"])
         }

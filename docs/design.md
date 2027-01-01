@@ -2079,31 +2079,30 @@ A PR that changes chrome without these artefacts is not ready.
 
 ### Workspace navigation
 
-The optional left or right sidebar uses the system sidebar material behind the window,
-a pane header of clearance for window controls
-and a scrolling list. Session captions, program icons and machine rows share
-a leading edge. The header identifies the machine and the footer filters
-local and SSH hosts. The palette and split buttons use native AppKit
-press tracking. The navigation surface shares the pane gutter’s material
-and window tint. Installed apps supply program icons through Launch Services,
-with system symbols for known tools and Terminal for other commands. Top and bottom strips use the pane header height and
-horizontal scrolling. A single line holds the session menu, program tabs
-and actions. Pane labels use the pane title font, a fixed sidebar icon slot
-and a secondary, middle-truncated directory. Native glass buttons indicate
-focus where available. Hidden preserves the full pane area.
+The 230 pt sidebar can sit on either edge of the window. The machine
+heading folds its sessions and each session folds its panes. Session
+captions and pane rows are 32 pt high, with 10 pt selection insets measured
+from the window edge and the nearest pane. The program icon column is
+22 pt wide. A hovered pane offers Close Pane at the trailing edge.
+Hiding the sidebar leaves a window-local disclosure beside the traffic
+lights and preserves the configured edge. The Hidden placement reserves
+no space.
 
-Workspace navigation uses a 230 pt sidebar, 10 pt selection insets,
-32 pt pane rows and 20 pt program icons. Horizontal tabs share a compact
-tray with a 240 pt maximum per tab. Session and host controls use standard
-popovers. Disclosure and filter state are local to each window.
+Top and bottom navigation reserve at least 44 pt. The strip shares its
+inner margin with the pane gutter. One horizontally scrolling tray holds
+tabs up to 240 pt wide without vertical dividers. Navigation actions use
+28 pt circular targets with 2 pt separation in the sidebar and 6 pt in the
+strip. Both placements use the system sidebar material under an 80% window
+tint, with opaque paper when Reduce Transparency is enabled.
 
-The horizontal strip shares its inner margin with the pane gutter. Compact
-panes keep the full strip height. Navigation actions use a 28 pt circular
-target, 4 pt separation and body-size symbols. A folded session uses a
-28 pt caption row. An expanded session has 4 pt of space after its panes.
+Installed apps supply icons through Launch Services. Known tools use
+system symbols and other commands use Terminal. Pane labels have a
+secondary, middle-truncated directory. Native glass indicates focus where
+available. The session picker uses the command palette search control.
+The host filter uses monochrome system checkboxes. Hover and selection
+use the palette’s semantic fills.
 
-Hiding a sidebar leaves a window-local disclosure beside the traffic lights.
-It preserves the configured edge. Navigation glyphs and hover states use the
-pane header tones. The machine and session groups use one shared leading
-edge and matching trailing clearance. A hovered pane offers Close Pane at
-the trailing edge. The session picker uses the Settings search field.
+A failed SSH host occupies one sidebar line with a warning symbol and
+the reason in its tooltip and accessibility value. Remote toasts use
+callout and caption text with 6 pt vertical insets. They shrink to fit
+the window and keep the full reason in the tooltip.

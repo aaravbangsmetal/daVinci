@@ -64,6 +64,7 @@ public enum DesignTokens {
         /// shift and a soft 2–4 level drift across the window while keeping
         /// the gap within three levels of the unfocused pane.
         public static let windowBaseAlpha: CGFloat = 0.90
+        public static let navigationBaseAlpha: CGFloat = 0.80
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
@@ -305,6 +306,7 @@ public enum DesignTokens {
         /// buttons set the row centre, and the header is twice that centre
         /// until AppKit reports a different frame.
         public static let paneHeader: CGFloat = 40
+        public static let navigationStrip: CGFloat = paneHeader + Space.xs
         /// A pane header control's square box. The four controls plus their
         /// spacing fit the minimum pane width.
         public static let paneControl: CGFloat = 22

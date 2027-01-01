@@ -73,9 +73,12 @@ public final class ConnectionToast: NSObject {
     private init(cause: ConnectionToastCause, window: NSWindow) {
         self.cause = cause
         self.window = window
+        let remote: Bool
+        if case .remoteHost = cause { remote = true } else { remote = false }
+        let verticalInset = remote ? DesignTokens.Space.s : DesignTokens.Space.m
 
         titleLabel.stringValue = "Connecting\u{2026}"
-        titleLabel.font = DesignTokens.Font.headline
+        titleLabel.font = remote ? DesignTokens.Font.callout : DesignTokens.Font.headline
         titleLabel.textColor = DesignTokens.Text.primary
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
@@ -87,7 +90,7 @@ public final class ConnectionToast: NSObject {
         // One reserved line keeps one height while connecting and after the
         // reason arrives. A long reason truncates at its tail on that line.
         reasonLabel.stringValue = "\u{00A0}"
-        reasonLabel.font = DesignTokens.Font.callout
+        reasonLabel.font = remote ? DesignTokens.Font.caption1 : DesignTokens.Font.callout
         reasonLabel.textColor = DesignTokens.Text.secondary
         reasonLabel.lineBreakMode = .byTruncatingTail
         reasonLabel.maximumNumberOfLines = 1
@@ -216,9 +219,9 @@ public final class ConnectionToast: NSObject {
         stack.spacing = DesignTokens.Space.m
         stack.distribution = .fill
         stack.edgeInsets = NSEdgeInsets(
-            top: DesignTokens.Space.m,
+            top: verticalInset,
             left: DesignTokens.Space.l,
-            bottom: DesignTokens.Space.m,
+            bottom: verticalInset,
             right: DesignTokens.Space.l
         )
         stack.setAccessibilityElement(true)
@@ -228,7 +231,7 @@ public final class ConnectionToast: NSObject {
         let titleHeight = titleLabel.sizeThatFits(
             NSSize(width: measureWidth, height: .greatestFiniteMagnitude)
         ).height
-        reservedHeight = DesignTokens.Space.m * 2
+        reservedHeight = verticalInset * 2
             + titleHeight
             + DesignTokens.Space.xxs
             + reasonHeight
@@ -256,10 +259,12 @@ public final class ConnectionToast: NSObject {
         )
         let initialWidth = targetWidth
         widthConstraint = glass.widthAnchor.constraint(equalToConstant: initialWidth)
+        widthConstraint?.priority = .init(rawValue: NSLayoutConstraint.Priority.required.rawValue - 1)
         widthConstraint?.isActive = true
         textWidthConstraint = text.widthAnchor.constraint(
             equalToConstant: max(1, initialWidth - chromeWidth)
         )
+        textWidthConstraint?.priority = .defaultHigh
         textWidthConstraint?.isActive = true
         heightConstraint = glass.heightAnchor.constraint(equalToConstant: reservedHeight)
         heightConstraint?.isActive = true
@@ -614,7 +619,10 @@ public final class ConnectionToast: NSObject {
         NSLayoutConstraint.activate(
             horizontal + [
                 glass.widthAnchor.constraint(lessThanOrEqualToConstant: DesignTokens.Toast.maxWidth),
-                glass.widthAnchor.constraint(greaterThanOrEqualToConstant: DesignTokens.Toast.minWidth),
+                glass.widthAnchor.constraint(
+                    lessThanOrEqualTo: content.safeAreaLayoutGuide.widthAnchor,
+                    constant: -DesignTokens.Space.l * 2
+                ),
             ]
         )
         Self.relayout(in: window, avoiding: self)
