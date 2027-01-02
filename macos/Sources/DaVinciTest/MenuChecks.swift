@@ -326,7 +326,11 @@ enum MenuChecks {
         let window = AppWindow.make(version: "test")
         window.isReleasedWhenClosed = false
         session.attach(to: window)
-        let delegate = AppDelegate(window: window, terminalSession: session)
+        let machines = MachineWorkspaceController(version: "test", windowMenu: nil)
+        machines.adopt(window)
+        machines.windowSession = { candidate in candidate === window ? session : nil }
+        machines.shortcuts = ShortcutRegistry(bindings: [.openSession2: ShortcutBinding(.command, .p)])
+        let delegate = AppDelegate(window: window, terminalSession: session, machines: machines)
         defer {
             window.orderOut(nil)
             previousKey?.makeKeyAndOrderFront(nil)
@@ -349,14 +353,6 @@ enum MenuChecks {
         func perform(_ command: MenuCommand) {
             delegate.performMenuCommand(item(command))
         }
-        // Simulate a live, rebound entry from the machine controller.
-        let sessions = NSMenu(title: "Sessions")
-        sessions.autoenablesItems = false
-        let numbered = sessions.addItem(withTitle: "Project", action: nil, keyEquivalent: "p")
-        numbered.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.openSession1.rawValue)
-        let other = sessions.addItem(withTitle: "Other", action: nil, keyEquivalent: "o")
-        delegate.menuNeedsUpdate(sessions)
-        check("menu: terminal keeps the rebound session key", numbered.keyEquivalent == "p")
 
         let scoped: [MenuCommand] = [
             .newSession, .newTab, .closeSession, .closeTab, .renameSession, .goToDirectory,
@@ -387,6 +383,16 @@ enum MenuChecks {
         perform(.previousTab)
         check("menu: Previous Session selects the first tab", session.selectedTabIndex == 0)
 
+        let menu = MainMenuBuilder.make(appName: "daVinci", commandTarget: delegate)
+        guard let sessions = submenu(titled: "Sessions", in: menu) else {
+            check("menu: File contains a Sessions submenu", false)
+            return
+        }
+        let chord = event(characters: "p", keyCode: ShortcutKey.p.keyCode, flags: [.command])
+        delegate.menuNeedsUpdate(sessions)
+        check("menu: terminal owns the rebound session key",
+              shortcut(named: "open-session-2", in: sessions)?.keyEquivalent == "p")
+
         // Use the real Settings controller with a scratch config; do not
         // start the application's config store, launch agent or hotkeys.
         let directory = FileManager.default.temporaryDirectory
@@ -405,9 +411,16 @@ enum MenuChecks {
         guard settingsKey else { return }
 
         delegate.menuNeedsUpdate(sessions)
-        check("menu: Settings releases numbered session keys without removing items",
-              numbered.keyEquivalent.isEmpty && numbered.isEnabled && sessions.numberOfItems == 2)
-        check("menu: unrelated shortcuts survive", other.keyEquivalent == "o")
+        let rebound = shortcut(named: "open-session-2", in: sessions)
+        check("menu: Settings disables bound and unbound session rows",
+              rebound?.isEnabled == false && rebound?.keyEquivalent.isEmpty == true
+                && shortcut(named: "open-session-1", in: sessions)?.isEnabled == false)
+        check("menu: Settings leaves Add Remote Host available",
+              sessions.items.last?.title == MachineMenuModel.addRemoteHostTitle
+                && sessions.items.last?.isEnabled == true)
+        check("menu: the rebound chord cannot select a background tab",
+              !sessions.performKeyEquivalent(with: chord) && session.selectedTabIndex == 0
+                && NSApp.keyWindow === settings.window)
 
         check(
             "menu: Settings disables every scoped session and pane command",
@@ -473,6 +486,10 @@ enum MenuChecks {
             "menu: returning to terminal re-enables scoped commands",
             scoped.allSatisfy { delegate.validateMenuItem(item($0)) }
         )
+        delegate.menuNeedsUpdate(sessions)
+        check("menu: the rebound chord works again after returning to the terminal",
+              sessions.performKeyEquivalent(with: chord) && session.selectedTabIndex == 1)
+        perform(.firstSession)
         perform(.lastSession)
         check("menu: Last Session works after focus returns", session.selectedTabIndex == 1)
         perform(.closeSession)
