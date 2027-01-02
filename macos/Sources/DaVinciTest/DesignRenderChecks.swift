@@ -53,6 +53,25 @@ enum DesignRenderChecks {
             }
         }
 
+        let missing = Set(ProgramBadge.catalog.values.map(\.symbol)).filter {
+            NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil
+        }
+        report("program symbols", missing.sorted())
+        report("program aliases", [
+            ProgramBadge.catalog.count >= 500,
+            ProgramBadge.resolve(name: "Claude Code", executable: nil) == ProgramBadge.catalog["claude"],
+            ProgramBadge.resolve(name: "unknown", executable: "/bin/codex") == ProgramBadge.catalog["codex"],
+            ProgramBadge.resolve(name: "Cursor Agent", executable: nil) == ProgramBadge.catalog["cursor"],
+            ProgramBadge.resolve(name: "unknown", executable: nil) == .terminal,
+        ].allSatisfy { $0 } ? [] : ["Missing program mapping"])
+        let ids = ["a", "b", "c"].map { String(repeating: $0, count: 32) }
+        let tab = TerminalTab(daemonTabID: String(repeating: "d", count: 32), paneIDs: ids)
+        report("nested split survives a different listing order",
+               tab?.hasSamePanes(as: [ids[0], ids[2], ids[1]]) == true &&
+               tab?.hasSamePanes(as: Array(ids.prefix(2))) == false ? [] : ["Incorrect split membership"])
+        for appearance in Appearance.allCases {
+            renderNavigation(appearance: appearance, out: out, report: report)
+        }
         report("terminal: the C frame keeps every cell background", terminalBridgeProblems())
         report(
             "pane progress: an unchanged value never repaints the indicator",
@@ -582,6 +601,50 @@ enum DesignRenderChecks {
             }
         }
         return failures
+    }
+
+    private static func renderNavigation(
+        appearance: Appearance, out: URL, report: (String, [String]) -> Void
+    ) {
+        let navigation = WorkspaceNavigation()
+        let bounds = NSRect(x: 0, y: 0, width: 800, height: 520)
+        for placement in TabPlacement.allCases {
+            let area = navigation.arrange(in: bounds, placement: placement)
+            let valid = switch placement {
+            case .hidden: navigation.isHidden && area == bounds
+            case .right: area.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar
+            case .sidebar: area.minX == DesignTokens.Size.navigationSidebar
+            }
+            report("workspace navigation \(placement)", valid ? [] : ["Incorrect pane area"])
+        }
+        for gap in [DesignTokens.Space.paneGapCompact, DesignTokens.Space.paneGap] {
+            let left = navigation.arrange(in: bounds, placement: .sidebar, paneGap: gap)
+            report("left sidebar covers gutter \(gap)", navigation.frame.maxX == left.minX + gap
+                && left.minX == DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
+            let right = navigation.arrange(in: bounds, placement: .right, paneGap: gap)
+            report("right sidebar covers gutter \(gap)", navigation.frame.minX == right.maxX - gap
+                && right.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
+        }
+        let panel = surface(
+            NSRect(x: 0, y: 0, width: DesignTokens.Size.navigationSidebar, height: bounds.height),
+            appearance: appearance, fill: .windowBackgroundColor
+        )
+        panel.addSubview(navigation)
+        _ = navigation.arrange(in: panel.bounds, placement: .sidebar)
+        navigation.update(.init(placement: .sidebar, sessions: [
+            .init(id: "a", name: "orion", panes: [
+                .init(id: "1", name: "zsh", executable: nil, directory: "~"),
+                .init(id: "2", name: "Codex", executable: nil, directory: "~/Projects/daVinci"),
+                .init(id: "3", name: "ssh", executable: nil)
+            ]),
+            .init(id: "b", name: "lyra", panes: [
+                .init(id: "4", name: "Claude Code", executable: nil),
+                .init(id: "5", name: "Cursor", executable: nil)
+            ])
+        ], selected: "a", focused: "2",
+            hosts: [MachineHost(rawValue: "build.example")].compactMap { $0 }
+        ))
+        save(snapshotCached(panel, appearance: appearance), "navigation-\(appearance.name)", in: out)
     }
 
     private static func outputDirectory(_ arguments: [String]) -> URL {
@@ -2541,6 +2604,11 @@ enum DesignRenderChecks {
         defer { window.contentView = nil }
         view.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        if firstSubview(of: WorkspaceNavigation.self, in: view) != nil {
+            // SwiftUI installs the list row symbols after its first layout pass.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.displayIfNeeded()
+        }
         if let spinner = firstSubview(of: NSProgressIndicator.self, in: view) {
             spinner.startAnimation(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))

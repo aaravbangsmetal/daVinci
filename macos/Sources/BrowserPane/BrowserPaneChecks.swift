@@ -606,10 +606,13 @@ public enum BrowserPaneChecks {
         let pane = BrowserPaneController(page: page, openExternal: { _ in true })
         _ = pane.navigate(to: "localhost:5173/app")
         pane.setZoom(BrowserZoom.increased(1.0))
+        let profileID = UUID()
+        pane.setProfileSelection(.persistent(profileID))
 
         let state = pane.snapshotState()
         check("browser restore: snapshot keeps the URL", state.url?.absoluteString == "http://localhost:5173/app")
         check("browser restore: snapshot keeps the zoom", state.zoom == BrowserZoom.step)
+        check("browser restore: snapshot keeps the profile", state.profileSelection == .persistent(profileID))
 
         let restoredPage = FakeBrowserPage()
         let restored = BrowserPaneController(page: restoredPage, openExternal: { _ in true })
@@ -617,6 +620,11 @@ public enum BrowserPaneChecks {
         check("browser restore: reloads the saved URL", restoredPage.loads.last?.absoluteString == "http://localhost:5173/app")
         check("browser restore: reapplies the zoom", restoredPage.pageZoom == BrowserZoom.step)
         check("browser restore: controller state keeps the zoom", restored.zoom == BrowserZoom.step)
+        check("browser restore: reapplies the profile", restored.profileSelection == .persistent(profileID))
+        check("browser restore: page receives the profile", restoredPage.profileSelection == .persistent(profileID))
+
+        let defaultPane = BrowserPaneController(page: FakeBrowserPage(), openExternal: { _ in true })
+        check("browser profile: new panes use the shared store", defaultPane.profileSelection == .shared)
     }
 
     private static func reloadPolicyChecks(_ check: (String, Bool) -> Void) {
@@ -823,6 +831,13 @@ private final class FakeBrowserPage: BrowserPage {
     var onAuthenticationRequest:
         ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)?
     var downloadHandler: BrowserDownloadHandler?
+    var profileSelection: BrowserProfileSelection = .shared
+    var profileSelectionChanges = 0
+
+    func setProfileSelection(_ selection: BrowserProfileSelection) {
+        profileSelection = selection
+        profileSelectionChanges += 1
+    }
 
     var loads: [URL] = []
     var backCount = 0

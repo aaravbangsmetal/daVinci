@@ -97,6 +97,13 @@ enum ConnectionToastChecks {
                     ) < 0.5
             )
         }
+        window.setContentSize(NSSize(width: 400, height: 360))
+        window.contentView?.layoutSubtreeIfNeeded()
+        if let content = window.contentView {
+            check("toast: a long SSH error stays inside narrow windows",
+                  failure.visualView.frame.minX >= DesignTokens.Space.l - 0.5
+                    && failure.visualView.frame.maxX <= content.bounds.maxX - DesignTokens.Space.l + 0.5)
+        }
         ConnectionToast.dismiss(host: "build.example", in: window)
         _ = waitUntil { ConnectionToast.toasts(in: window).isEmpty }
     }
@@ -176,7 +183,9 @@ enum ConnectionToastChecks {
         let reason = toast.reasonView
         let textWidth = reason.alignmentRect(forFrame: reason.bounds).width
         let lineHeight = measuredReasonHeight("A", width: textWidth)
-        let insets = DesignTokens.Space.m * 2
+        let insets = DesignTokens.Space.s * 2
+        check("toast: remote failures use compact typography",
+              title.font == DesignTokens.Font.callout && reason.font == DesignTokens.Font.caption1)
 
         check(
             "toast: the detail is one line that truncates at its tail",
@@ -505,7 +514,7 @@ enum ConnectionToastChecks {
         let rect = (text as NSString).boundingRect(
             with: NSSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: DesignTokens.Font.callout]
+            attributes: [.font: DesignTokens.Font.caption1]
         )
         return ceil(rect.height)
     }
