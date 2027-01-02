@@ -20,6 +20,11 @@ if (( ${+functions[_davinci_install]} )); then
   _davinci_install
 fi
 
+# .zlogin can rebuild PATH after .zshrc already installed the integration.
+if (( ${+functions[_davinci_cli_fallback]} )); then
+  _davinci_cli_fallback
+fi
+
 if (( ${+functions[_davinci_finish_zdotdir]} )); then
   _davinci_finish_zdotdir
 fi

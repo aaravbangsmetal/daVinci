@@ -8,17 +8,14 @@
 
 [[ -o interactive ]] || return 0
 
-# The pane exports DAVINCI_CLI and puts its directory on PATH. A user's
-# .zprofile may rebuild PATH and drop it, so add the directory once more after
-# their startup files; the skill also calls "${DAVINCI_CLI:-davinci}".
-if [[ -n ${DAVINCI_CLI-} && -x $DAVINCI_CLI ]]; then
-  _davinci_cli_dir=${DAVINCI_CLI:h}
-  case ":$PATH:" in
-    *":$_davinci_cli_dir:"*) ;;
-    *) PATH="$_davinci_cli_dir:$PATH"; export PATH ;;
-  esac
-  unset _davinci_cli_dir
-fi
+# Keep the bundled CLI as a fallback after the user's startup files. The
+# profile may have rebuilt PATH or moved the bundle ahead of a user's CLI.
+_davinci_cli_fallback() {
+  [[ -n ${DAVINCI_CLI-} && -x $DAVINCI_CLI ]] || return 0
+  local bundle_dir=${DAVINCI_CLI:h}
+  path=("${(@)path:#"$bundle_dir"}" "$bundle_dir")
+}
+_davinci_cli_fallback
 
 _DAVINCI_SHELL_INTEGRATION=zsh
 export _DAVINCI_SHELL_INTEGRATION
