@@ -308,6 +308,8 @@ public final class BrowserPaneController {
     /// Select persistent website data for this pane, or make it private.
     public func setProfileSelection(_ selection: BrowserProfileSelection) {
         guard selection != profileSelection else { return }
+        // A pending retry belongs to the old website data store.
+        clearRetry()
         profileSelection = selection
         page.setProfileSelection(selection)
         refresh()

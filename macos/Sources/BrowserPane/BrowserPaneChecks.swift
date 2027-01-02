@@ -19,6 +19,7 @@ public enum BrowserPaneChecks {
         reloadPolicyChecks(check)
         navigationFailureChecks(check)
         reloadRetryChecks(check)
+        profileRetryChecks(check)
         reloadRetryVisibilityChecks(check)
         downloadDestinationChecks(check)
         downloadModelChecks(check)
@@ -692,6 +693,35 @@ public enum BrowserPaneChecks {
             "browser retry: a localhost lookalike is not loopback",
             !BrowserAddress.isLoopback(URL(string: "https://localhost.example.com")!)
         )
+    }
+
+    private static func profileRetryChecks(_ check: (String, Bool) -> Void) {
+        let page = FakeBrowserPage()
+        let scheduler = FakeReloadScheduler()
+        let pane = BrowserPaneController(
+            page: page,
+            openExternal: { _ in true },
+            reloadScheduler: scheduler
+        )
+        page.failLoads = true
+        let url = URL(string: "http://localhost:3000")!
+        _ = pane.load(url)
+        pane.setProfileSelection(.shared)
+        check("browser profile: reselecting preserves the retry",
+              pane.isRetrying && scheduler.activeCount == 1)
+
+        for selection in [BrowserProfileSelection.privatePane, .persistent(UUID())] {
+            let loads = page.loads.count
+            pane.setProfileSelection(selection)
+            check("browser profile: switching cancels the prior retry",
+                  !pane.isRetrying && scheduler.activeCount == 0)
+            scheduler.fireLast()
+            check("browser profile: no stale retry reaches the new store", page.loads.count == loads)
+
+            _ = pane.load(url)
+            check("browser profile: new failures restart at the initial delay",
+                  scheduler.activeCount == 1 && scheduler.entries.last?.delay == 0.5)
+        }
     }
 
     private static func reloadRetryChecks(_ check: (String, Bool) -> Void) {
