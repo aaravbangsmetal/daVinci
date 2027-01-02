@@ -59,6 +59,12 @@ and asks before starting a session.
 - `RemoteFolderLister` performs one folder listing for the picker. It is not a
   file manager and never opens an entry. `RemoteFolderWalker` flattens one
   folder tree for a download, skips symlinks and bounds entries and depth.
+- `RemoteFolderLister.listAsync` provides the same bounded listing to async
+  model code, including task cancellation.
+- `RemoteFileListingSFTPAdapter.loader(using:)` adapts the parsed SFTP results
+  to the shared `Files` listing model. It preserves entry kinds and sizes;
+  SFTP listings currently have no modification date, so it supplies
+  `Date.distantPast`.
 - `RemoteUploadPlanner` walks local files and folders and builds an upload plan.
   Existing remote names produce `destinationExists` until the caller passes
   `overwrite: true`.
@@ -107,5 +113,5 @@ and upload success, command failure, launch failure and cancellation.
 
 `RemoteFileChecks` adds path and batch quoting, hostile listing names, upload
 and download planning, overwrite decisions, symlink refusal, folder creation,
-progress, cancel, staging cleanup and interruption without a final partial
-file.
+progress, async listing cancellation and Files-model adapter integration,
+staging cleanup and interruption without a final partial file.
