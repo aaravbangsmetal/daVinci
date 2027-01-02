@@ -349,6 +349,15 @@ enum MenuChecks {
         func perform(_ command: MenuCommand) {
             delegate.performMenuCommand(item(command))
         }
+        // Simulate a live, rebound entry from the machine controller.
+        let sessions = NSMenu(title: "Sessions")
+        sessions.autoenablesItems = false
+        let numbered = sessions.addItem(withTitle: "Project", action: nil, keyEquivalent: "p")
+        numbered.identifier = NSUserInterfaceItemIdentifier(ShortcutAction.openSession1.rawValue)
+        let other = sessions.addItem(withTitle: "Other", action: nil, keyEquivalent: "o")
+        delegate.menuNeedsUpdate(sessions)
+        check("menu: terminal keeps the rebound session key", numbered.keyEquivalent == "p")
+
         let scoped: [MenuCommand] = [
             .newSession, .newTab, .closeSession, .closeTab, .renameSession, .goToDirectory,
             .nextTab, .previousTab, .firstSession, .lastSession, .reopen,
@@ -394,6 +403,11 @@ enum MenuChecks {
         }
         check("menu: Settings takes key status", settingsKey)
         guard settingsKey else { return }
+
+        delegate.menuNeedsUpdate(sessions)
+        check("menu: Settings releases numbered session keys without removing items",
+              numbered.keyEquivalent.isEmpty && numbered.isEnabled && sessions.numberOfItems == 2)
+        check("menu: unrelated shortcuts survive", other.keyEquivalent == "o")
 
         check(
             "menu: Settings disables every scoped session and pane command",

@@ -552,7 +552,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// assigns the live numbered chords, so a rebind shows here too.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu.title == "Sessions" else { return }
-        machines?.rebuildSessionsMenu(menu, currentWindow: activeWindow)
+        machines?.rebuildSessionsMenu(menu, currentWindow: NSApp.keyWindow)
+        // These items target the machine controller directly, bypassing
+        // selectSession's key-window guard. Keep explicit navigation available.
+        guard activeTerminalSession == nil else { return }
+        for item in menu.items {
+            guard let id = item.identifier,
+                  ShortcutAction(rawValue: id.rawValue)?.sessionNumber != nil
+            else { continue }
+            MainMenuBuilder.fixKeyEquivalent(of: item, binding: nil)
+        }
     }
 
     private func selectRelativeSession(_ delta: Int) {
