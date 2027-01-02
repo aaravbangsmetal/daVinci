@@ -21,6 +21,11 @@ directory is private to your account.
 | Status and crash marker | `run/davincid.status.json` | Enough to tell a clean stop from a crash at the next start. |
 | Local control socket and lock | `run/davincid.sock`, `run/davincid.lock` | A Unix socket reachable only by your account. |
 | Browser data | WebKit's website data store | Normal panes use a dedicated daVinci data store; private panes use a nonpersistent store (P12). |
+| Browser profile names | `browser-profiles.json` | Mode `0600`, written atomically. Holds only each profile's name and an opaque ID, never a URL, cookie or page. A corrupt file, or one from a newer version, is left as it is, not replaced. |
+
+Removing a browser profile deletes that profile's website data from WebKit's
+store, then its entry. If WebKit refuses, the entry stays so that you can try
+again.
 
 The daemon opens **no network listener**. It does not accept connections from
 the network, and the local socket rejects peers owned by another user.

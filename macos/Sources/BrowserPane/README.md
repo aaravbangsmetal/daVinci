@@ -17,6 +17,10 @@ never loads a page; this target is linked only by the app.
   so split moves, layout restore and undo-close preserve the pane's identity.
   Panes with the same profile identifier share website data; different IDs do
   not. Changing the selection rebuilds the page in the selected store.
+  The list of named profiles is not part of this target. `BrowserProfileStore`
+  in `DaVinciKit` keeps their names and deletes a profile's website data, and
+  the agent endpoint (`browser.profile.*`, `davinci_profile`) manages it. No
+  pane picks a named profile yet.
 - `BrowserAddress` converts typed text to a URL. HTTP(S) and `about:` are
   accepted; `file:`, `javascript:` and other schemes are rejected here.
 
