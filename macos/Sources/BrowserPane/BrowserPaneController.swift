@@ -295,7 +295,12 @@ public final class BrowserPaneController {
     }
 
     public func restore(_ state: BrowserPaneState) {
-        setProfileSelection(state.profileSelection)
+        if state.profileSelection != profileSelection {
+            clearRetry()
+            lastURL = nil
+            profileSelection = state.profileSelection
+            page.prepareProfileForRestore(profileSelection)
+        }
         zoom = state.zoom
         page.pageZoom = zoom
         if let url = state.url {

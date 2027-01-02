@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// App-runner checks for the browser pane. Everything except the lazy
-/// `WKWebView` check uses a fake page, so the suite never needs a network.
+/// App-runner checks for the browser pane. Most checks use a fake page. The lazy
+/// and profile restore checks use real WebKit without network access.
 @MainActor
 public enum BrowserPaneChecks {
     public static func run(_ check: (String, Bool) -> Void) {
@@ -16,6 +16,7 @@ public enum BrowserPaneChecks {
         externalBrowserChecks(check)
         crashChecks(check)
         restoreChecks(check)
+        crossProfileRestoreChecks(check)
         reloadPolicyChecks(check)
         navigationFailureChecks(check)
         reloadRetryChecks(check)
@@ -626,6 +627,31 @@ public enum BrowserPaneChecks {
 
         let defaultPane = BrowserPaneController(page: FakeBrowserPage(), openExternal: { _ in true })
         check("browser profile: new panes use the shared store", defaultPane.profileSelection == .shared)
+    }
+
+    private static func crossProfileRestoreChecks(_ check: (String, Bool) -> Void) {
+        let page = WebKitBrowserPage()
+        let pane = BrowserPaneController(page: page, profileSelection: .privatePane)
+        let url = URL(string: "about:blank")!
+        _ = pane.load(url)
+        check("browser restore: private page has a destination", pane.currentURL == url)
+
+        // A blank restore must not start a request in the shared store.
+        pane.restore(BrowserPaneState(url: nil, profileSelection: .shared))
+        check("browser restore: blank state does not recreate WebKit", !page.hasCreatedWebView)
+        check("browser restore: private address is gone",
+              pane.snapshotState().url == nil && !pane.view.state.hasAddress)
+
+        _ = pane.load(url)
+        var observed: [URL] = []
+        pane.onURLChange = { if let url = $0 { observed.append(url) } }
+        let destination = URL(string: "about:blank#saved")!
+        pane.restore(BrowserPaneState(url: destination, profileSelection: .privatePane))
+        check("browser restore: only the saved address is published",
+              observed.last == destination && !observed.contains(url))
+
+        pane.setProfileSelection(.shared)
+        check("browser profile: ordinary switches retain the destination", pane.currentURL == destination)
     }
 
     private static func reloadPolicyChecks(_ check: (String, Bool) -> Void) {

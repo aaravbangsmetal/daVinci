@@ -55,6 +55,8 @@ public protocol BrowserPage: AnyObject {
         ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)? { get set }
     var downloadHandler: BrowserDownloadHandler? { get set }
     func setProfileSelection(_ selection: BrowserProfileSelection)
+    /// Restore supplies its own destination. Never replay the outgoing request.
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection)
 
     func load(_ url: URL)
     func goBack()
@@ -70,6 +72,10 @@ public protocol BrowserPage: AnyObject {
 
 public extension BrowserPage {
     func setProfileSelection(_ selection: BrowserProfileSelection) {}
+
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        setProfileSelection(selection)
+    }
 }
 
 /// A `WKWebView` that does not exist until the pane first needs it.
@@ -108,8 +114,15 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
     public var isSuspendedForMemory: Bool { isSuspensionActive }
 
     public func setProfileSelection(_ selection: BrowserProfileSelection) {
+        replaceProfile(selection, loading: currentURL)
+    }
+
+    public func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        replaceProfile(selection, loading: nil)
+    }
+
+    private func replaceProfile(_ selection: BrowserProfileSelection, loading url: URL?) {
         guard selection != profileSelection else { return }
-        let url = currentURL
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
