@@ -1,0 +1,114 @@
+#!/bin/sh
+# Record the structural pane motion of the running dev app with Instruments
+# and report its frame times: one split (Command-D) and one pane close
+# (Command-Option-W) with six panes, so a motion change can report dropped
+# frames, not only geometry.
+#
+# Usage: scripts/motion-trace [--panes N] [--settle SECONDS]
+#
+# Start the app first with `scripts/dev --once` and leave its window with one
+# pane. The script brings that window to the front, splits it to N panes
+# (default 6), records with the Animation Hitches template, presses Command-D
+# and then Command-Option-W (Close Pane; Command-W closes the window), and
+# writes the trace, the exported tables and the report to
+# .context/motion-trace/<time>/. Keep the pointer and other windows still
+# while it runs: the frame table covers the whole display.
+#
+# Needs Xcode (xctrace) and Accessibility permission for the terminal, which
+# sends the key presses through System Events.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+panes=6
+settle=2
+while [ $# -gt 0 ]; do
+  case $1 in
+    --panes) [ $# -ge 2 ] || { echo "motion-trace: --panes needs a value" >&2; exit 2; }; panes=$2; shift 2 ;;
+    --settle) [ $# -ge 2 ] || { echo "motion-trace: --settle needs a value" >&2; exit 2; }; settle=$2; shift 2 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "motion-trace: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "motion-trace: $*" >&2; exit 1; }
+# CLOCK_UPTIME_RAW in nanoseconds is mach_absolute_time, the clock the trace
+# keeps its epoch in, so the report can place each key press exactly.
+uptime_ns() { python3 -c 'import time; print(time.clock_gettime_ns(time.CLOCK_UPTIME_RAW))'; }
+
+command -v xcrun >/dev/null || die "xcrun not found; install Xcode"
+xcrun --find xctrace >/dev/null 2>&1 || die "xctrace not found; select full Xcode with xcode-select"
+
+pid=$(pgrep -f "daVinci Dev.app/Contents/MacOS/daVinci" | head -n 1 || true)
+[ -n "$pid" ] || die "the dev app is not running; start it with scripts/dev --once"
+
+front() {
+  osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" >/dev/null \
+    || die "could not bring the dev app to the front; allow this terminal in Accessibility"
+  sleep 0.3
+  frontmost=$(osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true')
+  [ "$frontmost" = "$pid" ] || die "the dev app (pid $pid) is not in front (pid $frontmost is); close other windows and run again"
+}
+
+# Every key press first brings the dev app forward: starting xctrace can hand
+# the focus back to the terminal, which would take the key presses itself.
+key() {
+  front
+  osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down" >/dev/null \
+    || die "System Events refused the key press; allow this terminal in System Settings > Privacy & Security > Accessibility"
+}
+
+i=1
+while [ "$i" -lt "$panes" ]; do
+  key d
+  sleep 1
+  i=$((i + 1))
+done
+sleep "$settle"
+
+out=$root/.context/motion-trace/$(date +%Y%m%d-%H%M%S)
+mkdir -p "$out"
+trace=$out/motion.trace
+note=com.davinci.motion-trace.$$
+
+# Wait for xctrace to say it is recording before pressing anything.
+notifyutil -1 "$note" >/dev/null &
+waiter=$!
+xcrun xctrace record --template 'Animation Hitches' --attach "$pid" --time-limit 8s \
+  --notify-tracing-started "$note" --no-prompt --output "$trace" >"$out/xctrace.log" 2>&1 &
+recorder=$!
+( sleep 60; kill "$waiter" 2>/dev/null ) &
+watchdog=$!
+wait "$waiter" || { kill "$recorder" 2>/dev/null; die "xctrace did not start; see $out/xctrace.log"; }
+kill "$watchdog" 2>/dev/null || true
+wait "$watchdog" 2>/dev/null || true
+
+sleep 1.5
+front
+split_at=$(uptime_ns)
+osascript -e 'tell application "System Events" to keystroke "d" using command down' >/dev/null
+sleep 2.5
+front
+close_at=$(uptime_ns)
+osascript -e 'tell application "System Events" to keystroke "w" using {command down, option down}' >/dev/null
+
+wait "$recorder" || die "xctrace failed; see $out/xctrace.log"
+
+# Keep the presses with the trace, so a failed report can be run again:
+#   scripts/motion-trace-report <trace> --key "$(sed -n 1p <dir>/keys)" --key "$(sed -n 2p <dir>/keys)"
+printf '%s\n' "split (Command-D)@$split_at" "close pane (Command-Option-W)@$close_at" >"$out/keys"
+
+scripts/motion-trace-report "$trace" \
+  --key "split (Command-D)@$split_at" --key "close pane (Command-Option-W)@$close_at" >"$out/report.md"
+scripts/motion-trace-report --tables "$trace.tables" \
+  --key "split (Command-D)@$split_at" --key "close pane (Command-Option-W)@$close_at" --json >"$out/report.json"
+
+{
+  echo
+  echo "Host: $(sysctl -n hw.model), macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(xcodebuild -version | head -n 1)"
+  echo "Panes: $panes before the split; trace: ${trace#"$root"/}"
+} >>"$out/report.md"
+
+cat "$out/report.md"

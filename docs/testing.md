@@ -146,6 +146,28 @@ exits 3. It exits 0 when no check fails and 1 when one does, printing one
 `PASS`, `FAIL` or `SKIP` line per check. It is not part of `scripts/check`
 because CI has no Accessibility permission.
 
+### Motion frame times
+
+`scripts/motion-trace` measures the structural pane motion of the running dev
+app. Start it with `scripts/dev --once` and leave its window with one pane;
+the script splits it to six panes, records an Instruments Animation Hitches
+trace, presses Command-D and then Command-Option-W (Close Pane), and writes
+the trace, its exported tables and a report to
+`.context/motion-trace/<time>/`. The report gives the frames, the median, p95
+and longest frame interval, the frames dropped against the display's refresh
+rate, and the hitches Instruments reports, for the animation after each key
+press: the first 0.5 s of the largest burst of frames within 2 s of it, which
+covers the 240 ms structural spring. The script stamps each press with
+`CLOCK_UPTIME_RAW` and the report places it on the trace's timeline through
+the trace's `time-info` epoch.
+`scripts/motion-trace-report <trace>` reads any such trace again.
+
+It needs Xcode's `xctrace` and Accessibility permission for the terminal, which
+sends the key presses. The frame table covers the whole display, so keep the
+pointer and other windows still while it records. The dev app is a debug
+build; quote the build with the numbers. Like the live window checks, it is
+not part of `scripts/check`.
+
 ### SDK gate
 
 `scripts/sdk-check` prints the SDK from `vtool -show-build` of
