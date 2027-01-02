@@ -620,3 +620,12 @@ test "subscription option helper supplies the contract default" {
     try testing.expect(options.screen_only);
     try testing.expect(options.compression);
 }
+
+test "layout edits require a target and revision and moves require a direction" {
+    try expectRequest("pane.swap", "{\"pane_id\":\"00000000000000000000000000000004\",\"target_id\":\"00000000000000000000000000000005\"}", false);
+    try expectRequest("pane.swap", "{\"pane_id\":\"00000000000000000000000000000004\",\"expected_revision\":7}", false);
+    try expectRequest("pane.move", "{\"pane_id\":\"00000000000000000000000000000004\",\"target_id\":\"00000000000000000000000000000005\",\"direction\":\"left\"}", false);
+    try expectRequest("pane.move", "{\"pane_id\":\"00000000000000000000000000000004\",\"expected_revision\":7,\"direction\":\"left\"}", false);
+    try expectRequest("pane.move", "{\"pane_id\":\"00000000000000000000000000000004\",\"target_id\":\"00000000000000000000000000000005\",\"expected_revision\":7}", false);
+    try expectRequest("pane.move", "{\"pane_id\":\"00000000000000000000000000000004\",\"target_id\":\"00000000000000000000000000000005\",\"expected_revision\":7,\"direction\":\"next\"}", false);
+}
