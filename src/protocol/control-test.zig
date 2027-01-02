@@ -620,3 +620,26 @@ test "subscription option helper supplies the contract default" {
     try testing.expect(options.screen_only);
     try testing.expect(options.compression);
 }
+
+test "extended pane summaries require bounded restore references without widening creation" {
+    try expectRequest("window.list", "{\"extended_panes\":true}", true);
+    try expectRequest("window.list", "{\"extended_panes\":1}", false);
+    const start = "{\"revision\":0,\"windows\":[{\"window_id\":" ++ pane_id ++
+        ",\"title\":\"\",\"tabs\":[{\"tab_id\":" ++ pane_id ++ ",\"panes\":[{\"pane_id\":" ++ pane_id ++ ",";
+    const end = "}]}]}]}";
+    inline for ([_][]const u8{
+        "\"kind\":\"files\",\"path\":\"/tmp\"",
+        "\"kind\":\"preview\",\"path\":\"/tmp/a\"",
+        "\"kind\":\"screen\",\"machine_id\":" ++ pane_id ++ ",\"display\":0",
+        "\"kind\":\"browser\",\"placeholder\":true",
+    }) |summary| try expectResult(.@"window.list", start ++ summary ++ end, true);
+    inline for ([_][]const u8{
+        "\"kind\":\"files\"",
+        "\"kind\":\"preview\",\"path\":\"\"",
+        "\"kind\":\"files\",\"path\":\"a\\u0000b\"",
+        "\"kind\":\"screen\",\"display\":0",
+        "\"kind\":\"screen\",\"machine_id\":" ++ pane_id ++ ",\"display\":4294967296",
+        "\"kind\":\"other\"",
+    }) |summary| try expectResult(.@"window.list", start ++ summary ++ end, false);
+    try expectRequest("window.create", "{\"pane\":{\"kind\":\"files\",\"path\":\"/tmp\"}}", false);
+}

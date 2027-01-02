@@ -180,7 +180,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 |---|---|---|
 | `server.status` | `{}` | `{daemon_id: id, revision}` |
 | `theme.set` | `{foreground: Rgb, background: Rgb, cursor: Rgb, palette: [Rgb; 16..256], scheme: ColorScheme}` | `{}` |
-| `window.list` | `{offset?: u32}` | `{revision, windows: [WindowSummary], next_offset?: u32}` |
+| `window.list` | `{offset?: u32, extended_panes?: bool}` | `{revision, windows: [WindowSummary], next_offset?: u32}` |
 | `window.create` | `{title?: string, tab_title?: string, pane?: NewPane}` | `{window_id: id, tab_id: id, pane_id: id, revision}` |
 | `window.rename` | `{window_id: id, title: string}` | `{revision}` |
 | `window.close` | `{window_id: id, expected_revision}` | `{revision}` |
@@ -208,7 +208,9 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `ColorScheme` | `"light"` or `"dark"` |
 | `WindowSummary` | `{window_id: id, title: string, tabs: [TabSummary]}` |
 | `TabSummary` | `{tab_id: id, panes: [PaneSummary]}` |
-| `PaneSummary` | `{pane_id: id, kind: PaneKind}` |
+| `PaneSummary` | `{pane_id: id, kind: PaneKind}` or an extended summary below |
+| Files or preview summary | `{pane_id: id, kind: "files" or "preview", path: string}` |
+| Screen summary | `{pane_id: id, kind: "screen", machine_id: id, display: u32}` |
 | `PaneKind` | `"terminal"` or `"browser"` |
 | `NewPane` | `{kind?: PaneKind, cwd?: string, url?: string}` |
 | `Direction` | `"left"`, `"right"`, `"up"` or `"down"` |
@@ -223,6 +225,8 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 `ExitStatus.code` is a decimal integer token in the signed 32-bit range, with no fraction or exponent. It carries the normalized code from `EXIT`. All limits on decoded text count UTF-8 bytes. Titles, paths and URLs are bounded by the [fixed limits](phases.md#fixed-limits) (1 KiB, 4 KiB and 8 KiB respectively). Paths and URLs reject embedded NUL. Omitted titles are empty. An omitted `NewPane` or `kind` selects a terminal. Omitted `cwd` leaves directory selection to the daemon. `url` is required for browser panes and forbidden for terminal panes.
 
 - `window.list` lists current windows in model order, tabs in tab order, and panes in first-child-before-second-child split traversal order. This gives ID discovery without encoding the recursive split tree. There are at most 64 windows, 512 tabs and 256 panes per page. Each listed window contains at least one tab, and each listed tab contains at least one pane. The daemon starts at the zero-based `offset` (default 0) and returns as many complete windows as fit in the control payload. At or beyond the end, it returns `windows: []`. It includes `next_offset` only when more windows remain, and its value is `offset` plus the number of windows returned. Each page's revision is the revision read to construct that page. Clients validating a traversal restart at zero if that revision changes between pages.
+- Clients that understand files, screen and preview panes send `extended_panes: true` on every page of `window.list`. Older daemons ignore this flag. A files path identifies a directory and a preview path identifies a file on the owning machine. Both are nonempty and use the path limits above. A screen identifies the machine and its zero-based display index. These are untrusted references. Listing must never open a file, connect to a machine or log a path. Show a placeholder if the reference cannot be resolved.
+- Without opt-in, preserve the pane ID and traversal slot for each extended pane using the legacy non-terminal summary `kind: "browser"` with `placeholder: true` and no restore data. Old decoders only accept two kinds and ignore extra fields. The daemon must reject browser navigation and terminal I/O for these placeholders with `unsupported`. This listing extension does not expand `NewPane`.
 - `window.create` creates a window with one tab and pane. `tab.create` inserts at `index` (default append). `pane.create` is the append-only `tab.create` shortcut with the default tab title. `tab.move` uses a zero-based index in the destination after removing the tab from its source and closes the source window if its last tab moved away. `pane.split` returns the new pane's ID.
 - `pane.focus` selects the pane's tab in its window and focuses the pane. It carries no revision precondition because it is not destructive; a success returns the advanced revision.
 - `pane.undo` restores the closing record for `closed_id` or the most recent remaining record when omitted. The ID and `kind` in the result identify the restored window, tab or pane. P4.3 defines retention and restoration, including when an original parent is gone.
