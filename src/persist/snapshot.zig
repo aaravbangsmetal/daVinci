@@ -117,6 +117,7 @@ fn copyTree(
             const url = switch (pane.content) {
                 .terminal => null,
                 .browser => |browser| if (urls.allows(urls.context, node.id)) try a.dupe(u8, browser.url) else null,
+                .screen => |screen| try a.dupe(u8, screen.host),
             };
             out.body = .{ .pane = .{
                 .kind = std.meta.activeTag(pane.content),

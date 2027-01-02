@@ -177,8 +177,9 @@ fn validNewPane(value: Value) bool {
     if (value != .object) return false;
     const object = value.object;
     if (!fields(object, &.{ optional("kind", .pane_kind), optional("cwd", .path), optional("url", .url) })) return false;
-    const browser = if (object.get("kind")) |kind| std.mem.eql(u8, kind.string, "browser") else false;
-    return browser == (object.get("url") != null);
+    const kind = if (object.get("kind")) |kind_value| kind_value.string else "terminal";
+    const expects_url = std.mem.eql(u8, kind, "browser") or std.mem.eql(u8, kind, "screen");
+    return expects_url == (object.get("url") != null);
 }
 
 fn validViewSize(value: Value) bool {
@@ -286,7 +287,7 @@ fn matches(value: Value, kind: Kind) bool {
         .path => value == .string and validPathText(value.string, limits.path_max),
         .url => value == .string and validPathText(value.string, limits.url_max),
         .key_text => value == .string and value.string.len <= std.math.maxInt(u16),
-        .pane_kind => oneOf(value, &.{ "terminal", "browser" }),
+        .pane_kind => oneOf(value, &.{ "terminal", "browser", "screen" }),
         .close_kind => oneOf(value, &.{ "window", "tab", "pane" }),
         .direction => oneOf(value, &.{ "left", "right", "up", "down" }),
         .read_source => oneOf(value, &.{ "screen", "history" }),

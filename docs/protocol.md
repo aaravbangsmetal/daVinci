@@ -209,8 +209,8 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `WindowSummary` | `{window_id: id, title: string, tabs: [TabSummary]}` |
 | `TabSummary` | `{tab_id: id, panes: [PaneSummary]}` |
 | `PaneSummary` | `{pane_id: id, kind: PaneKind}` |
-| `PaneKind` | `"terminal"` or `"browser"` |
-| `NewPane` | `{kind?: PaneKind, cwd?: string, url?: string}` |
+| `PaneKind` | `"terminal"`, `"browser"` or `"screen"` |
+| `NewPane` | `{kind?: PaneKind, cwd?: string, url?: string}`. `url` is the browser URL or, for a screen pane, the remote host. |
 | `Direction` | `"left"`, `"right"`, `"up"` or `"down"` |
 | `CloseKind` | `"window"`, `"tab"` or `"pane"` |
 | `ViewSize` | `{cols: u16, rows: u16, cell_w: u16, cell_h: u16}` |

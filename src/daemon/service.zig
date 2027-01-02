@@ -1888,6 +1888,10 @@ fn jsonNewPane(value: ?std.json.Value) ?model.NewPane {
         const url = jsonString(object, "url") orelse return null;
         return .{ .content = .{ .browser = url }, .cwd = cwd };
     }
+    if (std.mem.eql(u8, kind, "screen")) {
+        const host = jsonString(object, "url") orelse return null;
+        return .{ .content = .{ .screen = host }, .cwd = cwd };
+    }
     return .{ .content = .terminal, .cwd = cwd };
 }
 

@@ -308,6 +308,150 @@ private struct AgentKeyEvent {
     }
 }
 
+// MARK: - Screen
+
+@MainActor
+struct ScreenPaneKindAgent: AgentPaneKindAgent {
+    func read(
+        _ pane: AgentResolvedPane,
+        params: [String: JSONValue],
+        context: AgentCallContext
+    ) async throws -> JSONValue {
+        guard let host = AgentWindowRegistry.shared.host(ofPane: pane.paneID),
+              let view = host.session.paneView(forPaneID: pane.paneID)
+        else {
+            throw AgentError(code: "unsupported", message: "this screen pane has no live app frame")
+        }
+        var maxEdge = AgentPaneImageLimits.defaultMaxEdge
+        if let raw = params["max_edge"] {
+            guard let number = raw.numberValue, number.isFinite,
+                  number == number.rounded(), number >= 1, number <= 32_768
+            else {
+                throw AgentError(code: "invalid_params", message: "max_edge must be a positive whole number")
+            }
+            maxEdge = Int(number)
+        }
+        guard let frame = AgentPaneImageRenderer.render(view: view, maxEdge: maxEdge) else {
+            throw AgentError(code: "internal", message: "the screen frame could not be captured")
+        }
+        var snapshot: [String: JSONValue] = [
+            "pane_id": .string(pane.paneID),
+            "kind": .string(AgentPaneKind.screen.rawValue),
+            "frame": frame,
+            "actions": .array([.string("capture"), .string("pointer"), .string("key"), .string("stop")]),
+        ]
+        if let title = pane.daemonTitle, !title.isEmpty { snapshot["title"] = .string(title) }
+        return .object(snapshot)
+    }
+
+    func act(
+        _ pane: AgentResolvedPane,
+        action: String,
+        params: [String: JSONValue],
+        context: AgentCallContext
+    ) async throws -> JSONValue {
+        switch action {
+        case "capture":
+            return try await read(pane, params: params, context: context)
+        case "pointer":
+            guard let x = params["x"]?.numberValue,
+                  let y = params["y"]?.numberValue,
+                  x.isFinite, y.isFinite
+            else {
+                throw AgentError(code: "invalid_params", message: "pointer needs numeric x and y")
+            }
+            guard let host = AgentWindowRegistry.shared.host(ofPane: pane.paneID),
+                  let view = host.session.paneView(forPaneID: pane.paneID)
+            else {
+                throw AgentError(code: "unsupported", message: "this screen pane has no live app input")
+            }
+            let event = params["event"]?.stringValue ?? "move"
+            guard ["move", "down", "up", "scroll"].contains(event) else {
+                throw AgentError(code: "invalid_params", message: "pointer event must be move, down, up or scroll")
+            }
+            ScreenInput.sendPointer(event: event, x: x, y: y, in: view)
+        case "key":
+            guard let keySpec = params["key"]?.stringValue else {
+                throw AgentError(code: "invalid_params", message: "key needs a key")
+            }
+            guard let host = AgentWindowRegistry.shared.host(ofPane: pane.paneID),
+                  let view = host.session.paneView(forPaneID: pane.paneID)
+            else {
+                throw AgentError(code: "unsupported", message: "this screen pane has no live app input")
+            }
+            let event = try AgentKeyEvent.parse(keySpec)
+            ScreenInput.sendKey(event, to: view)
+        case "stop":
+            AgentConsentGate.shared.stop(agent: context)
+            return .object([
+                "pane_id": .string(pane.paneID),
+                "kind": .string(AgentPaneKind.screen.rawValue),
+                "action": .string("stop"),
+                "stopped": .bool(true),
+            ])
+        default:
+            throw AgentError(code: "invalid_params", message: "screen pane action must be capture, pointer, key or stop")
+        }
+        return .object([
+            "pane_id": .string(pane.paneID),
+            "kind": .string(AgentPaneKind.screen.rawValue),
+            "action": .string(action),
+            "sent": .bool(true),
+        ])
+    }
+}
+
+@MainActor
+private enum ScreenInput {
+    static func sendPointer(event: String, x: Double, y: Double, in view: NSView) {
+        guard let window = view.window else { return }
+        let windowPoint = view.convert(NSPoint(x: x, y: view.bounds.height - y), to: nil)
+        let location = window.convertPoint(toScreen: windowPoint)
+        let type: NSEvent.EventType
+        switch event {
+        case "down": type = .leftMouseDown
+        case "up": type = .leftMouseUp
+        case "scroll": type = .scrollWheel
+        default: type = .mouseMoved
+        }
+        guard let mouse = NSEvent.mouseEvent(
+            with: type,
+            location: location,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: event == "down" ? 1 : 0,
+            pressure: 0
+        ) else { return }
+        window.sendEvent(mouse)
+    }
+
+    static func sendKey(_ key: AgentKeyEvent, to view: NSView) {
+        guard let window = view.window else { return }
+        var flags: NSEvent.ModifierFlags = []
+        if key.mods & 1 != 0 { flags.insert(.shift) }
+        if key.mods & 2 != 0 { flags.insert(.control) }
+        if key.mods & 4 != 0 { flags.insert(.option) }
+        if key.mods & 8 != 0 { flags.insert(.command) }
+        let text = key.text ?? ""
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: window.mouseLocationOutsideOfEventStream,
+            modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: text,
+            charactersIgnoringModifiers: text,
+            isARepeat: false,
+            keyCode: UInt16(key.key & 0xffff)
+        ) else { return }
+        window.sendEvent(event)
+    }
+}
+
 // MARK: - Browser
 
 @MainActor

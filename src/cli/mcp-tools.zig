@@ -1029,10 +1029,16 @@ fn toolPaneAgent(state: *Call, op: []const u8) ![]u8 {
     const fields: []const []const u8 = if (read)
         &.{ "kind", "source" }
     else
-        &.{ "kind", "action", "text", "key", "url", "href" };
+        &.{ "kind", "action", "text", "key", "url", "href", "event", "button" };
     for (fields) |field| {
         if (state.args.get(field)) |value| {
             if (value != .string) return state.fail("invalid_params", field);
+            try map.put(state.env.allocator, field, value);
+        }
+    }
+    for ([_][]const u8{ "x", "y", "max_edge" }) |field| {
+        if (state.args.get(field)) |value| {
+            if (value != .integer) return state.fail("invalid_params", field);
             try map.put(state.env.allocator, field, value);
         }
     }
@@ -1910,7 +1916,7 @@ const settings_op_values = [_][]const u8{ "schema", "get", "set", "undo" };
 const pane_op_values = [_][]const u8{
     "new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo", "read", "act",
 };
-const pane_kind_values = [_][]const u8{ "terminal", "browser" };
+const pane_kind_values = [_][]const u8{ "terminal", "browser", "screen" };
 const tab_op_values = [_][]const u8{ "new", "close", "rename", "select", "move", "list" };
 const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "list" };
 const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
@@ -2020,6 +2026,11 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try props.add("submit", try typeValue(a, "boolean", "Send Enter after text in a terminal pane"), false);
         try props.add("url", try typeValue(a, "string", "URL to navigate or follow in a browser pane"), false);
         try props.add("href", try typeValue(a, "string", "Link URL, same as url for browser follow"), false);
+        try props.add("x", try typeValue(a, "number", "Horizontal screen coordinate for pointer actions"), false);
+        try props.add("y", try typeValue(a, "number", "Vertical screen coordinate for pointer actions"), false);
+        try props.add("event", try enumValue(a, "Pointer event", &[_][]const u8{ "move", "down", "up", "scroll" }), false);
+        try props.add("button", try typeValue(a, "string", "Pointer button, such as left or right"), false);
+        try props.add("max_edge", try typeValue(a, "integer", "Longest capture edge in pixels"), false);
         try list.append(a, .{
             .name = "davinci_pane",
             .description = "daVinci: create, split, close, focus, resize, swap, move, zoom, equalize, rename, read or act on panes",

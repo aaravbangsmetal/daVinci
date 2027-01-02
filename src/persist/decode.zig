@@ -214,6 +214,7 @@ const Decoder = struct {
             .content = switch (kind) {
                 .terminal => .terminal,
                 .browser => .{ .browser = .{ .url = try self.gpa.dupe(u8, url) } },
+                .screen => .{ .screen = .{ .host = try self.gpa.dupe(u8, url) } },
             },
         };
     }
