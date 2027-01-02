@@ -180,6 +180,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 |---|---|---|
 | `server.status` | `{}` | `{daemon_id: id, revision}` |
 | `theme.set` | `{foreground: Rgb, background: Rgb, cursor: Rgb, palette: [Rgb; 16..256], scheme: ColorScheme}` | `{}` |
+| `environment.set` | `{variables: [EnvVariable; 0..64]}` | `{}` |
 | `window.list` | `{offset?: u32}` | `{revision, windows: [WindowSummary], next_offset?: u32}` |
 | `window.create` | `{title?: string, tab_title?: string, pane?: NewPane}` | `{window_id: id, tab_id: id, pane_id: id, revision}` |
 | `window.rename` | `{window_id: id, title: string}` | `{revision}` |
@@ -206,6 +207,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 |---|---|
 | `Rgb` | `"#rrggbb"`: `#` followed by exactly six hexadecimal digits, case-insensitive |
 | `ColorScheme` | `"light"` or `"dark"` |
+| `EnvVariable` | `{name: string, value: string}` |
 | `WindowSummary` | `{window_id: id, title: string, tabs: [TabSummary]}` |
 | `TabSummary` | `{tab_id: id, panes: [PaneSummary]}` |
 | `PaneSummary` | `{pane_id: id, kind: PaneKind}` |
@@ -235,6 +237,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 - `pane.attach` creates a terminal subscription and uses the ordering in [Attach](#attach). Its `stream_id` is nonzero and scoped to the connection. `pane.detach` ends the subscription named by that connection's `stream_id`. Equal engine build IDs are required for attach. Plain-text read remains available on mismatch.
 - `browser.navigate` updates the model's saved URL. It does not load a page in the daemon. `server.stop` targets the daemon identified by `server.status`. Success accepts the clean shutdown described in P5.8.
 - `theme.set` declares the viewer's terminal colours to the daemon. It is daemon-wide, not per pane or per connection: the last writer wins. The daemon applies it to every live pane at once and stores it, so every pane created later, including a restored pane, starts with it before its child runs. Colours carry no alpha and use sRGB components. `palette` carries 16–256 entries for palette indices `0..palette.len - 1`; the engine keeps its conventional values for any omitted indices up to 255. Lengths below 16 or above 256, and invalid colours, are rejected with `invalid_params` and nothing is applied. A client that cannot set a theme still gets a working terminal with the engine's defaults; an older daemon accepts only 16 entries and answers `invalid_params` to longer palettes or `unknown_method` when it lacks `theme.set`, which clients tolerate or avoid by staying at 16 entries. The daemon's terminal answers program colour queries (`OSC 4`, `OSC 10`–`12`) from this theme and reports `CSI ? 996 n` from `scheme`; when a program enabled mode 2031 and `scheme` changes, the daemon sends the matching report on the pane's ordered output path.
+- `environment.set` replaces the daemon-wide table of variables that every terminal pane created afterwards adds to its [allowlisted environment](decisions.md#d40--panes-start-from-an-allowlisted-environment). It is daemon-wide like `theme.set`: the last writer wins, an empty array clears the table, and the daemon stores it so a pane restored after a restart gets the same variables before its child runs. Live panes keep the environment they started with; a running process's environment cannot change. A table entry replaces an inherited allowlisted variable of the same name, such as `LANG` or `TZ`. `name` is 1–255 bytes of ASCII letters, digits and `_`, not starting with a digit. Names the daemon sets or takes from the account record are reserved and rejected: `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TERM`, `COLORTERM`, `TERM_PROGRAM`, `ZDOTDIR`, and every name starting with `DAVINCI_` or `_DAVINCI_`. `value` is at most 4 KiB and rejects embedded NUL. Names in one table are distinct, and the names and values together are at most 32 KiB. Any violation answers `invalid_params` and changes nothing. Values can hold tokens or paths a person considers private, so the daemon never logs names or values, and `pane.info` and diagnostics never report them. An older daemon answers `unsupported` or `unknown_method`; a client then keeps working without the table.
 
 ### Revisions
 
