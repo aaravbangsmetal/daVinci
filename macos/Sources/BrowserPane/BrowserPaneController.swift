@@ -308,6 +308,8 @@ public final class BrowserPaneController {
     /// Select persistent website data for this pane, or make it private.
     public func setProfileSelection(_ selection: BrowserProfileSelection) {
         guard selection != profileSelection else { return }
+        // Keep the old profile’s retries out of the new one.
+        clearRetry()
         profileSelection = selection
         page.setProfileSelection(selection)
         refresh()

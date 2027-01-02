@@ -121,8 +121,9 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
         configuration = nextConfiguration
         suspendedURL = url
         requestedURL = url
-        isSuspensionActive = false
-        if let url { makeWebView().load(URLRequest(url: url)) }
+        if !isSuspensionActive, let url {
+            makeWebView().load(URLRequest(url: url))
+        }
         onStateChange?()
     }
 
