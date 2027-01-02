@@ -316,6 +316,7 @@ public final class TerminalWindowSession: NSObject {
     private var paneProgressTimer: Timer?
     private var paneInfoInFlight = false
     private var sidebarPollIndex = 0
+    private var requestedProgramIDs = Set<String>()
     private var layoutCheckInFlight = false
     private let programNamer = PaneProgramNamer()
     /// False once the daemon answers `unsupported`, so an older daemon is
@@ -425,7 +426,14 @@ public final class TerminalWindowSession: NSObject {
     }
 
     public func attach(to window: NSWindow) {
+        NotificationCenter.default.removeObserver(
+            self, name: NSWindow.didChangeOcclusionStateNotification, object: self.window
+        )
         self.window = window
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(loadMissingPrograms),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window
+        )
         AgentWindowRegistry.shared.register(session: self, window: window)
         containerView.autoresizingMask = [.width, .height]
         window.contentView = containerView
@@ -517,6 +525,7 @@ public final class TerminalWindowSession: NSObject {
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
         ))
+        loadMissingPrograms()
     }
 
     private func toggleSidebar() {
@@ -2005,6 +2014,24 @@ public final class TerminalWindowSession: NSObject {
     private static let pollsWithoutWindowServer = false
     #endif
 
+    /// Resolve new rows without waiting for the next timer tick. Yield the
+    /// control queue between batches so splits and focus changes can run.
+    /// Remote requests open SSH channels and retain their normal cadence.
+    @objc private func loadMissingPrograms() {
+        guard endpoint == .local, placement != .hidden, !sidebarHidden,
+              paneInfoTimer != nil, paneInfoSupported, !paneInfoInFlight,
+              Self.pollsWithoutWindowServer || window?.occlusionState.contains(.visible) == true,
+              let workspace = selectedWorkspaceView else { return }
+
+        let visible = workspace.splitLayout.paneIDs.map(\.description)
+        let selected = currentTab?.daemonTabID
+        let others = placement.isSidebar
+            ? tabs.filter { $0.daemonTabID != selected }.flatMap(\.paneIDs) : []
+        let missing = (visible + others).lazy.filter { !self.requestedProgramIDs.contains($0) }
+        let batch = Array(missing.prefix(8))
+        if !batch.isEmpty { requestPaneInfo(batch) }
+    }
+
     /// `only` limits a fast progress poll to the panes that reported progress.
     /// The base poll skips them, so no pane is asked twice per turn.
     private func refreshPaneInfo(only: Set<String>? = nil) {
@@ -2035,6 +2062,13 @@ public final class TerminalWindowSession: NSObject {
             updateProgressPolling()
             return
         }
+        requestPaneInfo(paneIDs)
+    }
+
+    private func requestPaneInfo(_ paneIDs: [String]) {
+        // Mark attempts before dispatch so empty answers and failures cannot
+        // trigger an immediate retry loop. Regular polls still retry them.
+        if endpoint == .local { requestedProgramIDs.formUnion(paneIDs) }
         paneInfoInFlight = true
         let client = self.client
         controlQueue.async { [weak self] in
@@ -2122,6 +2156,7 @@ public final class TerminalWindowSession: NSObject {
             }
         }
         let live = Set(tabs.flatMap(\.paneIDs))
+        requestedProgramIDs.formIntersection(live)
         for paneID in paneInfo.keys where !live.contains(paneID) {
             paneInfo[paneID] = nil
             paneInfoAnswerID[paneID] = nil
@@ -2135,6 +2170,7 @@ public final class TerminalWindowSession: NSObject {
             if programChanged && placement != .hidden { refreshNavigation() }
             selectedWorkspaceView?.refreshHeaders()
         }
+        loadMissingPrograms()
     }
 
     private func performHeaderCommand(_ command: WorkspacePaneHeaderCommand) {
