@@ -224,6 +224,9 @@ public enum BrowserMemoryChecks {
         check("browser memory: reload rebuilds the web view", page.hasCreatedWebView)
 
         page.suspendForMemory()
+        page.setProfileSelection(.privatePane)
+        check("browser memory: switching profiles leaves the page suspended",
+              page.isSuspendedForMemory && !page.hasCreatedWebView)
         page.restoreAfterMemorySuspension()
         check("browser memory: restoring builds a web view again", page.hasCreatedWebView)
         check("browser memory: restoring clears the suspended flag", !page.isSuspendedForMemory)

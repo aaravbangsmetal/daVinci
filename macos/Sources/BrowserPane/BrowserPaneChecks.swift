@@ -18,6 +18,7 @@ public enum BrowserPaneChecks {
         restoreChecks(check)
         reloadPolicyChecks(check)
         navigationFailureChecks(check)
+        profileRetryChecks(check)
         reloadRetryChecks(check)
         reloadRetryVisibilityChecks(check)
         downloadDestinationChecks(check)
@@ -692,6 +693,25 @@ public enum BrowserPaneChecks {
             "browser retry: a localhost lookalike is not loopback",
             !BrowserAddress.isLoopback(URL(string: "https://localhost.example.com")!)
         )
+    }
+
+    private static func profileRetryChecks(_ check: (String, Bool) -> Void) {
+        let page = FakeBrowserPage()
+        let scheduler = FakeReloadScheduler()
+        let pane = BrowserPaneController(
+            page: page, openExternal: { _ in true }, reloadScheduler: scheduler
+        )
+        page.failLoads = true
+        _ = pane.load(URL(string: "http://localhost:3000")!)
+        pane.setProfileSelection(.shared)
+        check("browser profile: reselecting the same store keeps the retry",
+              pane.isRetrying && scheduler.activeCount == 1)
+
+        pane.setProfileSelection(.privatePane)
+        check("browser profile: changing stores cancels the retry",
+              !pane.isRetrying && scheduler.activeCount == 0)
+        scheduler.fireLast()
+        check("browser profile: the old timer cannot navigate the private pane", page.loads.count == 1)
     }
 
     private static func reloadRetryChecks(_ check: (String, Bool) -> Void) {
