@@ -9,6 +9,7 @@ enum McpChecks {
         routerChecks(check)
         layoutChecks(check)
         machineChecks(check)
+        browserProfileChecks(check)
         consentChecks(check)
     }
 
@@ -183,6 +184,143 @@ enum McpChecks {
             fields?.resultValue?["saved"]?.boolValue == true && savedText
         )
         _ = handle("machine.remove", .object(["host": .string("builder@mac.local:2222")]))
+    }
+
+    /// The handlers read `BrowserProfileAccess.store`. These checks replace it
+    /// with a store on a temporary file and a fake remover, so they never touch
+    /// the person's own profiles or WebKit's data.
+    private static func browserProfileChecks(_ check: (String, Bool) -> Void) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("davinci-agent-profiles-\(UUID().uuidString)", isDirectory: true)
+        let file = directory.appendingPathComponent(BrowserProfileStore.fileName)
+        let remover = FakeWebsiteDataRemover()
+        let previous = BrowserProfileAccess.store
+        BrowserProfileAccess.store = BrowserProfileStore(fileURL: file) { try await remover.remove($0) }
+        AgentConsentGate.shared.reset()
+        defer {
+            BrowserProfileAccess.store = previous
+            AgentConsentGate.shared.answerPrompt = nil
+            AgentConsentGate.shared.reset()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let empty = handle("browser.profile.list", .object([:]))?.resultValue
+        check("mcp: browser.profile.list starts empty", empty?["profiles"]?.arrayValue?.isEmpty == true)
+
+        let created = handle("browser.profile.create", .object(["name": .string(" Work ")]))?.resultValue
+        let id = created?["id"]?.stringValue ?? ""
+        check(
+            "mcp: browser.profile.create returns the id and the trimmed name",
+            UUID(uuidString: id) != nil && created?["name"]?.stringValue == "Work"
+        )
+        let listed = handle("browser.profile.list", .object([:]))?.resultValue?["profiles"]?.arrayValue
+        check(
+            "mcp: browser.profile.list shows the new profile",
+            listed?.count == 1 && listed?.first?["id"]?.stringValue == id && listed?.first?["name"]?.stringValue == "Work"
+        )
+        check(
+            "mcp: browser profiles are saved only in the store the checks injected",
+            FileManager.default.fileExists(atPath: file.path)
+        )
+
+        let renamed = handle("browser.profile.rename", .object(["id": .string(id), "name": .string("Job")]))?.resultValue
+        check(
+            "mcp: browser.profile.rename returns the id and the new name",
+            renamed?["id"]?.stringValue == id && renamed?["name"]?.stringValue == "Job"
+        )
+
+        let unknown = UUID().uuidString
+        let rejected: [(String, JSONValue, String)] = [
+            ("browser.profile.create", .object([:]), "invalid_params"),
+            ("browser.profile.create", .object(["name": .number(1)]), "invalid_params"),
+            ("browser.profile.create", .object(["name": .string("  ")]), "invalid_params"),
+            ("browser.profile.create", .object(["name": .string("job")]), "invalid_params"),
+            ("browser.profile.rename", .object(["id": .string("nope"), "name": .string("x")]), "invalid_params"),
+            ("browser.profile.rename", .object(["id": .string(id)]), "invalid_params"),
+            ("browser.profile.rename", .object(["id": .string(unknown), "name": .string("x")]), "not_found"),
+            ("browser.profile.remove", .object([:]), "invalid_params"),
+            ("browser.profile.remove", .object(["id": .string("nope")]), "invalid_params"),
+            ("browser.profile.remove", .object(["id": .string(unknown)]), "not_found"),
+        ]
+        check(
+            "mcp: browser profile methods answer invalid_params or not_found for bad input",
+            rejected.allSatisfy { method, params, code in handle(method, params)?.errorValue?.code == code }
+        )
+        check("mcp: a rejected browser profile call deletes no website data", remover.removed.isEmpty)
+
+        remover.refuses = true
+        let refused = handle("browser.profile.remove", .object(["id": .string(id)]))?.errorValue
+        check(
+            "mcp: a refused website data removal is internal and names no path",
+            refused?.code == "internal" && refused?.message.contains(directory.path) == false
+        )
+        let kept = handle("browser.profile.list", .object([:]))?.resultValue?["profiles"]?.arrayValue
+        check("mcp: a refused website data removal keeps the profile", kept?.count == 1)
+
+        remover.refuses = false
+        let removed = handle("browser.profile.remove", .object(["id": .string(id)]))?.resultValue
+        check(
+            "mcp: browser.profile.remove deletes the data and answers removed",
+            removed?["id"]?.stringValue == id && removed?["removed"]?.boolValue == true
+                && remover.removed.map(\.uuidString) == [id]
+        )
+        let after = handle("browser.profile.list", .object([:]))?.resultValue?["profiles"]?.arrayValue
+        check("mcp: a removed browser profile leaves the list", after?.isEmpty == true)
+
+        let corruptFile = directory.appendingPathComponent("corrupt.json")
+        try? Data("not json".utf8).write(to: corruptFile)
+        BrowserProfileAccess.store = BrowserProfileStore(fileURL: corruptFile) { try await remover.remove($0) }
+        let unreadable = handle("browser.profile.list", .object([:]))?.errorValue
+        check(
+            "mcp: an unreadable browser profile file is internal and names no path",
+            unreadable?.code == "internal" && unreadable?.message.contains(directory.path) == false
+        )
+
+        let consentStore = BrowserProfileStore(
+            fileURL: directory.appendingPathComponent("consent.json")
+        ) { try await remover.remove($0) }
+        BrowserProfileAccess.store = consentStore
+        let target = runMainTask { try? await consentStore.create(name: "Banking") } ?? nil
+        let context = AgentCallContext(clientKind: "mcp", agentName: "test-agent")
+        let box = PromptBox()
+        AgentConsentGate.shared.answerPrompt = { prompt in
+            box.prompts.append(prompt.message)
+            return box.answer
+        }
+        let removal: JSONValue = .object(["id": .string(target?.id.uuidString ?? "")])
+        let declined = runMainTask {
+            await AgentConsentGate.shared.refusal(method: "browser.profile.remove", params: removal, context: context)
+        }
+        var declinedOK = false
+        if case .some(.some(let error)) = declined {
+            declinedOK = error.code == "denied" && error.message == "needs_person"
+        }
+        check(
+            "consent: deleting a browser profile's website data names the profile and is refused when declined",
+            declinedOK && box.prompts.count == 1 && box.prompts[0].contains("Banking")
+        )
+        box.answer = true
+        let allowed = runMainTask {
+            await AgentConsentGate.shared.refusal(method: "browser.profile.remove", params: removal, context: context)
+        }
+        var allowedOK = false
+        if case .some(.none) = allowed { allowedOK = true }
+        check("consent: deleting a browser profile's website data runs when the person allows it", allowedOK)
+
+        let prompted = box.prompts.count
+        let unknownRemoval = runMainTask {
+            await AgentConsentGate.shared.refusal(
+                method: "browser.profile.remove",
+                params: .object(["id": .string(unknown)]),
+                context: context
+            )
+        }
+        var unknownOK = false
+        if case .some(.none) = unknownRemoval { unknownOK = true }
+        check(
+            "consent: removing an unknown browser profile prompts no one",
+            unknownOK && box.prompts.count == prompted
+        )
     }
 
     private static func consentChecks(_ check: (String, Bool) -> Void) {
