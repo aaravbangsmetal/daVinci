@@ -936,11 +936,12 @@ func checkSettingsRemoteHosts(
     }
     usleep(300_000)
 
-    // The sidebar row sits left of the detail area. Its text may be the row's
-    // own title or a static-text child, so match either.
+    // The sidebar row sits left of the detail area. SwiftUI buttons can
+    // expose their label in AXDescription rather than AXTitle or AXValue.
     let sidebarRight = windowFrame.minX + 250
     let candidates = descendants(settings).filter { element in
-        elementText(element) == "Remote Hosts"
+        (elementText(element) == "Remote Hosts"
+            || stringAttribute(element, kAXDescriptionAttribute) == "Remote Hosts")
             && (frame(element).map { $0.minX < sidebarRight && $0.width > 0 } ?? false)
     }
     guard let label = candidates.min(by: { a, b in
@@ -950,28 +951,46 @@ func checkSettingsRemoteHosts(
         return
     }
 
-    var pressable: AXUIElement? = label
-    for _ in 0..<4 {
-        guard let current = pressable else { break }
-        let currentRole = role(current)
-        if currentRole == kAXRowRole || currentRole == kAXCellRole
-            || currentRole == kAXButtonRole {
+    // The label may be a child of the button. Look for the advertised
+    // action rather than assuming an AX role is pressable.
+    var pressable: AXUIElement?
+    var current: AXUIElement? = label
+    for _ in 0..<5 {
+        guard let element = current, !CFEqual(element, settings) else { break }
+        var actions: CFArray?
+        if AXUIElementCopyActionNames(element, &actions) == .success,
+           (actions as? [String])?.contains(kAXPressAction as String) == true {
+            pressable = element
             break
         }
-        pressable = elementAttribute(current, kAXParentAttribute)
+        current = elementAttribute(element, kAXParentAttribute)
     }
 
     var pressed = false
     if let pressable {
         pressed = AXUIElementPerformAction(pressable, kAXPressAction as CFString) == .success
     }
-    if !pressed, allowClick, let target = frame(label) {
-        click(at: CGPoint(x: target.midX, y: target.midY))
-        pressed = true
-    }
-    guard pressed else {
-        report.fail("settings.remoteHosts", "the Remote Hosts row is not pressable")
-        return
+    if !pressed {
+        guard allowClick else {
+            if pressable == nil {
+                report.skip("settings.remoteHosts", "Remote Hosts exposes no AXPress; requires --click")
+            } else {
+                report.fail("settings.remoteHosts", "the Remote Hosts AXPress action failed")
+            }
+            return
+        }
+        guard let target = frame(label) else {
+            report.fail("settings.remoteHosts", "the Remote Hosts row has no frame")
+            return
+        }
+        let point = CGPoint(x: target.midX, y: target.midY)
+        guard let hit = hitTest(application, at: point),
+              let hitPID = processID(hit), hitPID == processID(application)
+        else {
+            report.fail("settings.remoteHosts", "the Remote Hosts click target is not this app")
+            return
+        }
+        click(at: point)
     }
 
     let showsEmpty = waitFor({
