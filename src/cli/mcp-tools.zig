@@ -267,6 +267,7 @@ fn dispatch(state: *Call, tool: []const u8) ![]u8 {
     if (std.mem.eql(u8, tool, "davinci_tab")) return toolTab(state);
     if (std.mem.eql(u8, tool, "davinci_window")) return toolWindow(state);
     if (std.mem.eql(u8, tool, "davinci_machine")) return toolMachine(state);
+    if (std.mem.eql(u8, tool, "davinci_profile")) return toolProfile(state);
     return state.fail("unknown_tool", "no such tool");
 }
 
@@ -1841,6 +1842,31 @@ fn toolMachine(state: *Call) ![]u8 {
     return state.appCall(method, params);
 }
 
+fn toolProfile(state: *Call) ![]u8 {
+    const op = state.stringArg("op") orelse return state.fail("invalid_params", "davinci_profile needs op");
+    if (std.mem.eql(u8, op, "list")) return state.appCall("browser.profile.list", "{}");
+    var map: std.json.ObjectMap = .empty;
+    defer map.deinit(state.env.allocator);
+    const method: []const u8 = if (std.mem.eql(u8, op, "create")) blk: {
+        const name = state.stringArg("name") orelse return state.fail("invalid_params", "profile create needs a name");
+        try map.put(state.env.allocator, "name", .{ .string = name });
+        break :blk "browser.profile.create";
+    } else if (std.mem.eql(u8, op, "rename")) blk: {
+        const id = state.stringArg("id") orelse return state.fail("invalid_params", "profile rename needs an id");
+        const name = state.stringArg("name") orelse return state.fail("invalid_params", "profile rename needs a name");
+        try map.put(state.env.allocator, "id", .{ .string = id });
+        try map.put(state.env.allocator, "name", .{ .string = name });
+        break :blk "browser.profile.rename";
+    } else if (std.mem.eql(u8, op, "remove")) blk: {
+        const id = state.stringArg("id") orelse return state.fail("invalid_params", "profile remove needs an id");
+        try map.put(state.env.allocator, "id", .{ .string = id });
+        break :blk "browser.profile.remove";
+    } else return state.fail("invalid_params", "op must be list, create, rename or remove");
+    const params = try std.json.Stringify.valueAlloc(state.env.allocator, std.json.Value{ .object = map }, .{});
+    defer state.env.allocator.free(params);
+    return state.appCall(method, params);
+}
+
 fn nowMs() u64 {
     var time: std.c.timespec = undefined;
     if (std.c.clock_gettime(.MONOTONIC, &time) != 0) return 0;
@@ -1915,6 +1941,7 @@ const tab_op_values = [_][]const u8{ "new", "close", "rename", "select", "move",
 const window_op_values = [_][]const u8{ "new", "close", "rename", "select", "list" };
 const machine_op_values = [_][]const u8{ "list", "add", "remove", "connect", "disconnect", "open" };
 const machine_kind_values = [_][]const u8{ "window", "tab", "pane" };
+const profile_op_values = [_][]const u8{ "list", "create", "rename", "remove" };
 const worktree_op_values = [_][]const u8{ "add", "list", "remove", "diff", "comment" };
 
 fn anyValue(a: std.mem.Allocator, description: []const u8) !std.json.Value {
@@ -2129,6 +2156,17 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
     }
     {
         var props = Props.init(a);
+        try props.add("op", try enumValue(a, "Operation", &profile_op_values), true);
+        try props.add("id", try typeValue(a, "string", "Browser profile ID"), false);
+        try props.add("name", try typeValue(a, "string", "Browser profile name"), false);
+        try list.append(a, .{
+            .name = "davinci_profile",
+            .description = "daVinci: browser profiles - list, create, rename or remove a named profile; remove deletes its website data",
+            .schema = try props.finish(),
+        });
+    }
+    {
+        var props = Props.init(a);
         if (catalog.agent_names.len != 0) {
             try props.add("agent", try enumValue(a, "Agent to start", catalog.agent_names), true);
         } else {
@@ -2279,12 +2317,13 @@ test "tools list has the documented tools and enum schemas" {
     defer parsed.deinit();
     const root = objectField(parsed.value).?;
     const tools = root.get("tools").?.array.items;
-    try testing.expectEqual(@as(usize, 18), tools.len);
+    try testing.expectEqual(@as(usize, 19), tools.len);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_settings\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_pane\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_tab\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_window\"") != null);
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_machine\"") != null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"davinci_profile\"") != null);
 }
 
 test "call without an app reports a readable error result" {
@@ -2391,6 +2430,59 @@ test "tab, window and machine tools route to the app endpoint" {
     try testing.expectEqualStrings("machine.open", fake.calls.items[5]);
     try testing.expect(std.mem.indexOf(u8, fake.params.items[5], "\"count\":2") != null);
     try testing.expectEqualStrings("session.rename", fake.calls.items[11]);
+}
+
+test "davinci_profile sends each op to its browser profile method" {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "browser.profile.list", .reply = .{ .result = "{\"profiles\":[]}" } },
+        .{ .method = "browser.profile.create", .reply = .{ .result = "{\"id\":\"" ++ id ++ "\",\"name\":\"work\"}" } },
+        .{ .method = "browser.profile.rename", .reply = .{ .result = "{\"id\":\"" ++ id ++ "\",\"name\":\"play\"}" } },
+        .{ .method = "browser.profile.remove", .reply = .{ .result = "{\"id\":\"" ++ id ++ "\",\"removed\":true}" } },
+    };
+    var fake = app_endpoint.FakeApp.init(testing.allocator, &steps);
+    defer fake.deinit();
+    var conn = try app_endpoint.init(testing.allocator, fake.stream(), .mcp, null, null);
+    defer conn.deinit();
+    const env: Env = .{ .allocator = testing.allocator, .io = testing.io, .app = &conn };
+
+    const calls = [_]struct { arguments: []const u8, params: []const u8 }{
+        .{ .arguments = "{\"op\":\"list\"}", .params = "{}" },
+        .{ .arguments = "{\"op\":\"create\",\"name\":\"work\"}", .params = "{\"name\":\"work\"}" },
+        .{
+            .arguments = "{\"op\":\"rename\",\"id\":\"" ++ id ++ "\",\"name\":\"play\"}",
+            .params = "{\"id\":\"" ++ id ++ "\",\"name\":\"play\"}",
+        },
+        .{ .arguments = "{\"op\":\"remove\",\"id\":\"" ++ id ++ "\"}", .params = "{\"id\":\"" ++ id ++ "\"}" },
+    };
+    for (calls, 0..) |entry, index| {
+        const result = call(env, "davinci_profile", entry.arguments);
+        defer testing.allocator.free(result.json);
+        try testing.expect(!result.is_error);
+        try testing.expectEqualStrings(entry.params, fake.params.items[index]);
+    }
+    try testing.expectEqual(steps.len, fake.calls.items.len);
+    try testing.expectEqualStrings("browser.profile.list", fake.calls.items[0]);
+    try testing.expectEqualStrings("browser.profile.create", fake.calls.items[1]);
+    try testing.expectEqualStrings("browser.profile.rename", fake.calls.items[2]);
+    try testing.expectEqualStrings("browser.profile.remove", fake.calls.items[3]);
+}
+
+test "davinci_profile rejects a missing op, field or unknown op before calling the app" {
+    const cases = [_][]const u8{
+        "{}",
+        "{\"op\":\"create\"}",
+        "{\"op\":\"rename\",\"name\":\"work\"}",
+        "{\"op\":\"rename\",\"id\":\"x\"}",
+        "{\"op\":\"remove\"}",
+        "{\"op\":\"wipe\"}",
+    };
+    for (cases) |arguments| {
+        const result = call(.{ .allocator = testing.allocator, .io = testing.io }, "davinci_profile", arguments);
+        defer testing.allocator.free(result.json);
+        try testing.expect(result.is_error);
+        try testing.expect(std.mem.indexOf(u8, result.json, "invalid_params") != null);
+    }
 }
 
 test "mcp denied person_only has a clear message" {

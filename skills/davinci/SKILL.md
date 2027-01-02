@@ -198,6 +198,7 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 timeout
 | `davinci_tab` | daVinci: tabs and sessions - new, close, rename, select, move or list sessions |
 | `davinci_window` | daVinci: windows - new, close, rename, select or list windows |
 | `davinci_machine` | daVinci: machines and SSH - list, add or remove an SSH host, connect, disconnect or open a pane or window |
+| `davinci_profile` | daVinci: browser profiles - list, create, rename or remove a named profile; remove deletes its website data |
 | `davinci_agent_spawn` | daVinci: start an agent in a new pane, optionally in a new git worktree |
 | `davinci_agent_message` | daVinci: type a message to another agent in a pane and optionally return its reply |
 | `davinci_agents` | daVinci: the agents running in panes |

@@ -10,6 +10,7 @@ enum AgentParityChecks {
     static func run(_ check: (String, Bool) -> Void) {
         catalogChecks(check)
         paneKindChecks(check)
+        browserProfileChecks(check)
         mcpChecks(check)
         AgentFocusEventBridge.shared.stop()
         AppEndpoint.stop()
@@ -129,6 +130,18 @@ enum AgentParityChecks {
         )
     }
 
+    // MARK: - browser profiles
+
+    /// D105: named browser profiles are reachable by an agent, through the app
+    /// endpoint here and `davinci_profile` in MCP below.
+    private static func browserProfileChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "agent parity: browser profiles have list, create, rename and remove methods",
+            ["browser.profile.list", "browser.profile.create", "browser.profile.rename", "browser.profile.remove"]
+                .allSatisfy { AgentRouter.shared.handles($0) }
+        )
+    }
+
     // MARK: - MCP
 
     private static func mcpChecks(_ check: (String, Bool) -> Void) {
@@ -200,7 +213,7 @@ enum AgentParityChecks {
             "davinci_pane", "davinci_send", "davinci_read", "davinci_wait",
             "davinci_open", "davinci_agent_spawn", "davinci_agent_message",
             "davinci_agents", "davinci_worktree", "davinci_find", "davinci_image",
-            "davinci_tab", "davinci_window", "davinci_machine",
+            "davinci_tab", "davinci_window", "davinci_machine", "davinci_profile",
         ]
         let toolNames = Set(tools.keys)
         check(
@@ -236,6 +249,11 @@ enum AgentParityChecks {
         check(
             "agent parity: davinci_machine exposes list, add, remove, connect, disconnect and open",
             Set(["list", "add", "remove", "connect", "disconnect", "open"]).isSubset(of: machineOps)
+        )
+        let profileOps = enumValues(tool: "davinci_profile", property: "op", tools: tools)
+        check(
+            "agent parity: davinci_profile exposes list, create, rename and remove",
+            Set(["list", "create", "rename", "remove"]).isSubset(of: profileOps)
         )
 
         let actionEnum = enumValues(tool: "davinci_do", property: "action", tools: tools)
