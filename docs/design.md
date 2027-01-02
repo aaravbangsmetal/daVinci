@@ -1715,7 +1715,7 @@ or the empty pane paper while the first frame arrives.
     style group with a footnote. The card also carries Tint with theme
     (`window.tintWithTheme`): on, the chrome derives from the terminal palette;
     off, the neutral system grouped tones and the untinted sidebar material.
-    The Toolbar card sets layout and visibility (`tabs.placement`).
+    The Sidebar card offers Left, Right and None (`tabs.placement`).
     Under it, the Panes card has Pane spacing (Comfortable, Compact;
     `pane.spacing`, one gap value), Pane header controls (`pane.headerControls`)
     and Dim inactive panes (`pane.dimInactive`), then a Customize panes
@@ -2085,23 +2085,18 @@ captions and pane rows are 32 pt high, with 10 pt selection insets measured
 from the window edge and the nearest pane. The program icon column is
 22 pt wide. A hovered pane offers Close Pane at the trailing edge.
 Hiding the sidebar leaves a window-local disclosure beside the traffic
-lights and preserves the configured edge. The Hidden placement reserves
+lights and preserves the configured edge. The None setting reserves
 no space.
 
-Top and bottom navigation reserve at least 44 pt. The strip shares its
-inner margin with the pane gutter. One horizontally scrolling tray holds
-tabs up to 240 pt wide without vertical dividers. Navigation actions use
-28 pt circular targets with 2 pt separation in the sidebar and 6 pt in the
-strip. All four placements use the system sidebar material under a window
+Both sidebar positions use the system sidebar material under a window
 tint of 94% in dark mode and 80% in light mode. Reduce Transparency uses
-opaque paper. Placement is configured in Settings. The session picker
-leaves placement unchanged. Sidebar labels use regular weight with 8 pt
+opaque paper. Placement is configured in Settings. Sidebar labels use regular weight with 8 pt
 between the icon column and the label.
 
 Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a
 secondary, middle-truncated directory. Native glass indicates focus where
-available. The session picker uses the command palette search control.
+available.
 The host filter uses monochrome system checkboxes. Hover and selection
 use the palette’s semantic fills.
 

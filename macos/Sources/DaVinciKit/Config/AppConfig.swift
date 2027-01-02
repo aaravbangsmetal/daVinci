@@ -2,7 +2,7 @@ import AppKit
 import TerminalView
 
 public enum TabPlacement: String, CaseIterable, Sendable {
-    case hidden, sidebar, right, top, bottom
+    case hidden, sidebar, right
 
     var isSidebar: Bool { self == .sidebar || self == .right }
 }

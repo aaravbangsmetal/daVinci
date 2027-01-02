@@ -53,7 +53,7 @@ an older file without them still loads:
 | `pane.dimInactive` | `true` / `false` | `true` | dim unfocused panes while two or more are visible |
 | `pane.dimAmount` | `0`–`0.6` | `0.2` | how far an unfocused pane recedes |
 | `pane.material` | `"glass"` / `"paper"` | `"glass"` | draw pane paper over the window material, or opaque |
-| `tabs.placement` | `"hidden"` / `"sidebar"` / `"right"` / `"top"` / `"bottom"` | `"hidden"` | place session navigation beside, above or below panes |
+| `tabs.placement` | `"hidden"` / `"sidebar"` / `"right"` | `"hidden"` | show the left or right sidebar, or hide it |
 | `pane.headerControls` | `"focused"` / `"always"` | `"focused"` | show pane controls on the focused pane and hover, or always |
 | `pane.spacing` | `"comfortable"` / `"compact"` | `"comfortable"` | the one gap around and between pane cards |
 | `window.tintWithTheme` | `true` / `false` | `true` | tint the chrome with the terminal palette background, or use neutral system tones |

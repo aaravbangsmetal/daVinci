@@ -7,7 +7,6 @@ import SwiftUI
 struct InterfacePane: View {
     @ObservedObject var model: SettingsModel
     var query = ""
-    @State private var lastLayout: TabPlacement = .top
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -82,35 +81,19 @@ struct InterfacePane: View {
             }
 
             if filter.shows(.tabPlacement) {
-                SettingsSection("Toolbar") {
-                    SettingsControlRow(title: "Toolbar layout") {
-                        SettingsIconSegmented(
-                            selection: Binding(
-                                get: { model.tabPlacement },
-                                set: { model.tabPlacement = $0; model.commitTabPlacement() }
-                            ),
-                            options: [
-                                .init(value: .top, title: "Above", symbol: "rectangle.topthird.inset.filled"),
-                                .init(value: .sidebar, title: "Left", symbol: "sidebar.left"),
-                                .init(value: .right, title: "Right", symbol: "sidebar.right"),
-                                .init(value: .bottom, title: "Below", symbol: "rectangle.bottomthird.inset.filled")
-                            ]
-                        )
-                        .fixedSize()
-                        .padding(.vertical, -DesignTokens.Settings.Segmented.rowCompensation)
-                        .accessibilityLabel("Toolbar layout")
-                    }
-                    SettingsControlRow(title: "Show toolbar") {
-                        Toggle("Show toolbar", isOn: Binding(
-                            get: { model.tabPlacement != .hidden },
-                            set: { visible in
-                                if !visible { lastLayout = model.tabPlacement }
-                                model.tabPlacement = visible ? lastLayout : .hidden
-                                model.commitTabPlacement()
-                            }
-                        ))
-                        .toggleStyle(.switch)
+                SettingsSection("Sidebar") {
+                    SettingsControlRow(title: "Position") {
+                        Picker("Sidebar position", selection: Binding(
+                            get: { model.tabPlacement },
+                            set: { model.tabPlacement = $0; model.commitTabPlacement() }
+                        )) {
+                            Text("Left").tag(TabPlacement.sidebar)
+                            Text("Right").tag(TabPlacement.right)
+                            Text("None").tag(TabPlacement.hidden)
+                        }
                         .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
                     }
                 }
             }

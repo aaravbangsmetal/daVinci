@@ -614,15 +614,9 @@ enum DesignRenderChecks {
             case .hidden: navigation.isHidden && area == bounds
             case .right: area.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar
             case .sidebar: area.minX == DesignTokens.Size.navigationSidebar
-            case .top: area.maxY == bounds.maxY - DesignTokens.Height.navigationStrip
-            case .bottom: area.minY == DesignTokens.Height.navigationStrip
             }
             report("workspace navigation \(placement)", valid ? [] : ["Incorrect pane area"])
         }
-        let buttons = NSRect(x: 12, y: bounds.maxY - 33, width: 64, height: 14)
-        let content = navigation.arrange(in: bounds, placement: .top, buttons: buttons)
-        report("toolbar shares the traffic light centre", navigation.frame.midY == buttons.midY
-            && navigation.frame.minY == content.maxY ? [] : ["Title bar overlap"])
         for gap in [DesignTokens.Space.paneGapCompact, DesignTokens.Space.paneGap] {
             let left = navigation.arrange(in: bounds, placement: .sidebar, paneGap: gap)
             report("left sidebar covers gutter \(gap)", navigation.frame.maxX == left.minX + gap
@@ -630,12 +624,6 @@ enum DesignRenderChecks {
             let right = navigation.arrange(in: bounds, placement: .right, paneGap: gap)
             report("right sidebar covers gutter \(gap)", navigation.frame.minX == right.maxX - gap
                 && right.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
-            let top = navigation.arrange(in: bounds, placement: .top, buttons: buttons, paneGap: gap)
-            report("top strip shares pane gutter \(gap)", top.maxY - gap == navigation.frame.minY
-                && navigation.frame.midY == buttons.midY ? [] : ["Unequal tab clearance"])
-            let bottom = navigation.arrange(in: bounds, placement: .bottom, paneGap: gap)
-            report("bottom strip shares pane gutter \(gap)", bottom.minY + gap == navigation.frame.maxY
-                ? [] : ["Unequal tab clearance"])
         }
         let panel = surface(
             NSRect(x: 0, y: 0, width: DesignTokens.Size.navigationSidebar, height: bounds.height),

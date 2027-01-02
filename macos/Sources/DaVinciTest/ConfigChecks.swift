@@ -288,6 +288,12 @@ enum ConfigChecks {
 
     private static func interfaceSettingChecks(_ check: (String, Bool) -> Void) {
         let defaults = AppConfig.default
+        for old in ["top", "bottom"] {
+            let text = "tabs.placement = \"\(old)\"\npane.dimInactive = false\n"
+            let config = try? ConfigLoader.parse(Data(text.utf8))
+            check("config: retired \(old) keeps other settings",
+                  config?.tabPlacement == .hidden && config?.paneDimInactive == false)
+        }
         check(
             "config: rejects unsupported tab placement",
             parseError("tabs.placement = \"floating\"\n")?.line == 1
@@ -310,7 +316,7 @@ enum ConfigChecks {
         let parsed = """
         pane.dimInactive = false
         pane.material = "paper"
-        tabs.placement = "bottom"
+        tabs.placement = "right"
         pane.headerControls = "always"
         pane.spacing = "compact"
         pane.dimAmount = 0.4
@@ -327,7 +333,7 @@ enum ConfigChecks {
                 !config.paneDimInactive
                     && config.paneMaterial == .paper
                     && !config.paneTranslucent
-                    && config.tabPlacement == .bottom
+                    && config.tabPlacement == .right
                     && config.paneHeaderControls == .always
                     && config.paneSpacing == .compact
                     && config.paneDimAmount == 0.4

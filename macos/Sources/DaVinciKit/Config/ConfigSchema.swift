@@ -556,7 +556,7 @@ public enum ConfigSchema {
                 "tabs.placement",
                 defaults.tabPlacement.rawValue,
                 TabPlacement.allCases.map(\.rawValue),
-                "Place navigation on the left (sidebar), right, top or bottom, or hide it."
+                "Show the sidebar on the left (sidebar) or right, or hide it."
             ) { $0.tabPlacement.rawValue } apply: { config, value in
                 if let placement = TabPlacement(rawValue: value) { config.tabPlacement = placement }
             }

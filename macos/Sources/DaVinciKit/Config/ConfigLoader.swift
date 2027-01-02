@@ -96,7 +96,7 @@ public enum ConfigLoader {
     # pane.translucent line is still read: true means glass, false means paper.
     # pane.material = "glass"
 
-    # Session navigation: "hidden" (default), "sidebar" (left), "right", "top" or "bottom".
+    # Session navigation: "hidden" (default), "sidebar" (left) or "right".
     # tabs.placement = "hidden"
 
     # Show the pane header controls on the focused pane and on hover
@@ -337,6 +337,11 @@ public enum ConfigLoader {
             if key.split(separator: ".").first == "ask" {
                 // Ask daVinci was removed for now (D104). Old files may still
                 // hold its keys; ignore them so the rest of the file loads.
+                continue
+            }
+            // Retired strip placements must not invalidate the rest of a saved file.
+            if key == "tabs.placement", ["top", "bottom"].contains(try stringValue(value, key: key, line: lineNumber)) {
+                config.tabPlacement = .hidden
                 continue
             }
             if key == "pane.translucent" {

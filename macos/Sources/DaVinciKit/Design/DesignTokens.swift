@@ -308,7 +308,6 @@ public enum DesignTokens {
         /// buttons set the row centre, and the header is twice that centre
         /// until AppKit reports a different frame.
         public static let paneHeader: CGFloat = 40
-        public static let navigationStrip: CGFloat = paneHeader + Space.xs
         /// A pane header control's square box. The four controls plus their
         /// spacing fit the minimum pane width.
         public static let paneControl: CGFloat = 22
@@ -337,7 +336,7 @@ public enum DesignTokens {
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
         public static let navigationSidebar: CGFloat = 230
-        public static let navigationTab: CGFloat = 240
+        public static let navigationFilterMaxHeight: CGFloat = 240
         /// The Settings window's content size in points, measured from the
         /// native Settings frame at 2×.
         public static let settingsWindow = NSSize(width: 899, height: 739)

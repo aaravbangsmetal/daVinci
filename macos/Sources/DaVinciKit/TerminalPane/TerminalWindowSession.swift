@@ -375,7 +375,6 @@ public final class TerminalWindowSession: NSObject {
             case .local: (NSApp.delegate as? AppDelegate)?.perform(.showMainWindow)
             case .commands: (NSApp.delegate as? AppDelegate)?.perform(.finder)
             case .connect(let host): (NSApp.delegate as? AppDelegate)?.connectFromSidebar(host, in: window)
-            case .hosts: (NSApp.delegate as? AppDelegate)?.perform(.settingsRemoteHosts)
             case .select(let id):
                 if let index = tabs.firstIndex(where: { $0.daemonTabID == id }) {
                     selectTab(at: index)
@@ -476,7 +475,6 @@ public final class TerminalWindowSession: NSObject {
         guard next != placement else { return }
         sidebarHidden = false
         placement = next
-        window?.toolbarStyle = next == .top ? .unifiedCompact : .unified
         reloadNavigationHosts()
         updateWindowChromeLayout()
     }
@@ -492,7 +490,7 @@ public final class TerminalWindowSession: NSObject {
                 ?? tab.paneIDs
             return NavigationSession(
                 id: tab.daemonTabID, name: name,
-                panes: placement.isSidebar || tab.daemonTabID == selected ? ordered.map { id in
+                panes: ordered.map { id in
                     NavigationSession.Program(
                         id: id, name: agentProgramName(paneID: id) ?? "Terminal",
                         executable: endpoint == .local ? paneInfo[id]?.executable : nil,
@@ -501,7 +499,7 @@ public final class TerminalWindowSession: NSObject {
                         },
                         processName: paneInfo[id]?.name
                     )
-                } : []
+                }
             )
         }
         let remote: MachineHost?
@@ -520,7 +518,7 @@ public final class TerminalWindowSession: NSObject {
         let buttons = chrome?.buttonsFrame(in: containerView)
         navigation.update(.init(
             placement: placement, sessions: rows, selected: selected, focused: selectedPaneID,
-            clearance: placement == .top || placement == .sidebar ? buttons?.maxX ?? 0 : 0,
+            clearance: placement == .sidebar ? buttons?.maxX ?? 0 : 0,
             headerHeight: WorkspaceNavigation.headerHeight(in: containerView.bounds, buttons: buttons),
             hosts: hosts.filter { $0 != remote }, remote: remote, connections: connections
         ))
@@ -534,7 +532,7 @@ public final class TerminalWindowSession: NSObject {
     }
 
     private func headerButtons(in view: NSView) -> NSRect? {
-        if placement == .top || (placement == .sidebar && !sidebarHidden) { return nil }
+        if placement == .sidebar && !sidebarHidden { return nil }
         guard var buttons = chrome?.buttonsFrame(in: view) else { return nil }
         if sidebarHidden {
             buttons.size.width += DesignTokens.Space.m + DesignTokens.Height.row
@@ -545,7 +543,7 @@ public final class TerminalWindowSession: NSObject {
     private func updateWindowChromeLayout() {
         let buttons = chrome?.buttonsFrame(in: containerView)
         var area = navigation.arrange(
-            in: containerView.bounds, placement: sidebarHidden ? .hidden : placement, buttons: buttons,
+            in: containerView.bounds, placement: sidebarHidden ? .hidden : placement,
             paneGap: config?.paneSpacing.gap ?? DesignTokens.Space.paneGap
         )
         sidebarRestore.isHidden = !sidebarHidden
