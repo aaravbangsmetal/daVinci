@@ -103,6 +103,11 @@ P17.8 has two halves. The automated half runs on one Mac and is part of
   must reconnect, reach READY with the expected screen, and leave no input
   frame on the next connection. The seed is fixed so a failure is repeatable.
 
+The supplemental `tests/remote/reconnect` run uses the real daemon, PTY
+and bridge on one Mac. It stops only the bridge, advances the pane from a
+second viewer, then checks that the original client recovers the same pane
+and that offline input is dropped. A local shim replaces the SSH executable.
+
 The second half needs two Macs and a separate account because it proves the
 unscriptable part: SSH, GUI login, sleep and a network change.
 
