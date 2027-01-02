@@ -597,21 +597,25 @@ public final class ConnectionToast: NSObject {
         )
         vertical.isActive = true
         verticalConstraint = vertical
+        // Follow the pane area when the sidebar changes sides or hides.
+        // Keep the toast above the workspace so its controls stay clickable.
+        let panes = AgentWindowRegistry.shared.session(for: window)?.contentView
+        let anchor = panes?.superview === content ? (panes ?? content) : content
         var horizontal: [NSLayoutConstraint] = []
         switch position.horizontal {
         case .leading:
             horizontal.append(
                 glass.leadingAnchor.constraint(
-                    equalTo: content.safeAreaLayoutGuide.leadingAnchor,
+                    equalTo: anchor.safeAreaLayoutGuide.leadingAnchor,
                     constant: DesignTokens.Space.l
                 )
             )
         case .centre:
-            horizontal.append(glass.centerXAnchor.constraint(equalTo: content.centerXAnchor))
+            horizontal.append(glass.centerXAnchor.constraint(equalTo: anchor.centerXAnchor))
         case .trailing:
             horizontal.append(
                 glass.trailingAnchor.constraint(
-                    equalTo: content.safeAreaLayoutGuide.trailingAnchor,
+                    equalTo: anchor.safeAreaLayoutGuide.trailingAnchor,
                     constant: -DesignTokens.Space.l
                 )
             )
@@ -620,7 +624,7 @@ public final class ConnectionToast: NSObject {
             horizontal + [
                 glass.widthAnchor.constraint(lessThanOrEqualToConstant: DesignTokens.Toast.maxWidth),
                 glass.widthAnchor.constraint(
-                    lessThanOrEqualTo: content.safeAreaLayoutGuide.widthAnchor,
+                    lessThanOrEqualTo: anchor.safeAreaLayoutGuide.widthAnchor,
                     constant: -DesignTokens.Space.l * 2
                 ),
             ]
