@@ -160,6 +160,72 @@ enum TerminalUXChecks {
             "terminal ux: retained rows stay bounded",
             bounded.lines.map(\.id) == [LineID(2), LineID(3)]
         )
+
+        // Editing the last viewport of a full retained cache should leave
+        // selection anchors and every older row intact.
+        let history = (0..<20_000).map { line(UInt64($0), "row \($0)") }
+        let start = history.count - 40
+        var viewport = Array(history[start...])
+        var large = TerminalRetainedContent(lines: history)
+        check(
+            "terminal ux: unchanged viewport is not a retained content change",
+            !large.merge(viewport)
+        )
+        viewport[39] = line(19_999, "edited")
+        let changed = large.merge(viewport)
+        check(
+            "terminal ux: stable viewport updates only its changed rows",
+            changed
+                && large.lines.count == history.count
+                && large.lines[..<start].elementsEqual(history[..<start])
+                && large.lines[start...].elementsEqual(viewport)
+        )
+        check("terminal ux: repeating the edited viewport is unchanged", !large.merge(viewport))
+
+        // An edit to a shared cache must leave the older snapshot intact.
+        let snapshot = large
+        viewport[0] = line(UInt64(start), "first visible row")
+        check(
+            "terminal ux: editing the first visible row preserves a shared snapshot",
+            large.merge(viewport) && large.lines[start] == viewport[0]
+                && snapshot.lines[start] == history[start]
+        )
+
+        // Matching endpoints do not prove that the whole viewport is stable.
+        var shifted = TerminalRetainedContent(lines: [
+            line(1, "a"), line(2, "b"), line(3, "c"), line(4, "d"),
+        ])
+        let moved = [line(1, "a"), line(2, "b"), line(5, "e"), line(4, "d")]
+        check(
+            "terminal ux: an interior ID change preserves displaced history",
+            shifted.merge(moved) && shifted.lines == moved + [line(3, "c")]
+        )
+
+        // A suffix match alone is not sufficient if an older row repeats an
+        // incoming ID. Preserve the pre-existing first-anchor merge rule.
+        var duplicates = TerminalRetainedContent(
+            lines: [line(1, "first"), line(2, "middle"), line(1, "last")]
+        )
+        let mergedDuplicate = duplicates.merge([line(1, "updated")])
+        check(
+            "terminal ux: duplicate IDs retain first-anchor merge semantics",
+            mergedDuplicate && duplicates.lines == [line(1, "updated"), line(2, "middle")]
+        )
+        // Also cover duplicate IDs introduced after construction.
+        var repeated = TerminalRetainedContent(lines: [line(1, "before")])
+        _ = repeated.merge([line(1, "first"), line(2, "middle"), line(1, "last")])
+        _ = repeated.merge([line(1, "updated")])
+        check(
+            "terminal ux: incoming repeated IDs disable the suffix fast path",
+            repeated.lines == [line(1, "updated"), line(2, "middle")]
+        )
+        repeated.removeAll()
+        check(
+            "terminal ux: clearing retained rows resets the merge",
+            repeated.merge([line(9, "fresh")])
+                && !repeated.merge([line(9, "fresh")])
+                && repeated.lines == [line(9, "fresh")]
+        )
     }
 
     private static func copyChecks(_ check: (String, Bool) -> Void) {
