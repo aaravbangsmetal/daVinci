@@ -3,6 +3,7 @@ const protocol = @import("protocol");
 const core = @import("client.zig");
 const abi = @import("abi.zig");
 const attach = @import("attach.zig");
+const platform = @import("platform.zig");
 const test_support = @import("test-support.zig");
 
 const testing = std.testing;
@@ -517,6 +518,7 @@ test "remote diagnostic preserves higher priority kind over trailing stderr and 
 }
 
 test "fake ssh stderr propagates all failure classes through Client" {
+    if (!platform.has_ssh_process) return error.SkipZigTest;
     const Case = struct {
         stderr: []const u8,
         expected_kind: abi.RemoteDiagnosticKind,

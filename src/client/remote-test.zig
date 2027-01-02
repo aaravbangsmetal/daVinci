@@ -8,6 +8,7 @@ const c = std.c;
 const abi = @import("abi.zig");
 const attach = @import("attach.zig");
 const client_mod = @import("client.zig");
+const platform = @import("platform.zig");
 const protocol = @import("protocol");
 const test_support = @import("test-support.zig");
 const testing = std.testing;
@@ -35,6 +36,7 @@ fn writeFile(dir: std.Io.Dir, name: []const u8, contents: []const u8, mode: c.mo
 }
 
 test "a remote SSH child carries the stream through attach and render" {
+    if (!platform.has_ssh_process) return error.SkipZigTest;
     const allocator = testing.allocator;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -118,7 +120,18 @@ test "remote connect rejects hostile input before a process starts" {
     try testing.expectError(error.InvalidArgument, client.connectRemote("host/path", null));
 }
 
+test "remote connect is unavailable without an ssh process" {
+    if (platform.has_ssh_process) return error.SkipZigTest;
+    const client = try client_mod.Client.init(testing.allocator, null);
+    defer client.deinit();
+
+    try testing.expectError(error.Unavailable, client.connectRemote("guest@example.test", null));
+    try testing.expect(client.connection == null);
+    try testing.expectError(error.InvalidArgument, client.connectRemote("-oProxyCommand=id", null));
+}
+
 test "a remote engine mismatch is reported without ending the session" {
+    if (!platform.has_ssh_process) return error.SkipZigTest;
     const allocator = testing.allocator;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
