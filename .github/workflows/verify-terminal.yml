@@ -1,0 +1,82 @@
+name: Verify terminal changes on macOS
+on:
+  push:
+    branches: [ci/verify-terminal-prs]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'rishil0208/daVinci'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: base
+            revision: 506ca09dee57d00548e9df1d9bc40608145ea184
+          - name: attach
+            revision: 5fd527b9bcfc4d0f52c9d242620dfb77e121b362
+          - name: retained
+            revision: 290256a4ace323c9b90822def999b50fb38afd85
+          - name: find
+            revision: 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # Must match .zig-version. The hash is the one ziglang.org publishes in
+      # https://ziglang.org/download/index.json for this tarball.
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+      # D34: fail if the app links an SDK older than 26. The macOS 26 runner
+      # ships one, so a green job proves the design targets the system glass.
+      DAVINCI_REQUIRE_SDK26: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ matrix.revision }}
+
+      - name: Report toolchain
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version
+          swift --version
+
+      - name: Install Zig
+        run: |
+          set -eu
+          if [ "$(cat .zig-version)" != "$ZIG_VERSION" ]; then
+            echo "::error::.zig-version is $(cat .zig-version) but the workflow installs $ZIG_VERSION"
+            exit 1
+          fi
+          name="zig-aarch64-macos-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --retry 3 --output "$archive" \
+            "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  $archive" | shasum -a 256 --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+          echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig" >> "$GITHUB_ENV"
+
+      - name: Compare retained merges
+        if: matrix.name == 'retained'
+        run: tests/bench/retained/run 506ca09dee57d00548e9df1d9bc40608145ea184
+
+      - name: Compare Find
+        if: matrix.name == 'find'
+        run: tests/bench/find/run 506ca09dee57d00548e9df1d9bc40608145ea184
+
+      - name: Run repository checks
+        if: always()
+        run: scripts/check
+
+      - name: Run full app checks
+        if: always() && matrix.name != 'attach'
+        run: |
+          set -eu
+          (cd macos && swift build --product davinci-app-test)
+          macos/.build/debug/davinci-app-test
