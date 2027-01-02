@@ -648,13 +648,16 @@ public enum BrowserPaneChecks {
         check("browser restore: private address is gone",
               pane.snapshotState().url == nil && !pane.view.state.hasAddress)
 
-        _ = pane.load(url)
+        // WebKit need not preserve a fragment on about:blank. Use two distinct
+        // loopback addresses; every check runs before either load can finish.
+        let previous = URL(string: "http://127.0.0.1:9/previous")!
+        _ = pane.load(previous)
         var observed: [URL] = []
         pane.onURLChange = { if let url = $0 { observed.append(url) } }
-        let destination = URL(string: "about:blank#saved")!
+        let destination = URL(string: "http://127.0.0.1:9/saved")!
         pane.restore(BrowserPaneState(url: destination, profileSelection: .privatePane))
         check("browser restore: only the saved address is published",
-              observed.last == destination && !observed.contains(url))
+              observed.last == destination && !observed.contains(previous))
 
         pane.setProfileSelection(.shared)
         check("browser profile: ordinary switches retain the destination", pane.currentURL == destination)
