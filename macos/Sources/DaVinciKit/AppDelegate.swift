@@ -11,7 +11,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var window: NSWindow?
     private var settingsWindowController: SettingsWindowController?
     private var aboutWindowController: AboutWindowController?
-    private var configStore: ConfigStore?
+    var configStore: ConfigStore?
     private var themeStore: ThemeStore?
     private var themeController: SystemThemeController?
     private var hideDelegate: WindowHideDelegate?
@@ -30,7 +30,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     private var extraSessions: [ObjectIdentifier: TerminalWindowSession] = [:]
     private var extraHideDelegates: [ObjectIdentifier: WindowHideDelegate] = [:]
     private var restoration: WindowRestorationController?
-    private var firstRunGate = FirstRunGate()
     private let configWrite = ConfigWriteService()
     private let launchAgentQueue = DispatchQueue(label: "davinci.launch-agent")
 
@@ -107,8 +106,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return self.extraSessions[ObjectIdentifier(candidate)]
         }
         machines.makeLocalWindow = { [weak self] in self?.openWindow() }
+        machines.openSettings = { [weak self] section in self?.showSettings(section: section) }
         machines.shortcuts = configStore?.config.shortcuts ?? .defaults
         self.machines = machines
+        AgentWindowRegistry.shared.machineController = { [weak machines] in machines }
 
         let container = NSView(frame: window.contentLayoutRect)
         if let session = try? TerminalWindowSession() {
@@ -119,14 +120,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             }
             terminalSession = session
             if !quitsAfterLaunch {
-                if firstRunGate.isFirstRun {
-                    session.showFirstRun { [weak self, weak session] in
-                        self?.firstRunGate.complete()
-                        session?.start()
-                    }
-                } else {
-                    session.start()
-                }
+                session.start()
             }
         } else {
             let overlay = TerminalStatusOverlay()
@@ -148,9 +142,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         restoration.restore()
         self.restoration = restoration
 
-        // A first run always shows its welcome; otherwise the user may start
-        // with sessions running and no window until File > New Window.
-        let showsWindow = quitsAfterLaunch || firstRunGate.isFirstRun
+        let showsWindow = quitsAfterLaunch
             || (configStore?.config.showWindowOnLaunch ?? true)
         if showsWindow {
             window.makeKeyAndOrderFront(nil)
@@ -162,13 +154,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.activate()
         }
         if !quitsAfterLaunch {
-            // The welcome keeps focus so Return starts the shell rather than
-            // typing into a terminal that is not connected yet.
-            if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-                window.makeFirstResponder(firstRun)
-            } else {
-                window.makeFirstResponder(terminalSession?.paneView)
-            }
+            window.makeFirstResponder(terminalSession?.paneView)
             terminalSession?.paneView.refresh()
         }
 
@@ -348,12 +334,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         )
     }
 
-    private func perform(_ command: MenuCommand) {
+    func connectFromSidebar(_ host: MachineHost, in window: NSWindow?) {
+        machines?.connect(to: host, from: window)
+    }
+
+    func perform(_ command: MenuCommand) {
         switch command {
         case .about:
             showAbout()
         case .settings:
             showSettings(section: nil)
+        case .agentsSettings:
+            showSettings(section: ShortcutAction.agentsSettings.settingsSection)
         case .checkForUpdates:
             UpdateMenuController.shared.checkForUpdates(nil)
         case .showMainWindow:
@@ -541,20 +533,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     private func openMainWindow() {
-        if let firstRun = terminalSession?.firstRunView, firstRun.isShowing {
-            firstRun.start()
-            return
-        }
         openWindow()
     }
 
     private func newSession() {
         guard let session = activeTerminalSession else { return }
-        if session.firstRunView.isShowing {
-            session.firstRunView.start()
-        } else {
-            session.newTab()
-        }
+        session.newTab()
     }
 
     private func selectSession(_ number: Int) {
@@ -809,6 +793,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .about: .about
         case .checkForUpdates: .checkForUpdates
         case .settings: .settings
+        case .agentsSettings: .agentsSettings
         case .commandPalette: .finder
         case .showMainWindow: .showMainWindow
         case .hide: .hide
@@ -953,6 +938,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             FinderPanelController.shared.shortcuts = config.shortcuts
             self?.machines?.shortcuts = config.shortcuts
             self?.settingsModel?.applyExternal(config)
+            self?.startAgentFeatures(config)
             self?.reloadThemes()
             self?.applyChromeConfig(config)
         }
@@ -975,6 +961,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             shortcutPreferences: preferences
         )
         settingsModel = model
+        AgentWindowRegistry.shared.configuration = { [weak self] in
+            self?.configStore?.config ?? .default
+        }
+        AgentWindowRegistry.shared.reloadConfiguration = { [weak self] in
+            self?.configStore?.reload()
+        }
         installDeveloperMenu(for: model)
         SSHAgentEnvironment.apply(
             store.config.sshAgent,
@@ -996,7 +988,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         )
         reloadThemes()
         applyShortcutPreferences(preferences.preferences)
+        startAgentFeatures(store.config)
         store.start()
+    }
+
+    /// Start the app-owned agent surfaces once each. The key is a person-only
+    /// setting, so a reload is the only way it changes while the app runs.
+    private func startAgentFeatures(_ config: AppConfig) {
+        if config.agentEndpoint {
+            AppEndpoint.start()
+        } else {
+            AppEndpoint.stop()
+        }
+        if config.agentAutoSetup {
+            AgentAutoSetup.shared.start(commands: config.agentCommands)
+        } else {
+            AgentAutoSetup.shared.stop()
+        }
     }
 
     /// The global keys live beside `config.toml`. Every change re-registers
@@ -1004,7 +1012,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// stay in the file for compatibility but no longer run.
     private func applyShortcutPreferences(_ preferences: ShortcutPreferences) {
         if globalHotkeys == nil {
-            let controller = GlobalHotkeyController()
+            let controller = GlobalHotkeyController.shared
             controller.onAction = { [weak self] action in
                 self?.runGlobalShortcut(action)
             }
@@ -1041,6 +1049,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             }
             FinderPanelController.shared.showFinder(nil)
         }
+    }
+
+    /// Open a new session in a local terminal window and run a command in it.
+    /// Settings' Set Up buttons use this; the Settings window is key when they
+    /// fire, so the action cannot borrow the key window's session.
+    public func runInNewPane(_ command: String) {
+        if window == nil, extraWindows.isEmpty { _ = openWindow() }
+        guard let host = terminalWindows.first(where: { sessionShown(in: $0) != nil }),
+              let session = sessionShown(in: host)
+        else { return }
+        let previous = session.selectedPaneView
+        session.newTab()
+        deliver(CustomShortcutText.command(command), to: session, from: previous, attempt: 0)
+        host.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     /// Open a pane, then type the command into it through the shell. The new
@@ -1185,6 +1208,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// without reopening the app.
     private func applyChromeConfig(_ config: AppConfig) {
         ActivityNotificationCenter.shared.apply(config.notifications)
+        machines?.tabPlacement = config.tabPlacement
         restoration?.isEnabled = config.restoreWindowFrames
         for session in allSessions {
             session.apply(config: config, theme: themeController?.theme ?? .dark)

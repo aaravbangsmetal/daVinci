@@ -390,18 +390,11 @@ func clickElement(
     return nil
 }
 
-// MARK: - First run
+// MARK: - First pane
 
-/// A cold profile starts on the welcome surface, which has no panes yet.
-/// Pressing its only button is the same choice a person makes, and it gives
-/// the header checks a real pane to measure.
-func startFirstRunIfNeeded(_ window: AXUIElement) {
-    if firstElement(withIdentifier: "pane.card", in: window) != nil { return }
-    let button = descendants(window).first {
-        role($0) == kAXButtonRole && title($0) == "Start a Shell"
-    }
-    guard let button else { return }
-    _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+/// Every launch opens with a pane; wait for it so the header checks have a
+/// real pane to measure.
+func waitForFirstPane(_ window: AXUIElement) {
     _ = waitFor({ firstElement(withIdentifier: "pane.card", in: window) != nil }, seconds: 20)
 }
 
@@ -683,6 +676,18 @@ func checkMenuBar(_ report: inout Report, application: AXUIElement) {
     } else {
         report.fail("menu.bar", "titles are \(names)")
     }
+    let appItems = menuBarItems(application).first.map(menuItems(of:)) ?? []
+    if appItems.contains(where: { title($0).contains("Ask daVinci") }) {
+        report.fail("menu.noAsk", "the app menu still lists Ask daVinci")
+    } else {
+        report.pass("menu.noAsk")
+    }
+    let extras = elementAttribute(application, "AXExtrasMenuBar").map(children) ?? []
+    if extras.isEmpty {
+        report.pass("menu.noStatusItem")
+    } else {
+        report.fail("menu.noStatusItem", "\(extras.count) extra menu bar item(s)")
+    }
 }
 
 func checkMenuFile(_ report: inout Report, application: AXUIElement) {
@@ -803,12 +808,21 @@ func checkSettingsWindow(_ report: inout Report, application: AXUIElement) {
     let elements = descendants(settings)
     let paneTitles = [
         "Server", "General", "Remote Hosts", "Interface", "Themes", "Terminal",
-        "Shortcuts", "Notifications", "Developer",
+        "Shortcuts", "Notifications", "Agents", "Developer",
     ]
     if paneTitles.contains(title(settings)) {
         report.pass("settings.window")
     } else {
         report.fail("settings.window", "title \"\(title(settings))\" is not a pane title")
+    }
+    let hasAsk = elements.contains {
+        title($0).contains("Ask daVinci")
+            || (stringAttribute($0, kAXValueAttribute) ?? "").contains("Ask daVinci")
+    }
+    if hasAsk {
+        report.fail("settings.noAsk", "Settings still lists Ask daVinci")
+    } else {
+        report.pass("settings.noAsk")
     }
 
     guard let windowFrame = frame(settings) else {
@@ -1629,11 +1643,13 @@ report.pass("ax.trusted")
 let allChecks: Set<String> = [
     "app.window", "window.buttons", "window.buttons.owner", "header.band",
     "window.buttons.hit", "menu.bar", "menu.file", "menu.edit",
-    "menu.view.noAppearance", "menu.settings", "quick.connect.open",
+    "menu.view.noAppearance", "menu.settings", "menu.noAsk", "menu.noStatusItem",
+    "quick.connect.open",
     "quick.connect.focus", "quick.connect.row", "quick.connect.dismiss", "window.minimize",
     "window.fullscreen", "header.split", "window.drag", "titlebar.doubleClick",
     "settings.window", "settings.size", "settings.search", "settings.toolbar",
     "settings.navigation", "settings.selection", "settings.remoteHosts",
+    "settings.noAsk",
     "sessions.noTitlebarControl", "sessions.menu", "sessions.savedHost",
     "sessions.addHost", "live.connect",
 ]
@@ -1666,7 +1682,7 @@ if let existingWindow = window {
     normalizeWindow(existingWindow, application: application)
     if let current = applicationWindow(application) {
         window = current
-        startFirstRunIfNeeded(current)
+        waitForFirstPane(current)
         // The header's path arrives with the daemon's pane info; wait for a
         // complete header before measuring it.
         _ = waitFor({
@@ -1737,7 +1753,8 @@ if options.click {
 }
 
 if wants("settings.window") || wants("settings.size") || wants("settings.search")
-    || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection") {
+    || wants("settings.toolbar") || wants("settings.navigation") || wants("settings.selection")
+    || wants("settings.noAsk") {
     checkSettingsWindow(&report, application: application)
 }
 if wants("settings.remoteHosts") {

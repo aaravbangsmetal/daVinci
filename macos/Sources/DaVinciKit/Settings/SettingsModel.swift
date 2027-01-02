@@ -44,6 +44,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var paneDimInactive: Bool
     @Published public var paneDimAmount: Double
     @Published public var paneMaterial: PaneMaterial
+    @Published public var tabPlacement: TabPlacement
     @Published public var paneHeaderControls: PaneHeaderControls
     @Published public var paneSpacing: PaneSpacing
     @Published public var tintWithTheme: Bool
@@ -57,6 +58,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var sshAgent: SSHAgentChoice
     @Published public var sshAgentSocket: String
     @Published public var developerMode: Bool
+    @Published public var agentsAutoSetup: Bool
     @Published public var notifications: NotificationPreferences
     @Published public var shortcutText: [ShortcutAction: String]
 
@@ -111,6 +113,7 @@ public final class SettingsModel: ObservableObject {
         self.paneDimInactive = config.paneDimInactive
         self.paneDimAmount = config.paneDimAmount
         self.paneMaterial = config.paneMaterial
+        self.tabPlacement = config.tabPlacement
         self.paneHeaderControls = config.paneHeaderControls
         self.paneSpacing = config.paneSpacing
         self.tintWithTheme = config.tintWithTheme
@@ -124,6 +127,7 @@ public final class SettingsModel: ObservableObject {
         self.sshAgent = config.sshAgent
         self.sshAgentSocket = config.sshAgentSocket
         self.developerMode = config.developerMode
+        self.agentsAutoSetup = config.agentAutoSetup
         self.notifications = config.notifications
         self.shortcutText = Self.texts(for: config.shortcuts)
         shortcutObserver = shortcutPreferences?.objectWillChange.sink { [weak self] _ in
@@ -156,6 +160,7 @@ public final class SettingsModel: ObservableObject {
         if cursorColor == previous.cursorColor { cursorColor = next.cursorColor }
         if cursorStyle == previous.cursorStyle { cursorStyle = next.cursorStyle }
         if paneMaterial == previous.paneMaterial { paneMaterial = next.paneMaterial }
+        if tabPlacement == previous.tabPlacement { tabPlacement = next.tabPlacement }
         if paneHeaderControls == previous.paneHeaderControls {
             paneHeaderControls = next.paneHeaderControls
         }
@@ -368,6 +373,13 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.paneMaterial = material
         save([.string("pane.material", material.rawValue)], updated: updated)
+    }
+
+    public func commitTabPlacement() {
+        guard tabPlacement != lastSaved.tabPlacement else { return }
+        var updated = lastSaved
+        updated.tabPlacement = tabPlacement
+        save([.string("tabs.placement", tabPlacement.rawValue)], updated: updated)
     }
 
     public func commitPaneHeaderControls() {
@@ -671,6 +683,7 @@ public final class SettingsModel: ObservableObject {
                     self.cursorColor = previous.cursorColor
                     self.cursorStyle = previous.cursorStyle
                     self.paneMaterial = previous.paneMaterial
+                    self.tabPlacement = previous.tabPlacement
                     self.paneHeaderControls = previous.paneHeaderControls
                     self.paneSpacing = previous.paneSpacing
                     self.paneDimAmount = previous.paneDimAmount
@@ -726,6 +739,7 @@ public enum BoolSetting: CaseIterable, Sendable {
     case displayP3
     case hideMouseWhileTyping
     case developerMode
+    case agentsAutoSetup
 
     public var key: String {
         switch self {
@@ -739,6 +753,7 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .displayP3: "terminal.colors.displayP3"
         case .hideMouseWhileTyping: "terminal.mouse.hideWhileTyping"
         case .developerMode: "developer.mode"
+        case .agentsAutoSetup: "agents.autoSetup"
         }
     }
 
@@ -755,6 +770,7 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .displayP3: \.displayP3
         case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
+        case .agentsAutoSetup: \.agentsAutoSetup
         }
     }
 
@@ -770,6 +786,7 @@ public enum BoolSetting: CaseIterable, Sendable {
         case .displayP3: \.displayP3
         case .hideMouseWhileTyping: \.hideMouseWhileTyping
         case .developerMode: \.developerMode
+        case .agentsAutoSetup: \.agentAutoSetup
         }
     }
 }

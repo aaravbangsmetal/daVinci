@@ -77,7 +77,9 @@ enum MenuChecks {
             "menu: the app menu lists the standard items in order",
             itemTitles(menu.items[0].submenu) == [
                 "About daVinci", "Check for Updates\u{2026}", "Settings\u{2026}",
-                "Secure Keyboard Entry", "Secure Keyboard Entry", "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
+                "Agents Settings\u{2026}",
+                "Secure Keyboard Entry",
+                "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
             ]
         )
         let settings = menu.items[0].submenu?.items.first { $0.title == "Settings\u{2026}" }

@@ -94,10 +94,10 @@ allowlisted vector into the shell.
 
 | Source | Variables |
 |---|---|
-| daVinci sets | `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET` |
-| daVinci sets for a bundled zsh pane | `ZDOTDIR` points to `Contents/Resources/shell/zsh`; its wrappers source the user's startup files and restore the user's `ZDOTDIR` |
+| daVinci sets | `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=daVinci`, `DAVINCI_PANE`, `DAVINCI_SOCKET`, and `DAVINCI_CLI` as the absolute path of the CLI inside the running bundle (`Contents/Resources/bin/davinci`) or beside a worktree daemon |
+| daVinci sets for a bundled zsh pane | `ZDOTDIR` points to `Contents/Resources/shell/zsh`; its wrappers source the user's startup files and restore the user's `ZDOTDIR`; after those files it puts `DAVINCI_CLI`'s directory first on `PATH` again, so a profile that rebuilds `PATH` keeps `davinci` on it |
 | the account record (`getpwuid`), never the environment | `HOME`, `USER`, `LOGNAME`, `SHELL` |
-| a fixed value | `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, launchd's default user path. The login shell's own startup (`/etc/zprofile` runs `path_helper`, then the user's rc files) builds the rest, as it does for every login shell on macOS |
+| a fixed value | `PATH` starts with the bundled CLI's directory followed by launchd's default `/usr/bin:/bin:/usr/sbin:/sbin`. The login shell's own startup (`/etc/zprofile` runs `path_helper`, then the user's rc files) builds the rest, as it does for every login shell on macOS; the zsh integration re-adds the CLI directory afterwards and the skill calls `"${DAVINCI_CLI:-davinci}"` when another shell rebuilds `PATH` |
 | the daemon's environment, only when present and well-formed | `LANG`, `LC_ALL`, every `LC_*`, `TZ`; `TMPDIR` and `SSH_AUTH_SOCK` only when absolute |
 | fallback when none of `LANG`, `LC_ALL`, `LC_CTYPE` arrived | `LANG=en_US.UTF-8`, because a UTF-8 locale is required for correct character width and input |
 
@@ -148,24 +148,30 @@ The app may hold connections to several daemons: one local and others through SS
 
 ## Agents
 
-Agents and Ask daVinci use the same actions as the person. Design: [agents](agents.md).
+Agents use the same actions as the person. Design: [agents](agents.md).
 
 ```text
  agent (any MCP client) ── stdio ── davinci mcp ─┬─ daemon socket ── window model, panes, text
                                                  └─ app.sock ─────── actions, settings, UI state
- Ask (app) ◀── app.sock ── davinci brain (pane program) ── stdio ── codex app-server (person's own)
- Ask (app) ── HTTPS or loopback ── API-key or local model
 ```
 
 | State | Owner |
 |---|---|
-| Action catalog, app endpoint, Ask panel, microphone, on-device speech, element table, capture, events, companion | app |
-| The brain relay and its Codex child, as an ordinary pane program | daemon, as for any pane |
+| Action catalog, app endpoint, agent setup and activity | app |
 | Grants for the current agent session | the endpoint that enforces them |
 
 - **The app endpoint** is the app's own Unix socket (`app.sock`, beside the daemon's), not a relay through the daemon. The daemon never waits for a client, and a remote daemon can't reach local app actions ([D90](decisions.md)).
-- **The brain relay** is a pane program, so the daemon still owns every child process and never sees the brain's traffic ([D89](decisions.md)).
 
 ## Browser boundary
 
 Only the app links WebKit. The daemon never loads a page. A web view belongs to one window at a time; other windows show **Open here** to move it. Browser panes do not use the terminal snapshot or input stream.
+
+## Where the architecture is going
+
+[D105](decisions.md) and [Milestone H](phases.md#milestone-h-the-agent-workspace) extend this design without changing its rules.
+
+- **Pane kinds.** `files`, `screen` and `preview` join `terminal` and `browser` in the daemon's layout model. The daemon stores each pane's restorable state (a path, a machine and display, a file) and nothing it would have to render. Drawing and live connections stay in the app, as for browser panes today (Rule 7).
+- **Screens.** The app speaks RFB to another machine's own screen sharing through an `ssh -L` forward on that machine's existing connection. Nothing listens on the network, and frames are untrusted input (Rules 8 and 12).
+- **Linux daemon.** A platform layer separates kqueue, PTY and process code from the macOS APIs, so `davincid` also builds headless for Linux. The protocol is already transport- and platform-neutral.
+- **iPhone and iPad.** `src/client` builds for iOS behind the same platform layer, with an in-process SSH transport. The iOS app is a client; daemons still run only on Macs and Linux machines.
+- **Agents.** Every pane kind adds its own `pane.read` and `pane.act` methods to the app endpoint and its tools to `davinci mcp`. The parity check enforces this.

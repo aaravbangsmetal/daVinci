@@ -8,6 +8,7 @@ import Workspace
 enum ConfigChecks {
     static func run(_ check: (String, Bool) -> Void) {
         betaChecks(check)
+        paletteGreyChecks(check)
         parserChecks(check)
         interfaceSettingChecks(check)
         stubChecks(check)
@@ -42,6 +43,23 @@ enum ConfigChecks {
                 "terminal.copyOnSelect",
                 "developer.mode",
             ]
+        )
+    }
+
+    private static func paletteGreyChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "config: adaptive greys default on and are documented",
+            AppConfig.default.adaptiveGreys
+                && ConfigLoader.defaultFile.contains("# terminal.palette.adaptiveGreys = true")
+        )
+        check(
+            "config: terminal.palette.adaptiveGreys = false parses",
+            (try? ConfigLoader.parse(Data("terminal.palette.adaptiveGreys = false\n".utf8)))?
+                .adaptiveGreys == false
+        )
+        check(
+            "config: terminal.palette.adaptiveGreys rejects a non-boolean",
+            parseError("terminal.palette.adaptiveGreys = \"no\"\n") != nil
         )
     }
 
@@ -270,11 +288,22 @@ enum ConfigChecks {
 
     private static func interfaceSettingChecks(_ check: (String, Bool) -> Void) {
         let defaults = AppConfig.default
+        for old in ["top", "bottom"] {
+            let text = "tabs.placement = \"\(old)\"\npane.dimInactive = false\n"
+            let config = try? ConfigLoader.parse(Data(text.utf8))
+            check("config: retired \(old) keeps other settings",
+                  config?.tabPlacement == .hidden && config?.paneDimInactive == false)
+        }
+        check(
+            "config: rejects unsupported tab placement",
+            parseError("tabs.placement = \"floating\"\n")?.line == 1
+        )
         check(
             "config: native chrome settings default on or off as documented",
             defaults.paneDimInactive
                 && defaults.paneMaterial == .glass
                 && defaults.paneTranslucent
+                && defaults.tabPlacement == .hidden
                 && defaults.paneHeaderControls == .focused
                 && defaults.paneSpacing == .comfortable
                 && defaults.paneDimAmount == Double(DesignTokens.Focus.inactiveDim)
@@ -287,6 +316,7 @@ enum ConfigChecks {
         let parsed = """
         pane.dimInactive = false
         pane.material = "paper"
+        tabs.placement = "right"
         pane.headerControls = "always"
         pane.spacing = "compact"
         pane.dimAmount = 0.4
@@ -303,6 +333,7 @@ enum ConfigChecks {
                 !config.paneDimInactive
                     && config.paneMaterial == .paper
                     && !config.paneTranslucent
+                    && config.tabPlacement == .right
                     && config.paneHeaderControls == .always
                     && config.paneSpacing == .compact
                     && config.paneDimAmount == 0.4
@@ -341,6 +372,7 @@ enum ConfigChecks {
         let roundTrips: [(ConfigEdit, @Sendable (AppConfig) -> Bool)] = [
             (.boolean("pane.dimInactive", false), { !$0.paneDimInactive }),
             (.string("pane.material", "paper"), { $0.paneMaterial == .paper }),
+            (.string("tabs.placement", "sidebar"), { $0.tabPlacement == .sidebar }),
             (.string("pane.headerControls", "always"), { $0.paneHeaderControls == .always }),
             (.string("pane.spacing", "compact"), { $0.paneSpacing == .compact }),
             (.number("pane.dimAmount", 0.4), { $0.paneDimAmount == 0.4 }),

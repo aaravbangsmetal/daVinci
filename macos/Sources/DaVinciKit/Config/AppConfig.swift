@@ -1,6 +1,12 @@
 import AppKit
 import TerminalView
 
+public enum TabPlacement: String, CaseIterable, Sendable {
+    case hidden, sidebar, right
+
+    var isSidebar: Bool { self == .sidebar || self == .right }
+}
+
 /// How daVinci's own windows and menus follow the system appearance. Terminal
 /// palettes and color-scheme reporting are a separate theme concern (P13.2).
 public enum AppearanceMode: String, CaseIterable, Sendable {
@@ -59,6 +65,14 @@ public enum SSHAgentChoice: String, CaseIterable, Sendable {
     }
 }
 
+/// How daVinci routes web links opened from a terminal or `davinci open`.
+/// `loopback` keeps only local dev servers inside a browser pane; `all` sends
+/// every valid `http` or `https` link to a browser pane.
+public enum BrowserOpenLinks: String, CaseIterable, Sendable {
+    case loopback
+    case all
+}
+
 /// How panes are separated. `comfortable` keeps the shipped single gap around
 /// rounded cards. `compact` is flush: the cards meet the window edge and each
 /// other, separated by the one device-pixel `Line.compactDivider` hairline.
@@ -98,6 +112,11 @@ public struct AppConfig: Equatable, Sendable {
     public var themeLight: String
     /// The theme that paints the dark appearance. The fallback is Midnight.
     public var themeDark: String
+    /// Derive the 256-colour grey ramp (indices 232...255) from the theme's
+    /// background and foreground so grey prompt segments follow the
+    /// appearance. False keeps the fixed xterm greys; a theme file that
+    /// defines an entry always wins.
+    public var adaptiveGreys: Bool
     public var historySave: Bool
     public var showWindowOnLaunch: Bool
     public var copyOnSelect: Bool
@@ -105,8 +124,12 @@ public struct AppConfig: Equatable, Sendable {
     /// How far an inactive pane recedes, from 0 through 0.6.
     public var paneDimAmount: Double
     public var paneMaterial: PaneMaterial
+    public var tabPlacement: TabPlacement = .hidden
     public var paneHeaderControls: PaneHeaderControls
     public var paneSpacing: PaneSpacing
+    /// Which web links stay inside a browser pane instead of opening in the
+    /// system default browser.
+    public var browserOpenLinks: BrowserOpenLinks
     /// Tint the chrome with the active terminal theme's background. Off uses
     /// the neutral system surfaces instead.
     public var tintWithTheme: Bool
@@ -123,6 +146,9 @@ public struct AppConfig: Equatable, Sendable {
     /// Toast position, the activity channel switches and their sound volume.
     public var notifications: NotificationPreferences
     public var shortcuts: ShortcutRegistry
+    public var agentEndpoint: Bool
+    public var agentAutoSetup: Bool
+    public var agentCommands: [String: String]
 
     /// The old boolean spelling of `terminal.cursor.blink`: true is Normal
     /// and false is Off. Settings and the loader use the speed.
@@ -151,6 +177,7 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontThickness: Double(TerminalFontThickness.defaultPercent),
         themeLight: BuiltInThemes.defaultLightName,
         themeDark: BuiltInThemes.defaultDarkName,
+        adaptiveGreys: true,
         historySave: true,
         showWindowOnLaunch: true,
         copyOnSelect: false,
@@ -159,6 +186,7 @@ public struct AppConfig: Equatable, Sendable {
         paneMaterial: .glass,
         paneHeaderControls: .focused,
         paneSpacing: .comfortable,
+        browserOpenLinks: .loopback,
         tintWithTheme: true,
         cursorColor: .text,
         cursorStyle: .block,
@@ -171,7 +199,14 @@ public struct AppConfig: Equatable, Sendable {
         sshAgentSocket: "",
         developerMode: false,
         notifications: .default,
-        shortcuts: .defaults
+        shortcuts: .defaults,
+        agentEndpoint: true,
+        agentAutoSetup: true,
+        agentCommands: [
+            "claude": "claude {task}",
+            "codex": "codex {task}",
+            "opencode": "opencode --prompt {task}",
+        ]
     )
 
     public init(
@@ -185,6 +220,7 @@ public struct AppConfig: Equatable, Sendable {
         terminalFontThickness: Double = Double(TerminalFontThickness.defaultPercent),
         themeLight: String = BuiltInThemes.defaultLightName,
         themeDark: String = BuiltInThemes.defaultDarkName,
+        adaptiveGreys: Bool = true,
         historySave: Bool = true,
         showWindowOnLaunch: Bool = true,
         copyOnSelect: Bool = false,
@@ -193,6 +229,7 @@ public struct AppConfig: Equatable, Sendable {
         paneMaterial: PaneMaterial = .glass,
         paneHeaderControls: PaneHeaderControls = .focused,
         paneSpacing: PaneSpacing = .comfortable,
+        browserOpenLinks: BrowserOpenLinks = .loopback,
         tintWithTheme: Bool = true,
         cursorColor: CursorColorMode = .text,
         cursorStyle: TerminalCursorStyle = .block,
@@ -205,7 +242,14 @@ public struct AppConfig: Equatable, Sendable {
         sshAgentSocket: String = "",
         developerMode: Bool = false,
         notifications: NotificationPreferences = .default,
-        shortcuts: ShortcutRegistry = .defaults
+        shortcuts: ShortcutRegistry = .defaults,
+        agentEndpoint: Bool = true,
+        agentAutoSetup: Bool = true,
+        agentCommands: [String: String] = [
+            "claude": "claude {task}",
+            "codex": "codex {task}",
+            "opencode": "opencode --prompt {task}",
+        ]
     ) {
         self.appearance = appearance
         self.restoreWindowFrames = restoreWindowFrames
@@ -217,6 +261,7 @@ public struct AppConfig: Equatable, Sendable {
         self.terminalFontThickness = terminalFontThickness
         self.themeLight = themeLight
         self.themeDark = themeDark
+        self.adaptiveGreys = adaptiveGreys
         self.historySave = historySave
         self.showWindowOnLaunch = showWindowOnLaunch
         self.copyOnSelect = copyOnSelect
@@ -225,6 +270,7 @@ public struct AppConfig: Equatable, Sendable {
         self.paneMaterial = paneMaterial
         self.paneHeaderControls = paneHeaderControls
         self.paneSpacing = paneSpacing
+        self.browserOpenLinks = browserOpenLinks
         self.tintWithTheme = tintWithTheme
         self.cursorColor = cursorColor
         self.cursorStyle = cursorStyle
@@ -238,5 +284,8 @@ public struct AppConfig: Equatable, Sendable {
         self.developerMode = developerMode
         self.notifications = notifications
         self.shortcuts = shortcuts
+        self.agentEndpoint = agentEndpoint
+        self.agentAutoSetup = agentAutoSetup
+        self.agentCommands = agentCommands
     }
 }

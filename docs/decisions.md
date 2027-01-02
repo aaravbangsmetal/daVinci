@@ -2469,19 +2469,22 @@ of faking a lighter face.
   percentage smoothly (`d · (0.8 + 3.6|d|)` for `d = (t − 100)/100`), chosen
   so 60 and 140 land near 60% and 140% of the 100 ink while the default sits
   at 13.5% less — measured, not a second hardcoded ink curve. Colour glyphs
-  keep their own branch and are unchanged. Box, block, braille and powerline
-  glyphs carry a new `fixedGeometry` instance flag, set from the shaped
-  glyph's source scalar, and skip the curve so their cell-exact geometry
-  stays. Every face gets the same bias, so bold keeps its contrast over
-  regular.
+  keep their own branch and are unchanged. P25.4 removed the codepoint-based
+  `fixedGeometry` exception: box, block, braille and powerline characters now
+  use glyphs from their resolved font and follow the same font-glyph path as
+  other characters. Glyphs selected for the existing line-box mapping still
+  draw directly from their font. Every face gets the same bias, so bold keeps
+  its contrast over regular.
 - **Live CoreText path.** A pane draws through `CoreTextTerminalRenderer`.
   When thickness is not 100, its glyphs are drawn from a bounded per-glyph
   cache of CoreText coverage masks, each reshaped by the same
   `TerminalFontThickness.coverage` rule and composited through the clip mask.
-  Procedural glyphs and line-box mapped box glyphs draw directly and are not
-  thinned. At 100 the original `CTFontDrawGlyphs` path runs unchanged. This
-  keeps the live pane's ink and glyph shapes within the test tolerance of the
-  Metal renderer.
+  Line-box mapped glyphs draw directly from their font and are not thinned.
+  All other monochrome glyphs, including box drawing, blocks, braille and
+  powerline characters, use their resolved font's glyph and coverage mask.
+  At 100 the original `CTFontDrawGlyphs` path runs unchanged. This keeps the
+  live pane's ink and glyph shapes within the test tolerance of the Metal
+  renderer.
 - **Defaults and measurement.** On the `GlyphWeightChecks` sample line at
   2×, Menlo Regular 12 pt at 100 draws 2462.2 ink on the dark palette and
   1920.3 on light; at the default 85 it draws 2128.9 dark and 1660.7 light,
@@ -2598,6 +2601,157 @@ Live mode, with a realtime model and the person's API key, is the opt-in route t
 - **Brains:** ChatGPT plan through the person's Codex; Claude through the person's Claude Code; OpenAI and Anthropic keys; any OpenAI-compatible provider or router at any HTTPS base URL with a key; local servers on loopback. Model lists always come from the provider.
 - **Voice:** Apple's on-device recognizer by default (`SpeechAnalyzer` on macOS 26 and later, `SFSpeechRecognizer` on-device before), with vocabulary hints read from the app. A local speech server or cloud speech with a key are options; a cloud engine is labelled as leaving the Mac. Downloading speech models inside the app needs its own decision and license notices.
 - **Setup:** a few native first-run cards appear only when a step needs them (microphone, picking a brain, other-app permissions). Everything else is in Settings › Ask daVinci and Settings › Agents. Secrets, sign-ins, Live mode and permissions are person-only: no agent or Ask step can read or change them.
+
+## D99 — Steps, companion and marks: preview choices
+
+**Accepted 2026-12-21.** The whole-Mac preview keeps to these choices inside
+the agent-native push:
+
+- **Drive-only steps** are `hold mouse`, `release mouse` and `move X Y`, the
+  lines the grammar marks Drive only. Clicks, drags and scrolls can also post
+  to the target app in Background; the gate denies the three Drive-only steps
+  while Drive is off.
+- **Strict step values** are checked in the parser when the turn supplies a
+  frame or an element table. With neither, coordinates must be finite and
+  non-negative and `#N` must be a positive index; the gate never reads
+  on-screen words as permission.
+- **Ask settings** are read by a small live watcher in the companion and
+  answers code (`ask.companion.*`, `ask.answer.textSize`, `ask.bubble.dwell`),
+  because the shell's one `ConfigStore` is private to the app delegate.
+- **Insert** runs the gate with the target context; the person's click on the
+  Insert button is the confirmation, and a denied answer is never typed.
+- **Confirmation cards** are immune to `edit`, `move`, `pin`, `erase`, `clear`
+  and text-size changes, so a model cannot restyle or hide its own warning.
+- **Screen coordinates.** `AskSurfaces` anchors, card frames and marks are in
+  global AppKit screen points; the loop maps frame pixels first. Marks follow
+  the focused window's Accessibility frame read on a timer only while any
+  mark exists.
+
+## D100 — One pane border, dimmer; dimmer header icons
+
+**Accepted.** The owner asked for Glass to draw the same border as Paper, both
+a little dimmer, and the pane header control icons dimmer in dark for both
+materials (#718).
+
+- **One border.** In dark Glass no longer draws its own dark 1 pt line. Both
+  Glass and Paper draw `Line.paneEdge` (0.5 pt, one device pixel at 2×) in
+  `Line.paneEdgeColor`: `separatorColor` composited over `Surface.pane` and
+  blended toward that paper by `Line.paneEdgeDarkBlend` (0.40). The old
+  `paneEdgeGlassDarkBlend` (0.45) and the dark glass line are gone. Light is
+  unchanged: Paper keeps `separatorColor` at 0.5 pt and Glass keeps
+  `Line.paneEdgeGlassColor` (the window tone blended 4 % toward black) at
+  `Line.paneEdgeGlassWidth` (1 pt). Increase Contrast keeps its 1 pt
+  `paneEdgeIncreaseContrastColor` line and forces Paper.
+- **Measured.** Today's Paper border at `41f6c22` measured `#272727` (39) at
+  2× against the focused paper `#101010` (16), a 23-level step. The shared
+  border measures `#202020` (32) against the same paper, a 16-level step —
+  about 30 % smaller — and 13 levels above the unfocused rendered paper (19)
+  and 12 above the window base (20), so it stays visible. Glass and Paper
+  measure the same 32 (within 0). In the live window the border measures 32
+  against unfocused 19, focused 17 and gap 20, one device pixel wide, key and
+  non-key identical; the light live line stays 236 against gap 244 and paper
+  250. The six 12 px gap bands, the frosted tones and the leak band are
+  unchanged.
+- **Header icons.** In dark at rest, the pane header controls dim by blending
+  their `secondaryLabelColor`, composited over the card's live paper, toward
+  that paper by `Fill.headerControlRestBlend` (0.30). The live glyph peak drops
+  from 148 to 109 against the focused paper 17 — 30 % of the step above the
+  paper removed. Hover and press keep `labelColor`, disabled Close keeps
+  `quaternaryLabelColor`, and light and Increase Contrast keep
+  `secondaryLabelColor`. The browser mark and title text are unchanged.
+- **Checks.** `DesignRenderChecks` measures both styles at 1× and 2×: the dark
+  border is above the paper and gap, sits in the 12–19 dimmer band, and Glass
+  and Paper match within 1; light keeps its old Glass and Paper lines; header
+  controls sit in the 25–35 % band in dark, hover equals `labelColor`, and
+  light keeps `secondaryLabelColor`. `LiveGlassChecks` checks the dark border
+  is 1 px, 8–18 above the gap and 11–18 above the paper in Glass and Paper
+  within 1, key and non-key within 2, and the dark glyph step is 25–35 % below
+  the secondary step. `WorkspaceTestsMain` and `PaneHeaderChecks` assert the
+  shared dark border, the unchanged light lines, the dimmed dark rest tint,
+  `labelColor` hover and the dimmer disabled Close. All checks pass.
+- **Compact.** Compact spacing keeps its single `separatorColor` divider from
+  `WorkspaceView`; it does not use the pane edge token, so it is unchanged.
+
+**Reason.** A border darker than the paper inverted the card edge; one shared
+system-derived line that sits above the paper in dark and a dimmer dark-only
+glyph step keep the pane readable without adding a hand-drawn layer or a new
+colour.
+
+**Revisit** if the owner wants the dimmer step larger or smaller, or if the
+light Glass line should also follow the shared token.
+
+## D101 — The daVinci logo is the app icon
+
+**Accepted 2026-12-21.** The owner's logo (`brand/daVinci-logo.svg`) is the app icon everywhere, in release and development bundles. It supersedes [D39](#d39--no-custom-app-icon).
+
+- **Artwork.** A `#2A2A2A` crescent mark on a `#FFFFFF` tile in Apple's macOS app-icon grid. The mark sits at the reference placement: left 18.8 %, right inset 13.8 %, top 51.7 % and bottom inset 15.8 % of the tile. No gradient, glow or border is added.
+- **Generation.** `scripts/gen-app-icon` renders the SVG with Core Graphics into a committed Icon Composer document (`brand/AppIcon.icon`), compiles it with `actool` into `brand/Assets.car` and `brand/AppIcon.icns` (all 1x and 2x sizes, 16 through 1024), and writes the site favicon. Xcode 26 or later is needed only to regenerate; `scripts/bundle` copies the committed files, so assembling a bundle needs only the Command Line Tools.
+- **Bundle.** `scripts/bundle` copies `Assets.car` and `AppIcon.icns` and writes `CFBundleIconName` and `CFBundleIconFile` as `AppIcon` for both profiles. The modern Icon Composer rendition avoids the grey compatibility plate macOS 26 and later draws behind legacy icons.
+- **In-app and site.** About, first run and Settings read `NSApp.applicationIconImage`, so they follow the bundle icon. The site uses the same artwork for its favicon (SVG with a PNG fallback) and its inline logo spots.
+
+## D102 — In-app speech model downloads (draft, not accepted)
+
+**Draft.** The preview installs Apple's on-device speech model through the
+system's own asset installer (`AssetInventory`) and leaves local speech servers
+to the person. Downloading a third-party speech model inside the app is not
+built. If it is added later:
+
+- **Source and integrity.** The app downloads only from the model's official
+  HTTPS source, verifies a pinned SHA-256 before use, and refuses redirects to
+  another host.
+- **Consent and licence.** The model's licence and size are shown before the
+  download; nothing is downloaded silently. The licence text and attribution
+  land in `THIRD_PARTY_NOTICES.md` and the decision is accepted before code.
+- **Storage and removal.** Models live under the app's Application Support
+  directory, bounded in size, with one control in Settings › Ask daVinci to
+  remove them. Audio never leaves the Mac on this route.
+- **Default stays local.** The person's own local speech server remains the
+  no-download option; Apple's system asset is the zero-setup default.
+
+## D103 — The grey ramp follows the theme
+
+**Accepted 2026-12-21.** Indices 232–255 of the 256-colour palette are no longer a fixed xterm ramp. A theme derives its 24 greys from its own paper and ink: 232 sits one percent of the range off the background, 255 lands on the ink, and the steps between are even sRGB component blends, the same `RGBAColor` blend the rest of the terminal uses.
+- **Why.** Prompt segments painted with 234, 235, 237 and 255 stayed near-black on light paper because only indices 0–15 followed the theme.
+- **Endpoints.** A dark theme's light foreground keeps its own RGB, so Midnight's white reaches 255 rather than its 85% alpha dimming it over the paper. A light theme's foreground is the dark, translucent softened label, resolved over the paper, so Daylight's 255 is the ink the terminal actually paints. Mixing in sRGB keeps the near-paper light steps and the dark steps close to the xterm ramp; linear light and cube-root spaces stretched one end too far.
+- **Setting.** `terminal.palette.adaptiveGreys` (default true) turns the derived ramp off and restores today's fixed xterm values exactly. A theme file that names an entry (indices 16–255, written as `palette.<n> = "#rrggbb"`) always wins over the cube and the ramp.
+- **Cube and ANSI.** Indices 0–15 and the neutral cube greys 16, 59, 102, 145, 188 and 231 keep their colours unless a theme file names one.
+- **Consequences.** In Daylight 234, 235 and 237 become light greys below the paper and 255 dark text: 255 on 234 reads 9.9:1. In Midnight all 24 entries land within 12.75 levels of the xterm ramp (255 is white at 255 against xterm's 242), so the prompt keeps its dark look. The cube colour 75 on 237 reads 4.0:1 in dark and 1.5:1 in light; 75 is outside the ramp and keeps its fixed cube value.
+- **Daemon replies.** `theme.set` still accepts exactly 16 palette entries, so the daemon's OSC 4 answers for 232–255 stay conventional until the protocol takes the extended palette in its own change.
+- **Revisit when.** `theme.set` carries up to 256 entries, or prompts need a neutral ramp shared across themes.
+
+## D104 — Ask daVinci and whole-Mac control removed for now
+
+**Accepted 2026-12-23.** The maintainer removed Ask daVinci and whole-Mac control from the app: voice and speech engines, the talk key (⌃⌥Space), the Ask panel, Live mode, the brains and `davinci brain`, the companion pointer, answer cards and marks, other-app control, Settings › Ask daVinci, and every `ask.*` key. P20 and P21 are withdrawn.
+- **Why.** In the maintainer's words, a voice assistant inside the terminal is "a fad for now", and the project will "think of something else". Agent control is what developers use: agents running in panes drive daVinci itself.
+- **Kept.** Everything in P19: the app endpoint, the action catalog, settings as data, consent, the CLI, `davinci mcp`, the skill and setup. These are the agent surface.
+- **Consequences.** D89, D92, D96, D97, D98, D99 and the draft D102 describe removed features and stay only as history; D88, D90 and D91 still hold for agent control. A config file that still holds `ask.*` keys loads, and those keys are ignored. Issues about Ask or whole-Mac control are closed as not planned.
+- **Revisit when.** A new proposal, as an issue plus a decision, shows a problem developers hit every week that agent control in panes does not solve.
+
+## D105 — The agent workspace
+
+**Accepted 2026-12-23.** daVinci becomes the workspace where people and their agents work on the Mac, not only a terminal multiplexer. The work is Milestone H in [phases](phases.md).
+- **Agent-first.** daVinci is a multiplexer for agents as much as for people. Every surface gets an agent path in the same change that adds it, and the parity check enforces this.
+- **New pane kinds.** `files`, `screen` and `preview` join `terminal` and `browser`. Each persists through the daemon's layout and obeys the same split, move, zoom, close and undo rules.
+- **Keyboard first.** One keyboard model across all non-terminal panes (arrows, Return, Space, type to filter, Escape, ⌘[ and ⌘]). The mouse is never required.
+- **Files** is a themed file browser for this Mac and connected machines. It is not an editor and not a Finder clone; Quick Look does the previews.
+- **Browser** is widened from "localhost and docs" to a browser people can use: any link can open here by choice, with history, bookmarks and profiles. It stays WebKit, and its limits (no Safari extensions, limited passkeys, no iCloud Keychain autofill) are shown in the pane.
+    Each pane carries a profile selection in its restorable state. Persistent profiles use independent, stable WebKit website-data-store identifiers; panes selecting the same profile share its cookies and site data. Private panes use WebKit's nonpersistent store and never write website data to disk. Profile selection is part of the browser model and must be exposed through the same `davinci mcp` operations as the pane controls.
+- **Screens** reverses "remote desktop" in *Never*, narrowly. A screen pane shows another Mac's or a VM's own screen sharing (RFB), tunnelled through that machine's existing SSH connection and only while the pane exists. daVinci adds no listener, relay or account. Remote screens are untrusted input, like terminal output.
+- **Machines** extends "Mac to Mac only". The daemon gains a headless Linux build, so Linux servers and cloud VMs are machines. Cloud instances are found through the provider CLI the person already has; daVinci stores no cloud credentials and never creates or deletes a billed resource without a named confirmation.
+- **iPhone and iPad** reverses P18.0. A companion app connects to the person's Macs over SSH and attaches to their panes. It is a client, never a standalone terminal. It needs an in-process SSH library, which needs its own dependency decision.
+- **Mac only, still.** The app stays macOS only. Linux is a headless daemon target, and iOS and iPadOS are a client.
+- **Not changed.** No custom terminal emulation engine (libghostty-vt stays, D2), no custom browser engine, no code editor, no accounts, no telemetry.
+- **Consequences.** `PaneKind` and the C ABI grow (contract PRs first). The design rule against iOS and iPadOS surfaces in Settings is lifted when P33 lands. Rule 7 is unchanged: the daemon links no AppKit or WebKit on any platform, and screen and browser work lives in the app.
+- **Revisit when.** A pane kind fails the product bar after its first release, or keeping the Linux daemon costs more than the cloud workflows it enables.
+
+## D106 — The Option-key mark is the app icon
+
+**Accepted 2026-12-27.** The owner replaced the app icon artwork with the Option-key mark (`⌥`): `#373737` on a `#181818` tile in Apple's macOS app-icon grid. It supersedes the artwork of [D101](#d101--the-davinci-logo-is-the-app-icon); D101's generation, bundle and in-app plumbing still hold.
+
+- **Artwork.** The mark is centred: left 22.3 %, right inset 22.3 %, top 26.1 % and bottom inset 26.1 % of the tile, with no gradient, glow or border beyond what the system adds.
+- **Generation.** `scripts/gen-app-icon` draws the mark with Core Graphics into the committed Icon Composer document, compiles `brand/Assets.car` and `brand/AppIcon.icns` with `actool`, writes the 1024 master, and writes the site favicon. Xcode 26 or later is needed only to regenerate.
+- **Where.** Every release and development bundle, so the Dock, About, first run, Settings and the site favicon show the new icon. `brand/daVinci-logo.svg` stays the source for the site wordmark and product illustration.
+- **Revisit when.** The owner supplies new icon artwork or a release rename changes the brand mark.
 
 ## Secure Keyboard Entry (#471)
 

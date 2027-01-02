@@ -54,6 +54,7 @@ public protocol BrowserPage: AnyObject {
     var onAuthenticationRequest:
         ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)? { get set }
     var downloadHandler: BrowserDownloadHandler? { get set }
+    func setProfileSelection(_ selection: BrowserProfileSelection)
 
     func load(_ url: URL)
     func goBack()
@@ -67,6 +68,10 @@ public protocol BrowserPage: AnyObject {
     )
 }
 
+public extension BrowserPage {
+    func setProfileSelection(_ selection: BrowserProfileSelection) {}
+}
+
 /// A `WKWebView` that does not exist until the pane first needs it.
 ///
 /// Creating a web view starts a web content process and costs memory, so a
@@ -78,7 +83,8 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
     public let view: NSView
 
     private var webView: WKWebView?
-    private let configuration: WKWebViewConfiguration
+    private var configuration: WKWebViewConfiguration
+    private var profileSelection: BrowserProfileSelection
     private var requestedURL: URL?
 
     /// Kept while the web view is released so a return restores the same place.
@@ -101,7 +107,28 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
 
     public var isSuspendedForMemory: Bool { isSuspensionActive }
 
-    public init(configuration: WKWebViewConfiguration = WKWebViewConfiguration()) {
+    public func setProfileSelection(_ selection: BrowserProfileSelection) {
+        guard selection != profileSelection else { return }
+        let url = currentURL
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        webView?.removeFromSuperview()
+        webView = nil
+        profileSelection = selection
+        let nextConfiguration = WKWebViewConfiguration()
+        nextConfiguration.websiteDataStore = selection.makeDataStore()
+        configuration = nextConfiguration
+        suspendedURL = url
+        requestedURL = url
+        isSuspensionActive = false
+        if let url { makeWebView().load(URLRequest(url: url)) }
+        onStateChange?()
+    }
+
+    public init(configuration: WKWebViewConfiguration = WKWebViewConfiguration(), profileSelection: BrowserProfileSelection = .shared) {
+        self.profileSelection = profileSelection
+        configuration.websiteDataStore = profileSelection.makeDataStore()
         self.configuration = configuration
         view = NSView(frame: .zero)
         super.init()
