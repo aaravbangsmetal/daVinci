@@ -91,8 +91,13 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
     defer render_state.deinit();
     var renderer = screen.Renderer.init(allocator);
     defer renderer.deinit();
+    renderer.resize(options.view_size.cols, options.view_size.rows);
     var encoded = std.ArrayList(u8).empty;
     defer encoded.deinit(allocator);
+    // Never share this with `encoded`: drawn bytes left there would be sent
+    // to the pane as if they had been typed.
+    var typed = std.ArrayList(u8).empty;
+    defer typed.deinit(allocator);
 
     var input_pending = false;
     var dirty = true;
@@ -102,7 +107,8 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
         const now = client.connection.monotonicMs();
 
         if (resize_requested.swap(false, .acquire)) {
-            const size = clampSize(currentSize(options.input_fd));
+            const size = clampSize(currentSize(options.output_fd));
+            renderer.resize(size.cols, size.rows);
             connection.setAttach(.{ .pane_id = options.pane_id, .view_size = size }, now) catch {};
             dirty = true;
         }
@@ -162,13 +168,11 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
                     var buffer: [4096]u8 = undefined;
                     const length = std.posix.read(options.input_fd, &buffer) catch 0;
                     if (length == 0) return .{ .reason = .detached, .code = exit_ok };
-                    const translated = chord.feed(&input_pending, buffer[0..length], &encoded, allocator) catch
+                    typed.clearRetainingCapacity();
+                    const translated = chord.feed(&input_pending, buffer[0..length], &typed, allocator) catch
                         return .{ .reason = .daemon_lost, .code = exit_error };
                     if (translated.detach) return .{ .reason = .detached, .code = exit_ok };
-                    if (encoded.items.len != 0) {
-                        connection.sendInput(encoded.items) catch {};
-                        encoded.clearRetainingCapacity();
-                    }
+                    if (typed.items.len != 0) connection.sendInput(typed.items) catch {};
                 },
                 .read => {
                     connection.onReadable(now);
