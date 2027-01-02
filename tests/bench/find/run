@@ -1,0 +1,23 @@
+#!/bin/sh
+# Compare the base revision and checkout with the same compiler and fixtures.
+# Usage from the PR checkout: tests/bench/find/run <base-commit>
+set -eu
+cd "$(dirname "$0")/../../.."
+base=$(git rev-parse --verify "${1:?supply the base commit}^{commit}")
+kit=macos/Sources/DaVinciKit
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-find.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git show "$base:$kit/Interaction/TerminalContent.swift" > "$tmp/TerminalContent.swift"
+git show "$base:$kit/Find/FindSession.swift" > "$tmp/FindSession.swift"
+
+sw_vers
+sysctl -n hw.model
+swiftc --version
+swiftc -swift-version 6 -O "$tmp/TerminalContent.swift" "$tmp/FindSession.swift" \
+    tests/bench/find/main.swift -o "$tmp/base"
+swiftc -swift-version 6 -O -D INDEXED "$kit/Interaction/TerminalContent.swift" \
+    "$kit/Find/FindSession.swift" tests/bench/find/main.swift -o "$tmp/indexed"
+echo "Base $base"
+"$tmp/base"
+echo "Working tree on $(git rev-parse HEAD)"
+"$tmp/indexed"

@@ -133,6 +133,10 @@ public struct FindSession: Sendable {
     public let maxStoredMatches: Int
     private var lines: [FindLine] = []
     private var contentVersion: UInt64?
+    // A search visits each line once, appending its matches contiguously.
+    // Index only stored matches so the same cap bounds the index.
+    private var storedRanges: [LineID: Range<Int>] = [:]
+    private var hasRepeatedMatchIDs = false
 
     public init(maxStoredMatches: Int = 200_000, options: FindOptions = FindOptions()) {
         self.maxStoredMatches = max(0, maxStoredMatches)
@@ -155,20 +159,54 @@ public struct FindSession: Sendable {
         }
     }
 
-    /// Replace the content snapshot. Work is preserved when the new snapshot
-    /// shares the already scanned prefix, which is the normal case when output
-    /// appends rows. A changed or reordered prefix restarts the scan.
+    /// Visit matches in search order, even if the frame has reordered rows.
+    /// A repeated frame ID keeps its first row, just as firstIndex would.
+    func forEachMatch(
+        in frameLines: [TerminalLine],
+        _ visit: (_ row: Int, _ index: Int, _ match: FindMatch) -> Void
+    ) {
+        guard !frameLines.isEmpty, !matches.isEmpty else { return }
+        // A single matching line needs just one lookup and no scratch maps.
+        if storedRanges.count == 1, let id = matches.first?.lineID {
+            if let row = frameLines.firstIndex(where: { $0.id == id }) {
+                for index in matches.indices { visit(row, index, matches[index]) }
+            }
+            return
+        }
+        var rows: [LineID: Int] = [:]
+        rows.reserveCapacity(frameLines.count)
+        for (row, line) in frameLines.enumerated() where rows[line.id] == nil {
+            rows[line.id] = row
+        }
+        if hasRepeatedMatchIDs {
+            // One range cannot represent disjoint occurrences of a line ID.
+            for (index, match) in matches.enumerated() {
+                if let row = rows[match.lineID] { visit(row, index, match) }
+            }
+            return
+        }
+        var spans: [(row: Int, range: Range<Int>)] = []
+        for (id, row) in rows {
+            if let range = storedRanges[id] { spans.append((row, range)) }
+        }
+        spans.sort { $0.range.lowerBound < $1.range.lowerBound }
+        for (row, range) in spans {
+            for index in range { visit(row, index, matches[index]) }
+        }
+    }
+
+    /// Preserve results only for the unchanged, already searched prefix.
+    /// A progress line can change text or cell widths without changing ID.
     public mutating func setContent(_ newLines: [FindLine], version: UInt64) {
         if contentVersion == version { return }
         contentVersion = version
 
-        let shared = min(lines.count, newLines.count)
+        let shared = min(scannedLineCount, newLines.count)
         var commonPrefix = 0
-        while commonPrefix < shared, lines[commonPrefix].id == newLines[commonPrefix].id {
+        while commonPrefix < shared, lines[commonPrefix] == newLines[commonPrefix] {
             commonPrefix += 1
         }
 
-        let canContinue = commonPrefix >= scannedLineCount
         lines = newLines
         totalLineCount = newLines.count
 
@@ -178,19 +216,29 @@ public struct FindSession: Sendable {
             return
         }
 
-        if canContinue {
-            scannedLineCount = min(scannedLineCount, totalLineCount)
-            if scannedLineCount < totalLineCount {
-                phase = .searching(
-                    scannedLines: scannedLineCount,
-                    totalLines: totalLineCount
-                )
-            } else {
-                phase = .finished
+        if commonPrefix < scannedLineCount {
+            // A truncated list lacks exact per-row counts. Rebuild it, or
+            // any ambiguous index, through the existing time-sliced search.
+            if commonPrefix == 0 || matchesTruncated || hasRepeatedMatchIDs {
+                resetSearch()
+                return
             }
-        } else {
-            resetSearch()
+            while let last = matches.last, last.lineIndex >= commonPrefix {
+                guard let range = storedRanges.removeValue(forKey: last.lineID) else {
+                    resetSearch()
+                    return
+                }
+                matches.removeLast(range.count)
+            }
+            scannedLineCount = commonPrefix
+            matchCount = matches.count
+            if let currentIndex, currentIndex >= matchCount {
+                self.currentIndex = matches.isEmpty ? nil : 0
+            }
         }
+        phase = scannedLineCount == totalLineCount
+            ? .finished
+            : .searching(scannedLines: scannedLineCount, totalLines: totalLineCount)
     }
 
     /// Change the query. Returns true when the search was reset. This never
@@ -230,7 +278,15 @@ public struct FindSession: Sendable {
 
         while scannedLineCount < totalLineCount {
             let index = scannedLineCount
+            let startIndex = matches.count
             search(line: lines[index], lineIndex: index, needle: needle, options: compareOptions)
+            if startIndex < matches.count, !hasRepeatedMatchIDs {
+                let id = lines[index].id
+                if storedRanges.updateValue(startIndex..<matches.count, forKey: id) != nil {
+                    hasRepeatedMatchIDs = true
+                    storedRanges.removeAll()
+                }
+            }
             scannedLineCount += 1
             if now() - start >= budgetSeconds {
                 break
@@ -280,6 +336,8 @@ public struct FindSession: Sendable {
     private mutating func resetSearch() {
         scannedLineCount = 0
         matches = []
+        storedRanges.removeAll()
+        hasRepeatedMatchIDs = false
         matchCount = 0
         matchesTruncated = false
         currentIndex = nil

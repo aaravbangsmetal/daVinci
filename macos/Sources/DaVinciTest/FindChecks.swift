@@ -2,12 +2,15 @@ import AppKit
 @testable import DaVinciKit
 import Darwin
 import Foundation
+import struct TerminalView.TerminalFindHighlight
+import struct TerminalView.TerminalFrame
 
 @MainActor
 enum FindChecks {
     static func run(_ check: (String, Bool) -> Void) {
         modelChecks(check)
         boundaryChecks(check)
+        indexedMatchChecks(check)
         menuChecks(check)
         barChecks(check)
         tenMiBHistoryChecks(check)
@@ -142,6 +145,77 @@ enum FindChecks {
         check("find: a reordered prefix restarts the scan", restarted.scannedLineCount == 0)
         _ = search(&restarted)
         check("find: restart still reports matches", restarted.matchCount == 2)
+    }
+
+    private static func indexedMatchChecks(_ check: (String, Bool) -> Void) {
+        // The first occurrence of each ID is its frame row. Results still
+        // follow search order, and navigation uses the original match index.
+        func projected(_ session: FindSession, _ ids: [UInt64]) -> [TerminalFindHighlight] {
+            let frame = TerminalFrame(
+                columns: 2, rows: ids.count,
+                screenRows: ids.map { _ in .init(text: "xx") }, rowIDs: ids
+            )
+            return TerminalFrameContent(frame: frame).findHighlights(for: session)
+        }
+
+        func hit(_ row: Int, _ column: Int, length: Int = 1, current: Bool = false) -> TerminalFindHighlight {
+            TerminalFindHighlight(row: row, column: column, length: length, isCurrent: current)
+        }
+
+        var session = FindSession()
+        let original = [line(1, "x"), line(2, "xx"), line(3, "x")]
+        session.setContent(original, version: 1)
+        session.update(query: "x")
+        _ = search(&session, budget: 0)
+        check("find: unscanned rows have no highlights", projected(session, [2, 3]).isEmpty)
+        _ = search(&session)
+        check(
+            "find: reordered and repeated frame IDs preserve search order",
+            projected(session, [3, 2, 2]) == [hit(1, 0), hit(1, 1), hit(0, 0)]
+        )
+        _ = session.next()
+        check(
+            "find: navigation keeps the current hit when earlier matches are offscreen",
+            projected(session, [2]) == [hit(0, 0, current: true), hit(0, 1)]
+        )
+        session.setContent([line(1, "x"), line(2, "done"), line(3, "x")], version: 2)
+        check(
+            "find: a rewritten line immediately drops stale results and preserves the prefix",
+            session.scannedLineCount == 1 && session.matchCount == 1
+                && session.currentIndex == 0 && projected(session, [2, 3]).isEmpty
+        )
+        _ = search(&session)
+        check("find: rewritten suffix is rescanned", projected(session, [3]) == [hit(0, 0)])
+        session.setContent([line(1, "x"), FindLine(id: LineID(2), text: "x", columns: [0, 2])], version: 3)
+        _ = search(&session)
+        check("find: a new hit can replace a miss", projected(session, [2]) == [hit(0, 0, length: 2)])
+        session.setContent([line(1, "x"), line(2, "x")], version: 4)
+        _ = search(&session)
+        check("find: changed widths invalidate columns", projected(session, [2]) == [hit(0, 0)])
+        session.clear()
+        check("find: clear drops indexed results", projected(session, [1, 2]).isEmpty)
+
+        var capped = FindSession(maxStoredMatches: 2)
+        capped.setContent(original, version: 1)
+        capped.update(query: "x")
+        _ = search(&capped)
+        check(
+            "find: a partial row is indexed only up to the cap",
+            capped.matchCount == 4 && capped.matchesTruncated
+                && projected(capped, [2, 3]) == [hit(0, 0)]
+        )
+        capped.setContent([line(1, "x"), line(2, "x")], version: 2)
+        _ = search(&capped)
+        check("find: truncated edit restores exact count", capped.matchCount == 2 && !capped.matchesTruncated)
+
+        var repeated = FindSession()
+        repeated.setContent([line(1, "x"), line(2, "x"), line(1, " x")], version: 1)
+        repeated.update(query: "x")
+        _ = search(&repeated)
+        check(
+            "find: disjoint matches with the same ID are all visible",
+            projected(repeated, [1]) == [hit(0, 0, current: true), hit(0, 1)]
+        )
     }
 
     private static func menuChecks(_ check: (String, Bool) -> Void) {
