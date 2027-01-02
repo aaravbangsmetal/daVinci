@@ -282,13 +282,19 @@ public struct WorkspaceChrome: @unchecked Sendable {
 @MainActor
 public struct WorkspacePaneSurface {
     public let view: NSView
+    public let glass: NSView?
+    let glassInset: CGFloat
     private let setCornerRadius: ((CGFloat) -> Void)?
 
     public init(
         view: NSView,
+        glass: NSView? = nil,
+        glassInset: CGFloat = 0,
         updateCornerRadius: (@MainActor (CGFloat) -> Void)? = nil
     ) {
         self.view = view
+        self.glass = glass
+        self.glassInset = glassInset
         self.setCornerRadius = updateCornerRadius
     }
 
@@ -847,6 +853,7 @@ final class WorkspacePaneCardView: NSView {
         if contentHost.superview !== self {
             contentHost.removeFromSuperview()
         }
+        surface?.glass?.removeFromSuperview()
         surface?.view.removeFromSuperview()
         surface = nil
         for child in [paperHost, contentHost, veil] where child.superview === self {
@@ -865,6 +872,7 @@ final class WorkspacePaneCardView: NSView {
             // above it carries the card's tone.
             let built = WorkspaceChrome.current.makePaneSurface(style.cornerRadius)
             surface = built
+            if let glass = built.glass { addSubview(glass) }
             addSubview(built.view)
             addSubview(paperHost)
             addSubview(contentHost)
@@ -972,6 +980,11 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         surface?.view.frame = bounds
+        // Keep AppKit's rim under the card's existing hairline.
+        if let surface, let glass = surface.glass {
+            let edge = min(surface.glassInset, bounds.width / 2, bounds.height / 2)
+            glass.frame = bounds.insetBy(dx: edge, dy: edge)
+        }
         contentHost.frame = bounds
         paperHost.frame = bounds
         let headerSize = NSSize(
@@ -1228,12 +1241,16 @@ final class WorkspacePaneCardView: NSView {
             )
         }
         #endif
-        // The card clips its paper, veil and behind-window material to the
-        // rounded shape, so the quiet border traces the frame exactly and the
-        // window gap keeps one width on every side.
+        // Let AppKit project the glass edge into the gutter. Clip the
+        // content independently, just like the material, paper and veil.
+        let hasGlass = surface?.glass != nil && radius > 0
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
+        clipsToBounds = !hasGlass
+        layer?.masksToBounds = !hasGlass
+        contentHost.layer?.cornerRadius = radius
+        contentHost.layer?.cornerCurve = .continuous
+        contentHost.layer?.masksToBounds = hasGlass
         // The veil sits above the content, so it follows the same rounded
         // shape.
         veil.layer?.cornerRadius = radius

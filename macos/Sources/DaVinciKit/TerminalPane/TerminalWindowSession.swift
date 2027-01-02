@@ -350,8 +350,8 @@ public final class TerminalWindowSession: NSObject {
         super.init()
 
         contentView.autoresizingMask = [.width, .height]
-        containerView.addSubview(contentView)
         containerView.addSubview(navigation)
+        containerView.addSubview(contentView)
         containerView.addSubview(sidebarRestore)
         sidebarRestore.isHidden = true
         navigation.isHidden = true
@@ -559,7 +559,9 @@ public final class TerminalWindowSession: NSObject {
         }
         if contentView.frame != area { contentView.frame = area }
         refreshNavigation()
+        let overlap = navigation.isHidden ? 0 : navigation.frame.intersection(area).width
         for workspace in tabWorkspaces.values {
+            workspace.view.sidebarUnderlap = placement == .right ? -overlap : overlap
             workspace.view.windowButtonsFrame = headerButtons(in: workspace.view)
         }
     }

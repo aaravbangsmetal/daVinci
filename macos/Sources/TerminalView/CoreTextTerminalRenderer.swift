@@ -590,7 +590,8 @@ public final class CoreTextTerminalRenderer {
               cursor.column >= 0,
               cursor.column < frame.columns,
               row >= 0,
-              row < frame.rows
+              row < frame.rows,
+              resolved.rows.indices.contains(row)
         else { return nil }
 
         let cell = metrics.cellRect(column: cursor.column, row: row, in: bounds)
@@ -600,17 +601,26 @@ public final class CoreTextTerminalRenderer {
         let widthCells = rect.width / metrics.cellWidth
         let heightCells = rect.height / metrics.cellHeight
 
-        let cursorColor: RGBAColor
-        if let requested = cursor.color {
-            let resolved = palette.resolve(
-                requested,
+        let requested = cursor.color.map {
+            palette.resolve(
+                $0,
                 frameForeground: frame.defaultForeground,
                 frameBackground: frame.defaultBackground
             )
-            cursorColor = Tone.keepingCursorContrast(resolved, against: palette.background)
-        } else {
-            cursorColor = cursorUsesAccentColor ? palette.cursor : palette.foreground
+        } ?? (cursorUsesAccentColor ? palette.cursor : palette.foreground)
+
+        // A prompt can paint a different background under the insertion point.
+        // Continuation cells inherit the style of their wide glyph's lead cell.
+        let cells = resolved.rows[row].cells
+        var column = cursor.column
+        while column > 0 && column < cells.count && cells[column].isContinuation {
+            column -= 1
         }
+        let paper = column < cells.count
+            ? resolvedStyle(cell: cells[column], frame: frame).background
+            : palette.resolve(frame.defaultBackground, frameForeground: frame.defaultForeground,
+                              frameBackground: frame.defaultBackground)
+        let cursorColor = Tone.keepingCursorContrast(requested, against: paper)
 
         return TerminalCursorPlan(
             row: row,

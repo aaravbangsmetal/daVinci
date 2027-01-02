@@ -37,7 +37,7 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
    Glass keeps its quiet line at `Line.paneEdgeGlassWidth` (1 pt, two device
    pixels at 2×) in `Line.paneEdgeGlassColor` (the opaque `Surface.window` tone
    blended toward black by `Line.paneEdgeGlassLightBlend` 0.04). AppKit draws
-   a clear glass reflection beneath the paper on macOS 26 and later. The
+   a glass reflection beneath the paper on macOS 26 and later. The
    card adds no custom highlights or second line. The paper stays
    flat to within 2 levels up to the border, and the pane and gap shift 3–8
    levels over a black and a white backdrop (D87, D93, D94, D100).
@@ -131,7 +131,7 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.navigationDarkAlpha` | 0.90 | the dark sidebar's `Surface.window` tint over the native sidebar material; keeps the column a few levels lighter than the pane paper while the blur shows |
 | `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
-| `Surface.paneHighlightAlpha` | 0.22 | contribution of the native clear glass reflection under comfortable pane paper on macOS 26 and later |
+| `Surface.paneHighlightAlpha` | 0.22 | contribution of the native glass reflection under comfortable pane paper on macOS 26 and later |
 | `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
@@ -218,9 +218,10 @@ Paper, and in light Glass keeps its quiet line at `Line.paneEdgeGlassWidth`
 `separatorColor` at `Line.paneEdge`. It adds no gradient, rim, glow, highlight
 or second line. Replacing the entire surface with clear glass previously
 widened the gaps and reduced light-mode translucency (D87, D94, D100).
-On macOS 26 and later, a clear, noninteractive `NSGlassEffectView` sits
-inside the existing blur at `Surface.paneHighlightAlpha`. It follows the
-card’s bounds and corner radius. The paper, terminal and header remain
+On macOS 26 and later, a noninteractive regular `NSGlassEffectView` sits
+behind the existing blur at `Surface.paneHighlightAlpha`. Its rim is inset
+by `Line.paneEdge` so the system shadow can extend into the gutter without
+doubling the pane edge. The material and content clip independently. The paper, terminal and header remain
 above it, so the glass never refracts text or input controls.
 
 The live composite on macOS 27.2 at 2× measures, key and non-key identical:

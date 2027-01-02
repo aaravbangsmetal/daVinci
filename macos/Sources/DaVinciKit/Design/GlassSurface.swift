@@ -57,18 +57,19 @@ public enum GlassSurface {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !forcesFallback, cornerRadius > 0 {
             let glass = NSGlassEffectView(frame: material.bounds)
-            glass.style = .clear
+            glass.style = .regular
             glass.alphaValue = DesignTokens.Surface.paneHighlightAlpha
             glass.cornerRadius = cornerRadius
             glass.autoresizingMask = [.width, .height]
             glass.setAccessibilityElement(false)
-            material.addSubview(glass)
-            return WorkspacePaneSurface(view: material, updateCornerRadius: { [weak material, weak glass] radius in
+            return WorkspacePaneSurface(
+                view: material, glass: glass, glassInset: DesignTokens.Line.paneEdge
+            ) { [weak material, weak glass] radius in
                 material?.layer?.cornerRadius = radius
                 material?.layer?.masksToBounds = radius > 0
                 glass?.cornerRadius = radius
                 glass?.isHidden = radius == 0
-            })
+            }
         }
         #endif
         return WorkspacePaneSurface(view: material, updateCornerRadius: { [weak material] radius in

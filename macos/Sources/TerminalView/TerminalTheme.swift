@@ -332,7 +332,10 @@ public enum Tone {
         against background: RGBAColor
     ) -> RGBAColor {
         guard ThemeContrast.ratio(color, background) < minimumCursorContrast else { return color }
-        let lift = ThemeContrast.relativeLuminance(background) < 0.5
+        // White cannot reach 3:1 against some midtones. Choose the endpoint
+        // with more contrast before searching for the smallest visible change.
+        let luminance = ThemeContrast.relativeLuminance(background)
+        let lift = 1.05 / (luminance + 0.05) > (luminance + 0.05) / 0.05
         func adjusted(_ fraction: CGFloat) -> RGBAColor {
             if lift {
                 return RGBAColor(

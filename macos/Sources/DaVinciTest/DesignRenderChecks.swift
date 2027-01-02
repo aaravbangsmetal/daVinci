@@ -2038,8 +2038,12 @@ enum DesignRenderChecks {
         if let effect = glassCard.paneSurfaceViewForChecks as? NSVisualEffectView {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
-                let glass = effect.subviews.compactMap { $0 as? NSGlassEffectView }.first
-                if glass?.style != .clear || glass?.frame != effect.bounds
+                let glass = glassCard.subviews.compactMap { $0 as? NSGlassEffectView }.first
+                if glassCard.layer?.masksToBounds != false || glassCard.clipsToBounds {
+                    problems.append("the card clips the system glass edge")
+                }
+                let edge = DesignTokens.Line.paneEdge
+                if glass?.style != .regular || glass?.frame != effect.bounds.insetBy(dx: edge, dy: edge)
                     || glass?.alphaValue != DesignTokens.Surface.paneHighlightAlpha
                     || glass?.cornerRadius != effect.layer?.cornerRadius {
                     problems.append("native pane glass does not follow the material bounds and corners")
@@ -2093,7 +2097,7 @@ enum DesignRenderChecks {
         if !glassCard.paperCoversCard {
             problems.append("the glass card paper does not cover the card")
         }
-        if glassCard.layer?.masksToBounds != true {
+        if glassCard.paneSurfaceViewForChecks?.layer?.masksToBounds != true {
             problems.append("the glass card does not clip its rounded shape")
         }
         if let layer = glassCard.layer, drawsGradientLayer(layer) {

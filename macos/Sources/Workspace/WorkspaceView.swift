@@ -176,6 +176,14 @@ public final class SplitWorkspaceView: NSView {
     /// The window base: a behind-window material that gives the gutter the
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
+
+    /// The sidebar supplies the backdrop under the adjacent pane edge.
+    /// Only inset the material so card geometry and hit testing stay fixed.
+    public var sidebarUnderlap: CGFloat = 0 {
+        didSet {
+            if sidebarUnderlap != oldValue { needsLayout = true }
+        }
+    }
     /// The opaque `Surface.window` base laid over the full-window material.
     /// The material blurs the desktop; the base at `windowBaseAlpha` leaves
     /// only a faint 3–8 level shift of its light, never a sharp edge.
@@ -308,7 +316,10 @@ public final class SplitWorkspaceView: NSView {
 
     public override func layout() {
         super.layout()
-        material.frame = bounds
+        let edge: CGRectEdge = sidebarUnderlap < 0 ? .maxXEdge : .minXEdge
+        material.frame = bounds.divided(
+            atDistance: min(bounds.width, abs(sidebarUnderlap)), from: edge
+        ).remainder
         updateWindowBaseTint()
         updateFrames()
     }

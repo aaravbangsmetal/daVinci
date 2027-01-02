@@ -180,7 +180,6 @@ private struct NavigationControls: View {
                                     if !folded.contains(session.id) {
                                         ForEach(session.panes) { pane in
                                             paneButton(pane)
-                                                .padding(.leading, DesignTokens.Space.xl)
                                         }
                                     }
                                 }

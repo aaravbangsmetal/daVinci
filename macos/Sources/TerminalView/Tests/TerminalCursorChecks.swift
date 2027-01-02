@@ -284,6 +284,30 @@ enum TerminalCursorChecks {
             } ?? false,
             "\(String(describing: whiteOnLight.cursor?.color))"
         )
+        func visibleOnPrompt(_ plan: TerminalRenderPlan) -> Bool {
+            guard let cursor = plan.cursor, let paper = plan.backgrounds.first else { return false }
+            return ThemeContrast.ratio(cursor.color, paper.color) >= Tone.minimumCursorContrast
+        }
+
+        var prompt = frame()
+        prompt.screenRows[0].cells[0].background = .rgb(r: 48, g: 48, b: 48)
+        check(
+            "cursor: text cursor stays visible on a dark prompt in light mode",
+            visibleOnPrompt(light.plan(prompt, in: bounds(light)))
+        )
+        prompt.screenRows[0].cells[0].attributes = [.inverse]
+        prompt.screenRows[0].cells[0].foreground = .rgb(r: 160, g: 160, b: 160)
+        light.cursorUsesAccentColor = true
+        check(
+            "cursor: accent stays visible on an inverse prompt",
+            visibleOnPrompt(light.plan(prompt, in: bounds(light)))
+        )
+        light.cursorUsesAccentColor = false
+        prompt.cursor = TerminalCursor(column: 0, row: 0, color: .rgb(r: 160, g: 160, b: 160))
+        check(
+            "cursor: explicit colour clears the contrast floor on an inverse midtone",
+            visibleOnPrompt(light.plan(prompt, in: bounds(light)))
+        )
         let whiteOnDark = renderer.plan(
             frame(cursor: TerminalCursor(
                 column: 0, row: 0, color: .rgb(r: 255, g: 255, b: 255)
