@@ -367,7 +367,6 @@ public final class TerminalWindowSession: NSObject {
             case .close(let id):
                 guard let tab = tabs.first(where: { $0.paneIDs.contains(id) }) else { return }
                 closePane(id, in: tab)
-            case .placement(let position): (NSApp.delegate as? AppDelegate)?.moveTabs(to: position)
             case .split(let id):
                 guard let index = tabs.firstIndex(where: { $0.daemonTabID == id }) else { return }
                 if index != selectedTabIndex { selectTab(at: index) }

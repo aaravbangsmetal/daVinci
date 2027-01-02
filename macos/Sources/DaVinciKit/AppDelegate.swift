@@ -513,10 +513,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         activeWindow?.makeKeyAndOrderFront(nil)
     }
 
-    func moveTabs(to placement: TabPlacement) {
-        writeConfigValue(.string("tabs.placement", placement.rawValue))
-    }
-
     private func toggleDimInactivePanes() {
         guard let store = configStore else { return }
         writeConfigValue(.boolean("pane.dimInactive", !store.config.paneDimInactive))

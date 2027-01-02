@@ -2092,8 +2092,11 @@ Top and bottom navigation reserve at least 44 pt. The strip shares its
 inner margin with the pane gutter. One horizontally scrolling tray holds
 tabs up to 240 pt wide without vertical dividers. Navigation actions use
 28 pt circular targets with 2 pt separation in the sidebar and 6 pt in the
-strip. Both placements use the system sidebar material under an 80% window
-tint, with opaque paper when Reduce Transparency is enabled.
+strip. All four placements use the system sidebar material under a window
+tint of 94% in dark mode and 80% in light mode. Reduce Transparency uses
+opaque paper. Placement is configured in Settings. The session picker
+leaves placement unchanged. Sidebar labels use regular weight with 8 pt
+between the icon column and the label.
 
 Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a

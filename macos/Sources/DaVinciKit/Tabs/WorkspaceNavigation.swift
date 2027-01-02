@@ -45,7 +45,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     enum Action {
-        case toggleSidebar, close(String), placement(TabPlacement), split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
+        case toggleSidebar, close(String), split(String), select(String), focus(String), create, commands, hosts, connect(MachineHost), addHost, local
     }
 
     static func restoreButton(_ action: @escaping () -> Void) -> NSView {
@@ -132,6 +132,13 @@ private struct NavigationControls: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @Environment(\.colorScheme) private var scheme
+
+    private var navigationOpacity: CGFloat {
+        if reduceTransparency { return 1 }
+        return scheme == .dark ? DesignTokens.Surface.navigationDarkAlpha : DesignTokens.Surface.navigationBaseAlpha
+    }
+
     private var current: NavigationSession? {
         state.sessions.first { $0.id == state.selected }
     }
@@ -147,19 +154,17 @@ private struct NavigationControls: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: DesignTokens.Surface.window).opacity(reduceTransparency ? 1 : DesignTokens.Surface.navigationBaseAlpha))
+        .background(Color(nsColor: DesignTokens.Surface.window).opacity(navigationOpacity))
         .font(Font(DesignTokens.Font.body))
         .lineLimit(1)
         .buttonStyle(.plain)
         .onChange(of: state.placement, initial: true) {
-            if state.placement.isSidebar { lastSidebar = state.placement }
             picker = false
             filter = false
             hoveringFilter = false
         }
     }
 
-    @State private var lastSidebar: TabPlacement = .sidebar
     @State private var picker = false
     @State private var filter = false
     @State private var query = ""
@@ -188,6 +193,7 @@ private struct NavigationControls: View {
                             NavigationHeader(title: state.machineName, symbol: state.machineSymbol,
                                              collapsed: $collapsed, select: { collapsed.toggle() },
                                              add: { send(.create) })
+                                .padding(.vertical, DesignTokens.Space.xs)
                                 .help(state.connectionLabel)
                             if !collapsed {
                                 ForEach(state.sessions) { session in
@@ -338,14 +344,14 @@ private struct NavigationControls: View {
         let detail = status?.label ?? "Offline"
         let compact = state.placement.isSidebar
         return Button { choose(.connect(host)) } label: {
-            HStack(spacing: DesignTokens.Space.s) {
+            HStack(spacing: DesignTokens.Space.m) {
                 Image(systemName: failed ? "exclamationmark.circle" : "globe")
                     .font(Font(DesignTokens.Font.body))
                     .foregroundStyle(failed ? Color.orange : Color.secondary)
                     .frame(width: DesignTokens.Height.paneControl)
                 Text(verbatim: host.rawValue)
                     .font(Font(compact ? DesignTokens.Font.callout : DesignTokens.Font.body))
-                    .fontWeight(.medium)
+                    .fontWeight(.regular)
                     .truncationMode(.middle)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -434,7 +440,6 @@ private struct NavigationControls: View {
             Button { choose(.create) } label: { row("New Session", symbol: "rectangle.stack.badge.plus") }
             Divider()
             Button { choose(.addHost) } label: { row("Add Remote Host…", symbol: "globe") }
-            Button { choose(.placement(lastSidebar)) } label: { row("Show Sidebar", symbol: "sidebar.left") }
             Button { choose(.hosts) } label: { row("Manage Hosts…", symbol: "gearshape") }
         }
         .buttonStyle(.plain)
@@ -521,10 +526,10 @@ private struct NavigationPane: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { send(.focus(pane.id)) } label: {
-                HStack(spacing: DesignTokens.Space.s) {
+                HStack(spacing: DesignTokens.Space.m) {
                     ProgramImage(program: pane).accessibilityHidden(true)
                     Text(verbatim: pane.name)
-                        .font(Font(DesignTokens.Font.body).weight(.medium))
+                        .font(Font(DesignTokens.Font.body))
                         .layoutPriority(1)
                     if let directory = pane.directory {
                         Text(verbatim: directory)
@@ -597,7 +602,7 @@ private struct NavigationHeader: View {
     var body: some View {
         HStack(spacing: DesignTokens.Space.xs) {
             Button(action: select) {
-                HStack(spacing: DesignTokens.Space.s) {
+                HStack(spacing: DesignTokens.Space.m) {
                     if let symbol {
                         Image(systemName: symbol)
                             .font(Font(DesignTokens.Font.callout))
@@ -605,7 +610,7 @@ private struct NavigationHeader: View {
                     }
                     Text(verbatim: title)
                         .font(Font(symbol == nil ? DesignTokens.Font.caption1 : DesignTokens.Font.callout))
-                        .fontWeight(.medium)
+                        .fontWeight(.regular)
                 }
                 .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
                 .contentShape(Rectangle())

@@ -65,6 +65,8 @@ public enum DesignTokens {
         /// the gap within three levels of the unfocused pane.
         public static let windowBaseAlpha: CGFloat = 0.90
         public static let navigationBaseAlpha: CGFloat = 0.80
+        /// Keep the dark sidebar material close to the adjacent pane paper.
+        public static let navigationDarkAlpha: CGFloat = 0.94
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
