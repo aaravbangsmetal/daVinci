@@ -263,6 +263,12 @@ private final class FakeMemoryPage: BrowserMemoryPage {
     private(set) var isSuspendedForMemory = false
     private var pendingDirtyCheck: (@MainActor @Sendable (Bool) -> Void)?
 
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        currentURL = nil
+        isSuspendedForMemory = false
+        onStateChange?()
+    }
+
     func load(_ url: URL) {
         loads.append(url)
         currentURL = url

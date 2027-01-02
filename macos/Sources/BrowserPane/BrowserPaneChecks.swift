@@ -625,6 +625,12 @@ public enum BrowserPaneChecks {
         check("browser restore: reapplies the profile", restored.profileSelection == .persistent(profileID))
         check("browser restore: page receives the profile", restoredPage.profileSelection == .persistent(profileID))
 
+        let loadsBefore = restoredPage.loads
+        restored.restore(BrowserPaneState(url: nil, profileSelection: .privatePane))
+        check("browser restore: an empty private pane drops the previous address",
+              restoredPage.profileSelection == .privatePane && restored.currentURL == nil)
+        check("browser restore: no request is replayed", restoredPage.loads == loadsBefore)
+
         let defaultPane = BrowserPaneController(page: FakeBrowserPage(), openExternal: { _ in true })
         check("browser profile: new panes use the shared store", defaultPane.profileSelection == .shared)
     }
@@ -893,6 +899,12 @@ private final class FakeBrowserPage: BrowserPage {
     func setProfileSelection(_ selection: BrowserProfileSelection) {
         profileSelection = selection
         profileSelectionChanges += 1
+    }
+
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        currentURL = nil
+        setProfileSelection(selection)
+        onStateChange?()
     }
 
     var loads: [URL] = []

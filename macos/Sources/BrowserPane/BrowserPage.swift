@@ -55,7 +55,9 @@ public protocol BrowserPage: AnyObject {
         ((BrowserHTTPAuthChallenge, @escaping @MainActor @Sendable (BrowserHTTPAuthDecision) -> Void) -> Void)? { get set }
     var downloadHandler: BrowserDownloadHandler? { get set }
     func setProfileSelection(_ selection: BrowserProfileSelection)
-    /// Restore supplies its own destination. Never replay the outgoing request.
+
+    /// Switch stores without loading a URL. Clear the previous address before
+    /// notifying observers, even if the saved pane has no destination.
     func prepareProfileForRestore(_ selection: BrowserProfileSelection)
 
     func load(_ url: URL)
@@ -72,10 +74,6 @@ public protocol BrowserPage: AnyObject {
 
 public extension BrowserPage {
     func setProfileSelection(_ selection: BrowserProfileSelection) {}
-
-    func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
-        setProfileSelection(selection)
-    }
 }
 
 /// A `WKWebView` that does not exist until the pane first needs it.
