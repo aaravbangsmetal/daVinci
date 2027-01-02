@@ -45,6 +45,10 @@ public struct TerminalTab: Equatable, Sendable, Identifiable {
 
     public var id: TabID { tab.id }
 
+    func hasSamePanes(as ordered: [String]) -> Bool {
+        ordered.count == paneIDs.count && Set(ordered) == Set(paneIDs)
+    }
+
     public init?(
         daemonTabID: String,
         paneID: String,

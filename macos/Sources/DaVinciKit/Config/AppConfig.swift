@@ -1,6 +1,12 @@
 import AppKit
 import TerminalView
 
+public enum TabPlacement: String, CaseIterable, Sendable {
+    case hidden, sidebar, right
+
+    var isSidebar: Bool { self == .sidebar || self == .right }
+}
+
 /// How daVinci's own windows and menus follow the system appearance. Terminal
 /// palettes and color-scheme reporting are a separate theme concern (P13.2).
 public enum AppearanceMode: String, CaseIterable, Sendable {
@@ -118,6 +124,7 @@ public struct AppConfig: Equatable, Sendable {
     /// How far an inactive pane recedes, from 0 through 0.6.
     public var paneDimAmount: Double
     public var paneMaterial: PaneMaterial
+    public var tabPlacement: TabPlacement = .hidden
     public var paneHeaderControls: PaneHeaderControls
     public var paneSpacing: PaneSpacing
     /// Which web links stay inside a browser pane instead of opening in the
