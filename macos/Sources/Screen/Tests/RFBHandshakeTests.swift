@@ -132,10 +132,13 @@ final class CredentialToken {}
 struct FixtureCredentialAuthentication: RFBAuthentication {
     let securityType: UInt8 = 30
     var credential: CredentialToken?
+    var rejects = false
 
     var expectedServerBytes: Int? { credential == nil ? nil : 4 }
 
     mutating func receive(_ bytes: [UInt8]) throws -> [UInt8] {
+        // Keep the token in the failing exchange: the handshake must drop it.
+        if rejects { throw RFBDecodeError.authenticationFailed }
         credential = nil
         return [0xAA]
     }
@@ -144,10 +147,10 @@ struct FixtureCredentialAuthentication: RFBAuthentication {
 // An exchange drops its credentials once it has replied. A copy left in the
 // handshake would keep them for the rest of the connection.
 func credentialLifetimeFixtures() throws {
-    func handshake() -> (RFBHandshake, () -> Bool) {
+    func handshake(rejects: Bool = false) -> (RFBHandshake, () -> Bool) {
         let credential = CredentialToken()
         let value = RFBHandshake(authentications: [
-            FixtureCredentialAuthentication(credential: credential), RFBNoAuthentication(),
+            FixtureCredentialAuthentication(credential: credential, rejects: rejects), RFBNoAuthentication(),
         ])
         return (value, { [weak credential] in credential != nil })
     }
@@ -169,6 +172,19 @@ func credentialLifetimeFixtures() throws {
     try expectError(.unsupportedVersion) { _ = try failed.receive(Array("RFB 003.003\n".utf8)) }
     try expect(!failedIsHeld(), "a failed handshake drops its credentials")
     try expectError(.unexpectedMessage) { _ = try failed.receive([0]) }
+
+    // Failure after selection has a different lifetime: the exchange holds
+    // credentials while the challenge is fragmented, then must release them
+    // even if receive throws before it can clear its own token.
+    var (rejected, rejectedIsHeld) = handshake(rejects: true)
+    _ = try rejected.receive(version + [1, 30])
+    try expect(rejectedIsHeld(), "the selected exchange holds credentials before the challenge")
+    let partial = try rejected.receive([1, 2, 3])
+    try expect(partial.isEmpty && rejectedIsHeld(), "a partial challenge retains the exchange without replying")
+    try expectError(.authenticationFailed) { _ = try rejected.receive([4]) }
+    try expect(!rejectedIsHeld(), "a throwing exchange releases credentials after the complete challenge")
+    try expect(!rejected.isReady && rejected.leftover.isEmpty, "a rejected handshake cannot establish a session")
+    try expectError(.unexpectedMessage) { _ = try rejected.receive([0, 0, 0, 0]) }
 }
 
 func terminalStateFixtures(corpus: URL) throws {
