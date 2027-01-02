@@ -114,15 +114,16 @@ public struct TerminalFrameContent: Equatable, Sendable {
     }
 
     public func findHighlights(for session: FindSession) -> [TerminalFindHighlight] {
-        session.matches.enumerated().compactMap { index, match in
-            guard let lineIndex = lineIndex(of: match.lineID) else { return nil }
-            return TerminalFindHighlight(
-                row: lineIndex,
+        var highlights: [TerminalFindHighlight] = []
+        session.forEachMatch(in: lines) { row, index, match in
+            highlights.append(TerminalFindHighlight(
+                row: row,
                 column: match.startColumn,
                 length: match.cellLength,
                 isCurrent: index == session.currentIndex
-            )
+            ))
         }
+        return highlights
     }
 
     private static func line(id: UInt64, row: TerminalRow) -> TerminalLine {
