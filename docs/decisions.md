@@ -2752,3 +2752,12 @@ built. If it is added later:
 - **Generation.** `scripts/gen-app-icon` draws the mark with Core Graphics into the committed Icon Composer document, compiles `brand/Assets.car` and `brand/AppIcon.icns` with `actool`, writes the 1024 master, and writes the site favicon. Xcode 26 or later is needed only to regenerate.
 - **Where.** Every release and development bundle, so the Dock, About, first run, Settings and the site favicon show the new icon. `brand/daVinci-logo.svg` stays the source for the site wordmark and product illustration.
 - **Revisit when.** The owner supplies new icon artwork or a release rename changes the brand mark.
+
+## D107 — SSH for the iPhone and iPad client
+
+**Proposed for P33.2 ([#849](https://github.com/aaravbangsmetal/daVinci/issues/849)).** Use [SwiftNIO SSH 0.15.5](https://github.com/apple/swift-nio-ssh/tree/0.15.5) in the companion client. Dependency approval and the build change are pending.
+
+- **Why.** The iOS client needs SSH inside its process. NIOSSH supports Ed25519 identities, a server-key validation delegate and session exec channels with distinct stdout and stderr. Its Swift dependencies add build cost. libssh2 would fit Zig's C interop directly but would also require selecting and building a crypto backend for iOS.
+- **Trust.** Keep the Ed25519 identity in the device-only, unlocked Keychain. Enrol a host and port only after independent confirmation of its SHA-256 fingerprint. Check the server's SSH public key blob on every connection before offering the identity. Unknown and changed keys stop the connection. Never replace a pin on reconnect.
+- **Stream.** Execute only `davincid bridge` without a PTY. Pump stdout and stdin through a nonblocking socket pair into the existing client transport, pausing reads under backpressure. Discard stderr. Close the stream on suspension. On foreground, let the client connector open a fresh session and repeat verification and authentication before reattaching panes.
+- **Integration.** P33.1 supplies the portable client build. Keep SSH and its dependencies out of the daemon and the macOS OpenSSH path. Revisit if the portable client cannot accept the stream or the supported Macs require other key algorithms.
