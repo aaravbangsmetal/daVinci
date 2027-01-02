@@ -907,9 +907,6 @@ panel, the field capsule and the selected row stay concentric.
 |---|---|---|
 | `QuickConnect.width` | `Modal.width` | panel width |
 | `QuickConnect.topOffset` | `Modal.topOffset` | gap below the key window's titlebar |
-| `MachineSwitcher.width` | 360 | the sidebar machine switcher's width |
-| `MachineSwitcher.topOffset` | 84 | distance from the window top to the machine switcher's top edge, below the sidebar machine row |
-| `MachineSwitcher.visibleRows` | 8 | the most machine rows shown before the list scrolls |
 | `Height.quickConnectRow` | `modalRow` | a result row |
 | `Height.quickConnectField` | `modalField` | the search field row |
 
@@ -2090,15 +2087,14 @@ A PR that changes chrome without these artefacts is not ready.
 
 The 230 pt sidebar can sit on either edge of the window. The title bar
 groups New Session, Command Palette and Split Right. Sessions start below
-the active machine with a leading disclosure and a split button on hover.
+the title bar with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. The machine selector above the list identifies the owner
-of every visible session. It opens the searchable Machine Switcher panel
-directly below the session sidebar: This Mac, the active remote machine,
-sorted saved hosts with their connection status, and a fixed Add Remote
-Host row. The list shows at most eight rows before scrolling, so a long
-host list never becomes one giant menu.
+trailing edge. The footer groups the current machine with Filter Hosts
+and Add Remote Host. The machine button folds the session list and
+exposes connection details in its tooltip and accessibility value.
+Saved hosts stay listed in the sidebar below the sessions, with a
+warning symbol and tooltip when an SSH connection fails.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
@@ -2116,7 +2112,10 @@ Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a
 secondary, middle-truncated directory. Native glass indicates focus where
 available.
-Host filters use native menu checkmarks. A failed SSH host shows a
-warning symbol and exposes its status through accessibility. Remote toasts use
+The host filter uses monochrome system checkboxes. Hover and selection
+use the palette’s semantic fills.
+
+Separate each saved host row from the preceding group by 12 pt outside the hover target. A failed SSH host occupies one sidebar line with a warning symbol and
+the reason in its tooltip and accessibility value. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.

@@ -339,6 +339,7 @@ public enum DesignTokens {
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
         public static let navigationSidebar: CGFloat = 230
+        public static let navigationFilterMaxHeight: CGFloat = 240
         /// The Settings window's content size in points, measured from the
         /// native Settings frame at 2×.
         public static let settingsWindow = NSSize(width: 899, height: 739)
@@ -744,17 +745,6 @@ public enum DesignTokens {
     public enum QuickConnect {
         public static let width: CGFloat = Modal.width
         public static let topOffset: CGFloat = Modal.topOffset
-    }
-
-    // MARK: Machine switcher
-
-    /// The sidebar's searchable machine panel. It hangs below the sidebar's
-    /// machine row, aligned to that sidebar's edge, and shows at most eight
-    /// rows before scrolling.
-    public enum MachineSwitcher {
-        public static let width: CGFloat = 360
-        public static let topOffset: CGFloat = 84
-        public static let visibleRows = Palette.visibleRows
     }
 
     // MARK: Find
