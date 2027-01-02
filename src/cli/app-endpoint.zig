@@ -10,6 +10,8 @@ const protocol = @import("protocol");
 const connection = @import("connection.zig");
 
 pub const default_timeout_ms: u64 = 10 * std.time.ms_per_s;
+/// The app waits 60 s for the person to answer a consent prompt.
+pub const consent_timeout_ms: u64 = 65 * std.time.ms_per_s;
 
 pub const Error = error{
     AppNotRunning,
