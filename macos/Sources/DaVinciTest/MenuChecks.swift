@@ -412,12 +412,11 @@ enum MenuChecks {
         let zoomBefore = session.selectedWorkspaceView?.splitLayout.zoomed
         // Invoke the action directly as well as validating it. An action
         // delivered with stale menu state must not reach the background tab.
-        perform(.nextTab)
-        check("menu: direct Next Session cannot change background selection",
-              session.selectedTabIndex == selectedBefore)
-        perform(.lastSession)
-        check("menu: direct Last Session cannot change background selection",
-              session.selectedTabIndex == selectedBefore)
+        for command in [MenuCommand.nextTab, .previousTab, .lastSession] {
+            perform(command)
+            check("menu: direct \(command.rawValue) preserves background selection",
+                  session.selectedTabIndex == selectedBefore)
+        }
         let windowsBeforeDirectory = Set(NSApp.windows.filter { $0.isVisible }.map { ObjectIdentifier($0) })
         perform(.goToDirectory)
         let directoryPanelOpened = waitUntil(timeout: 0.5) {
@@ -432,18 +431,24 @@ enum MenuChecks {
             }
             return
         }
-        perform(.newSession)
-        perform(.closeSession)
-        perform(.splitRight)
-        perform(.closePane)
-        perform(.zoomPane)
-        let mutated = waitUntil(timeout: 0.5) {
+        func backgroundChanged() -> Bool {
             daemon.tabIDs() != tabsBefore || daemon.panes != panesBefore
                 || session.tabCount != tabsBefore.count
                 || session.selectedTabIndex != selectedBefore
                 || session.selectedWorkspaceView?.splitLayout.zoomed != zoomBefore
         }
-        check("menu: direct commands leave background tabs and panes unchanged", !mutated)
+
+        // Let asynchronous creates settle before a close can mask them.
+        perform(.newSession)
+        perform(.splitRight)
+        perform(.zoomPane)
+        check("menu: Settings blocks background creation and zoom",
+              !waitUntil(timeout: 0.5) { backgroundChanged() })
+
+        perform(.closeSession)
+        perform(.closePane)
+        check("menu: Settings blocks background closes",
+              !waitUntil(timeout: 0.5) { backgroundChanged() })
 
         settings.window?.orderOut(nil)
         window.makeKeyAndOrderFront(nil)
