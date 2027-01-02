@@ -2084,11 +2084,11 @@ groups New Session, Command Palette and Split Right. Sessions start below
 the active machine with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. The active machine stays above the sessions and folds
-them as a group. Its tooltip and accessibility value give connection details.
-Remote Hosts sits below the session area with Filter Hosts and Add Remote
-Host. On SSH windows it reads Other Machines and includes This Mac.
-The group collapses independently and scrolls after four visible rows.
+trailing edge. The machine selector above the list identifies the
+owner of every visible session. Its native menu lists saved hosts, This
+Mac when connected remotely, host filters and Add Remote Host. Filtering
+never hides the active machine. Collapse All Sessions keeps the
+session names visible and hides their pane rows until expanded.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
@@ -2103,10 +2103,7 @@ Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a
 secondary, middle-truncated directory. Native glass indicates focus where
 available.
-The host filter uses monochrome system checkboxes. Hover and selection
-use the palette’s semantic fills.
-
-Separate each saved host row from the preceding group by 12 pt outside the hover target. A failed SSH host occupies one sidebar line with a warning symbol and
-the reason in its tooltip and accessibility value. Remote toasts use
+Host filters use native menu checkmarks. A failed SSH host shows a
+warning symbol and exposes its status through accessibility. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.
