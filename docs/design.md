@@ -1018,8 +1018,10 @@ settles in about 0.4 s; the token is the pace people perceive.
 
 ### Sessions
 
-- A session is one daemon tab: a split tree of panes with a stable,
-  single-word name (`andromeda`, `orion`, `lyra`, …).
+- A session is one daemon tab: a split tree of panes with a stable name
+  (`andromeda`, `orion`, `lyra`, …). The generator tries 207 single names
+  first, then pairs of names joined by a hyphen (`andromeda-orion`) before
+  any suffix.
 - Sessions live in the File menu: New Session, New Window, Add Remote Host…,
   Go to Directory…, Sessions ▸, Rename Session…, Close Session. Add Remote
   Host… opens the quick-connect panel in the Remote recipe.
@@ -1028,8 +1030,10 @@ settles in about 0.4 s; the token is the pace people perceive.
   machine's sessions with a checkmark on the current one, every remote section
   carries its state row and Connect or Disconnect, then comes Saved Hosts and
   Add Remote Host…. The first nine session rows keep the ⌘1–⌘9 number keys.
-- Names are lowercase letters only, one word, unique, and stored against the
-  daemon tab id. Rename validates before it writes.
+- Names are lowercase letters only with single hyphens between words, one
+  name or a pair of names, unique, and stored against the daemon tab id.
+  Rename validates before it writes. A name left by the old single-letter
+  suffix fallback is migrated to the current scheme when it resolves.
 - When the last session in a window ends, the window closes as a document
   window does. The app keeps running with no window, and a Dock click opens a
   new one. There is no empty-session page.

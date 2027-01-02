@@ -24,12 +24,20 @@ enum TabChecks {
             "sessions: candidate names are unique",
             Set(SessionNames.candidates).count == SessionNames.candidates.count
         )
+        check(
+            "sessions: the name list is large enough for many sessions",
+            SessionNames.candidates.count >= 200
+        )
 
         let tabA = "test-\(UUID().uuidString)"
         let tabB = "test-\(UUID().uuidString)"
+        let tabC = "test-\(UUID().uuidString)"
+        let tabD = "test-\(UUID().uuidString)"
         defer {
             UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabA))
             UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabB))
+            UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabC))
+            UserDefaults.standard.removeObject(forKey: SessionNames.key(for: tabD))
         }
         let first = SessionNames.name(for: tabA, taken: [])
         check("sessions: the first name comes from the list", SessionNames.candidates.contains(first))
@@ -38,10 +46,34 @@ enum TabChecks {
             "sessions: a taken name is skipped",
             SessionNames.name(for: tabB, taken: [first]) != first
         )
+        let allTaken = Set(SessionNames.candidates)
+        let paired = SessionNames.name(for: tabC, taken: allTaken)
+        check(
+            "sessions: after single names, two names join with a hyphen",
+            paired == "andromeda-orion"
+                && SessionNames.validate(paired, taken: allTaken).isSuccess
+        )
+        UserDefaults.standard.set("andromedak", forKey: SessionNames.key(for: tabD))
+        let migrated = SessionNames.name(for: tabD, taken: allTaken)
+        check(
+            "sessions: a legacy suffixed name moves to the hyphenated pair",
+            migrated == "andromeda-orion"
+                && SessionNames.storedName(for: tabD) == migrated
+        )
 
         check(
             "sessions: one lowercase word validates",
             SessionNames.validate("orion", taken: []).isSuccess
+        )
+        check(
+            "sessions: two names joined by a hyphen validate",
+            SessionNames.validate("andromeda-lyra", taken: []).isSuccess
+        )
+        check(
+            "sessions: a dangling hyphen is rejected",
+            SessionNames.validate("orion-", taken: []).isFailure
+                && SessionNames.validate("-orion", taken: []).isFailure
+                && SessionNames.validate("orion--lyra", taken: []).isFailure
         )
         check(
             "sessions: uppercase is rejected",

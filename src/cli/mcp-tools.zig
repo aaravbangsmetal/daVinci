@@ -2080,7 +2080,7 @@ pub fn writeToolsList(allocator: std.mem.Allocator, writer: *std.Io.Writer, cata
         try props.add("window_id", try typeValue(a, "string", "Target window ID"), false);
         try props.add("index", try typeValue(a, "integer", "Tab position for new or move"), false);
         try props.add("title", try typeValue(a, "string", "Tab title for new"), false);
-        try props.add("name", try typeValue(a, "string", "One lowercase word new session name"), false);
+        try props.add("name", try typeValue(a, "string", "Session name, lowercase letters with single hyphens allowed"), false);
         try props.add("cwd", try typeValue(a, "string", "Working directory for the new tab"), false);
         try props.add("command", try typeValue(a, "string", "Command to run in the new tab"), false);
         try props.add("count", try typeValue(a, "integer", "Create several panes in the new tab"), false);
