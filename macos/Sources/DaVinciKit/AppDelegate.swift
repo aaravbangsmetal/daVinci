@@ -298,7 +298,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         )
     }
 
-    private func perform(_ command: MenuCommand) {
+    func connectFromSidebar(_ host: MachineHost, in window: NSWindow?) {
+        machines?.connect(to: host, from: window)
+    }
+
+    func perform(_ command: MenuCommand) {
         switch command {
         case .about:
             showAbout()
@@ -1168,6 +1172,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// without reopening the app.
     private func applyChromeConfig(_ config: AppConfig) {
         ActivityNotificationCenter.shared.apply(config.notifications)
+        machines?.tabPlacement = config.tabPlacement
         restoration?.isEnabled = config.restoreWindowFrames
         for session in allSessions {
             session.apply(config: config, theme: themeController?.theme ?? .dark)

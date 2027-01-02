@@ -9,6 +9,7 @@ import Foundation
 enum AgentParityChecks {
     static func run(_ check: (String, Bool) -> Void) {
         catalogChecks(check)
+        paneKindChecks(check)
         mcpChecks(check)
         AgentFocusEventBridge.shared.stop()
         AppEndpoint.stop()
@@ -111,6 +112,23 @@ enum AgentParityChecks {
         )
     }
 
+    // MARK: - pane kinds
+
+    /// P28.3: every pane kind has `pane.read` and `pane.act` on the app endpoint
+    /// and a path through `davinci_pane` in MCP. `AgentPaneKind.init(workspace:)`
+    /// switches exhaustively over `WorkspacePaneKind`, so a new pane kind fails
+    /// to compile until it is added here and to the MCP kind enum.
+    private static func paneKindChecks(_ check: (String, Bool) -> Void) {
+        check(
+            "agent parity: every pane kind has pane.read and pane.act handlers",
+            AgentPaneAgents.everyKindHasHandler
+        )
+        check(
+            "agent parity: pane.read and pane.act are registered app methods",
+            AgentRouter.shared.handles("pane.read") && AgentRouter.shared.handles("pane.act")
+        )
+    }
+
     // MARK: - MCP
 
     private static func mcpChecks(_ check: (String, Bool) -> Void) {
@@ -199,9 +217,15 @@ enum AgentParityChecks {
         )
         let paneOps = enumValues(tool: "davinci_pane", property: "op", tools: tools)
         check(
-            "agent parity: davinci_pane exposes every pane operation including count, ratio, swap, move, zoom and equalize",
-            Set(["new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo"]).isSubset(of: paneOps)
-                && toolPropertyNames(tool: "davinci_pane", tools: tools).isSuperset(of: ["count", "ratio", "host", "machine", "command", "cwd"])
+            "agent parity: davinci_pane exposes every pane operation including read, act, count, ratio, swap, move, zoom and equalize",
+            Set(["new", "split", "close", "focus", "resize", "swap", "move", "zoom", "equalize", "rename", "undo", "read", "act"]).isSubset(of: paneOps)
+                && toolPropertyNames(tool: "davinci_pane", tools: tools).isSuperset(of: ["count", "ratio", "host", "machine", "command", "cwd", "kind", "action"])
+        )
+        let paneKinds = enumValues(tool: "davinci_pane", property: "kind", tools: tools)
+        let allPaneKinds = Set(AgentPaneKind.allCases.map(\.rawValue))
+        check(
+            "agent parity: davinci_pane exposes read and act for every pane kind",
+            paneKinds == allPaneKinds
         )
         let tabOps = enumValues(tool: "davinci_tab", property: "op", tools: tools)
         check(

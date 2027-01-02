@@ -64,6 +64,9 @@ public enum DesignTokens {
         /// shift and a soft 2–4 level drift across the window while keeping
         /// the gap within three levels of the unfocused pane.
         public static let windowBaseAlpha: CGFloat = 0.90
+        public static let navigationBaseAlpha: CGFloat = 0.80
+        /// Keep the dark sidebar material close to the adjacent pane paper.
+        public static let navigationDarkAlpha: CGFloat = 0.94
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
@@ -332,6 +335,8 @@ public enum DesignTokens {
 
     /// Fixed sizes that are neither a height nor a spacing.
     public enum Size {
+        public static let navigationSidebar: CGFloat = 230
+        public static let navigationFilterMaxHeight: CGFloat = 240
         /// The Settings window's content size in points, measured from the
         /// native Settings frame at 2×.
         public static let settingsWindow = NSSize(width: 899, height: 739)

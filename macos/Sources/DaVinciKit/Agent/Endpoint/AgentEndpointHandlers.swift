@@ -4,6 +4,8 @@ enum AgentEndpointHandlers {
     @MainActor
     static func register(into router: AgentRouter) {
         router.register(AgentPingHandler())
+        router.register(PaneReadHandler())
+        router.register(PaneActHandler())
     }
 }
 

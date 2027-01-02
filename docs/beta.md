@@ -53,6 +53,7 @@ an older file without them still loads:
 | `pane.dimInactive` | `true` / `false` | `true` | dim unfocused panes while two or more are visible |
 | `pane.dimAmount` | `0`–`0.6` | `0.2` | how far an unfocused pane recedes |
 | `pane.material` | `"glass"` / `"paper"` | `"glass"` | draw pane paper over the window material, or opaque |
+| `tabs.placement` | `"hidden"` / `"sidebar"` / `"right"` | `"hidden"` | show the left or right sidebar, or hide it |
 | `pane.headerControls` | `"focused"` / `"always"` | `"focused"` | show pane controls on the focused pane and hover, or always |
 | `pane.spacing` | `"comfortable"` / `"compact"` | `"comfortable"` | the one gap around and between pane cards |
 | `window.tintWithTheme` | `true` / `false` | `true` | tint the chrome with the terminal palette background, or use neutral system tones |
@@ -63,7 +64,7 @@ an older file without them still loads:
 | `terminal.font.weight` | 1 through 1000, or `""` | `""` | CSS weight of regular text; empty keeps the face's own; bold is the family's "bolder" face; the old names still read as 300, 400 and 500 |
 | `terminal.font.style` | a face's PostScript or style name | `""` | the face inside the family; empty lets the weight choose, else the family's normal face |
 | `terminal.font.lineHeight` | −20 through 100 | `0` | percentage adjustment to the face's own line; the PTY gets the new rows |
-| `terminal.font.thickness` | 60 through 140, clamped | `85` | percentage of the drawn glyph ink; 100 is the face's own mask, and colour and procedural glyphs stay unchanged |
+| `terminal.font.thickness` | 60 through 140, clamped | `85` | percentage of the drawn glyph ink; 100 is the face's own mask, and colour glyphs stay unchanged |
 | `terminal.cursor.style` | `"block"` / `"bar"` / `"underline"` | `"block"` | cursor shape, unless a program chooses one |
 | `terminal.cursor.forceStyle` | `true` / `false` | `false` | keep the chosen shape when a program asks for another; drawing only |
 | `terminal.colors.minimumContrast` | `true` / `false` | `false` | lift a cell foreground that fails the readable-contrast floor |
