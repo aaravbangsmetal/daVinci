@@ -266,3 +266,81 @@ test "attach returns on the detach chord" {
     try testing.expectEqual(attach.Reason.detached, outcome.reason);
     try testing.expectEqual(attach.exit_ok, outcome.code);
 }
+
+/// Wait for the first rendered frame before simulating keyboard input. This
+/// creates the render-then-input ordering without a sleep or a real TTY.
+fn checkKeyboardAfterRender(reader: *Reader, input_fd: std.posix.fd_t, output_fd: std.posix.fd_t) !void {
+    try sendScript(reader);
+    var polls = [_]std.posix.pollfd{.{
+        .fd = output_fd,
+        .events = std.posix.POLL.IN,
+        .revents = 0,
+    }};
+    _ = try std.posix.poll(&polls, 5000);
+    if (polls[0].revents & std.posix.POLL.IN == 0) return error.RenderTimeout;
+    // Wait for the first INPUT before writing again. The reads cannot
+    // coalesce, so this also catches replay of a previous keyboard buffer.
+    try testing.expectEqual(@as(isize, 1), std.c.write(input_fd, "x".ptr, 1));
+    try expectKeyboardFrame(reader, 1, "x");
+    try testing.expectEqual(@as(isize, 1), std.c.write(input_fd, "y".ptr, 1));
+    try expectKeyboardFrame(reader, 2, "y");
+}
+
+fn expectKeyboardFrame(reader: *Reader, sequence: u64, expected: []const u8) !void {
+    // Attach/output acknowledgements may precede the actual input.
+    for (0..16) |_| {
+        const frame = try reader.next(5000);
+        defer frame.deinit(reader.allocator);
+        if (frame.header.message_type != .input) continue;
+        try testing.expectEqual(@as(u64, 3), frame.header.stream_id);
+        try testing.expectEqual(sequence, frame.header.sequence);
+        try testing.expectEqualStrings(expected, frame.payload);
+        return;
+    }
+    return error.MissingInput;
+}
+
+fn keyboardDaemon(
+    transport: client.transport.Transport,
+    input_fd: std.posix.fd_t,
+    output_fd: std.posix.fd_t,
+    failure: *?anyerror,
+) void {
+    var reader = Reader.init(std.heap.page_allocator, transport);
+    defer reader.deinit();
+    defer transport.close();
+    checkKeyboardAfterRender(&reader, input_fd, output_fd) catch |err| {
+        failure.* = err;
+    };
+}
+
+test "attach forwards only keyboard bytes after rendering a frame" {
+    const pair = try client.transport.socketPair(testing.allocator);
+    var input: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.pipe(&input));
+    defer {
+        _ = std.c.close(input[0]);
+        _ = std.c.close(input[1]);
+    }
+    var output: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.pipe(&output));
+    defer {
+        _ = std.c.close(output[0]);
+        _ = std.c.close(output[1]);
+    }
+
+    var failure: ?anyerror = null;
+    const thread = try std.Thread.spawn(.{}, keyboardDaemon, .{
+        pair.b, input[1], output[0], &failure,
+    });
+    const outcome = attach.runInner(testing.allocator, pair.a, .{
+        .pane_id = 1,
+        .view_size = view,
+        .input_fd = input[0],
+        .output_fd = output[1],
+    });
+    thread.join();
+
+    if (failure) |err| return err;
+    try testing.expectEqual(attach.Reason.daemon_lost, outcome.reason);
+}
