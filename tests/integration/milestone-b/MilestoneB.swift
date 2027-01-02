@@ -2,21 +2,13 @@
 //! editor, reopen, and require the current live screen with a first frame
 //! under the budget after the window appears.
 //!
-//! The parent process owns a deterministic authority (the build and editor
-//! screens) and spawns a real child app process. The child creates an AppKit
-//! window, drives P7.4's `RestoreCoordinator`, and draws P7.1's CoreText view.
-//! The parent sends live frames down a pipe and sends SIGKILL mid-stream. A
-//! fresh child then restores from the authority's current snapshot.
-//!
-//! The socket and C ABI (P6.2) are not on `main` yet, so the authority is a
-//! deterministic frame generator rather than a live daemon connection. The
-//! restore coordinator, the CoreText renderer, the window, the process kill
-//! and the frame timing are real. When P6.2 lands, replace `MilestoneAuthority`
-//! with the client's acquired frames; the parent and timing code do not change.
+//! The parent streams real daemon frames to a disposable AppKit host and
+//! reacquires the live pane through a fresh client after killing that host.
 
 import AppKit
 import Darwin
 import Foundation
+import TerminalView
 
 // MARK: - Stable comparison
 
@@ -56,153 +48,6 @@ func emit(_ line: String) {
 enum Scenario: String, CaseIterable {
     case build
     case editor
-}
-
-/// Deterministic authority for the two milestone transcripts. The frames use
-/// the same shape P6.2's adapter will copy: a live screen, history behind it,
-/// colours and a cursor.
-struct MilestoneAuthority {
-    let scenario: Scenario
-    let columns: Int
-    let rows: Int
-    private(set) var step: Int
-    private(set) var frame: TerminalFrame
-
-    init(scenario: Scenario, seed: Int, columns: Int = 120, rows: Int = 40) {
-        self.scenario = scenario
-        self.columns = columns
-        self.rows = rows
-        self.step = seed
-        self.frame = Self.makeFrame(scenario: scenario, step: seed, columns: columns, rows: rows)
-    }
-
-    mutating func advance() {
-        step += 1
-        frame = Self.makeFrame(scenario: scenario, step: step, columns: columns, rows: rows)
-    }
-
-    static func makeFrame(scenario: Scenario, step: Int, columns: Int, rows: Int) -> TerminalFrame {
-        switch scenario {
-        case .build:
-            return buildFrame(step: step, columns: columns, rows: rows)
-        case .editor:
-            return editorFrame(step: step, columns: columns, rows: rows)
-        }
-    }
-
-    private static func pad(_ cells: [TerminalCell], columns: Int) -> TerminalRow {
-        var padded = Array(cells.prefix(columns))
-        if padded.count < columns {
-            padded.append(contentsOf: Array(repeating: .blank, count: columns - padded.count))
-        }
-        return TerminalRow(cells: padded)
-    }
-
-    private static func cells(
-        _ text: String,
-        foreground: TerminalColor = .defaultForeground,
-        background: TerminalColor = .defaultBackground,
-        attributes: CellAttributes = []
-    ) -> [TerminalCell] {
-        text.map {
-            TerminalCell(
-                text: String($0),
-                foreground: foreground,
-                background: background,
-                attributes: attributes
-            )
-        }
-    }
-
-    private static func buildFrame(step: Int, columns: Int, rows: Int) -> TerminalFrame {
-        let total = 180 + step * 7
-        var lines: [[TerminalCell]] = []
-        lines.reserveCapacity(total)
-
-        for index in 1...total {
-            if index == total {
-                lines.append(cells(
-                    "Build complete: \(total) units",
-                    foreground: .indexed(10),
-                    attributes: .bold
-                ))
-                continue
-            }
-
-            let line = String(
-                format: "[%3d/%3d] Building object build/unit-%03d.o",
-                index,
-                total,
-                index
-            )
-            var lineCells = cells(line)
-            if index % 17 == 0 {
-                lineCells.append(contentsOf: cells(
-                    "  warning: unit \(index) has an unused symbol",
-                    foreground: .indexed(11)
-                ))
-            }
-            lines.append(lineCells)
-        }
-
-        let padded = lines.map { pad($0, columns: columns) }
-        let history = Array(padded.dropLast(rows))
-        let screen = Array(padded.suffix(rows))
-        return TerminalFrame(
-            columns: columns,
-            rows: rows,
-            screen: .primary,
-            history: history,
-            screenRows: screen,
-            cursor: TerminalCursor(column: 0, row: max(0, screen.count - 1))
-        )
-    }
-
-    private static func editorFrame(step: Int, columns: Int, rows: Int) -> TerminalFrame {
-        let code = [
-            "import Foundation",
-            "",
-            "struct Counter {",
-            "    var value: Int = \(step)",
-            "    mutating func bump() { value += 1 }",
-            "}",
-            "",
-            "let counter = Counter()",
-            "print(counter.value)",
-        ]
-
-        var lines: [[TerminalCell]] = []
-        lines.append(cells(
-            " daVinci editor   src/main.swift   change \(step)",
-            foreground: .defaultBackground,
-            background: .indexed(4)
-        ))
-
-        let codeRows = max(0, rows - 2)
-        for index in 0..<codeRows {
-            let number = String(format: "%3d ", index + 1)
-            var lineCells = cells(number, foreground: .indexed(8))
-            if index < code.count {
-                lineCells.append(contentsOf: cells(code[index]))
-            }
-            lines.append(lineCells)
-        }
-
-        lines.append(cells(
-            " NORMAL  main.swift  \(step)  utf-8  swift",
-            foreground: .defaultBackground,
-            background: .indexed(2)
-        ))
-
-        let padded = lines.map { pad($0, columns: columns) }
-        return TerminalFrame(
-            columns: columns,
-            rows: rows,
-            screen: .alternate,
-            screenRows: padded,
-            cursor: TerminalCursor(column: 8, row: 3, shape: .bar)
-        )
-    }
 }
 
 // MARK: - Child app host
@@ -487,7 +332,14 @@ func runScenario(
     var result = ScenarioResult()
 
     for iteration in 0..<iterations {
-        var authority = MilestoneAuthority(scenario: scenario, seed: iteration)
+        let authority: LivePane
+        do {
+            authority = try LivePane(scenario: scenario, seed: iteration)
+        } catch {
+            fail("\(scenario.rawValue) iteration \(iteration) live pane setup failed: \(error)", &result)
+            break
+        }
+        defer { authority.finish() }
         let coldExpected = resolvedHash(authority.frame)
 
         if scenario == .build {
@@ -531,12 +383,12 @@ func runScenario(
             // Stream live output and kill the app mid-stream, not while idle.
             let killAfter = max(1, min(4, iteration + 1))
             for update in 0..<8 {
-                authority.advance()
+                try authority.advance()
                 try child.send(authority.frame)
                 if update == killAfter {
                     // One more frame is queued but not acknowledged, so the
                     // kill lands while the app is reading or drawing it.
-                    authority.advance()
+                    try authority.advance()
                     try child.send(authority.frame)
                     child.kill()
                     break
@@ -548,8 +400,16 @@ func runScenario(
             continue
         }
 
+        // Output must also advance while no app window is open.
+        let atKill = resolvedHash(authority.frame)
+        do {
+            try authority.advance()
+        } catch {
+            fail("\(scenario.rawValue) output after kill failed: \(error)", &result)
+            continue
+        }
         let liveExpected = resolvedHash(authority.frame)
-        guard liveExpected != coldExpected else {
+        guard liveExpected != coldExpected, liveExpected != atKill else {
             fail("\(scenario.rawValue) iteration \(iteration) live screen did not change", &result)
             continue
         }
@@ -561,7 +421,7 @@ func runScenario(
                 executable: executable,
                 tempDir: tempDir,
                 scenario: scenario,
-                snapshot: authority.frame
+                snapshot: try authority.reattach()
             )
             defer { child.kill() }
             guard let measured = measureOpen(child) else {
