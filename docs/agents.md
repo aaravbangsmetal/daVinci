@@ -254,3 +254,22 @@ A feature isn't done until an agent can use it. AGENTS.md carries this as a work
 - **Endpoint:** the app endpoint reuses the protocol fuzz targets and limits.
 - **Injection fixtures:** a pane prints instructions and a page contains them. Neither may gain a grant or skip a confirmation.
 - **Latency benches:** they feed [testing](testing.md) budgets once measured.
+
+### Shortcut configuration
+
+Keyboard shortcuts are exposed through the same configuration schema as other settings. Every action in `ShortcutAction` has a corresponding `shortcut.<action>` key.
+
+Use `config.schema` to discover the available shortcut keys and their defaults. Use `config.get` to read a binding and `config.set` to change one. Changes are applied through the normal configuration reload path, so the application's menus and keyboard shortcuts stay synchronized. Configuration changes can be undone through the existing agent undo mechanism.
+
+Shortcut values are strings containing a key chord, for example:
+
+- `cmd+n`
+- `cmd+shift+w`
+- `ctrl+cmd+left`
+- `option+page-up`
+
+Supported modifier names include `cmd`/`command`, `ctrl`/`control`, `opt`/`option`/`alt`, and `shift`. Modifier order does not affect the binding.
+
+Use `none` to remove a shortcut binding. A binding must use a supported key and include Command, Control, or Option, unless it is a function key. A shortcut cannot be assigned to two different actions at the same time.
+
+The configuration loader validates shortcut syntax and conflicts. Invalid bindings are rejected rather than silently applied.
