@@ -22,8 +22,9 @@ scrollback change must update the fixtures in the same change.
   with `selectedTextBackgroundColor` in a key window and
   `unemphasizedSelectedTextBackgroundColor` otherwise. Glyph colours never
   change. The find highlight is still drawn after the text.
-- The cursor is a block in the foreground colour by default, or the accent
-  when `terminal.cursor.color = "accent"`. Its glyph is drawn in the
+- The cursor is a block in the foreground colour by default, or the theme's
+  cursor colour (the system accent in the default theme) when
+  `terminal.cursor.color = "accent"`. Its glyph is drawn in the
   background colour. A pane without focus, or a window that isn't key, shows
   the program's shape replaced by a hollow block, and never blinks. A focused
   cursor blinks when `terminal.cursor.blink` is on, unless the program asked

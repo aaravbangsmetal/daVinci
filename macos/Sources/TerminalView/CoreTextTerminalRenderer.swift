@@ -236,8 +236,9 @@ public enum TerminalCursorGeometry {
 public final class CoreTextTerminalRenderer {
     public private(set) var font: TerminalFont
     public var palette: TerminalPalette
-    /// `terminal.cursor.color = "accent"`: fill the cursor with the accent
-    /// instead of the foreground colour.
+    /// `terminal.cursor.color = "accent"`: fill the cursor with the theme's
+    /// cursor colour (the system accent in the default theme) instead of the
+    /// foreground colour.
     public var cursorUsesAccentColor = false
     /// `terminal.colors.minimumContrast`: lift a cell foreground that falls
     /// under `Tone.minimumTextContrast` against its own background.
