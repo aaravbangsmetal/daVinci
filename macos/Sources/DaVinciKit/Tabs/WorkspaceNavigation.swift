@@ -133,7 +133,12 @@ private struct NavigationControls: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: DesignTokens.Surface.window).opacity(navigationOpacity))
+        .background(
+            Color(nsColor: scheme == .dark
+                ? DesignTokens.Surface.navigationDarkTint
+                : DesignTokens.Surface.window)
+                .opacity(navigationOpacity)
+        )
         .font(Font(DesignTokens.Font.body))
         .onChange(of: state.remote) { folded.removeAll() }
         .lineLimit(1)

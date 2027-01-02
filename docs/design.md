@@ -127,6 +127,9 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.window` | dark: `NSColor.underPageBackgroundColor` stepped 47% toward black by `Tone.darkGapBlend`; light: the selected-content grey lifted 66% toward the system paper, at `Surface.windowAlpha` | the opaque window base and the gap between panes; it is the tone the behind-window material resolves to |
 | `Surface.windowAlpha` | 1.0 | the window base's own alpha: the base is opaque so the desktop never reaches the window unblurred |
 | `Surface.windowBaseAlpha` | 0.90 | the alpha of the opaque `Surface.window` base laid over the full-window behind-window material; tunnels the blurred desktop to a 3–8 level black-to-white shift and a 2–4 level drift |
+| `Surface.navigationBaseAlpha` | 0.80 | the light sidebar's window tint over the native sidebar material |
+| `Surface.navigationDarkTint` | `.black` | the dark sidebar's tint over the native sidebar material, keeping it near the pane paper while the blurred desktop still enters |
+| `Surface.navigationDarkAlpha` | 0.66 | the dark sidebar tint's alpha; about a third of the backdrop's blurred light reaches the column |
 | `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
 | `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
@@ -2095,9 +2098,11 @@ lights and preserves the configured edge. The None setting reserves
 no space.
 
 Both sidebar positions use the system sidebar material under a window
-tint of 94% in dark mode and 80% in light mode. Reduce Transparency uses
-opaque paper. Placement is configured in Settings. Sidebar labels use regular weight with 8 pt
-between the icon column and the label.
+tint of 80% in light mode; dark mode lays a 66% black tint over the
+same material, so the blurred desktop drifts through while the column
+stays close to the pane paper. Reduce Transparency uses opaque paper.
+Placement is configured in Settings. Sidebar labels use regular weight
+with 8 pt between the icon column and the label.
 
 Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a
