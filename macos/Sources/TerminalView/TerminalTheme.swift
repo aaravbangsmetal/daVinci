@@ -213,6 +213,12 @@ public enum Tone {
     /// The WCAG AA floor for body text on the terminal paper.
     public static let minimumTextContrast: Double = 4.5
 
+    /// The floor a cursor keeps against the pane paper. A program can ask
+    /// for any cursor colour with OSC 12, including white on the light paper;
+    /// below this ratio the cursor is nudged toward the readable ink instead
+    /// of disappearing.
+    public static let minimumCursorContrast: Double = 3.0
+
     /// The dark appearance's one further step toward black for the pane paper
     /// and the terminal paper. The window base has its own step,
     /// `darkGapBlend`, so the gap stays within three levels of this paper.
@@ -316,6 +322,44 @@ public enum Tone {
             }
         }
         return lifted(high)
+    }
+
+    /// A cursor colour lifted or darkened toward the ink that reads on
+    /// `background` until it reaches the cursor floor. Colours that already
+    /// pass are returned unchanged, so a visible program colour stays exact.
+    public static func keepingCursorContrast(
+        _ color: RGBAColor,
+        against background: RGBAColor
+    ) -> RGBAColor {
+        guard ThemeContrast.ratio(color, background) < minimumCursorContrast else { return color }
+        let lift = ThemeContrast.relativeLuminance(background) < 0.5
+        func adjusted(_ fraction: CGFloat) -> RGBAColor {
+            if lift {
+                return RGBAColor(
+                    red: color.red + (1 - color.red) * fraction,
+                    green: color.green + (1 - color.green) * fraction,
+                    blue: color.blue + (1 - color.blue) * fraction,
+                    alpha: color.alpha
+                )
+            }
+            return RGBAColor(
+                red: color.red * (1 - fraction),
+                green: color.green * (1 - fraction),
+                blue: color.blue * (1 - fraction),
+                alpha: color.alpha
+            )
+        }
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        for _ in 0..<20 {
+            let middle = (low + high) / 2
+            if ThemeContrast.ratio(adjusted(middle), background) >= minimumCursorContrast {
+                high = middle
+            } else {
+                low = middle
+            }
+        }
+        return adjusted(high)
     }
 
     /// A cheap per-cell nudge for "Improve text contrast". Unlike

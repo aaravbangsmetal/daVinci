@@ -600,13 +600,17 @@ public final class CoreTextTerminalRenderer {
         let widthCells = rect.width / metrics.cellWidth
         let heightCells = rect.height / metrics.cellHeight
 
-        let cursorColor = cursor.color.map {
-            palette.resolve(
-                $0,
+        let cursorColor: RGBAColor
+        if let requested = cursor.color {
+            let resolved = palette.resolve(
+                requested,
                 frameForeground: frame.defaultForeground,
                 frameBackground: frame.defaultBackground
             )
-        } ?? (cursorUsesAccentColor ? palette.cursor : palette.foreground)
+            cursorColor = Tone.keepingCursorContrast(resolved, against: palette.background)
+        } else {
+            cursorColor = cursorUsesAccentColor ? palette.cursor : palette.foreground
+        }
 
         return TerminalCursorPlan(
             row: row,
