@@ -190,6 +190,8 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 | `pane.create` | `{window_id: id, pane?: NewPane}` | `{tab_id: id, pane_id: id, revision}` |
 | `pane.split` | `{pane_id: id, direction: Direction, new_pane?: NewPane}` | `{pane_id: id, revision}` |
 | `pane.close` | `{pane_id: id, expected_revision}` | `{revision}` |
+| `pane.swap` | `{pane_id: id, target_id: id, expected_revision}` | `{revision}` |
+| `pane.move` | `{pane_id: id, target_id: id, direction: Direction, expected_revision}` | `{revision}` |
 | `pane.focus` | `{pane_id: id}` | `{revision}` |
 | `pane.undo` | `{closed_id?: id}` | `{restored_id: id, kind: CloseKind, revision}` |
 | `pane.resize` | `{pane_id: id, view_size: ViewSize}` | `{}` |
@@ -224,6 +226,8 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 
 - `window.list` lists current windows in model order, tabs in tab order, and panes in first-child-before-second-child split traversal order. This gives ID discovery without encoding the recursive split tree. There are at most 64 windows, 512 tabs and 256 panes per page. Each listed window contains at least one tab, and each listed tab contains at least one pane. The daemon starts at the zero-based `offset` (default 0) and returns as many complete windows as fit in the control payload. At or beyond the end, it returns `windows: []`. It includes `next_offset` only when more windows remain, and its value is `offset` plus the number of windows returned. Each page's revision is the revision read to construct that page. Clients validating a traversal restart at zero if that revision changes between pages.
 - `window.create` creates a window with one tab and pane. `tab.create` inserts at `index` (default append). `pane.create` is the append-only `tab.create` shortcut with the default tab title. `tab.move` uses a zero-based index in the destination after removing the tab from its source and closes the source window if its last tab moved away. `pane.split` returns the new pane's ID.
+- `pane.swap` exchanges the positions of two panes in one tab. Different tabs give `invalid_params`. `pane.move` places the source on the specified side of the target, including across tabs or windows on the same daemon. Removing the last pane closes its empty tab and, if necessary, its empty window. Neither operation restarts a process or changes a pane ID.
+- Both methods return `not_found` for a missing pane. Targeting the source itself or moving to an already matching sibling position leaves the layout unchanged and follows the normal revision rule for an applied action. After a lost response, refresh the layout before retrying. A second swap could reverse the first. Treat `unknown_method` from older daemons and `unsupported` from daemons without handlers as unavailable. Never emulate a move with close and create.
 - `pane.focus` selects the pane's tab in its window and focuses the pane. It carries no revision precondition because it is not destructive; a success returns the advanced revision.
 - `pane.undo` restores the closing record for `closed_id` or the most recent remaining record when omitted. The ID and `kind` in the result identify the restored window, tab or pane. P4.3 defines retention and restoration, including when an original parent is gone.
 - `pane.resize` requests a terminal size subject to the daemon's size policy. `ViewSize` uses 2–2,000 columns and 1–1,000 rows. A zero `cell_w` or `cell_h` means that pixel dimension is unknown.
@@ -238,7 +242,7 @@ In the table, `?` marks an optional field and `[T]` denotes an array of `T`. `id
 
 ### Revisions
 
-The required revision precondition applies to `window.close`, `tab.close`, `tab.move`, `pane.close` and `server.stop`. Before applying one of these requests, the daemon compares `expected_revision` to the current model revision and returns `revision_conflict` on mismatch. Check the revision and execute the operation in the same model-owning turn. A stale request has no effect. The daemon also checks that the target exists and that `server.stop` names the daemon receiving it.
+The required revision precondition applies to `window.close`, `tab.close`, `tab.move`, `pane.close`, `pane.swap`, `pane.move` and `server.stop`. Before applying one of these requests, the daemon compares `expected_revision` to the current model revision and returns `revision_conflict` on mismatch. Check the revision and execute the operation in the same model-owning turn. A stale request has no effect. The daemon also checks that the target exists and that `server.stop` names the daemon receiving it.
 
 Successful model mutations return the revision after the applied action. The model advances once per applied action, even when that action emits no event. Reads return the revision they observed where listed. Terminal input, terminal size and connection subscription operations carry no model revision. On conflict, refresh the model and reconsider the operation before submitting a new request.
 
