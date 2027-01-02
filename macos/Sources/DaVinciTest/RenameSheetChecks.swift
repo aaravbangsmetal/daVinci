@@ -273,10 +273,14 @@ enum RenameSheetChecks {
             "rename panel: the field holds the current name",
             panel.fieldForChecks.stringValue == "orion"
         )
+        // The panel places the caret at the end of the existing name, not
+        // over the whole name. Require an actual field editor and exact range.
+        let editor = panel.fieldForChecks.currentEditor() as? NSTextView
         check(
-            "rename panel: the current name starts selected with focus in the field",
-            panel.selectedNameForChecks == "orion"
-                && prompt?.firstResponder === panel.fieldForChecks.currentEditor()
+            "rename panel: the caret starts after the current name with focus in the field",
+            editor != nil
+                && prompt?.firstResponder === editor
+                && editor?.selectedRange() == NSRange(location: ("orion" as NSString).length, length: 0)
         )
         check(
             "rename panel: the field shows a pencil where the host panel has its magnifier",
@@ -288,9 +292,10 @@ enum RenameSheetChecks {
             panel.fieldForChecks.accessibilityLabel() == "Session name"
         )
         check(
-            "rename panel: an unchanged name leaves the row hidden",
+            "rename panel: an unchanged name shows the hint and leaves the row hidden",
             panel.rowTitleForChecks == nil
-                && panel.hintForChecks == nil
+                && panel.hintForChecks == RenameSessionPanel.emptyHint
+                && panel.hintAlignmentForChecks == .center
                 && panel.activateSelected() == nil
                 && confirmed.isEmpty
                 && prompt?.isVisible == true
@@ -317,6 +322,17 @@ enum RenameSheetChecks {
             "rename panel: the row's VoiceOver label names the rename",
             panel.rowLabelForChecks == "Rename session to \"lyra\""
         )
+        panel.enter("orion")
+        check(
+            "rename panel: returning to the current name restores the hint and prevents rename",
+            panel.rowTitleForChecks == nil
+                && panel.hintForChecks == RenameSessionPanel.emptyHint
+                && panel.hintAlignmentForChecks == .center
+                && panel.activateSelected() == nil
+                && confirmed.isEmpty
+                && prompt?.isVisible == true
+        )
+        panel.enter("lyra")
         check(
             "rename panel: activating the row renames once",
             panel.activateSelected() == "lyra" && confirmed == ["lyra"]
