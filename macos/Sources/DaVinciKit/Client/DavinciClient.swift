@@ -49,6 +49,8 @@ private final class WakeBox: @unchecked Sendable {
 public final class DavinciClient: @unchecked Sendable {
     private let handle: OpaquePointer
     private let wakeBox: WakeBox
+    private let stateLock = NSLock()
+    private var remoteConnection = false
     private var nextRequestID: UInt64 = 1
 
     public init(onWake: @escaping @MainActor @Sendable () -> Void) throws {
@@ -82,7 +84,16 @@ public final class DavinciClient: @unchecked Sendable {
         davinci_client_abi_version()
     }
 
+    public var isRemote: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return remoteConnection
+    }
+
     public func connect(socketPath: String) throws {
+        stateLock.lock()
+        remoteConnection = false
+        stateLock.unlock()
         try socketPath.withCString { path in
             try Self.check(davinci_client_connect(handle, path))
         }
@@ -93,6 +104,9 @@ public final class DavinciClient: @unchecked Sendable {
     /// control-character names before starting a process. A nil port lets the
     /// user's SSH config decide.
     public func connectRemote(destination: String, port: UInt16?) throws {
+        stateLock.lock()
+        remoteConnection = true
+        stateLock.unlock()
         try destination.withCString { host in
             try Self.check(
                 davinci_client_connect_remote(handle, host, port ?? 0)
@@ -362,6 +376,51 @@ public final class DavinciClient: @unchecked Sendable {
     private static let titleCapacity = 1024
     /// Upper bound accepted for untrusted SSH stderr diagnostic text.
     private static let remoteDiagnosticCapacity = 4096
+
+    /// Takes the latest pending program clipboard write for this local view,
+    /// or nil when none is queued, the connection is remote, or the data is
+    /// outside the bounds. Returned data is untrusted and never logged.
+    public func takeClipboardWrite(streamID: UInt64) -> TerminalClipboardWrite? {
+        guard !isRemote else { return nil }
+        var pointer: UnsafePointer<davinci_clipboard_write>?
+        guard davinci_client_take_clipboard(handle, streamID, &pointer) == DAVINCI_OK,
+              let write = pointer
+        else { return nil }
+        defer {
+            davinci_client_release_clipboard(handle, UnsafeMutablePointer(mutating: write))
+        }
+        guard write.pointee.size >= MemoryLayout<davinci_clipboard_write>.size,
+              let location = TerminalClipboardLocation(rawValue: write.pointee.location)
+        else { return nil }
+        let count = Int(write.pointee.part_count)
+        guard count <= TerminalClipboardWrite.maxParts else { return nil }
+
+        var parts: [TerminalClipboardPart] = []
+        if count > 0 {
+            guard let base = write.pointee.parts else { return nil }
+            parts.reserveCapacity(count)
+            for index in 0..<count {
+                let raw = base[index]
+                guard raw.size >= MemoryLayout<davinci_clipboard_part>.size else { return nil }
+                guard raw.mime_len > 0, raw.mime_len <= TerminalClipboardWrite.maxMimeBytes,
+                      let mimePointer = raw.mime
+                else { return nil }
+                let mimeBytes = UnsafeBufferPointer(start: mimePointer, count: raw.mime_len)
+                guard let mime = String(bytes: mimeBytes, encoding: .utf8) else { return nil }
+                let data: Data
+                if raw.data_len == 0 {
+                    data = Data()
+                } else {
+                    guard let dataPointer = raw.data,
+                          raw.data_len <= TerminalClipboardWrite.maxTotalBytes
+                    else { return nil }
+                    data = Data(bytes: dataPointer, count: raw.data_len)
+                }
+                parts.append(TerminalClipboardPart(mime: mime, data: data))
+            }
+        }
+        return TerminalClipboardWrite(location: location, parts: parts)
+    }
 
     private static func check(_ status: davinci_status) throws {
         guard status == DAVINCI_OK else {

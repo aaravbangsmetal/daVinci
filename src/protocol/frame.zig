@@ -24,6 +24,7 @@ pub const MessageType = enum(u8) {
     reset = 21,
     exit = 22,
     resync = 23,
+    clipboard = 24,
     input_ack = 25,
     input = 32,
     key = 33,
@@ -44,6 +45,7 @@ pub const MessageType = enum(u8) {
     pub fn payloadLimit(self: MessageType) u32 {
         return switch (self) {
             .hello, .welcome, .request, .response, .event => limits.control_json_max,
+            .clipboard => limits.clipboard_payload_max,
             else => limits.frame_payload_max,
         };
     }
@@ -80,7 +82,7 @@ pub const Header = struct {
                 if (self.stream_id != 0) return error.InvalidStreamId;
                 if (self.sequence != 0) return error.InvalidSequence;
             },
-            .output_ack => {
+            .clipboard, .output_ack => {
                 if (self.stream_id == 0) return error.InvalidStreamId;
                 if (self.sequence != 0) return error.InvalidSequence;
             },
@@ -165,9 +167,10 @@ test "type IDs match docs/protocol.md" {
         .{ .response, 4 },        .{ .event, 5 },         .{ .snapshot_begin, 16 },
         .{ .snapshot_chunk, 17 }, .{ .snapshot_end, 18 }, .{ .output, 19 },
         .{ .resize, 20 },         .{ .reset, 21 },        .{ .exit, 22 },
-        .{ .resync, 23 },         .{ .input_ack, 25 },    .{ .input, 32 },
-        .{ .key, 33 },            .{ .mouse, 34 },        .{ .paste, 35 },
-        .{ .focus, 36 },          .{ .view_size, 37 },    .{ .output_ack, 38 },
+        .{ .resync, 23 },         .{ .clipboard, 24 },    .{ .input_ack, 25 },
+        .{ .input, 32 },          .{ .key, 33 },          .{ .mouse, 34 },
+        .{ .paste, 35 },          .{ .focus, 36 },        .{ .view_size, 37 },
+        .{ .output_ack, 38 },
     };
     try testing.expectEqual(expected.len, MessageType.all.len);
     for (expected, MessageType.all) |pair, listed| {
@@ -185,7 +188,7 @@ test "every unlisted type byte is unknown" {
         if (message_type.isKnown()) known += 1;
     }
     try testing.expectEqual(MessageType.all.len, known);
-    const unknown = [_]u8{ 0, 6, 15, 24, 26, 31, 39, 255 };
+    const unknown = [_]u8{ 0, 6, 15, 26, 31, 39, 255 };
     for (unknown) |byte| {
         const message_type: MessageType = @fromBackingInt(@intCast(byte));
         try testing.expect(!message_type.isKnown());
@@ -231,7 +234,7 @@ test "header rejects bad fields in a fixed order" {
 
     wire[4] = 0;
     try testing.expectError(error.UnknownType, decodeHeader(&wire, 9));
-    wire[4] = 24;
+    wire[4] = 26;
     try testing.expectError(error.UnknownType, decodeHeader(&wire, 9));
 }
 

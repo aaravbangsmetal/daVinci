@@ -223,3 +223,18 @@ pub fn appendOutput(
 ) !void {
     try appendFrame(list, allocator, .output, stream_id, sequence, bytes);
 }
+
+pub fn appendClipboard(
+    list: *std.ArrayList(u8),
+    allocator: std.mem.Allocator,
+    stream_id: u64,
+    location: binary.Clipboard.Location,
+    parts: []const binary.Clipboard.Part,
+) !void {
+    const clipboard = try binary.Clipboard.init(location, parts);
+    const len = try binary.encodedLen(.{ .clipboard = clipboard });
+    const payload = try allocator.alloc(u8, len);
+    defer allocator.free(payload);
+    const encoded = try binary.encode(payload, .{ .clipboard = clipboard });
+    try appendFrame(list, allocator, .clipboard, stream_id, 0, encoded);
+}

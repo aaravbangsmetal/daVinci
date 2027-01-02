@@ -98,7 +98,7 @@ test "encode needs room for the whole frame" {
 test "encode rejects what the decoder would reject" {
     var buffer: [header_len]u8 = undefined;
     try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @fromBackingInt(@intCast(0)) }));
-    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @fromBackingInt(@intCast(24)) }));
+    try testing.expectError(error.UnknownType, encode(&buffer, .{ .message_type = @fromBackingInt(@intCast(26)) }));
 
     const too_big = try testing.allocator.alloc(u8, limits.frame_payload_max + 1);
     defer testing.allocator.free(too_big);

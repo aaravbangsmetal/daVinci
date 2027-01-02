@@ -102,6 +102,16 @@ struct DaVinciTestMain {
         check("ABI frame cells offset", MemoryLayout<davinci_frame>.offset(of: \.cells) == 88)
         check("ABI frame is 160 bytes", MemoryLayout<davinci_frame>.size == 160)
         check("ABI view size is 16 bytes", MemoryLayout<davinci_view_size>.size == 16)
+        check("ABI clipboard part is 40 bytes", MemoryLayout<davinci_clipboard_part>.size == 40)
+        check(
+            "ABI clipboard part data offset",
+            MemoryLayout<davinci_clipboard_part>.offset(of: \.data) == 24
+        )
+        check("ABI clipboard write is 24 bytes", MemoryLayout<davinci_clipboard_write>.size == 24)
+        check(
+            "ABI clipboard write parts offset",
+            MemoryLayout<davinci_clipboard_write>.offset(of: \.parts) == 16
+        )
         check("ABI remote diagnostic is 24 bytes", MemoryLayout<davinci_remote_diagnostic>.size == 24)
         check("ABI remote diagnostic size offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.size) == 0)
         check("ABI remote diagnostic kind offset", MemoryLayout<davinci_remote_diagnostic>.offset(of: \.kind) == 8)
@@ -134,6 +144,7 @@ struct DaVinciTestMain {
         BrowserLoadingChecks.run(check)
         DragDropChecks.run(check)
         FileDropChecks.run(check)
+        ClipboardChecks.run(check)
         UndoChecks.run(check)
         DirectoryChecks.run(check)
         FindChecks.run(check)

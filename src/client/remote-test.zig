@@ -166,3 +166,64 @@ test "a remote engine mismatch is reported without ending the session" {
     }
     try testing.expectEqual(@as(u8, 2), state);
 }
+
+test "a remote SSH session never exposes clipboard writes" {
+    const allocator = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var dir_buffer: [c.PATH_MAX]u8 = undefined;
+    const length = try tmp.dir.realPath(testing.io, &dir_buffer);
+    const directory = dir_buffer[0..length];
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(allocator);
+    try test_support.appendWelcome(&script, allocator);
+    try test_support.appendAttachResponse(&script, allocator, 0, stream_id, epoch);
+    const snapshot = try test_support.makeSnapshot(allocator, view, "remote");
+    defer allocator.free(snapshot);
+    try test_support.appendSnapshot(&script, allocator, view, stream_id, 0, epoch, snapshot);
+    try test_support.appendClipboard(&script, allocator, stream_id, .standard, &.{
+        .{ .mime = "text/plain", .data = "should never reach pasteboard" },
+    });
+    try test_support.appendOutput(&script, allocator, stream_id, 1, "!");
+    try writeFile(tmp.dir, "stream.bin", script.items, 0o644);
+
+    var stream_path: [c.PATH_MAX]u8 = undefined;
+    const stream_file = try std.fmt.bufPrint(&stream_path, "{s}/stream.bin", .{directory});
+    var ssh_script: [c.PATH_MAX]u8 = undefined;
+    const ssh_body = try std.fmt.bufPrint(
+        &ssh_script,
+        "#!/bin/sh\n/bin/cat '{s}'\n/bin/sleep 5\n",
+        .{stream_file},
+    );
+    try writeFile(tmp.dir, "ssh", ssh_body, 0o755);
+
+    var ssh_path: [c.PATH_MAX]u8 = undefined;
+    const ssh_file = try std.fmt.bufPrint(&ssh_path, "{s}/ssh", .{directory});
+
+    const client = try client_mod.Client.init(allocator, null);
+    defer client.deinit();
+    try client.connectRemoteOptions(.{
+        .executable = ssh_file,
+        .destination = "guest@example.test",
+        .port = 2222,
+    });
+    const requested = abi.ViewSize{
+        .size = @sizeOf(abi.ViewSize),
+        .cols = view.cols,
+        .rows = view.rows,
+        .cell_width = view.cell_w,
+        .cell_height = view.cell_h,
+    };
+    const handle = try client.attach(pane, requested);
+
+    var attempts: usize = 0;
+    while (attempts < 400) : (attempts += 1) {
+        if (client.connection.?.mirror() != null) break;
+        sleepMs(5);
+    }
+    try testing.expect(client.connection.?.mirror() != null);
+    sleepMs(30);
+    try testing.expectError(error.NotFound, client.takeClipboard(handle, allocator));
+}

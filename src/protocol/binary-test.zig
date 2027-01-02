@@ -17,13 +17,19 @@ const mouse_max = std.math.floatMax(f32);
 const zeros4 = "\x00\x00\x00\x00";
 const zero_key_prefix = zeros4 ++ zeros4 ++ zeros4 ++ zeros4 ++ zeros4;
 const key_sample_bytes = "\x02\x04\x08\x06\x0c\x0a\x00\x00\x04\x03\x02\x01\x08\x07\x06\x05\x03\x00\x00\x00\xc3\xa9!";
+const clipboard_sample_bytes = "\x01\x01\x00\x00\x0a\x00\x00\x00\x02\x00\x00\x00text/plainhi";
 const ones4 = "\xff\xff\xff\xff";
+
+fn clipboardValue(location: binary.Clipboard.Location, parts: []const binary.Clipboard.Part) binary.Clipboard {
+    return binary.Clipboard.init(location, parts) catch unreachable;
+}
 
 const minimum = [_]Vector{
     .{ .value = .{ .snapshot_begin = .{ .epoch = 0, .size = min_size, .length = 0 } }, .bytes = zeros4 ++ min_size_bytes ++ zeros4 ++ zeros4 },
     .{ .value = .{ .resize = min_size }, .bytes = min_size_bytes },
     .{ .value = .{ .reset = 0 }, .bytes = zeros4 },
     .{ .value = .{ .resync = 0 }, .bytes = zeros4 },
+    .{ .value = .{ .clipboard = clipboardValue(.standard, &.{}) }, .bytes = zeros4 },
     .{ .value = .{ .exit = .{ .kind = .exit, .code = -2147483648 } }, .bytes = zeros4 ++ "\x00\x00\x00\x80" },
     .{ .value = .{ .input_ack = 0 }, .bytes = zeros4 ++ zeros4 },
     .{ .value = .{ .output_ack = .{ .highest_sequence_applied = 0, .total_output_bytes_consumed = 0 } }, .bytes = zeros4 ++ zeros4 ++ zeros4 ++ zeros4 },
@@ -47,6 +53,7 @@ const maximum = [_]Vector{
     .{ .value = .{ .resize = max_size }, .bytes = max_size_bytes },
     .{ .value = .{ .reset = 0xffffffff }, .bytes = ones4 },
     .{ .value = .{ .resync = 0xffffffff }, .bytes = ones4 },
+    .{ .value = .{ .clipboard = clipboardValue(.primary, &.{}) }, .bytes = "\x02\x00\x00\x00" },
     .{ .value = .{ .exit = .{ .kind = .signal, .code = 2147483647 } }, .bytes = "\x01\x00\x00\x00\xff\xff\xff\x7f" },
     .{ .value = .{ .input_ack = 0xffffffffffffffff }, .bytes = ones4 ++ ones4 },
     .{ .value = .{ .output_ack = .{ .highest_sequence_applied = 0xffffffffffffffff, .total_output_bytes_consumed = 0xffffffffffffffff } }, .bytes = ones4 ++ ones4 ++ ones4 ++ ones4 },
@@ -80,6 +87,7 @@ const mixed = [_]Vector{
     .{ .value = .{ .mouse = .{ .action = 1, .button = 2, .mods = 0x3344, .x = 1.5, .y = -2.25 } }, .bytes = "\x01\x02\x44\x33\x00\x00\xc0\x3f\x00\x00\x10\xc0" },
     .{ .value = .{ .mouse = .{ .action = 0, .button = 0, .mods = 0, .x = -0.0, .y = 0.0 } }, .bytes = zeros4 ++ "\x00\x00\x00\x80" ++ zeros4 },
     .{ .value = .{ .paste = .{ .paste_id = 0x01020304, .last = true, .bytes = "\x00abc\xff" } }, .bytes = "\x04\x03\x02\x01\x01\x00\x00\x00\x00abc\xff" },
+    .{ .value = .{ .clipboard = clipboardValue(.selection, &.{.{ .mime = "text/plain", .data = "hi" }}) }, .bytes = clipboard_sample_bytes },
 };
 
 test "binary payloads match independent minimum, maximum and mixed wire vectors" {
@@ -152,9 +160,10 @@ test "binary decode rejects every nonzero padding byte and invalid discriminants
         .{ .message_type = .focus, .bytes = zeros4, .padding = &.{ 1, 2, 3 } },
         .{ .message_type = .paste, .bytes = zeros4 ++ zeros4, .padding = &.{ 5, 6, 7 } },
         .{ .message_type = .key, .bytes = zero_key_prefix, .padding = &.{ 6, 7, 18, 19 } },
+        .{ .message_type = .clipboard, .bytes = clipboard_sample_bytes, .padding = &.{ 2, 3, 6, 7 } },
     };
     for (padded) |fixture| {
-        var storage: [20]u8 = undefined;
+        var storage: [24]u8 = undefined;
         const bytes = storage[0..fixture.bytes.len];
         for (fixture.padding) |offset| {
             @memcpy(bytes, fixture.bytes);
@@ -242,7 +251,7 @@ test "typed payloads compose with byte-by-byte framing in both directions" {
         var payload_storage: [32]u8 = undefined;
         var frame_storage: [protocol.header_len + 32]u8 = undefined;
         const message_type = vector.value.messageType();
-        const sequence: u64 = if (message_type == .output_ack) 0 else counter;
+        const sequence: u64 = if (message_type == .output_ack or message_type == .clipboard) 0 else counter;
         const wire = try protocol.encode(&frame_storage, .{
             .message_type = message_type,
             .stream_id = 7,
@@ -298,4 +307,72 @@ test "seeded synthetic binary decode fuzz preserves every accepted byte" {
             return err;
         };
     }
+}
+
+test "binary clipboard codecs enforce bounds, MIME rules and header fields" {
+    const gpa = testing.allocator;
+
+    // Multi-part atomic update (e.g. Kitty clipboard protocol) round-trips.
+    const multi = try binary.Clipboard.init(.standard, &.{
+        .{ .mime = "text/plain; charset=utf-8", .data = "hello" },
+        .{ .mime = "text/html", .data = "<b>hello</b>" },
+    });
+    var multi_buf: [128]u8 = undefined;
+    const multi_wire = try binary.encode(&multi_buf, .{ .clipboard = multi });
+    try testing.expectEqualDeep(binary.Payload{ .clipboard = multi }, try binary.decode(.clipboard, multi_wire));
+    // Truncated and trailing bytes are rejected.
+    try testing.expectError(error.InvalidLength, binary.decode(.clipboard, multi_wire[0 .. multi_wire.len - 1]));
+    var trailing: [129]u8 = @splat(0);
+    @memcpy(trailing[0..multi_wire.len], multi_wire);
+    try testing.expectError(error.InvalidLength, binary.decode(.clipboard, trailing[0 .. multi_wire.len + 1]));
+
+    // Exact 64 KiB boundary succeeds; one byte past it is rejected.
+    const max_data = try gpa.alloc(u8, binary.Clipboard.bytes_max - "text/plain".len);
+    defer gpa.free(max_data);
+    @memset(max_data, 'x');
+    const at_limit = try binary.Clipboard.init(.standard, &.{.{ .mime = "text/plain", .data = max_data }});
+    const large_buf = try gpa.alloc(u8, binary.Clipboard.wire_max + 1);
+    defer gpa.free(large_buf);
+    const limit_wire = try binary.encode(large_buf, .{ .clipboard = at_limit });
+    try testing.expectEqualDeep(binary.Payload{ .clipboard = at_limit }, try binary.decode(.clipboard, limit_wire));
+
+    const over_data = try gpa.alloc(u8, binary.Clipboard.bytes_max - "text/plain".len + 1);
+    defer gpa.free(over_data);
+    @memset(over_data, 'x');
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = "text/plain", .data = over_data }}));
+    // Wire payload past bytes_max or wire_max is rejected before acceptance.
+    @memset(large_buf, 0);
+    try testing.expectError(error.PayloadTooLarge, binary.decode(.clipboard, large_buf));
+
+    // Invalid location, count, empty MIME, control/non-ASCII MIME and > 128 MIME.
+    try testing.expectError(error.InvalidClipboard, binary.decode(.clipboard, "\x03\x00\x00\x00"));
+    try testing.expectError(error.InvalidClipboard, binary.decode(.clipboard, "\x00\x09\x00\x00"));
+    try testing.expectError(error.InvalidClipboard, binary.decode(.clipboard, "\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = "", .data = "a" }}));
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = "text/plain\n", .data = "a" }}));
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = "text/\x00plain", .data = "a" }}));
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = "text/\x80plain", .data = "a" }}));
+    const long_mime = try gpa.alloc(u8, binary.Clipboard.mime_max + 1);
+    defer gpa.free(long_mime);
+    @memset(long_mime, 'a');
+    try testing.expectError(error.InvalidClipboard, binary.Clipboard.init(.standard, &.{.{ .mime = long_mime, .data = "a" }}));
+
+    // Header enforces nonzero stream ID, zero sequence and clipboard payload ceiling.
+    try testing.expectError(error.InvalidStreamId, protocol.encodeHeader(.{
+        .message_type = .clipboard,
+        .stream_id = 0,
+        .payload = zeros4,
+    }));
+    try testing.expectError(error.InvalidSequence, protocol.encodeHeader(.{
+        .message_type = .clipboard,
+        .stream_id = 1,
+        .sequence = 1,
+        .payload = zeros4,
+    }));
+    try testing.expectError(error.PayloadTooLarge, protocol.encodeHeader(.{
+        .message_type = .clipboard,
+        .stream_id = 1,
+        .sequence = 0,
+        .payload = large_buf,
+    }));
 }

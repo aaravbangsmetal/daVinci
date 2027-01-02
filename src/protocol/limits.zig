@@ -44,6 +44,13 @@ pub const title_max = 1 * kib;
 pub const path_max = 4 * kib;
 pub const url_max = 8 * kib;
 
+pub const clipboard_bytes_max = 64 * kib;
+pub const clipboard_mime_max = 128;
+pub const clipboard_parts_max = 8;
+/// 4-byte header, at most 8 part headers (8 bytes each), and 64 KiB of
+/// combined MIME and payload bytes.
+pub const clipboard_payload_max = 4 + clipboard_parts_max * 8 + clipboard_bytes_max;
+
 pub const columns_min = 2;
 pub const columns_max = 2000;
 pub const rows_min = 1;
@@ -93,6 +100,10 @@ test "values match the fixed limits table" {
     try testing.expectEqual(1024, title_max);
     try testing.expectEqual(4096, path_max);
     try testing.expectEqual(8192, url_max);
+    try testing.expectEqual(65536, clipboard_bytes_max);
+    try testing.expectEqual(128, clipboard_mime_max);
+    try testing.expectEqual(8, clipboard_parts_max);
+    try testing.expectEqual(65604, clipboard_payload_max);
     try testing.expectEqual(2, columns_min);
     try testing.expectEqual(2000, columns_max);
     try testing.expectEqual(1, rows_min);
@@ -114,6 +125,7 @@ test "limits are mutually consistent" {
     try testing.expect(snapshot_chunk_max <= frame_payload_max);
     try testing.expect(pty_read_budget <= frame_payload_max);
     try testing.expect(control_json_max <= frame_payload_max);
+    try testing.expect(clipboard_payload_max <= frame_payload_max);
     // A frame payload length is a u32 on the wire.
     try testing.expect(frame_payload_max <= std.math.maxInt(u32));
     // One subscription's queue cannot exceed its client's.

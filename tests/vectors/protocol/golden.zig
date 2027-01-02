@@ -5,7 +5,7 @@ pub fn outgoing(message_type: protocol.MessageType, payload: *[4]u8) protocol.Ou
     // Distinct synthetic bytes exercise framing independently of payload schemas.
     payload.* = .{ 0x00, @backingInt(message_type), 0x80, 0xff };
     const control = @backingInt(message_type) < @backingInt(protocol.MessageType.snapshot_begin);
-    const zero_sequence = (control and message_type != .event) or message_type == .output_ack;
+    const zero_sequence = (control and message_type != .event) or message_type == .output_ack or message_type == .clipboard;
     return .{
         .message_type = message_type,
         .stream_id = if (control) 0 else 0x0102030405060708,

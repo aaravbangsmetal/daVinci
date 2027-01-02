@@ -103,12 +103,12 @@ fn exercise(gpa: std.mem.Allocator, random: std.Random, iteration: u64) !void {
             random.bytes(payload[0..payload_len]);
             const message_type = random.enumValue(protocol.MessageType);
             const request_response = message_type == .request or message_type == .response;
-            const zero_sequence = request_response or message_type == .output_ack;
+            const zero_sequence = request_response or message_type == .output_ack or message_type == .clipboard;
             length += (try protocol.encode(buffer[length..], .{
                 .message_type = message_type,
                 .stream_id = if (request_response)
                     0
-                else if (message_type == .output_ack)
+                else if (message_type == .output_ack or message_type == .clipboard)
                     random.int(u64) | 1
                 else
                     random.int(u64),

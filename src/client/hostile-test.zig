@@ -43,18 +43,18 @@ fn appendHostileFrame(list: *std.ArrayList(u8), allocator: std.mem.Allocator, ra
 
     const message_type = random.enumValue(protocol.MessageType);
     const control = message_type == .request or message_type == .response;
-    const acknowledgement = message_type == .output_ack;
+    const stream_zero_seq = message_type == .output_ack or message_type == .clipboard;
     const flags: u8 = if (message_type == .snapshot_begin)
         random.intRangeAtMost(u8, 0, protocol.snapshot_prefix_only | protocol.snapshot_compressed)
     else
         0;
     const stream_id: u64 = if (control)
         0
-    else if (acknowledgement)
+    else if (stream_zero_seq)
         random.int(u64) | 1
     else
         random.int(u64);
-    const sequence: u64 = if (control or acknowledgement) 0 else random.int(u64);
+    const sequence: u64 = if (control or stream_zero_seq) 0 else random.int(u64);
 
     var buffer: [protocol.header_len + 256]u8 = undefined;
     const bytes = protocol.encode(&buffer, .{
@@ -593,5 +593,44 @@ test "a remote EVENT frame cannot trigger a local client event" {
     try testing.expectEqual(@as(usize, 0), report.exited);
     try testing.expectEqual(@as(usize, 0), report.disconnected);
     try testing.expectEqual(@as(usize, 0), report.closed);
+    try expectOnlyClientControlWrites(testing.allocator, peer.written());
+}
+
+test "a remote CLIPBOARD frame never stages a local clipboard write" {
+    const snapshot = try makeSnapshot(testing.allocator);
+    defer testing.allocator.free(snapshot);
+
+    var script: std.ArrayList(u8) = .empty;
+    defer script.deinit(testing.allocator);
+    try test_support.appendWelcome(&script, testing.allocator);
+    try test_support.appendAttachResponse(&script, testing.allocator, 0, stream, epoch);
+    try test_support.appendSnapshot(&script, testing.allocator, view, stream, 0, epoch, snapshot);
+    try test_support.appendClipboard(&script, testing.allocator, stream, .standard, &.{
+        .{ .mime = "text/plain", .data = "hostile-remote-secret" },
+    });
+
+    const peer = try test_support.Memory.init(testing.allocator);
+    defer peer.deinit();
+    try peer.push(script.items);
+    peer.setEof(false);
+
+    // Default options (remote / CLI mirror) leave clipboard_write = false.
+    var conn = try connection.Connection.initAt(testing.allocator, .{
+        .machine = machine,
+        .attach = .{ .pane_id = pane, .view_size = view },
+    }, peer.transport(), null, 1000);
+    defer conn.deinit();
+
+    var report: Report = .{};
+    var now: u64 = 1000;
+    for (0..8) |_| {
+        conn.step(now);
+        report.drain(&conn);
+        now += 1000;
+    }
+
+    try testing.expectEqual(@as(usize, 1), report.mirror_ready);
+    try testing.expect((try conn.takeClipboard(testing.allocator)) == null);
+    try testing.expect(std.mem.indexOf(u8, peer.written(), "\"clipboard_write\":false") != null);
     try expectOnlyClientControlWrites(testing.allocator, peer.written());
 }

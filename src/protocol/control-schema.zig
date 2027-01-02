@@ -14,6 +14,10 @@ pub const SubscriptionOptions = struct {
     /// Snapshot chunks may arrive gzip-compressed. The flag on each
     /// `SNAPSHOT_BEGIN` says whether a particular transfer is compressed.
     compression: bool = false,
+    /// Deliver program clipboard writes (OSC 52 / Kitty clipboard) to this
+    /// view when it is active. Off by default for older clients, CLI mirrors
+    /// and remote sessions.
+    clipboard_write: bool = false,
 };
 
 /// Reads valid subscription options, or null when a field has the wrong type
@@ -23,6 +27,7 @@ pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
         optional("initial_window_bytes", .window_bytes),
         optional("screen_only", .boolean),
         optional("compression", .boolean),
+        optional("clipboard_write", .boolean),
     })) return null;
     return .{
         .initial_window_bytes = if (object.get("initial_window_bytes")) |value|
@@ -31,6 +36,7 @@ pub fn readSubscriptionOptions(object: Object) ?SubscriptionOptions {
             limits.remote_output_window_max,
         .screen_only = if (object.get("screen_only")) |value| value.bool else false,
         .compression = if (object.get("compression")) |value| value.bool else false,
+        .clipboard_write = if (object.get("clipboard_write")) |value| value.bool else false,
     };
 }
 

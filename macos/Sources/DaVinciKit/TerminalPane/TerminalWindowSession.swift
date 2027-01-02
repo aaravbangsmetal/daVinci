@@ -347,6 +347,7 @@ public final class TerminalWindowSession: NSObject {
         self.socketPath = socketPath
         self.forceNewWindow = forceNewWindow
         self.paneView = TerminalPaneView(client: client)
+        self.paneView.allowsClipboardWrites = endpoint == .local
         super.init()
 
         contentView.autoresizingMask = [.width, .height]
@@ -1287,6 +1288,7 @@ public final class TerminalWindowSession: NSObject {
         }
 
         let view = TerminalPaneView(client: client)
+        view.allowsClipboardWrites = endpoint == .local
         view.onError = { [weak self] error in
             self?.reportPaneError(error)
         }
@@ -1725,6 +1727,7 @@ public final class TerminalWindowSession: NSObject {
             }
             view.frame = contentView.bounds
             view.autoresizingMask = [.width, .height]
+            view.allowsClipboardWrites = endpoint == .local
             view.onError = { [weak self] error in
                 self?.reportPaneError(error)
             }
