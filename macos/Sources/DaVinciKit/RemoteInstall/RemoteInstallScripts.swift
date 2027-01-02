@@ -7,10 +7,38 @@ import Foundation
 enum RemoteInstallScripts {
     static func inspect() -> RemoteInstallCommand {
         let label = RemoteShell.quote(RemoteInstallLayout.label)
+        let serviceName = RemoteShell.quote(RemoteInstallLayout.linuxServiceName)
         let script = """
         [ -n "$HOME" ] && [ "$HOME" != "/" ] || exit 10
+        os_name=$(uname -s 2>/dev/null) || exit 10
+        arch_name=$(uname -m 2>/dev/null || true)
+        printf 'os=%s\\n' "$os_name"
+        if [ -n "$arch_name" ]; then
+          printf 'arch=%s\\n' "$arch_name"
+        fi
+        if [ "$os_name" = "Linux" ]; then
+          if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet \(serviceName) >/dev/null 2>&1; then
+            printf 'loaded=yes\\n'
+          else
+            printf 'loaded=no\\n'
+          fi
+          d="$HOME/.local/share/davinci/daemons"
+          if [ -d "$d" ]; then
+            for v in "$d"/*; do
+              [ -d "$v" ] || continue
+              [ -f "$v/davincid" ] || continue
+              name=${v##*/}
+              case $name in
+                ''|.*|*[!A-Za-z0-9.+-]*) continue ;;
+              esac
+              printf 'version=%s\\n' "$name"
+              h=$(sha256sum "$v/davincid" 2>/dev/null | awk '{print $1}')
+              printf 'hash=%s=%s\\n' "$name" "$h"
+            done
+          fi
+          exit 0
+        fi
         uid=$(/usr/bin/id -u) || exit 10
-        /usr/bin/printf 'os=%s\\n' "$(/usr/bin/uname -s 2>/dev/null)"
         if /bin/launchctl print "gui/$uid"/\(label) >/dev/null 2>&1; then
           /usr/bin/printf 'loaded=yes\\n'
         else
@@ -158,6 +186,133 @@ enum RemoteInstallScripts {
         /bin/rm -rf "$daemons" || exit 12
         if /bin/launchctl print "gui/$uid"/\(label) >/dev/null 2>&1; then exit 13; fi
         /usr/bin/printf 'uninstalled\\n'
+        exit 0
+        """
+        return RemoteInstallCommand(script: script)
+    }
+
+    static func installLinux(
+        version: RemoteInstallVersion,
+        sha256: String,
+        expectedArchitecture: String
+    ) -> RemoteInstallCommand {
+        let serviceName = RemoteShell.quote(RemoteInstallLayout.linuxServiceName)
+        let installedVersion = RemoteShell.quote(version.text)
+        let expectedHash = RemoteShell.quote(sha256)
+        let expectedArch = RemoteShell.quote(expectedArchitecture)
+        let script = """
+        [ -n "$HOME" ] && [ "$HOME" != "/" ] || exit 10
+        umask 077
+        state="$HOME/.local/share/davinci"
+        daemons="$state/daemons"
+        target="$daemons"/\(installedVersion)
+        unit_dir="$HOME/.config/systemd/user"
+        unit="$unit_dir"/\(serviceName)
+        mkdir -p "$daemons" "$unit_dir" || exit 11
+        staging=$(mktemp -d "$state/.install.XXXXXX") || exit 12
+        created_target=no
+        had_unit=no
+        cleanup() {
+          rm -rf "$staging"
+          if [ "$created_target" = yes ]; then rm -rf "$target"; fi
+        }
+        trap cleanup EXIT HUP INT TERM
+        if [ -f "$unit" ]; then
+          cp -p "$unit" "$staging/previous.service" || exit 13
+          had_unit=yes
+        fi
+        cat > "$staging/davincid" || exit 14
+        chmod 700 "$staging/davincid" || exit 15
+        h=$(sha256sum "$staging/davincid" | awk '{print $1}') || exit 16
+        if [ "$h" != \(expectedHash) ]; then exit 17; fi
+        remote_arch=$(uname -m 2>/dev/null) || exit 19
+        case "$remote_arch" in
+          x86_64) norm_arch=x86_64 ;;
+          aarch64|arm64) norm_arch=arm64 ;;
+          *) exit 20 ;;
+        esac
+        if [ "$norm_arch" != \(expectedArch) ]; then exit 21; fi
+        if [ -d "$target" ]; then
+          old=$(sha256sum "$target/davincid" 2>/dev/null | awk '{print $1}')
+          if [ "$old" != \(expectedHash) ]; then exit 23; fi
+        else
+          mkdir -p "$target" || exit 24
+          created_target=yes
+        fi
+        mv -f "$staging/davincid" "$target/davincid" || exit 25
+        chmod 700 "$target/davincid" || exit 26
+        if [ -f "$unit" ] && grep -qF "ExecStart=$target/davincid" "$unit" 2>/dev/null; then
+          if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet \(serviceName) >/dev/null 2>&1; then
+            created_target=no
+            printf 'current\\n'
+            exit 0
+          fi
+        fi
+        new="$staging/service"
+        cat > "$new" <<EOF || exit 27
+        [Unit]
+        Description=daVinci Remote Daemon
+
+        [Service]
+        ExecStart=$target/davincid
+        Restart=on-failure
+        RestartSec=10
+
+        [Install]
+        WantedBy=default.target
+        EOF
+        chmod 600 "$new" || exit 38
+        if ! mv -f "$new" "$unit"; then
+          if [ "$had_unit" = yes ]; then
+            mv -f "$staging/previous.service" "$unit" || true
+          fi
+          exit 39
+        fi
+        if command -v systemctl >/dev/null 2>&1; then
+          systemctl --user daemon-reload >/dev/null 2>&1 || true
+          if ! systemctl --user enable --now \(serviceName) >/dev/null 2>&1; then
+            rm -f "$unit"
+            if [ "$had_unit" = yes ]; then
+              mv -f "$staging/previous.service" "$unit" || true
+              systemctl --user daemon-reload >/dev/null 2>&1 || true
+              systemctl --user enable --now \(serviceName) >/dev/null 2>&1 || true
+            fi
+            exit 40
+          fi
+          if ! systemctl --user is-active --quiet \(serviceName) >/dev/null 2>&1; then
+            systemctl --user disable --now \(serviceName) >/dev/null 2>&1 || true
+            rm -f "$unit"
+            if [ "$had_unit" = yes ]; then
+              mv -f "$staging/previous.service" "$unit" || true
+              systemctl --user daemon-reload >/dev/null 2>&1 || true
+              systemctl --user enable --now \(serviceName) >/dev/null 2>&1 || true
+            fi
+            exit 41
+          fi
+        fi
+        created_target=no
+        printf 'installed\\n'
+        exit 0
+        """
+        return RemoteInstallCommand(script: script)
+    }
+
+    static func uninstallLinux() -> RemoteInstallCommand {
+        let serviceName = RemoteShell.quote(RemoteInstallLayout.linuxServiceName)
+        let script = """
+        [ -n "$HOME" ] && [ "$HOME" != "/" ] || exit 10
+        unit="$HOME/.config/systemd/user"/\(serviceName)
+        daemons="$HOME/.local/share/davinci/daemons"
+        if command -v systemctl >/dev/null 2>&1; then
+          systemctl --user disable --now \(serviceName) >/dev/null 2>&1 || true
+          systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fi
+        rm -f "$unit" || exit 11
+        rm -rf "$daemons" || exit 12
+        if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet \(serviceName) >/dev/null 2>&1; then
+          exit 13
+        fi
+        printf 'uninstalled\\n'
         exit 0
         """
         return RemoteInstallCommand(script: script)
