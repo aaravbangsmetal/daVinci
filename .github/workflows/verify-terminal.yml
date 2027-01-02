@@ -1,4 +1,4 @@
-name: Verify terminal changes on macOS
+name: Verify terminal PRs sequentially
 on:
   push:
     branches: [ci/verify-terminal-prs]
@@ -7,23 +7,39 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  portable:
     if: github.repository == 'rishil0208/daVinci'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: base
-            revision: 506ca09dee57d00548e9df1d9bc40608145ea184
-          - name: attach
-            revision: 5fd527b9bcfc4d0f52c9d242620dfb77e121b362
-          - name: retained
-            revision: 290256a4ace323c9b90822def999b50fb38afd85
-          - name: find
-            revision: 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
-    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Report Linux environment
+        run: |
+          uname -sm
+          lscpu | head -25
+          swiftc --version
+      - name: Portable retained comparison
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 290256a4ace323c9b90822def999b50fb38afd85
+          sed '/^sw_vers$/d; /^sysctl -n hw.model$/d' tests/bench/retained/run > tests/bench/retained/linux
+          sh tests/bench/retained/linux 506ca09dee57d00548e9df1d9bc40608145ea184
+      - name: Portable find comparison
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
+          sed '/^sw_vers$/d; /^sysctl -n hw.model$/d' tests/bench/find/run > tests/bench/find/linux
+          sh tests/bench/find/linux 506ca09dee57d00548e9df1d9bc40608145ea184
+
+  mac:
+    if: github.repository == 'rishil0208/daVinci'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 85
     env:
       # Must match .zig-version. The hash is the one ziglang.org publishes in
       # https://ziglang.org/download/index.json for this tarball.
@@ -36,8 +52,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 3
-          ref: ${{ matrix.revision }}
+          fetch-depth: 0
+          ref: 5fd527b9bcfc4d0f52c9d242620dfb77e121b362
 
       - name: Report toolchain
         run: |
@@ -62,21 +78,63 @@ jobs:
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
           echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig" >> "$GITHUB_ENV"
 
-      - name: Compare retained merges
-        if: matrix.name == 'retained'
-        run: tests/bench/retained/run 506ca09dee57d00548e9df1d9bc40608145ea184
-
-      - name: Compare Find
-        if: matrix.name == 'find'
-        run: tests/bench/find/run 506ca09dee57d00548e9df1d9bc40608145ea184
-
-      - name: Run repository checks
+      - name: Compare retained on macOS
         if: always()
-        run: scripts/check
-
-      - name: Run full app checks
-        if: always() && matrix.name != 'attach'
         run: |
           set -eu
+          git checkout --detach 290256a4ace323c9b90822def999b50fb38afd85
+          tests/bench/retained/run 506ca09dee57d00548e9df1d9bc40608145ea184
+
+      - name: Compare find on macOS
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
+          tests/bench/find/run 506ca09dee57d00548e9df1d9bc40608145ea184
+
+      - name: Repository checks for attach
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 5fd527b9bcfc4d0f52c9d242620dfb77e121b362
+          scripts/check
+
+      - name: Repository checks for retained
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 290256a4ace323c9b90822def999b50fb38afd85
+          scripts/check
+      - name: App tests for retained
+        if: always()
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 290256a4ace323c9b90822def999b50fb38afd85
           (cd macos && swift build --product davinci-app-test)
           macos/.build/debug/davinci-app-test
+
+      - name: Repository checks for find
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
+          scripts/check
+      - name: App tests for find
+        if: always()
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 2a300aecded9f0fcc18bbb78db7ff7e535fe3b0e
+          (cd macos && swift build --product davinci-app-test)
+          macos/.build/debug/davinci-app-test
+
+      - name: Reproduce attach regression with only the test on base
+        if: always()
+        run: |
+          set -eu
+          git checkout --detach 506ca09dee57d00548e9df1d9bc40608145ea184
+          git restore --source=5fd527b9bcfc4d0f52c9d242620dfb77e121b362 -- src/cli/attach-test.zig
+          if zig build test > "$RUNNER_TEMP/regression.log" 2>&1; then
+            echo "Expected a failing attach regression on base"
+            exit 1
+          fi
+          grep -F 'attach forwards only keyboard bytes after rendering a frame' "$RUNNER_TEMP/regression.log"
