@@ -1456,6 +1456,7 @@ pub fn runTool(allocator: std.mem.Allocator, tool: []const u8, arguments: []cons
         .io = options.io,
         .connector = options.connector,
         .app = handle.conn(),
+        .ask_before_typing = false,
     }, tool, arguments);
     if (!result.is_error) return .{ .json = result.json };
     defer allocator.free(result.json);

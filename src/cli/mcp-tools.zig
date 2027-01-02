@@ -40,6 +40,9 @@ pub const Env = struct {
     pane: ?[]const u8 = null,
     /// Lives as long as the MCP session.
     created: ?*CreatedPanes = null,
+    /// Off only for the `davinci` commands that reuse these tools: there the
+    /// person typed the command, so there is nothing to ask them.
+    ask_before_typing: bool = true,
 };
 
 pub const Catalog = struct {
@@ -181,6 +184,7 @@ const Call = struct {
     /// pane and panes this session made are free. For any other the app asks
     /// the person, and with no app to ask the call is refused.
     fn requireInputConsent(self: *Call, params: []const u8) !void {
+        if (!self.env.ask_before_typing) return;
         const Target = struct { pane_id: []const u8 };
         const target = std.json.parseFromSlice(Target, self.env.allocator, params, .{ .ignore_unknown_fields = true }) catch
             return self.fail("error", "could not read the target pane");
