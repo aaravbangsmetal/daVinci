@@ -217,7 +217,12 @@ pub const Renderer = struct {
 
 /// The DECSCUSR parameter for an engine cursor style. There is no hollow
 /// shape, so it is drawn as a block.
+///
+/// A steady block is also the engine's default, so it cannot be told apart
+/// from a program that asked for nothing. 0 leaves the choice to the outer
+/// terminal, as the app leaves it to its own cursor setting.
 fn cursorShape(cursor: Cursor) u8 {
+    if (cursor.style == 1 and !cursor.blinking) return 0;
     const blinking: u8 = switch (cursor.style) {
         0 => 5,
         2 => 3,
@@ -511,7 +516,7 @@ test "a cursor shown again is placed after rows drawn while it was hidden" {
 test "engine cursor styles map to terminal cursor shapes" {
     const cases = [_]struct { style: u8, blinking: u8, steady: u8 }{
         .{ .style = 0, .blinking = 5, .steady = 6 },
-        .{ .style = 1, .blinking = 1, .steady = 2 },
+        .{ .style = 1, .blinking = 1, .steady = 0 },
         .{ .style = 2, .blinking = 3, .steady = 4 },
         .{ .style = 3, .blinking = 1, .steady = 2 },
     };
