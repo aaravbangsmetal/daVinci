@@ -278,15 +278,23 @@ fn checkKeyboardAfterRender(reader: *Reader, input_fd: std.posix.fd_t, output_fd
     }};
     _ = try std.posix.poll(&polls, 5000);
     if (polls[0].revents & std.posix.POLL.IN == 0) return error.RenderTimeout;
+    // Wait for the first INPUT before writing again. The reads cannot
+    // coalesce, so this also catches replay of a previous keyboard buffer.
     try testing.expectEqual(@as(isize, 1), std.c.write(input_fd, "x".ptr, 1));
+    try expectKeyboardFrame(reader, 1, "x");
+    try testing.expectEqual(@as(isize, 1), std.c.write(input_fd, "y".ptr, 1));
+    try expectKeyboardFrame(reader, 2, "y");
+}
 
+fn expectKeyboardFrame(reader: *Reader, sequence: u64, expected: []const u8) !void {
     // Attach/output acknowledgements may precede the actual input.
     for (0..16) |_| {
         const frame = try reader.next(5000);
         defer frame.deinit(reader.allocator);
         if (frame.header.message_type != .input) continue;
         try testing.expectEqual(@as(u64, 3), frame.header.stream_id);
-        try testing.expectEqualStrings("x", frame.payload);
+        try testing.expectEqual(sequence, frame.header.sequence);
+        try testing.expectEqualStrings(expected, frame.payload);
         return;
     }
     return error.MissingInput;
