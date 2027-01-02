@@ -44,6 +44,7 @@ public final class SettingsModel: ObservableObject {
     @Published public var paneDimInactive: Bool
     @Published public var paneDimAmount: Double
     @Published public var paneMaterial: PaneMaterial
+    @Published public var tabPlacement: TabPlacement
     @Published public var paneHeaderControls: PaneHeaderControls
     @Published public var paneSpacing: PaneSpacing
     @Published public var tintWithTheme: Bool
@@ -112,6 +113,7 @@ public final class SettingsModel: ObservableObject {
         self.paneDimInactive = config.paneDimInactive
         self.paneDimAmount = config.paneDimAmount
         self.paneMaterial = config.paneMaterial
+        self.tabPlacement = config.tabPlacement
         self.paneHeaderControls = config.paneHeaderControls
         self.paneSpacing = config.paneSpacing
         self.tintWithTheme = config.tintWithTheme
@@ -158,6 +160,7 @@ public final class SettingsModel: ObservableObject {
         if cursorColor == previous.cursorColor { cursorColor = next.cursorColor }
         if cursorStyle == previous.cursorStyle { cursorStyle = next.cursorStyle }
         if paneMaterial == previous.paneMaterial { paneMaterial = next.paneMaterial }
+        if tabPlacement == previous.tabPlacement { tabPlacement = next.tabPlacement }
         if paneHeaderControls == previous.paneHeaderControls {
             paneHeaderControls = next.paneHeaderControls
         }
@@ -370,6 +373,13 @@ public final class SettingsModel: ObservableObject {
         var updated = lastSaved
         updated.paneMaterial = material
         save([.string("pane.material", material.rawValue)], updated: updated)
+    }
+
+    public func commitTabPlacement() {
+        guard tabPlacement != lastSaved.tabPlacement else { return }
+        var updated = lastSaved
+        updated.tabPlacement = tabPlacement
+        save([.string("tabs.placement", tabPlacement.rawValue)], updated: updated)
     }
 
     public func commitPaneHeaderControls() {
@@ -673,6 +683,7 @@ public final class SettingsModel: ObservableObject {
                     self.cursorColor = previous.cursorColor
                     self.cursorStyle = previous.cursorStyle
                     self.paneMaterial = previous.paneMaterial
+                    self.tabPlacement = previous.tabPlacement
                     self.paneHeaderControls = previous.paneHeaderControls
                     self.paneSpacing = previous.paneSpacing
                     self.paneDimAmount = previous.paneDimAmount

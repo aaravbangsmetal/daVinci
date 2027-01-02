@@ -1568,13 +1568,13 @@ private final class HeaderButton: NSButton {
 /// Resolves and caches a foreground program's bundle icon. The lookup runs
 /// off the main thread once per bundle; the header redraws when it lands.
 @MainActor
-enum ProgramIconCache {
+public enum ProgramIconCache {
     static let limit = 32
     private struct Box: @unchecked Sendable {
         let image: NSImage?
     }
     private static var cache: [String: Box] = [:]
-    private static var loading: Set<String> = []
+    private static var loading: [String: Task<Box, Never>] = [:]
 
     /// The bundle path for an executable inside an application bundle, or nil
     /// for every other program. Only an app's own icon is shown; a bare
@@ -1591,20 +1591,51 @@ enum ProgramIconCache {
         loaded: @escaping @MainActor () -> Void
     ) -> NSImage? {
         guard let bundlePath = bundlePath(forExecutable: path) else { return nil }
-        if let cached = cache[bundlePath] {
-            return cached.image
-        }
-        guard loading.insert(bundlePath).inserted else { return nil }
-        Task.detached(priority: .utility) {
-            let box = Box(image: NSWorkspace.shared.icon(forFile: bundlePath))
-            await MainActor.run {
-                if cache.count >= limit { cache.removeAll(keepingCapacity: true) }
-                cache[bundlePath] = box
-                loading.remove(bundlePath)
-                loaded()
-            }
+        if let cached = cache[bundlePath] { return cached.image }
+        guard loading[bundlePath] == nil else { return nil }
+        let task = load(bundlePath)
+        Task {
+            _ = await task.value
+            loaded()
         }
         return nil
+    }
+
+    /// A sidebar and pane card can request the same app during one update.
+    /// Share the pending lookup so neither view misses its completion.
+    public static func navigationIcon(forExecutable path: String?, bundleID: String?) async -> NSImage? {
+        // Prefer the app for a recognized CLI over a helper or URL handler.
+        let localBundle = bundlePath(forExecutable: path)
+        if let bundleID, bundleID != "com.apple.Terminal" || localBundle == nil {
+            let key = "bundle:" + bundleID
+            let box: Box
+            if let cached = cache[key] { box = cached } else { box = await load(key).value }
+            if let image = box.image { return image }
+            return nil
+        }
+        guard let key = localBundle else { return nil }
+        if let cached = cache[key] { return cached.image }
+        return await load(key).value.image
+    }
+
+    private static func load(_ key: String) -> Task<Box, Never> {
+        if let pending = loading[key] { return pending }
+        let task = Task { @MainActor in
+            let box = await Task.detached(priority: .utility) {
+                let workspace = NSWorkspace.shared
+                if key.hasPrefix("bundle:") {
+                    let app = workspace.urlForApplication(withBundleIdentifier: String(key.dropFirst("bundle:".count)))
+                    return Box(image: app.map { workspace.icon(forFile: $0.path) })
+                }
+                return Box(image: workspace.icon(forFile: key))
+            }.value
+            if cache.count >= limit { cache.removeAll(keepingCapacity: true) }
+            cache[key] = box
+            loading[key] = nil
+            return box
+        }
+        loading[key] = task
+        return task
     }
 
     static func iconIfCached(forExecutable path: String?) -> NSImage? {
