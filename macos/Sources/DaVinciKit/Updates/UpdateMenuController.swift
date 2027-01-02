@@ -7,49 +7,25 @@ import AppKit
 public final class UpdateMenuController: NSObject, NSMenuItemValidation {
     public static let shared = UpdateMenuController()
 
-    private var controller: UpdateController?
-
     private override init() {
         super.init()
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard UpdateConfiguration.current() != nil else { return false }
-        guard (try? UpdateBundleIdentity.read(from: Bundle.main.bundleURL)) != nil else {
-            return false
-        }
-        return controller?.isBusy != true
+        let updates = UpdateStatusModel.shared
+        return updates.isConfigured && !updates.isBusy
     }
 
     @objc public func checkForUpdates(_ sender: Any?) {
-        guard let controller = makeController() else {
+        let updates = UpdateStatusModel.shared
+        guard updates.isConfigured else {
             present(
                 message: "Updates are not configured",
                 details: "This build has no signed update feed."
             )
             return
         }
-        controller.checkForUpdates()
-    }
-
-    private func makeController() -> UpdateController? {
-        if let controller { return controller }
-        let bundleURL = Bundle.main.bundleURL
-        guard let configuration = UpdateConfiguration.current(),
-              let current = try? UpdateBundleIdentity.read(from: bundleURL)
-        else {
-            return nil
-        }
-        let controller = UpdateController(
-            configuration: configuration,
-            currentBundleURL: bundleURL,
-            current: current
-        )
-        controller.onStateChange = { [weak self] state in
-            self?.render(state)
-        }
-        self.controller = controller
-        return controller
+        updates.check(presenting: render)
     }
 
     private func render(_ state: UpdateController.State) {
@@ -73,7 +49,7 @@ public final class UpdateMenuController: NSObject, NSMenuItemValidation {
             alert.addButton(withTitle: "Download and Install")
             alert.addButton(withTitle: "Later")
             if alert.runModal() == .alertFirstButtonReturn {
-                controller?.downloadAndInstall(manifest)
+                UpdateStatusModel.shared.install(presenting: render)
             }
 
         case let .ready(bundleURL):
