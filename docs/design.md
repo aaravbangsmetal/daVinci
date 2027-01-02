@@ -2102,7 +2102,8 @@ available. The session picker uses the command palette search control.
 The host filter uses monochrome system checkboxes. Hover and selection
 use the palette’s semantic fills.
 
-A failed SSH host occupies one sidebar line with a warning symbol and
+Separate sidebar machines from the preceding group by 12 pt outside the
+hover target. A failed SSH host occupies one sidebar line with a warning symbol and
 the reason in its tooltip and accessibility value. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.

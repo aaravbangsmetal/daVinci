@@ -204,13 +204,18 @@ private struct NavigationControls: View {
                                 }
                             }
                         }
-                        if state.remote != nil && !hiddenMachines.contains(nil) {
-                            Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
+                        let showLocal = state.remote != nil && !hiddenMachines.contains(nil)
+                        let hosts = state.hosts.filter {
+                            !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
                         }
-                        ForEach(state.hosts, id: \.self) { host in
-                            if !hiddenMachines.contains(host) && (!onlineOnly || state.connections[host]?.acceptsInput == true) {
-                                hostButton(host)
-                            }
+                        let hasMachine = !hiddenMachines.contains(state.remote)
+                        if showLocal {
+                            Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
+                                .padding(.top, hasMachine ? DesignTokens.Space.l : 0)
+                        }
+                        ForEach(hosts, id: \.self) { host in
+                            hostButton(host)
+                                .padding(.top, hasMachine || showLocal || host != hosts.first ? DesignTokens.Space.l : 0)
                         }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
