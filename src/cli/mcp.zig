@@ -107,21 +107,38 @@ pub fn serve(
     agents.configure(options.io, options.connector);
     var owned_app: ?app_endpoint.AppConnection = null;
     defer if (owned_app) |*conn| conn.deinit();
+    var created: mcp_tools.CreatedPanes = .{};
+    defer created.deinit(allocator);
 
     while (true) {
         const line = (reader.takeDelimiter('\n') catch break) orelse break;
         const trimmed = std.mem.trim(u8, line, " \r\t");
         if (trimmed.len == 0) continue;
-        handleLine(allocator, trimmed, writer, options, &owned_app) catch {};
+        handleLine(allocator, trimmed, writer, options, &owned_app, &created) catch {};
         writer.flush() catch {};
     }
+}
+
+fn agentName() ?[]const u8 {
+    const value = std.c.getenv("DAVINCI_AGENT") orelse return null;
+    return helloName(std.mem.span(value));
+}
+
+/// The app drops a client whose HELLO name is over 128 bytes, has control
+/// characters or is not UTF-8, so such a name is left out.
+fn helloName(text: []const u8) ?[]const u8 {
+    if (text.len == 0 or text.len > 128 or !std.unicode.utf8ValidateSlice(text)) return null;
+    for (text) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return null;
+    }
+    return text;
 }
 
 fn appPointer(allocator: std.mem.Allocator, options: Options, owned: *?app_endpoint.AppConnection) ?*app_endpoint.AppConnection {
     if (options.app) |provided| return provided;
     if (!options.connect_app) return null;
     if (owned.* == null) {
-        owned.* = app_endpoint.connectAs(allocator, .mcp, null, options.pane) catch null;
+        owned.* = app_endpoint.connectAs(allocator, .mcp, agentName(), options.pane) catch null;
         if (owned.* == null) return null;
     }
     return &owned.*.?;
@@ -131,6 +148,7 @@ fn callTool(
     allocator: std.mem.Allocator,
     options: Options,
     owned_app: *?app_endpoint.AppConnection,
+    created: *mcp_tools.CreatedPanes,
     name: []const u8,
     arguments_json: []const u8,
 ) mcp_tools.ToolResult {
@@ -140,6 +158,7 @@ fn callTool(
         .connector = options.connector,
         .app = appPointer(allocator, options, owned_app),
         .pane = options.pane,
+        .created = created,
     }, name, arguments_json);
 }
 
@@ -176,6 +195,7 @@ fn handleLine(
     writer: *std.Io.Writer,
     options: Options,
     owned_app: *?app_endpoint.AppConnection,
+    created: *mcp_tools.CreatedPanes,
 ) !void {
     const parsed = std.json.parseFromSlice(std.json.Value, allocator, line, .{ .parse_numbers = false }) catch {
         try writeRpcError(allocator, writer, "null", -32700, "Parse error");
@@ -272,7 +292,7 @@ fn handleLine(
             try allocator.dupe(u8, "{}");
         defer allocator.free(arguments_json);
 
-        var outcome = callTool(allocator, options, owned_app, name_value.string, arguments_json);
+        var outcome = callTool(allocator, options, owned_app, created, name_value.string, arguments_json);
         switch (lostApp(allocator, options, outcome)) {
             .kept => {},
             .dropped => dropApp(owned_app),
@@ -282,7 +302,7 @@ fn handleLine(
             .unsent => {
                 dropApp(owned_app);
                 allocator.free(outcome.json);
-                outcome = callTool(allocator, options, owned_app, name_value.string, arguments_json);
+                outcome = callTool(allocator, options, owned_app, created, name_value.string, arguments_json);
                 if (lostApp(allocator, options, outcome) != .kept) dropApp(owned_app);
             },
         }
@@ -585,6 +605,8 @@ test "scripted stdio session calls every tool against fake app and daemon" {
         .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"44444444444444444444444444444444\",\"revision\":1}" } },
         .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
         .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        // davinci_agent_message resolves the pane, then the send does again.
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
         .{ .method = .@"window.list", .reply = .{ .result = windows } },
         .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
         .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
@@ -653,4 +675,66 @@ test "scripted stdio session calls every tool against fake app and daemon" {
     try testing.expectEqual(@as(usize, 15), calls);
     try testing.expectEqual(@as(usize, app_steps.len), fake_app.index);
     try testing.expectEqual(@as(usize, steps.len), script.index);
+}
+
+test "stdio send is free for a pane the session split and asks for any other" {
+    const FakeDaemon = @import("test-server.zig");
+    const other = "11111111111111111111111111111111";
+    const made = "22222222222222222222222222222222";
+    const before = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ other ++ "\",\"kind\":\"terminal\"}]}]}]}";
+    const after = "{\"revision\":2,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ other ++ "\",\"kind\":\"terminal\"},{\"pane_id\":\"" ++ made ++ "\",\"kind\":\"terminal\"}]}]}]}";
+    const steps = [_]FakeDaemon.Step{
+        .{ .method = .@"window.list", .reply = .{ .result = before } },
+        .{ .method = .@"pane.split", .reply = .{ .result = "{\"pane_id\":\"" ++ made ++ "\",\"revision\":2}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = after } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+        .{ .method = .@"window.list", .reply = .{ .result = after } },
+    };
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake_daemon = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake_daemon.deinit();
+
+    const app_steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "app.sync", .reply = .{ .result = "{\"synced\":1}" } },
+        // The split waits until the app shows the new pane.
+        .{ .method = "app.state", .reply = .{ .result = "{\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ made ++ "\"}]}]}]}" } },
+        .{ .method = "consent.input", .reply = .{ .failure = .{ .code = "denied", .message = "needs_grant" } } },
+    };
+    var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+    defer fake_app.deinit();
+    var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+    defer app_conn.deinit();
+
+    const input_text =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_pane\",\"arguments\":{\"op\":\"split\",\"pane\":\"" ++ other ++ "\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_send\",\"arguments\":{\"pane\":\"" ++ made ++ "\",\"text\":\"hi\"}}}\n" ++
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"davinci_send\",\"arguments\":{\"pane\":\"" ++ other ++ "\",\"text\":\"hi\",\"granted\":true}}}\n";
+
+    var in: std.Io.Reader = .fixed(input_text);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    serve(testing.allocator, &in, &out.writer, .{
+        .io = testing.io,
+        .connector = fake_daemon.connector(),
+        .app = &app_conn,
+    });
+
+    var lines = std.mem.tokenizeScalar(u8, out.written(), '\n');
+    _ = lines.next() orelse return error.TestExpectedResponse;
+    const free = lines.next() orelse return error.TestExpectedResponse;
+    try testing.expect(std.mem.indexOf(u8, free, "\"isError\":true") == null);
+    const refused = lines.next() orelse return error.TestExpectedResponse;
+    try testing.expect(std.mem.indexOf(u8, refused, "\"isError\":true") != null);
+    try testing.expect(std.mem.indexOf(u8, refused, "denied") != null);
+    try testing.expectEqual(@as(usize, app_steps.len), fake_app.index);
+    try testing.expectEqual(@as(usize, steps.len), script.index);
+}
+
+test "a name the app would reject is left out of HELLO" {
+    try testing.expectEqualStrings("claude", helloName("claude").?);
+    try testing.expect(helloName("") == null);
+    try testing.expect(helloName("a\nb") == null);
+    const long: [129]u8 = @splat('a');
+    try testing.expect(helloName(&long) == null);
 }

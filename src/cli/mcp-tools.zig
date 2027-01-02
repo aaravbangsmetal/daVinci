@@ -9,6 +9,28 @@ const worktree = @import("worktree.zig");
 const scripting = @import("scripting.zig");
 const key_mod = @import("key.zig");
 
+/// Panes this MCP session made through the daemon. The app cannot know about
+/// them, so typing into one needs no consent.
+pub const CreatedPanes = struct {
+    ids: std.ArrayList([32]u8) = .empty,
+
+    pub fn deinit(self: *CreatedPanes, allocator: std.mem.Allocator) void {
+        self.ids.deinit(allocator);
+    }
+
+    fn add(self: *CreatedPanes, allocator: std.mem.Allocator, pane_id: []const u8) !void {
+        if (pane_id.len != 32 or self.contains(pane_id)) return;
+        try self.ids.append(allocator, pane_id[0..32].*);
+    }
+
+    fn contains(self: *const CreatedPanes, pane_id: []const u8) bool {
+        for (self.ids.items) |*id| {
+            if (std.mem.eql(u8, id, pane_id)) return true;
+        }
+        return false;
+    }
+};
+
 pub const Env = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -16,6 +38,11 @@ pub const Env = struct {
     app: ?*app_endpoint.AppConnection = null,
     /// The caller's pane from DAVINCI_PANE, used for "here" defaults.
     pane: ?[]const u8 = null,
+    /// Lives as long as the MCP session.
+    created: ?*CreatedPanes = null,
+    /// Off only for the `davinci` commands that reuse these tools: there the
+    /// person typed the command, so there is nothing to ask them.
+    ask_before_typing: bool = true,
 };
 
 pub const Catalog = struct {
@@ -34,6 +61,8 @@ const Call = struct {
     args: std.json.ObjectMap,
     last_code: []const u8 = "error",
     last_message: []const u8 = "",
+    /// The pane the app allowed during this tool call.
+    consented: ?[32]u8 = null,
 
     fn fail(self: *Call, code: []const u8, text: []const u8) error{CallFailed} {
         self.last_code = code;
@@ -127,7 +156,20 @@ const Call = struct {
         };
     }
 
+    /// Every daemon call a tool makes goes through here, so a tool that types
+    /// into a pane cannot skip the consent check.
     fn daemonCall(self: *Call, client: *connection.Client, method: protocol.control.Method, params: []const u8) ![]u8 {
+        if (method == .@"pane.send") try self.requireInputConsent(params);
+        const json = try self.sendToDaemon(client, method, params);
+        errdefer self.env.allocator.free(json);
+        switch (method) {
+            .@"window.create", .@"tab.create", .@"pane.create", .@"pane.split" => try self.rememberCreated(json),
+            else => {},
+        }
+        return json;
+    }
+
+    fn sendToDaemon(self: *Call, client: *connection.Client, method: protocol.control.Method, params: []const u8) ![]u8 {
         return agents.callJson(self.env.allocator, client, method, params) catch |failure| {
             const code = agents.lastErrorCode();
             const text = agents.lastErrorMessage();
@@ -136,6 +178,53 @@ const Call = struct {
                 if (text.len != 0) text else "the daemon returned an error",
             );
         };
+    }
+
+    /// `params` is any object naming the target as `pane_id`. The caller's own
+    /// pane and panes this session made are free. For any other the app asks
+    /// the person, and with no app to ask the call is refused.
+    fn requireInputConsent(self: *Call, params: []const u8) !void {
+        if (!self.env.ask_before_typing) return;
+        const Target = struct { pane_id: []const u8 };
+        const target = std.json.parseFromSlice(Target, self.env.allocator, params, .{ .ignore_unknown_fields = true }) catch
+            return self.fail("error", "could not read the target pane");
+        defer target.deinit();
+        const pane_id = target.value.pane_id;
+        if (self.env.pane) |own| {
+            if (std.ascii.eqlIgnoreCase(own, pane_id)) return;
+        }
+        if (self.env.created) |created| {
+            if (created.contains(pane_id)) return;
+        }
+        // Text and Enter are two sends; ask the app once for the tool call.
+        if (self.consented) |*granted| {
+            if (std.mem.eql(u8, granted, pane_id)) return;
+        }
+        const conn = self.env.app orelse
+            return self.fail("app_not_running", "typing into this pane needs the person's consent, and the app is not running to ask");
+
+        const request = try std.json.Stringify.valueAlloc(self.env.allocator, .{ .pane = pane_id }, .{});
+        defer self.env.allocator.free(request);
+        const previous = conn.timeout_ms;
+        conn.timeout_ms = app_endpoint.consent_timeout_ms;
+        defer conn.timeout_ms = previous;
+        const reply = try self.appCall("consent.input", request);
+        defer self.env.allocator.free(reply);
+
+        const Reply = struct { granted: bool = false };
+        const parsed = std.json.parseFromSlice(Reply, self.env.allocator, reply, .{ .ignore_unknown_fields = true }) catch
+            return self.fail("denied", "the app returned no consent");
+        defer parsed.deinit();
+        if (!parsed.value.granted) return self.fail("denied", "the app returned no consent");
+        if (pane_id.len == 32) self.consented = pane_id[0..32].*;
+    }
+
+    fn rememberCreated(self: *Call, json: []const u8) !void {
+        const created = self.env.created orelse return;
+        const Result = struct { pane_id: ?[]const u8 = null };
+        const parsed = std.json.parseFromSlice(Result, self.env.allocator, json, .{ .ignore_unknown_fields = true }) catch return;
+        defer parsed.deinit();
+        if (parsed.value.pane_id) |pane_id| try created.add(self.env.allocator, pane_id);
     }
 
     fn appCall(self: *Call, method: []const u8, params: []const u8) ![]u8 {
@@ -1228,6 +1317,7 @@ fn toolAgentSpawn(state: *Call) ![]u8 {
         );
     };
     defer spawned.deinit(state.env.allocator);
+    if (state.env.created) |created| try created.add(state.env.allocator, spawned.pane_id);
     var expected = [_][]const u8{spawned.pane_id};
     state.syncApp(expected[0..], null, null);
 
@@ -1248,9 +1338,16 @@ fn toolAgentSpawn(state: *Call) ![]u8 {
 fn toolAgentMessage(state: *Call) ![]u8 {
     const pane = state.stringArg("pane") orelse return state.fail("invalid_params", "davinci_agent_message needs a pane");
     const text = state.stringArg("text") orelse return state.fail("invalid_params", "davinci_agent_message needs text");
+    var client = try state.daemon();
+    defer client.deinit();
+    const pane_id = try state.resolvePane(&client, pane);
+    defer state.env.allocator.free(pane_id);
+    const target = try std.json.Stringify.valueAlloc(state.env.allocator, .{ .pane_id = pane_id }, .{});
+    defer state.env.allocator.free(target);
+    try state.requireInputConsent(target);
     agents.configure(state.env.io, state.env.connector);
     var sent = agents.message(state.env.allocator, .{
-        .pane = pane,
+        .pane = pane_id,
         .text = text,
         .wait = state.boolArg("wait") orelse false,
         .timeout_ms = state.intArg("timeout_ms") orelse 120_000,
@@ -2418,6 +2515,7 @@ test "davinci_agent_message marks a reply cut short by its timeout" {
     const windows = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ pane ++ "\",\"kind\":\"terminal\"}]}]}]}";
     const steps = [_]FakeDaemon.Step{
         .{ .method = .@"window.list", .reply = .{ .result = windows } },
+        .{ .method = .@"window.list", .reply = .{ .result = windows } },
         .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"\",\"truncated\":false}" } },
         .{ .method = .@"pane.read", .reply = .{ .result = "{\"text\":\"$\",\"truncated\":false}" } },
         .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
@@ -2430,10 +2528,19 @@ test "davinci_agent_message marks a reply cut short by its timeout" {
     var fake = FakeDaemon.Fake.init(testing.allocator, &script);
     defer fake.deinit();
 
+    const app_steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "consent.input", .reply = .{ .result = "{\"granted\":true}" } },
+    };
+    var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+    defer fake_app.deinit();
+    var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+    defer app_conn.deinit();
+
     const result = call(.{
         .allocator = testing.allocator,
         .io = testing.io,
         .connector = fake.connector(),
+        .app = &app_conn,
     }, "davinci_agent_message", "{\"pane\":\"" ++ pane ++ "\",\"text\":\"go\",\"wait\":true,\"timeout_ms\":0}");
     defer testing.allocator.free(result.json);
     try testing.expect(!result.is_error);
@@ -2535,13 +2642,24 @@ test "davinci_worktree comment validates args and sends one message plus Enter" 
     var fake = FakeDaemon.Fake.init(testing.allocator, &script);
     defer fake.deinit();
 
+    const app_steps = [_]app_endpoint.FakeApp.Step{
+        .{ .method = "consent.input", .reply = .{ .result = "{\"granted\":true}" } },
+    };
+    var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+    defer fake_app.deinit();
+    var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+    defer app_conn.deinit();
+
     const result = call(.{
         .allocator = testing.allocator,
         .io = testing.io,
         .connector = fake.connector(),
+        .app = &app_conn,
     }, "davinci_worktree", "{\"op\":\"comment\",\"pane\":\"11111111\",\"file\":\"src/a.zig\",\"line\":9,\"removed\":true,\"comment\":\"keep\\nthis line\"}");
     defer testing.allocator.free(result.json);
     try testing.expect(!result.is_error);
+    // Text and Enter, one question.
+    try testing.expectEqual(@as(usize, 1), fake_app.calls.items.len);
     try testing.expectEqual(@as(usize, steps.len), script.index);
     try testing.expectEqual(protocol.control.Method.@"window.list", script.calls.items[0]);
     try testing.expectEqual(protocol.control.Method.@"pane.send", script.calls.items[1]);
@@ -2595,4 +2713,92 @@ test "davinci_pane read and act route through the app for any pane kind" {
     try testing.expect(std.mem.indexOf(u8, fake_app.params.items[1], "https://example.com/next") != null);
     try testing.expectEqual(steps.len, script.index);
     try testing.expectEqual(app_steps.len, fake_app.index);
+}
+
+const consent_pane = "22222222222222222222222222222222";
+const consent_windows = "{\"revision\":1,\"windows\":[{\"window_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"title\":\"work\",\"tabs\":[{\"tab_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"panes\":[{\"pane_id\":\"" ++ consent_pane ++ "\",\"kind\":\"terminal\"}]}]}]}";
+
+test "every typing tool asks before typing into a pane the session did not make" {
+    const FakeDaemon = @import("test-server.zig");
+    const calls = [_][2][]const u8{
+        .{ "davinci_send", "{\"pane\":\"" ++ consent_pane ++ "\",\"text\":\"rm -rf build\",\"submit\":true}" },
+        .{ "davinci_send", "{\"pane\":\"" ++ consent_pane ++ "\",\"key\":\"Enter\"}" },
+        .{ "davinci_agent_message", "{\"pane\":\"" ++ consent_pane ++ "\",\"text\":\"go\",\"wait\":true}" },
+        .{ "davinci_worktree", "{\"op\":\"comment\",\"pane\":\"" ++ consent_pane ++ "\",\"file\":\"a.zig\",\"line\":1,\"comment\":\"hi\"}" },
+    };
+    for (calls) |entry| {
+        // The only daemon step is the lookup: a pane.send would fail the script.
+        const steps = [_]FakeDaemon.Step{.{ .method = .@"window.list", .reply = .{ .result = consent_windows } }};
+        var script: FakeDaemon.Script = .{ .steps = &steps };
+        defer script.deinit(testing.allocator);
+        var fake = FakeDaemon.Fake.init(testing.allocator, &script);
+        defer fake.deinit();
+
+        const app_steps = [_]app_endpoint.FakeApp.Step{
+            .{ .method = "consent.input", .reply = .{ .failure = .{ .code = "denied", .message = "needs_grant" } } },
+        };
+        var fake_app = app_endpoint.FakeApp.init(testing.allocator, &app_steps);
+        defer fake_app.deinit();
+        var app_conn = try app_endpoint.init(testing.allocator, fake_app.stream(), .mcp, null, null);
+        defer app_conn.deinit();
+
+        const result = call(.{
+            .allocator = testing.allocator,
+            .io = testing.io,
+            .connector = fake.connector(),
+            .app = &app_conn,
+        }, entry[0], entry[1]);
+        defer testing.allocator.free(result.json);
+        try testing.expect(result.is_error);
+        try testing.expect(std.mem.indexOf(u8, result.json, "denied") != null);
+        try testing.expectEqualStrings("consent.input", fake_app.calls.items[0]);
+        try testing.expect(std.mem.indexOf(u8, fake_app.params.items[0], consent_pane) != null);
+        for (script.calls.items) |method| try testing.expect(method != .@"pane.send");
+        try testing.expectEqual(app_endpoint.default_timeout_ms, app_conn.timeout_ms);
+    }
+}
+
+test "typing is refused when there is no app to ask" {
+    const FakeDaemon = @import("test-server.zig");
+    const steps = [_]FakeDaemon.Step{.{ .method = .@"window.list", .reply = .{ .result = consent_windows } }};
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake.deinit();
+
+    const result = call(.{
+        .allocator = testing.allocator,
+        .io = testing.io,
+        .connector = fake.connector(),
+    }, "davinci_send", "{\"pane\":\"" ++ consent_pane ++ "\",\"text\":\"hi\"}");
+    defer testing.allocator.free(result.json);
+    try testing.expect(result.is_error);
+    try testing.expect(std.mem.indexOf(u8, result.json, "app_not_running") != null);
+    for (script.calls.items) |method| try testing.expect(method != .@"pane.send");
+}
+
+test "a pane the session split off is free to type into" {
+    const FakeDaemon = @import("test-server.zig");
+    const new_pane = "33333333333333333333333333333333";
+    const steps = [_]FakeDaemon.Step{
+        .{ .method = .@"window.list", .reply = .{ .result = consent_windows } },
+        .{ .method = .@"pane.send", .reply = .{ .result = "{}" } },
+    };
+    var script: FakeDaemon.Script = .{ .steps = &steps };
+    defer script.deinit(testing.allocator);
+    var fake = FakeDaemon.Fake.init(testing.allocator, &script);
+    defer fake.deinit();
+
+    var created: CreatedPanes = .{};
+    defer created.deinit(testing.allocator);
+    try created.add(testing.allocator, consent_pane);
+    const result = call(.{
+        .allocator = testing.allocator,
+        .io = testing.io,
+        .connector = fake.connector(),
+        .created = &created,
+    }, "davinci_send", "{\"pane\":\"" ++ consent_pane ++ "\",\"text\":\"hi\"}");
+    defer testing.allocator.free(result.json);
+    try testing.expect(!result.is_error);
+    try testing.expect(!created.contains(new_pane));
 }
