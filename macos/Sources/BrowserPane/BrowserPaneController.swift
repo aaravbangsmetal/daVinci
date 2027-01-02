@@ -295,7 +295,12 @@ public final class BrowserPaneController {
     }
 
     public func restore(_ state: BrowserPaneState) {
-        setProfileSelection(state.profileSelection)
+        if state.profileSelection != profileSelection {
+            clearRetry()
+            lastURL = nil
+            profileSelection = state.profileSelection
+            page.prepareProfileForRestore(profileSelection)
+        }
         zoom = state.zoom
         page.pageZoom = zoom
         if let url = state.url {
@@ -308,6 +313,8 @@ public final class BrowserPaneController {
     /// Select persistent website data for this pane, or make it private.
     public func setProfileSelection(_ selection: BrowserProfileSelection) {
         guard selection != profileSelection else { return }
+        // A pending retry belongs to the old website data store.
+        clearRetry()
         profileSelection = selection
         page.setProfileSelection(selection)
         refresh()

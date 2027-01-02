@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// App-runner checks for the browser pane. Everything except the lazy
-/// `WKWebView` check uses a fake page, so the suite never needs a network.
+/// App-runner checks for the browser pane. Most checks use a fake page. The lazy
+/// and profile restore checks use real WebKit without network access.
 @MainActor
 public enum BrowserPaneChecks {
     public static func run(_ check: (String, Bool) -> Void) {
@@ -16,9 +16,11 @@ public enum BrowserPaneChecks {
         externalBrowserChecks(check)
         crashChecks(check)
         restoreChecks(check)
+        crossProfileRestoreChecks(check)
         reloadPolicyChecks(check)
         navigationFailureChecks(check)
         reloadRetryChecks(check)
+        profileRetryChecks(check)
         reloadRetryVisibilityChecks(check)
         downloadDestinationChecks(check)
         downloadModelChecks(check)
@@ -623,8 +625,42 @@ public enum BrowserPaneChecks {
         check("browser restore: reapplies the profile", restored.profileSelection == .persistent(profileID))
         check("browser restore: page receives the profile", restoredPage.profileSelection == .persistent(profileID))
 
+        let loadsBefore = restoredPage.loads
+        restored.restore(BrowserPaneState(url: nil, profileSelection: .privatePane))
+        check("browser restore: an empty private pane drops the previous address",
+              restoredPage.profileSelection == .privatePane && restored.currentURL == nil)
+        check("browser restore: no request is replayed", restoredPage.loads == loadsBefore)
+
         let defaultPane = BrowserPaneController(page: FakeBrowserPage(), openExternal: { _ in true })
         check("browser profile: new panes use the shared store", defaultPane.profileSelection == .shared)
+    }
+
+    private static func crossProfileRestoreChecks(_ check: (String, Bool) -> Void) {
+        let page = WebKitBrowserPage()
+        let pane = BrowserPaneController(page: page, profileSelection: .privatePane)
+        let url = URL(string: "about:blank")!
+        _ = pane.load(url)
+        check("browser restore: private page has a destination", pane.currentURL == url)
+
+        // A blank restore must not start a request in the shared store.
+        pane.restore(BrowserPaneState(url: nil, profileSelection: .shared))
+        check("browser restore: blank state does not recreate WebKit", !page.hasCreatedWebView)
+        check("browser restore: private address is gone",
+              pane.snapshotState().url == nil && !pane.view.state.hasAddress)
+
+        // WebKit need not preserve a fragment on about:blank. Use two distinct
+        // loopback addresses; every check runs before either load can finish.
+        let previous = URL(string: "http://127.0.0.1:9/previous")!
+        _ = pane.load(previous)
+        var observed: [URL] = []
+        pane.onURLChange = { if let url = $0 { observed.append(url) } }
+        let destination = URL(string: "http://127.0.0.1:9/saved")!
+        pane.restore(BrowserPaneState(url: destination, profileSelection: .privatePane))
+        check("browser restore: only the saved address is published",
+              observed.last == destination && !observed.contains(previous))
+
+        pane.setProfileSelection(.shared)
+        check("browser profile: ordinary switches retain the destination", pane.currentURL == destination)
     }
 
     private static func reloadPolicyChecks(_ check: (String, Bool) -> Void) {
@@ -692,6 +728,35 @@ public enum BrowserPaneChecks {
             "browser retry: a localhost lookalike is not loopback",
             !BrowserAddress.isLoopback(URL(string: "https://localhost.example.com")!)
         )
+    }
+
+    private static func profileRetryChecks(_ check: (String, Bool) -> Void) {
+        let page = FakeBrowserPage()
+        let scheduler = FakeReloadScheduler()
+        let pane = BrowserPaneController(
+            page: page,
+            openExternal: { _ in true },
+            reloadScheduler: scheduler
+        )
+        page.failLoads = true
+        let url = URL(string: "http://localhost:3000")!
+        _ = pane.load(url)
+        pane.setProfileSelection(.shared)
+        check("browser profile: reselecting preserves the retry",
+              pane.isRetrying && scheduler.activeCount == 1)
+
+        for selection in [BrowserProfileSelection.privatePane, .persistent(UUID())] {
+            let loads = page.loads.count
+            pane.setProfileSelection(selection)
+            check("browser profile: switching cancels the prior retry",
+                  !pane.isRetrying && scheduler.activeCount == 0)
+            scheduler.fireLast()
+            check("browser profile: no stale retry reaches the new store", page.loads.count == loads)
+
+            _ = pane.load(url)
+            check("browser profile: new failures restart at the initial delay",
+                  scheduler.activeCount == 1 && scheduler.entries.last?.delay == 0.5)
+        }
     }
 
     private static func reloadRetryChecks(_ check: (String, Bool) -> Void) {
@@ -837,6 +902,12 @@ private final class FakeBrowserPage: BrowserPage {
     func setProfileSelection(_ selection: BrowserProfileSelection) {
         profileSelection = selection
         profileSelectionChanges += 1
+    }
+
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        currentURL = nil
+        setProfileSelection(selection)
+        onStateChange?()
     }
 
     var loads: [URL] = []

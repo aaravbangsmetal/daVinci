@@ -56,6 +56,10 @@ public protocol BrowserPage: AnyObject {
     var downloadHandler: BrowserDownloadHandler? { get set }
     func setProfileSelection(_ selection: BrowserProfileSelection)
 
+    /// Switch stores without loading a URL. Clear the previous address before
+    /// notifying observers, even if the saved pane has no destination.
+    func prepareProfileForRestore(_ selection: BrowserProfileSelection)
+
     func load(_ url: URL)
     func goBack()
     func goForward()
@@ -108,8 +112,15 @@ public final class WebKitBrowserPage: NSObject, BrowserPage, BrowserMemoryPage, 
     public var isSuspendedForMemory: Bool { isSuspensionActive }
 
     public func setProfileSelection(_ selection: BrowserProfileSelection) {
+        replaceProfile(selection, loading: currentURL)
+    }
+
+    public func prepareProfileForRestore(_ selection: BrowserProfileSelection) {
+        replaceProfile(selection, loading: nil)
+    }
+
+    private func replaceProfile(_ selection: BrowserProfileSelection, loading url: URL?) {
         guard selection != profileSelection else { return }
-        let url = currentURL
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
