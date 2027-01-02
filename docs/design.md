@@ -2080,13 +2080,13 @@ A PR that changes chrome without these artefacts is not ready.
 ### Workspace navigation
 
 The 230 pt sidebar can sit on either edge of the window. The title bar
-groups the filter, command palette and split controls. A fixed machine
-header shows the local or SSH connection and folds its session list.
-Session rows use leading disclosure buttons and trailing split controls.
+groups New Session, Command Palette and Split Right. Sessions start below
+the title bar with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. Other Machines separates saved hosts from the session list.
-New Session and Add Remote Host stay visible below the scroll area.
+trailing edge. The footer groups the current machine with Filter Hosts
+and Add Remote Host. The machine button folds the session list and
+exposes connection details in its tooltip and accessibility value.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
@@ -2104,8 +2104,7 @@ available.
 The host filter uses monochrome system checkboxes. Hover and selection
 use the palette’s semantic fills.
 
-Separate the Other Machines heading and adjacent host rows from the
-preceding group by 12 pt outside the hover target. A failed SSH host occupies one sidebar line with a warning symbol and
+Separate each saved host row from the preceding group by 12 pt outside the hover target. A failed SSH host occupies one sidebar line with a warning symbol and
 the reason in its tooltip and accessibility value. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.

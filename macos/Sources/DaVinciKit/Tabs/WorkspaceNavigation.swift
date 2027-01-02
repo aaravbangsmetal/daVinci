@@ -160,10 +160,6 @@ private struct NavigationControls: View {
             .padding(.horizontal, DesignTokens.Space.m)
             .frame(height: state.headerHeight)
             .padding(.bottom, -DesignTokens.Space.xs)
-            if !hiddenMachines.contains(state.remote) {
-                machineHeader
-                Divider().padding(.horizontal, DesignTokens.Space.l)
-            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -188,20 +184,13 @@ private struct NavigationControls: View {
                         let hosts = state.hosts.filter {
                             !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
                         }
-                        if showLocal || !hosts.isEmpty {
-                            Text("Other Machines")
-                                .font(Font(DesignTokens.Font.caption1).weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, DesignTokens.Space.m)
-                                .padding(.top, DesignTokens.Space.l)
-                        }
                         if showLocal {
                             Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
-                                .padding(.top, DesignTokens.Space.xs)
+                                .padding(.top, DesignTokens.Space.l)
                         }
                         ForEach(hosts, id: \.self) { host in
                             hostButton(host)
-                                .padding(.top, showLocal || host != hosts.first ? DesignTokens.Space.l : DesignTokens.Space.xs)
+                                .padding(.top, DesignTokens.Space.l)
                         }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
@@ -214,17 +203,21 @@ private struct NavigationControls: View {
                     if let id = state.focused { proxy.scrollTo(id) }
                 }
             }
-            Divider().padding(.horizontal, DesignTokens.Space.l)
-            HStack(spacing: DesignTokens.Space.s) {
-                Button { send(.create) } label: {
-                    Label("New Session", systemImage: "rectangle.stack.badge.plus")
-                        .font(Font(DesignTokens.Font.callout))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, DesignTokens.Space.m)
-                        .frame(height: DesignTokens.Height.settingsRow)
-                        .contentShape(Rectangle())
-                        .modifier(NavigationHover(muted: true))
+            HStack(spacing: DesignTokens.Space.xxs) {
+                if !hiddenMachines.contains(state.remote) {
+                    machineButton
                 }
+                Spacer(minLength: 0)
+                Button { filter.toggle() } label: {
+                    Image(systemName: onlineOnly || !hiddenMachines.isEmpty
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
+                        .contentShape(Circle())
+                        .modifier(NavigationHover(active: filter, muted: true))
+                }
+                .accessibilityLabel("Filter Hosts")
+                .help("Filter Hosts")
+                .popover(isPresented: $filter, arrowEdge: .top) { filters }
                 action("Add Remote Host", symbol: "globe", action: .addHost)
             }
             .padding(.horizontal, DesignTokens.Settings.selectionInset)
@@ -232,32 +225,23 @@ private struct NavigationControls: View {
         }
     }
 
-    private var machineHeader: some View {
+    private var machineButton: some View {
         Button { collapsed.toggle() } label: {
-            HStack(spacing: DesignTokens.Space.m) {
+            HStack(spacing: DesignTokens.Space.s) {
                 Image(systemName: state.machineSymbol)
-                    .font(Font(DesignTokens.Font.headline))
-                    .frame(width: DesignTokens.Height.paneControl)
-                VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
-                    Text(verbatim: state.machineName)
-                        .font(Font(DesignTokens.Font.headline))
-                        .truncationMode(.middle)
-                    Text(verbatim: state.connectionLabel)
-                        .font(Font(DesignTokens.Font.caption1))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                Text(verbatim: state.machineName)
+                    .truncationMode(.middle)
+                Image(systemName: collapsed ? "chevron.up" : "chevron.down")
                     .font(Font(DesignTokens.Font.caption1))
             }
-            .padding(DesignTokens.Space.m)
+            .font(Font(DesignTokens.Font.callout))
+            .padding(.horizontal, DesignTokens.Space.m)
+            .frame(height: DesignTokens.Height.row)
             .contentShape(Rectangle())
-            .modifier(NavigationHover())
+            .modifier(NavigationHover(muted: true))
         }
-        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityValue(state.connectionLabel + (collapsed ? ", Collapsed" : ", Expanded"))
         .accessibilityAction(named: "New Session") { send(.create) }
-        .padding(.horizontal, DesignTokens.Settings.selectionInset)
-        .padding(.vertical, DesignTokens.Space.xs)
         .help(state.connectionLabel)
     }
 
@@ -304,7 +288,6 @@ private struct NavigationControls: View {
                     .modifier(NavigationHover())
                 }
             }
-            Divider().padding(.vertical, DesignTokens.Space.xs)
             ScrollView {
                 VStack(spacing: 0) {
                     machineToggle(nil)
@@ -383,16 +366,7 @@ private struct NavigationControls: View {
 
     private var actions: some View {
         HStack(spacing: DesignTokens.Space.xxs) {
-            Button { filter.toggle() } label: {
-                Image(systemName: onlineOnly || !hiddenMachines.isEmpty
-                      ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                    .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
-                    .contentShape(Circle())
-                    .modifier(NavigationHover(active: filter, muted: true))
-            }
-            .accessibilityLabel("Filter Hosts")
-            .help("Filter Hosts")
-            .popover(isPresented: $filter, arrowEdge: .bottom) { filters }
+            action("New Session", symbol: "rectangle.stack.badge.plus", action: .create)
             action("Command Palette", symbol: "command", action: .commands)
             if let current {
                 action("Split Right", symbol: "plus", action: .split(current.id))
@@ -470,7 +444,7 @@ private struct NavigationPane: View {
                 .accessibilityLabel("Close Pane")
             }
         }
-        .foregroundStyle(focused ? Color.primary : Color.secondary)
+        .foregroundStyle(focused ? Color(nsColor: .labelColor) : Color.secondary)
         .contentShape(Rectangle())
         .modifier(PaneSelection(focused: focused))
         .onHover { hovered = $0 }
@@ -501,6 +475,7 @@ private struct SessionHeader: View {
     @Binding var collapsed: Bool
     let select: () -> Void
     let add: () -> Void
+    @State private var hovered = false
     var body: some View {
         HStack(spacing: DesignTokens.Space.xs) {
             Button { collapsed.toggle() } label: {
@@ -513,7 +488,7 @@ private struct SessionHeader: View {
             .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
             Button(action: select) {
                 Text(verbatim: title)
-                    .font(Font(DesignTokens.Font.callout).weight(.medium))
+                    .font(Font(DesignTokens.Font.caption1))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
                     .contentShape(Rectangle())
@@ -528,9 +503,13 @@ private struct SessionHeader: View {
             }
             .accessibilityLabel("Split Right")
             .help("Split Right")
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
         }
         .padding(.trailing, DesignTokens.Space.xs)
         .frame(height: DesignTokens.Height.settingsRow)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }
 
