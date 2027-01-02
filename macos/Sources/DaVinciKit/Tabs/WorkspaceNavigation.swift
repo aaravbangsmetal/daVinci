@@ -37,7 +37,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var connections: [MachineHost: MachineConnectionState] = [:]
 
         var machineName: String { remote?.rawValue ?? "This Mac" }
-        var machineSymbol: String { remote == nil ? localMachineSymbol : "network" }
+        var machineSymbol: String { remote?.sidebarSymbol ?? localMachineSymbol }
         var connectionLabel: String {
             guard let remote else { return "Local" }
             return "SSH · " + (connections[remote]?.label ?? remote.displayName)
@@ -324,7 +324,7 @@ private struct NavigationControls: View {
         let visible = Binding(get: { !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 })
         return HStack(spacing: 0) {
             Button { visible.wrappedValue.toggle() } label: {
-                row(title, symbol: host == nil ? localMachineSymbol : "globe")
+                row(title, symbol: host?.sidebarSymbol ?? localMachineSymbol)
             }
             .accessibilityHidden(true)
             Toggle(title, isOn: visible)
@@ -540,7 +540,7 @@ private struct HostRow: View {
         HStack(spacing: 0) {
             Button(action: connect) {
                 HStack(spacing: DesignTokens.Space.m) {
-                    Image(systemName: failed ? "exclamationmark.circle" : "globe")
+                    Image(systemName: failed ? "exclamationmark.circle" : host.sidebarSymbol)
                         .font(Font(DesignTokens.Font.body))
                         .foregroundStyle(failed ? Color.orange : Color.secondary)
                         .frame(width: DesignTokens.Height.paneControl)
