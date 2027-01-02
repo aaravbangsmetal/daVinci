@@ -9,6 +9,12 @@
 emulate -R zsh
 set -u
 
+# Interactive test shells must read the piped commands, not the developer's terminal.
+if [[ -z ${DAVINCI_ZSH_TEST_DETACHED-} ]] && (( $+commands[setsid] )); then
+  export DAVINCI_ZSH_TEST_DETACHED=1
+  exec setsid -w "$0" "$@"
+fi
+
 root=$(CDPATH= cd -- "${0:A:h}/.." && pwd -P) || exit 1
 launch=$root/launch
 shell=${DAVINCI_ZSH_SHELL:-/bin/zsh}
