@@ -406,6 +406,18 @@ enum MenuChecks {
             }
         )
 
+        if let panel = settings.window {
+            let probe = FindProbe()
+            let previous = panel.nextResponder
+            probe.nextResponder = previous
+            panel.nextResponder = probe
+            defer { panel.nextResponder = previous }
+            check("menu: Settings would route Find to the probe",
+                  (NSApp.target(forAction: #selector(FindProbe.showFind(_:))) as? FindProbe) === probe)
+            perform(.find)
+            check("menu: direct Find stays out of Settings", !probe.receivedFind)
+        }
+
         let tabsBefore = daemon.tabIDs()
         let panesBefore = daemon.panes
         let selectedBefore = session.selectedTabIndex
@@ -599,6 +611,15 @@ enum MenuChecks {
             fatalError("could not build a synthetic key event")
         }
         return event
+    }
+
+    @MainActor
+    private final class FindProbe: NSResponder {
+        var receivedFind = false
+
+        @objc func showFind(_ sender: Any?) {
+            receivedFind = true
+        }
     }
 
     @MainActor

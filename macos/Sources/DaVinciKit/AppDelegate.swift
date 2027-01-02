@@ -380,6 +380,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         case .reopen:
             activeTerminalSession?.reopenClosedItem()
         case .find:
+            guard activeTerminalSession?.selectedPaneView != nil else { return }
             NSApp.sendAction(#selector(FindBarController.showFind(_:)), to: nil, from: nil)
         case .newWindow:
             openMainWindow()
