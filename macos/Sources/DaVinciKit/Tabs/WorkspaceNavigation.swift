@@ -147,6 +147,7 @@ private struct NavigationControls: View {
     @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
     @State private var collapsed = false
+    @State private var hostsCollapsed = false
 
     private var sidebar: some View {
         VStack(spacing: 0) {
@@ -160,6 +161,11 @@ private struct NavigationControls: View {
             .padding(.horizontal, DesignTokens.Space.m)
             .frame(height: state.headerHeight)
             .padding(.bottom, -DesignTokens.Space.xs)
+            if !hiddenMachines.contains(state.remote) {
+                machineButton
+                    .padding(.horizontal, DesignTokens.Settings.selectionInset)
+                    .padding(.top, DesignTokens.Space.xs)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -180,18 +186,6 @@ private struct NavigationControls: View {
                                 }
                             }
                         }
-                        let showLocal = state.remote != nil && !hiddenMachines.contains(nil)
-                        let hosts = state.hosts.filter {
-                            !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
-                        }
-                        if showLocal {
-                            Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
-                                .padding(.top, DesignTokens.Space.l)
-                        }
-                        ForEach(hosts, id: \.self) { host in
-                            hostButton(host)
-                                .padding(.top, DesignTokens.Space.l)
-                        }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                     .padding(.trailing, state.placement == .sidebar ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
@@ -203,9 +197,39 @@ private struct NavigationControls: View {
                     if let id = state.focused { proxy.scrollTo(id) }
                 }
             }
+            hostSection
+        }
+    }
+
+    private var hostSection: some View {
+        let showLocal = state.remote != nil && !hiddenMachines.contains(nil)
+        let hosts = state.hosts.filter {
+            !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
+        }
+        let count = hosts.count + (showLocal ? 1 : 0)
+        let title = state.remote == nil ? "Remote Hosts" : "Other Machines"
+        let gap = DesignTokens.Space.l
+        let rowHeight = DesignTokens.Height.settingsRow
+        return VStack(spacing: DesignTokens.Space.xs) {
             HStack(spacing: DesignTokens.Space.xxs) {
-                if !hiddenMachines.contains(state.remote) {
-                    machineButton
+                if count > 0 {
+                    Button { hostsCollapsed.toggle() } label: {
+                        HStack(spacing: DesignTokens.Space.s) {
+                            Image(systemName: hostsCollapsed ? "chevron.right" : "chevron.down")
+                            Text(title)
+                        }
+                        .font(Font(DesignTokens.Font.caption1))
+                        .padding(.horizontal, DesignTokens.Space.m)
+                        .frame(height: DesignTokens.Height.row)
+                        .contentShape(Rectangle())
+                        .modifier(NavigationHover(muted: true))
+                    }
+                    .accessibilityValue(hostsCollapsed ? "Collapsed" : "Expanded")
+                } else {
+                    Text(title)
+                        .font(Font(DesignTokens.Font.caption1))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, DesignTokens.Space.m)
                 }
                 Spacer(minLength: 0)
                 Button { filter.toggle() } label: {
@@ -220,9 +244,28 @@ private struct NavigationControls: View {
                 .popover(isPresented: $filter, arrowEdge: .top) { filters }
                 action("Add Remote Host", symbol: "globe", action: .addHost)
             }
-            .padding(.horizontal, DesignTokens.Settings.selectionInset)
-            .padding(.vertical, DesignTokens.Space.m)
+            if count > 0 && !hostsCollapsed {
+                // Keep session navigation reachable even with many saved hosts.
+                ScrollView {
+                    LazyVStack(spacing: gap) {
+                        if showLocal {
+                            Button { send(.local) } label: {
+                                row("This Mac", symbol: localMachineSymbol)
+                                    .frame(height: rowHeight)
+                                    .modifier(NavigationHover(muted: true))
+                            }
+                        }
+                        ForEach(hosts, id: \.self) { host in
+                            hostButton(host)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: CGFloat(min(count, 4)) * (rowHeight + gap) - gap)
+            }
         }
+        .padding(.horizontal, DesignTokens.Settings.selectionInset)
+        .padding(.vertical, DesignTokens.Space.m)
     }
 
     private var machineButton: some View {
@@ -231,14 +274,16 @@ private struct NavigationControls: View {
                 Image(systemName: state.machineSymbol)
                 Text(verbatim: state.machineName)
                     .truncationMode(.middle)
-                Image(systemName: collapsed ? "chevron.up" : "chevron.down")
+                Spacer(minLength: 0)
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     .font(Font(DesignTokens.Font.caption1))
             }
-            .font(Font(DesignTokens.Font.callout))
+            .font(Font(DesignTokens.Font.body))
             .padding(.horizontal, DesignTokens.Space.m)
-            .frame(height: DesignTokens.Height.row)
+            .frame(height: DesignTokens.Height.settingsRow)
             .contentShape(Rectangle())
-            .modifier(NavigationHover(muted: true))
+            .foregroundStyle(.secondary)
+            .modifier(NavigationHover())
         }
         .accessibilityValue(state.connectionLabel + (collapsed ? ", Collapsed" : ", Expanded"))
         .accessibilityAction(named: "New Session") { send(.create) }

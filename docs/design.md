@@ -2081,12 +2081,14 @@ A PR that changes chrome without these artefacts is not ready.
 
 The 230 pt sidebar can sit on either edge of the window. The title bar
 groups New Session, Command Palette and Split Right. Sessions start below
-the title bar with a leading disclosure and a split button on hover.
+the active machine with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. The footer groups the current machine with Filter Hosts
-and Add Remote Host. The machine button folds the session list and
-exposes connection details in its tooltip and accessibility value.
+trailing edge. The active machine stays above the sessions and folds
+them as a group. Its tooltip and accessibility value give connection details.
+Remote Hosts sits below the session area with Filter Hosts and Add Remote
+Host. On SSH windows it reads Other Machines and includes This Mac.
+The group collapses independently and scrolls after four visible rows.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
