@@ -42,10 +42,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     /// Construct the menu router around an existing window/session without
     /// starting app-wide services, as the menu integration checks do.
-    convenience init(window: NSWindow, terminalSession: TerminalWindowSession) {
+    convenience init(
+        window: NSWindow, terminalSession: TerminalWindowSession,
+        machines: MachineWorkspaceController? = nil
+    ) {
         self.init()
         self.window = window
         self.terminalSession = terminalSession
+        self.machines = machines
     }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
@@ -552,7 +556,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     /// assigns the live numbered chords, so a rebind shows here too.
     public func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu.title == "Sessions" else { return }
-        machines?.rebuildSessionsMenu(menu, currentWindow: activeWindow)
+        machines?.rebuildSessionsMenu(menu, currentWindow: NSApp.keyWindow)
+        // Numbered rows target the machine controller directly. Block both
+        // clicks and chords here, leaving host commands available.
+        guard activeTerminalSession == nil else { return }
+        for item in menu.items {
+            guard let id = item.identifier,
+                  ShortcutAction(rawValue: id.rawValue)?.sessionNumber != nil
+            else { continue }
+            item.isEnabled = false
+            MainMenuBuilder.fixKeyEquivalent(of: item, binding: nil)
+        }
     }
 
     private func selectRelativeSession(_ delta: Int) {
