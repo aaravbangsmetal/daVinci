@@ -1,11 +1,12 @@
 import Foundation
 
-/// The General pane's live view of the update check. It owns one
-/// `UpdateController` and writes the time of the last completed check to the
-/// user defaults, so the pane reports a real "Last checked" line after a
-/// relaunch. A build with no signed feed stays idle and says so.
+/// Shared live update state for the app menu and General pane. One controller
+/// owns the operation, and one model records the last completed check.
+/// A build with no signed feed stays idle and says so.
 @MainActor
 public final class UpdateStatusModel: ObservableObject {
+    public static let shared = UpdateStatusModel()
+
     /// The defaults key for the last completed check, menu or pane.
     public static let lastCheckedKey = "DVLastUpdateCheckDate"
 
@@ -24,33 +25,47 @@ public final class UpdateStatusModel: ObservableObject {
     public let currentVersion: String
 
     private let defaults: UserDefaults
-    private var controller: UpdateController?
+    private let controller: UpdateController?
+    private var completion: ((UpdateController.State) -> Void)?
 
-    public init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+    public convenience init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+        let controller: UpdateController?
+        if let configuration = UpdateConfiguration.current(bundle: bundle),
+           let identity = try? UpdateBundleIdentity.read(from: bundle.bundleURL) {
+            controller = UpdateController(
+                configuration: configuration,
+                currentBundleURL: bundle.bundleURL,
+                current: identity
+            )
+        } else {
+            controller = nil
+        }
+        self.init(defaults: defaults, currentVersion: Self.version(in: bundle), controller: controller)
+    }
+
+    init(defaults: UserDefaults, currentVersion: String, controller: UpdateController?) {
         self.defaults = defaults
         self.lastCheckedAt = defaults.object(forKey: Self.lastCheckedKey) as? Date
-        self.currentVersion = Self.version(in: bundle)
-
-        guard let configuration = UpdateConfiguration.current(bundle: bundle),
-              let identity = try? UpdateBundleIdentity.read(from: bundle.bundleURL)
-        else {
-            isConfigured = false
-            return
-        }
-        isConfigured = true
-        let controller = UpdateController(
-            configuration: configuration,
-            currentBundleURL: bundle.bundleURL,
-            current: identity
-        )
-        controller.onStateChange = { [weak self] state in
-            guard let self else { return }
-            self.state = state
-            if Self.completesCheck(state) {
-                self.recordCheck()
-            }
-        }
+        self.currentVersion = currentVersion
         self.controller = controller
+        self.isConfigured = controller != nil
+        controller?.onStateChange = { [weak self] state in
+            self?.receive(state)
+        }
+    }
+
+    private func receive(_ state: UpdateController.State) {
+        let wasChecking = self.state == .checking
+        self.state = state
+        if wasChecking, Self.completesCheck(state) {
+            recordCheck()
+        }
+        // Only the entry point that started an operation receives its result.
+        // Clear before calling it: a menu alert may start the install.
+        guard controller?.isBusy == false else { return }
+        let callback = completion
+        completion = nil
+        callback?(state)
     }
 
     /// Reads a date written by an earlier check, including one started from
@@ -60,13 +75,27 @@ public final class UpdateStatusModel: ObservableObject {
     }
 
     public func check() {
-        guard isConfigured, let controller, !controller.isBusy else { return }
+        check(onCompletion: nil)
+    }
+
+    func check(onCompletion: ((UpdateController.State) -> Void)?) {
+        guard let controller, !controller.isBusy else { return }
+        completion = onCompletion
         controller.checkForUpdates()
     }
 
     public func install() {
         guard case let .available(manifest) = state else { return }
-        controller?.downloadAndInstall(manifest)
+        install(manifest, onCompletion: nil)
+    }
+
+    func install(
+        _ manifest: UpdateFeed.Manifest,
+        onCompletion: ((UpdateController.State) -> Void)?
+    ) {
+        guard let controller, !controller.isBusy, state == .available(manifest) else { return }
+        completion = onCompletion
+        controller.downloadAndInstall(manifest)
     }
 
     /// The status row's one trailing button: install when a release is ready,

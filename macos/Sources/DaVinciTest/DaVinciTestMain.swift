@@ -160,7 +160,7 @@ struct DaVinciTestMain {
         PointerChecks.run(check)
         RemoteVersionBridgeChecks.run(check)
         RemoteFileChecks.run(check)
-        UpdatesChecks.run(check)
+        await UpdatesChecks.run(check)
         SettingsChecks.run(check)
         AgentEndpointChecks.run(check)
         ActionCatalogChecks.run(check)

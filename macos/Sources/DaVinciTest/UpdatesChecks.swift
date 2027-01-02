@@ -1,13 +1,14 @@
 import AppKit
 import CryptoKit
-import DaVinciKit
+@testable import DaVinciKit
 import Foundation
 
 @MainActor
 enum UpdatesChecks {
-    static func run(_ check: (String, Bool) -> Void) {
+    static func run(_ check: (String, Bool) -> Void) async {
         versionChecks(check)
         menuChecks(check)
+        await sharedUpdateChecks(check)
         feedChecks(check)
         configurationChecks(check)
         artifactChecks(check)
@@ -55,6 +56,81 @@ enum UpdatesChecks {
             item?.action == #selector(UpdateMenuController.checkForUpdates(_:))
                 && item?.target === UpdateMenuController.shared
         )
+    }
+
+    private static func sharedUpdateChecks(_ check: (String, Bool) -> Void) async {
+        let suite = "davinci.tests.shared-update.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite),
+              let fixture = try? installerFixture()
+        else {
+            check("updates: shared check fixture", false)
+            return
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+
+        let key = Curve25519.Signing.PrivateKey()
+        let sha = String(repeating: "a", count: 64)
+        guard let current = try? signed(payload(sha: sha, version: "1.0.0", build: 1), key: key),
+              let newer = try? signed(payload(sha: sha, version: "1.1.0", build: 2), key: key),
+              let feedURL = URL(string: "https://example.com/feed.json")
+        else {
+            check("updates: shared check signed feeds", false)
+            return
+        }
+        let transport = SharedCheckTransport(feeds: [current, newer])
+        let controller = UpdateController(
+            configuration: UpdateConfiguration(feedURL: feedURL, publicKey: key.publicKey.rawRepresentation),
+            currentBundleURL: fixture.current,
+            current: fixture.identity,
+            transport: transport
+        )
+        let model = UpdateStatusModel(defaults: defaults, currentVersion: "1.0.0", controller: controller)
+        var menuResults: [UpdateController.State] = []
+        let menu = UpdateMenuController(model: model) { menuResults.append($0) }
+        let item = NSMenuItem()
+
+        menu.checkForUpdates(nil)
+        check("updates: menu check is visible in General immediately", model.state == .checking)
+        check("updates: menu and General share the busy gate",
+              !menu.validateMenuItem(item) && !model.canUseAction)
+        model.check()
+        await waitForSharedCheck(model)
+        let firstDate = model.lastCheckedAt
+        let firstCount = await transport.fetchCount
+        check("updates: menu completion updates General and persists the date",
+              model.state == .upToDate && firstDate != nil
+                  && defaults.object(forKey: UpdateStatusModel.lastCheckedKey) as? Date == firstDate)
+        check("updates: a busy check does not start another fetch",
+              firstCount == 1 && menuResults == [.upToDate])
+
+        model.check()
+        menu.checkForUpdates(nil)
+        await waitForSharedCheck(model)
+        let secondDate = model.lastCheckedAt
+        let secondCount = await transport.fetchCount
+        if case let .available(manifest) = model.state {
+            check("updates: General check updates the shared release state", manifest.build == 2)
+        } else {
+            check("updates: General check updates the shared release state", false)
+        }
+        check("updates: General completion persists its date without a menu alert",
+              secondDate != nil && (secondDate ?? .distantPast) >= (firstDate ?? .distantFuture)
+                  && defaults.object(forKey: UpdateStatusModel.lastCheckedKey) as? Date == secondDate
+                  && secondCount == 2 && menuResults == [.upToDate])
+        model.install()
+        await waitForSharedCheck(model)
+        check("updates: install failure does not rewrite the last check date",
+              model.lastCheckedAt == secondDate && menuResults == [.upToDate])
+    }
+
+    private static func waitForSharedCheck(_ model: UpdateStatusModel) async {
+        for _ in 0..<200 {
+            if !model.isBusy { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     // MARK: - Feed
@@ -747,6 +823,25 @@ enum UpdatesChecks {
         } catch {
             return false
         }
+    }
+}
+
+private actor SharedCheckTransport: UpdateTransport {
+    private var feeds: [Data]
+    private(set) var fetchCount = 0
+
+    init(feeds: [Data]) {
+        self.feeds = feeds
+    }
+
+    func fetchFeed(from url: URL) async throws -> Data {
+        fetchCount += 1
+        guard !feeds.isEmpty else { throw UpdateTransportError.badResponse }
+        return feeds.removeFirst()
+    }
+
+    func downloadArtifact(from url: URL, expectedSize: Int, into directory: URL) async throws -> URL {
+        throw UpdateTransportError.badResponse
     }
 }
 
