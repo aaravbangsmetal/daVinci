@@ -80,6 +80,24 @@ struct InterfacePane: View {
                 }
             }
 
+            if filter.shows(.tabPlacement) {
+                SettingsSection("Sidebar") {
+                    SettingsControlRow(title: "Position") {
+                        Picker("Sidebar position", selection: Binding(
+                            get: { model.tabPlacement },
+                            set: { model.tabPlacement = $0; model.commitTabPlacement() }
+                        )) {
+                            Text("Left").tag(TabPlacement.sidebar)
+                            Text("Right").tag(TabPlacement.right)
+                            Text("None").tag(TabPlacement.hidden)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
+            }
+
             if showsSpacing || showsDim || showsDimAmount || showsHeader {
                 SettingsSection("Panes") {
                     if showsSpacing {

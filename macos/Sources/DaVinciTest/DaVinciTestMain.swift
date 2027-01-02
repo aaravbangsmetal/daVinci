@@ -75,6 +75,11 @@ struct DaVinciTestMain {
             }
         }
 
+        if CommandLine.arguments.contains("--connection-toasts") {
+            ConnectionToastChecks.run(check)
+            exit(failures == 0 ? 0 : 1)
+        }
+
         guard let raw = davinci_client_version() else {
             print("FAIL: davinci_client_version() returned NULL")
             exit(1)

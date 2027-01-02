@@ -56,6 +56,12 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
     /// registry. It also provides a local window when a connection starts with
     /// no window at all.
     public var windowSession: ((NSWindow) -> TerminalWindowSession?)?
+    var tabPlacement: TabPlacement = .hidden {
+        didSet {
+            for session in sessions.values { session.setTabPlacement(tabPlacement) }
+        }
+    }
+
     public var makeLocalWindow: (() -> NSWindow?)?
     /// Open Settings on one section by its raw name, from the command palette.
     public var openSettings: ((String) -> Void)?
@@ -286,6 +292,7 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
                 }
             }
             session.attach(to: window)
+            session.setTabPlacement(tabPlacement)
             sessions[key] = session
             session.start()
         } catch {
