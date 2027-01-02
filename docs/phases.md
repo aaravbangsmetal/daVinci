@@ -635,7 +635,7 @@ Two rules hold in every phase:
 
 ## P33 — iPhone and iPad
 
-- [ ] **P33.1 Platform-neutral client core.** #844. `src/client` builds for iOS and iPadOS.
+- [x] **P33.1 Platform-neutral client core.** #844. `src/client` builds for iOS and iPadOS.
 - [ ] **P33.2 In-process SSH.** #849. Needs a dependency decision and a license notice. Keys in the iOS Keychain; host keys checked.
 - [ ] **P33.3 The app.** #845. Maintainer. Needs P33.1 and P33.2. Lists your Macs, attaches to panes, runs actions, and shows which agents need you.
 
