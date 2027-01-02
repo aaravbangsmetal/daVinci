@@ -65,12 +65,11 @@ public enum DesignTokens {
         /// the gap within three levels of the unfocused pane.
         public static let windowBaseAlpha: CGFloat = 0.90
         public static let navigationBaseAlpha: CGFloat = 0.80
-        /// The dark sidebar's tint over its native sidebar material. A black
-        /// tint keeps the column close to the pane paper while the blurred
-        /// desktop still enters at roughly a third of its light; the opaque
-        /// window tone at a high alpha hid that drift.
-        public static let navigationDarkTint: NSColor = .black
-        public static let navigationDarkAlpha: CGFloat = 0.66
+        /// The dark sidebar's `Surface.window` tint over its native sidebar
+        /// material. It keeps the column a few levels lighter than the pane
+        /// paper in dark while the blurred desktop still enters through the
+        /// remaining tenth.
+        public static let navigationDarkAlpha: CGFloat = 0.90
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
@@ -745,6 +744,16 @@ public enum DesignTokens {
     public enum QuickConnect {
         public static let width: CGFloat = Modal.width
         public static let topOffset: CGFloat = Modal.topOffset
+    }
+
+    // MARK: Machine switcher
+
+    /// The sidebar's searchable machine panel. It borrows the list modal's
+    /// width and shows the same eight-row window as the command palette.
+    public enum MachineSwitcher {
+        public static let width: CGFloat = Modal.width
+        public static let topOffset: CGFloat = Modal.topOffset
+        public static let visibleRows = Palette.visibleRows
     }
 
     // MARK: Find

@@ -127,9 +127,8 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.window` | dark: `NSColor.underPageBackgroundColor` stepped 47% toward black by `Tone.darkGapBlend`; light: the selected-content grey lifted 66% toward the system paper, at `Surface.windowAlpha` | the opaque window base and the gap between panes; it is the tone the behind-window material resolves to |
 | `Surface.windowAlpha` | 1.0 | the window base's own alpha: the base is opaque so the desktop never reaches the window unblurred |
 | `Surface.windowBaseAlpha` | 0.90 | the alpha of the opaque `Surface.window` base laid over the full-window behind-window material; tunnels the blurred desktop to a 3–8 level black-to-white shift and a 2–4 level drift |
-| `Surface.navigationBaseAlpha` | 0.80 | the light sidebar's window tint over the native sidebar material |
-| `Surface.navigationDarkTint` | `.black` | the dark sidebar's tint over the native sidebar material, keeping it near the pane paper while the blurred desktop still enters |
-| `Surface.navigationDarkAlpha` | 0.66 | the dark sidebar tint's alpha; about a third of the backdrop's blurred light reaches the column |
+| `Surface.navigationBaseAlpha` | 0.80 | the light sidebar's pane-paper tint over the native sidebar material; keeps the column a few levels below the pane paper while the blur shows |
+| `Surface.navigationDarkAlpha` | 0.90 | the dark sidebar's `Surface.window` tint over the native sidebar material; keeps the column a few levels lighter than the pane paper while the blur shows |
 | `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
 | `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
@@ -908,6 +907,9 @@ panel, the field capsule and the selected row stay concentric.
 |---|---|---|
 | `QuickConnect.width` | `Modal.width` | panel width |
 | `QuickConnect.topOffset` | `Modal.topOffset` | gap below the key window's titlebar |
+| `MachineSwitcher.width` | `Modal.width` | the sidebar machine switcher's width |
+| `MachineSwitcher.topOffset` | `Modal.topOffset` | gap below the key window's titlebar |
+| `MachineSwitcher.visibleRows` | 8 | the most machine rows shown before the list scrolls |
 | `Height.quickConnectRow` | `modalRow` | a result row |
 | `Height.quickConnectField` | `modalField` | the search field row |
 
@@ -2091,20 +2093,22 @@ groups New Session, Command Palette and Split Right. Sessions start below
 the active machine with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. The machine selector above the list identifies the
-owner of every visible session. Its native menu lists saved hosts, This
-Mac when connected remotely, host filters and Add Remote Host. Filtering
-never hides the active machine. Collapse All Sessions keeps the
-session names visible and hides their pane rows until expanded.
+trailing edge. The machine selector above the list identifies the owner
+of every visible session. It opens the searchable Machine Switcher panel:
+This Mac, the active remote machine, sorted saved hosts with their
+connection status, and a fixed Add Remote Host row. The list shows at
+most eight rows before scrolling, so a long host list never becomes one
+giant menu.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
 no space.
 
-Both sidebar positions use the system sidebar material under a window
-tint of 80% in light mode; dark mode lays a 66% black tint over the
-same material, so the blurred desktop drifts through while the column
-stays close to the pane paper. Reduce Transparency uses opaque paper.
+Both sidebar positions use the system sidebar material. Light mode lays
+the pane paper over it at 80%, keeping the column slightly darker than
+the panes; dark mode lays `Surface.window` over it at 90%, keeping the
+column slightly lighter than the panes. The remaining share lets the
+blurred desktop drift through. Reduce Transparency uses opaque paper.
 Placement is configured in Settings. Sidebar labels use regular weight
 with 8 pt between the icon column and the label.
 

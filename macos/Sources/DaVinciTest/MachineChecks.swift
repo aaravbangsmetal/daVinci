@@ -14,8 +14,60 @@ enum MachineChecks {
         remoteWindowChecks(check)
         savedMachineChecks(check)
         quickConnectChecks(check)
+        switcherChecks(check)
         menuModelChecks(check)
         sessionMenuChecks(check)
+    }
+
+    private static func switcherChecks(_ check: (String, Bool) -> Void) {
+        guard let host = MachineHost(rawValue: "ops@web.example"),
+              let saved = MachineHost(rawValue: "saved.example")
+        else {
+            check("machine switcher: test hosts parse", false)
+            return
+        }
+        let entries = MachineSwitcherPanel.entries(
+            remote: host,
+            hosts: [saved, host],
+            connections: [
+                host: .connected,
+                saved: .disconnected(reason: .network),
+            ]
+        )
+        check(
+            "machine switcher: This Mac is first and inactive while remote",
+            entries.first?.kind == .local && entries.first?.isActive == false
+        )
+        check(
+            "machine switcher: the active remote follows with its status",
+            entries.count == 3
+                && entries[1].kind == .host(host)
+                && entries[1].isActive
+                && entries[1].detail == "Connected"
+        )
+        check(
+            "machine switcher: a saved host keeps its failure status",
+            entries[2].kind == .host(saved)
+                && entries[2].detail == "Network lost"
+                && entries[2].isWarning
+        )
+        let local = MachineSwitcherPanel.entries(remote: nil, hosts: [host], connections: [:])
+        check(
+            "machine switcher: This Mac is checked locally",
+            local.first?.isActive == true && local[1].detail == "Saved"
+        )
+        let panel = MachineSwitcherPanel(entries: entries)
+        panel.enter("saved")
+        check(
+            "machine switcher: search filters to the matching host",
+            panel.rows.map(\.title) == ["saved.example"]
+                && panel.selectedChoice == .host(saved)
+        )
+        panel.enter("no such host")
+        check(
+            "machine switcher: a search with no match has no selection",
+            panel.rows.isEmpty && panel.selectedChoice == nil
+        )
     }
 
     private static func menuModelChecks(_ check: (String, Bool) -> Void) {

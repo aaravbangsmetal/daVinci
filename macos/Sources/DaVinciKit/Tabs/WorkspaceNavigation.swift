@@ -57,7 +57,9 @@ final class WorkspaceNavigation: NSVisualEffectView {
         return button
     }
 
-    private let host = NSHostingView(rootView: NavigationControls(state: State(), send: { _ in }))
+    private let host = NSHostingView(rootView: NavigationControls(
+        state: State(), send: { _ in }, openMachineSwitcher: {}
+    ))
     private var displayed = State()
     var send: (Action) -> Void = { _ in }
 
@@ -79,7 +81,27 @@ final class WorkspaceNavigation: NSVisualEffectView {
     func update(_ next: State) {
         guard next != displayed else { return }
         displayed = next
-        host.rootView = NavigationControls(state: next) { [weak self] in self?.send($0) }
+        host.rootView = NavigationControls(
+            state: next,
+            send: { [weak self] in self?.send($0) },
+            openMachineSwitcher: { [weak self] in self?.presentMachineSwitcher() }
+        )
+    }
+
+    private func presentMachineSwitcher() {
+        guard let window else { return }
+        let entries = MachineSwitcherPanel.entries(
+            remote: displayed.remote,
+            hosts: displayed.hosts,
+            connections: displayed.connections
+        )
+        MachineSwitcherPanel.present(from: window, entries: entries) { [weak self] choice in
+            switch choice {
+            case .local: self?.send(.local)
+            case .host(let host): self?.send(.connect(host))
+            case .addHost: self?.send(.addHost)
+            }
+        }
     }
 
     static func headerHeight(in bounds: NSRect, buttons: NSRect?) -> CGFloat {
@@ -109,6 +131,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
 private struct NavigationControls: View {
     let state: WorkspaceNavigation.State
     let send: (WorkspaceNavigation.Action) -> Void
+    let openMachineSwitcher: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -135,8 +158,8 @@ private struct NavigationControls: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             Color(nsColor: scheme == .dark
-                ? DesignTokens.Surface.navigationDarkTint
-                : DesignTokens.Surface.window)
+                ? DesignTokens.Surface.window
+                : DesignTokens.Surface.pane)
                 .opacity(navigationOpacity)
         )
         .font(Font(DesignTokens.Font.body))
@@ -145,8 +168,6 @@ private struct NavigationControls: View {
         .buttonStyle(.plain)
     }
 
-    @State private var onlineOnly = false
-    @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
 
     private var sidebar: some View {
@@ -161,7 +182,7 @@ private struct NavigationControls: View {
             .padding(.horizontal, DesignTokens.Space.m)
             .frame(height: state.headerHeight)
             .padding(.bottom, -DesignTokens.Space.xs)
-            machineMenu
+            machineButton
                 .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                 .padding(.trailing, state.placement == .sidebar ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
                 .padding(.vertical, DesignTokens.Space.xs)
@@ -195,68 +216,26 @@ private struct NavigationControls: View {
         }
     }
 
-    private var machineMenu: some View {
-        Menu {
-            Label(state.machineName, systemImage: "checkmark")
-                .accessibilityValue(state.connectionLabel)
-            if state.remote != nil && !hiddenMachines.contains(nil) {
-                Button { send(.local) } label: {
-                    Label("This Mac", systemImage: localMachineSymbol)
-                }
-            }
-            ForEach(state.hosts, id: \.self) { host in
-                let status = state.connections[host]
-                if !hiddenMachines.contains(host) && (!onlineOnly || status?.acceptsInput == true) {
-                    let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
-                    Button { send(.connect(host)) } label: {
-                        Label {
-                            Text(verbatim: host.rawValue)
-                        } icon: {
-                            Image(systemName: failed ? "exclamationmark.circle" : "globe")
-                        }
-                    }
-                    .accessibilityValue(status?.label ?? "Offline")
-                    .help(status?.label ?? "Offline")
-                }
-            }
-            if !state.hosts.isEmpty || state.remote != nil {
-                Menu {
-                    Button("All Hosts") {
-                        onlineOnly = false
-                        hiddenMachines.removeAll()
-                    }
-                    Toggle("Online Only", isOn: $onlineOnly)
-                    if state.remote != nil { machineToggle(nil) }
-                    ForEach(state.hosts, id: \.self) { machineToggle($0) }
-                } label: {
-                    Label("Filter Hosts", systemImage: "line.3.horizontal.decrease.circle")
-                }
-            }
-            Button { send(.addHost) } label: {
-                Label("Add Remote Host…", systemImage: "plus")
-            }
-            if !state.sessions.isEmpty {
-                let allFolded = state.sessions.allSatisfy { folded.contains($0.id) }
-                Button(allFolded ? "Expand All Sessions" : "Collapse All Sessions") {
-                    folded = allFolded ? [] : Set(state.sessions.map(\.id))
-                }
-            }
-        } label: {
-            Label {
-                Text(verbatim: state.machineName).truncationMode(.middle)
-            } icon: {
+    private var machineButton: some View {
+        Button(action: openMachineSwitcher) {
+            HStack(spacing: DesignTokens.Space.xs) {
                 Image(systemName: state.machineSymbol)
+                    .font(Font(DesignTokens.Font.body))
+                Text(verbatim: state.machineName)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1).weight(.semibold))
             }
+            .padding(.horizontal, DesignTokens.Space.xs)
+            .frame(height: DesignTokens.Height.row)
+            .contentShape(Capsule())
+            .modifier(NavigationHover(muted: true))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.visible)
-        .controlSize(.small)
-        .tint(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.row, alignment: .leading)
+        .buttonStyle(.plain)
+        .help("Switch Machine · " + state.connectionLabel)
         .accessibilityLabel(state.machineName)
         .accessibilityValue(state.connectionLabel)
-        .help("Switch Machine · " + state.connectionLabel)
+        .accessibilityHint("Opens the machine switcher")
     }
 
     private func selectSession(_ id: String) {
@@ -277,16 +256,6 @@ private struct NavigationControls: View {
             if included { values.wrappedValue.insert(key) }
             else { values.wrappedValue.remove(key) }
         })
-    }
-
-    private func machineToggle(_ host: MachineHost?) -> some View {
-        let hidden = membership(host, in: $hiddenMachines)
-        return Toggle(isOn: Binding(
-            get: { !hidden.wrappedValue },
-            set: { hidden.wrappedValue = !$0 }
-        )) {
-            Text(verbatim: host?.rawValue ?? "This Mac")
-        }
     }
 
     private var actions: some View {
