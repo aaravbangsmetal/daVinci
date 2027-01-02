@@ -576,10 +576,15 @@ enum LiveGlassChecks {
             let gapB = sample(shot, horizontalGapPoint)
             let gapLum = (gapA.luminance + gapB.luminance) / 2
             let outerEdge = sample(shot, outerGapPoint)
+            // In a key light window the native glass casts a small shadow.
+            // Only accept a darker sample within the measured three-level step.
+            let shadow = appearance == .light && window.isKeyWindow
+                && outerEdge.luminance < gapLum && outerEdge.distance(to: gapA) <= 3
+                ? outerEdge : nil
 
             // The notch inside each interior rounded corner, 2 pt in from the
-            // bounding corner: outside the card's arc, so it must show the same
-            // backdrop as the straight gap.
+            // bounding corner: outside the card's arc, where either the
+            // straight gap or its shadow should be visible.
             let inset: CGFloat = 2
             let cornerPoints = [
                 NSPoint(x: frameB.minX + inset, y: frameB.maxY - inset),
@@ -594,7 +599,8 @@ enum LiveGlassChecks {
             for pixel in cornerPixels {
                 let distance = min(
                     pixel.distance(to: gapA),
-                    pixel.distance(to: gapB)
+                    pixel.distance(to: gapB),
+                    shadow.map { pixel.distance(to: $0) } ?? Int.max
                 )
                 cornerDistances.append(distance)
                 if distance >= worstDistance {
@@ -705,7 +711,8 @@ enum LiveGlassChecks {
             let bands = LiveGlassChecks.measureBands(
                 shot: shot,
                 scale: scale,
-                frames: (frameA, frameB, frameC)
+                frames: (frameA, frameB, frameC),
+                shadow: shadow
             )
 
             let busy: BusyMeasurement
@@ -1031,11 +1038,14 @@ enum LiveGlassChecks {
             ("gap", m.key.gap, m.nonKey.gap),
             ("window edge", m.key.windowEdge, m.nonKey.windowEdge),
         ]
-        for (name, key, nonKey) in steady where abs(key - nonKey) > 2 {
+        for (name, key, nonKey) in steady {
+            let castsShadow = appearance == .light && name == "window edge" && key < nonKey
+            let limit: Double = castsShadow ? 3 : 2
+            guard abs(key - nonKey) > limit else { continue }
             problems.append(
                 String(
-                    format: "%@ differs by %.1f levels between key and non-key, want at most 2",
-                    name, abs(key - nonKey)
+                    format: "%@ differs by %.1f levels between key and non-key, want at most %.0f",
+                    name, abs(key - nonKey), limit
                 )
             )
         }
@@ -1061,7 +1071,8 @@ enum LiveGlassChecks {
     private static func measureBands(
         shot: Shot,
         scale: CGFloat,
-        frames: (NSRect, NSRect, NSRect)
+        frames: (NSRect, NSRect, NSRect),
+        shadow: RGB? = nil
     ) -> BandMeasurement {
         let (a, b, c) = frames
         func px(_ value: CGFloat, _ limit: Int) -> Int {
@@ -1075,6 +1086,9 @@ enum LiveGlassChecks {
         // so the band scan matches the gap tone itself: the dark outer line
         // (far below both) is what stops each run.
         func isGap(_ color: RGB) -> Bool { color.distance(to: gapTone) <= 1 }
+        func isOuterGap(_ color: RGB) -> Bool {
+            isGap(color) || (shadow.map { color.distance(to: $0) <= 1 } ?? false)
+        }
         func rowColor(_ x: Int) -> RGB { shot[min(max(x, 0), shot.width - 1), rowY] }
         func colColor(_ y: Int) -> RGB { shot[colX, min(max(y, 0), shot.height - 1)] }
 
@@ -1086,7 +1100,7 @@ enum LiveGlassChecks {
 
         // Row: left edge, side gap, right edge.
         var left = 0
-        while left < shot.width, isGap(rowColor(left)) { left += 1 }
+        while left < shot.width, isOuterGap(rowColor(left)) { left += 1 }
         widths.append(("left", left))
         if left > 0, left + 3 < shot.width {
             record("left", gap: rowColor(left - 1), border: rowColor(left), paper: rowColor(left + 3))
@@ -1104,7 +1118,7 @@ enum LiveGlassChecks {
             widths.append(("side gap", 0))
         }
         var right = 0
-        while right < shot.width, isGap(rowColor(shot.width - 1 - right)) { right += 1 }
+        while right < shot.width, isOuterGap(rowColor(shot.width - 1 - right)) { right += 1 }
         widths.append(("right", right))
         let rightBorder = shot.width - 1 - right
         if right > 0, rightBorder - 3 >= 0 {
@@ -1113,7 +1127,7 @@ enum LiveGlassChecks {
 
         // Column: top edge, stacked gap, bottom edge.
         var top = 0
-        while top < shot.height, isGap(colColor(top)) { top += 1 }
+        while top < shot.height, isOuterGap(colColor(top)) { top += 1 }
         widths.append(("top", top))
         if top > 0, top + 3 < shot.height {
             record("top", gap: colColor(top - 1), border: colColor(top), paper: colColor(top + 3))
@@ -1131,7 +1145,7 @@ enum LiveGlassChecks {
             widths.append(("stacked gap", 0))
         }
         var bottom = 0
-        while bottom < shot.height, isGap(colColor(shot.height - 1 - bottom)) { bottom += 1 }
+        while bottom < shot.height, isOuterGap(colColor(shot.height - 1 - bottom)) { bottom += 1 }
         widths.append(("bottom", bottom))
         let bottomBorder = shot.height - 1 - bottom
         if bottom > 0, bottomBorder - 3 >= 0 {

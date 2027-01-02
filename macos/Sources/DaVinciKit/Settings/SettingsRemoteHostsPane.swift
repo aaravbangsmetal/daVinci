@@ -265,7 +265,7 @@ private struct RemoteHostRow: View {
                 .help("Drag to reorder")
 
             ZStack(alignment: .topTrailing) {
-                Image(systemName: "globe")
+                Image(systemName: machine.host.sidebarSymbol)
                     .font(.system(size: DesignTokens.SettingsRemoteHosts.globeSymbol))
                     .foregroundStyle(.secondary)
                     .frame(

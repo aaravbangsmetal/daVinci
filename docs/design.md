@@ -37,8 +37,8 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
    Glass keeps its quiet line at `Line.paneEdgeGlassWidth` (1 pt, two device
    pixels at 2×) in `Line.paneEdgeGlassColor` (the opaque `Surface.window` tone
    blended toward black by `Line.paneEdgeGlassLightBlend` 0.04). AppKit draws
-   the material; the card adds no gradient, inner rim, glow, highlight or
-   second line (the light inner rim is a tracked follow-up). The paper stays
+   a glass reflection beneath the paper on macOS 26 and later. The
+   card adds no custom highlights or second line. The paper stays
    flat to within 2 levels up to the border, and the pane and gap shift 3–8
    levels over a black and a white backdrop (D87, D93, D94, D100).
    **Paper** is the opaque alternative. In Paper, Reduce Transparency and
@@ -127,8 +127,11 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.window` | dark: `NSColor.underPageBackgroundColor` stepped 47% toward black by `Tone.darkGapBlend`; light: the selected-content grey lifted 66% toward the system paper, at `Surface.windowAlpha` | the opaque window base and the gap between panes; it is the tone the behind-window material resolves to |
 | `Surface.windowAlpha` | 1.0 | the window base's own alpha: the base is opaque so the desktop never reaches the window unblurred |
 | `Surface.windowBaseAlpha` | 0.90 | the alpha of the opaque `Surface.window` base laid over the full-window behind-window material; tunnels the blurred desktop to a 3–8 level black-to-white shift and a 2–4 level drift |
+| `Surface.navigationBaseAlpha` | 0.80 | the light sidebar's pane-paper tint over the native sidebar material; keeps the column a few levels below the pane paper while the blur shows |
+| `Surface.navigationDarkAlpha` | 0.90 | the dark sidebar's `Surface.window` tint over the native sidebar material; keeps the column a few levels lighter than the pane paper while the blur shows |
 | `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
+| `Surface.paneHighlightAlpha` | 0.22 | contribution of the native glass reflection under comfortable pane paper on macOS 26 and later |
 | `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
@@ -213,17 +216,25 @@ material; in dark the card draws the shared dimmer border at `Line.paneEdge`
 Paper, and in light Glass keeps its quiet line at `Line.paneEdgeGlassWidth`
 (1 pt, two device pixels at 2×) in `Line.paneEdgeGlassColor` while Paper keeps
 `separatorColor` at `Line.paneEdge`. It adds no gradient, rim, glow, highlight
-or second line. The measured alternatives for the card on macOS 26 and later
-are the system `NSGlassEffectView`: its clear glass drew a bright rim inside
-the card only on the top and bottom edges, no side rim, and widened the side
-and stacked gap bands from 12 px to 19 and 15 px; in light its near-opaque
-white body also passed only about a sixth of the window's backdrop, and
-`.regular` glass measured the same dark rim with an extra light halo. The
-behind-window material has no edge, keeps the six equal bands and passes the
-leak band, so the comfortable card uses it with the shared border (D87, D94,
-D100).
+or second line. Replacing the entire surface with clear glass previously
+widened the gaps and reduced light-mode translucency (D87, D94, D100).
+On macOS 26 and later, a noninteractive regular `NSGlassEffectView` sits
+behind the existing blur. Its rim is inset by `Line.paneEdge` beneath the
+full pane paper. With the sidebar hidden its contribution is
+`Surface.paneHighlightAlpha`. With either sidebar visible, the sidebar
+material fills the window behind the split tree. Glass uses the full
+native effect. Light glass has no border, while dark glass keeps the
+standard dim hairline for separation. Split containers allow the
+native shadow to cross the gutters. The paper, terminal and header remain
+above the effect, so the glass never refracts text or controls.
 
-The live composite on macOS 27.2 at 2× measures, key and non-key identical:
+Light sidebar glass blends the system under-page background toward the
+unemphasized selection color by `Focus.inactiveDim`. The inactive veil uses
+that same selection color at the configured dim amount. This keeps the
+focused pane lighter than its neighbors without a white outline. Dark
+glass, Paper and accessibility fallback surfaces retain their usual tones.
+
+The standalone pane composite on macOS 27.2 at 2× measures:
 dark unfocused 19, focused 17 (a 2-level step), gap and window edge 20, and the
 border 32 (12 levels above the gap, 13–15 above the paper, one device pixel
 wide) in both Glass and Paper; light unfocused 250, focused 255 (a 4–6 level
@@ -1015,8 +1026,10 @@ settles in about 0.4 s; the token is the pace people perceive.
 
 ### Sessions
 
-- A session is one daemon tab: a split tree of panes with a stable,
-  single-word name (`andromeda`, `orion`, `lyra`, …).
+- A session is one daemon tab: a split tree of panes with a stable name
+  (`andromeda`, `orion`, `lyra`, …). The generator tries 207 single names
+  first, then pairs of names joined by a hyphen (`andromeda-orion`) before
+  any suffix.
 - Sessions live in the File menu: New Session, New Window, Add Remote Host…,
   Go to Directory…, Sessions ▸, Rename Session…, Close Session. Add Remote
   Host… opens the quick-connect panel in the Remote recipe.
@@ -1025,8 +1038,10 @@ settles in about 0.4 s; the token is the pace people perceive.
   machine's sessions with a checkmark on the current one, every remote section
   carries its state row and Connect or Disconnect, then comes Saved Hosts and
   Add Remote Host…. The first nine session rows keep the ⌘1–⌘9 number keys.
-- Names are lowercase letters only, one word, unique, and stored against the
-  daemon tab id. Rename validates before it writes.
+- Names are lowercase letters only with single hyphens between words, one
+  name or a pair of names, unique, and stored against the daemon tab id.
+  Rename validates before it writes. A name left by the old single-letter
+  suffix fallback is migrated to the current scheme when it resolves.
 - When the last session in a window ends, the window closes as a document
   window does. The app keeps running with no window, and a Dock click opens a
   new one. There is no empty-session page.
@@ -1038,8 +1053,7 @@ settles in about 0.4 s; the token is the pace people perceive.
   surface is the system behind-window `NSVisualEffectView` through
   `GlassSurface`: `Glass.paneSurfaceMaterial`, blending `.behindWindow` and
   pinned `.active`, with the card's header and body above one paper layer at
-  `Surface.paneGlassTint` (0.92). The material has no edge of its own; the
-  paper carries the card's tone and stays flat to within 2 levels up to the
+  `Surface.paneGlassTint` (0.92). The paper carries the card's tone and stays flat to within 2 levels up to the
   shared border. Over a black and a white backdrop the pane shifts 3–4 levels
   in dark and 3–4 in light (inside the 3–8 band), the gap shifts 5 in both,
   the default text keeps at least 13.0:1 dark and 11.2:1 light over both, and a
@@ -1081,7 +1095,7 @@ settles in about 0.4 s; the token is the pace people perceive.
   `Line.paneEdgeIncreaseContrastColor`. Compact cards draw no edge of their
   own, including with Increase Contrast, so the split view's one divider line
   is never doubled. There is no accent focus edge and no gradient, rim or
-  second line on any card; the faint light inner rim is a tracked follow-up.
+  second line drawn by the app. AppKit provides the glass reflection.
 - Corners follow rule 5, with continuous curve. Compact cards are square
   (radius 0) so the inner corners meet the line edge to edge, and the
   window's own corner clips the square outer corners concentrically.
@@ -2079,19 +2093,30 @@ A PR that changes chrome without these artefacts is not ready.
 
 ### Workspace navigation
 
-The 230 pt sidebar can sit on either edge of the window. The machine
-heading folds its sessions and each session folds its panes. Session
-captions and pane rows are 32 pt high, with 10 pt selection insets measured
-from the window edge and the nearest pane. The program icon column is
-22 pt wide. A hovered pane offers Close Pane at the trailing edge.
+The 230 pt sidebar can sit on either edge of the window. The title bar
+groups New Session, Command Palette and Split Right. Sessions start below
+the title bar with a leading disclosure and a split button on hover.
+Each pane is indented 16 pt and shows its program icon in a 22 pt column.
+Session and pane rows are 32 pt high. Hover reveals Close Pane at the
+trailing edge. Session disclosures and Split Right sit at the trailing
+edge. The footer groups the current machine with Filter Hosts
+and Add Remote Host. The machine button folds the session list and
+exposes connection details in its tooltip and accessibility value.
+Saved hosts stay listed in the sidebar below the sessions, with a
+trailing disclosure that reveals their connection status and a warning
+symbol and tooltip when an SSH connection fails.
+
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
 no space.
 
-Both sidebar positions use the system sidebar material under a window
-tint of 94% in dark mode and 80% in light mode. Reduce Transparency uses
-opaque paper. Placement is configured in Settings. Sidebar labels use regular weight with 8 pt
-between the icon column and the label.
+Both sidebar positions use the system sidebar material. Light mode lays
+the pane paper over it at 80%, keeping the column slightly darker than
+the panes; dark mode lays `Surface.window` over it at 90%, keeping the
+column slightly lighter than the panes. The remaining share lets the
+blurred desktop drift through. Reduce Transparency uses opaque paper.
+Placement is configured in Settings. Sidebar labels use regular weight
+with 8 pt between the icon column and the label.
 
 Installed apps supply icons through Launch Services. Known tools use
 system symbols and other commands use Terminal. Pane labels have a
@@ -2100,8 +2125,7 @@ available.
 The host filter uses monochrome system checkboxes. Hover and selection
 use the palette’s semantic fills.
 
-Separate sidebar machines from the preceding group by 12 pt outside the
-hover target. A failed SSH host occupies one sidebar line with a warning symbol and
+Separate each saved host row from the preceding group by 12 pt outside the hover target. A failed SSH host occupies one sidebar line with a warning symbol and
 the reason in its tooltip and accessibility value. Remote toasts use
 callout and caption text with 6 pt vertical insets. They shrink to fit
 the window and keep the full reason in the tooltip.

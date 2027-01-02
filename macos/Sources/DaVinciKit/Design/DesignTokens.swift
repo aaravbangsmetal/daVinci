@@ -65,8 +65,11 @@ public enum DesignTokens {
         /// the gap within three levels of the unfocused pane.
         public static let windowBaseAlpha: CGFloat = 0.90
         public static let navigationBaseAlpha: CGFloat = 0.80
-        /// Keep the dark sidebar material close to the adjacent pane paper.
-        public static let navigationDarkAlpha: CGFloat = 0.94
+        /// The dark sidebar's `Surface.window` tint over its native sidebar
+        /// material. It keeps the column a few levels lighter than the pane
+        /// paper in dark while the blurred desktop still enters through the
+        /// remaining tenth.
+        public static let navigationDarkAlpha: CGFloat = 0.90
         /// A pane's paper when it is not focused, and the base of Paper. It is
         /// the system paper in light and `Tone.panePaper`, the system
         /// under-page background stepped toward black by
@@ -86,6 +89,8 @@ public enum DesignTokens {
         /// legible. It keeps default text above 7:1 over both backdrops; the
         /// measurement is in `docs/design.md`.
         public static let paneGlassTint: CGFloat = 0.92
+        /// Keep native reflections subordinate to the behind-window blur.
+        public static let paneHighlightAlpha: CGFloat = 0.22
     }
 
     /// Glass is the functional layer. A comfortable pane card is the system

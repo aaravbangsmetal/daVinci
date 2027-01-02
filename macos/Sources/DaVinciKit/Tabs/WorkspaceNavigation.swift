@@ -37,7 +37,7 @@ final class WorkspaceNavigation: NSVisualEffectView {
         var connections: [MachineHost: MachineConnectionState] = [:]
 
         var machineName: String { remote?.rawValue ?? "This Mac" }
-        var machineSymbol: String { remote == nil ? localMachineSymbol : "network" }
+        var machineSymbol: String { remote?.sidebarSymbol ?? localMachineSymbol }
         var connectionLabel: String {
             guard let remote else { return "Local" }
             return "SSH · " + (connections[remote]?.label ?? remote.displayName)
@@ -88,19 +88,16 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     func arrange(
-        in bounds: NSRect, placement: TabPlacement, paneGap: CGFloat = 0
+        in bounds: NSRect, placement: TabPlacement
     ) -> NSRect {
         isHidden = placement == .hidden
         guard !isHidden else { return bounds }
         let edge: CGRectEdge = placement == .right ? .maxXEdge : .minXEdge
         let parts = bounds.divided(atDistance: DesignTokens.Size.navigationSidebar, from: edge)
-        autoresizingMask = [.height, placement == .right ? .minXMargin : .maxXMargin]
-        // Paint through the outer pane gutter to avoid a material seam.
-        var surface = parts.slice
-        let gutter = min(max(0, paneGap), parts.remainder.width)
-        surface.size.width += gutter
-        if placement == .right { surface.origin.x -= gutter }
-        frame = surface
+        // A single material extends under every split. Only the controls
+        // reserve sidebar width, so there is no seam at the pane column.
+        autoresizingMask = [.width, .height]
+        frame = bounds
         host.frame = self.bounds
         return parts.remainder
     }
@@ -133,13 +130,17 @@ private struct NavigationControls: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: DesignTokens.Surface.window).opacity(navigationOpacity))
+        .background(
+            Color(nsColor: scheme == .dark
+                ? DesignTokens.Surface.window
+                : DesignTokens.Surface.pane)
+                .opacity(navigationOpacity)
+        )
         .font(Font(DesignTokens.Font.body))
         .lineLimit(1)
         .buttonStyle(.plain)
         .onChange(of: state.placement, initial: true) {
             filter = false
-            hoveringFilter = false
         }
     }
 
@@ -148,7 +149,7 @@ private struct NavigationControls: View {
     @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
     @State private var collapsed = false
-    @State private var hoveringFilter = false
+    @State private var expandedHosts = Set<MachineHost>()
 
     private var sidebar: some View {
         VStack(spacing: 0) {
@@ -166,14 +167,9 @@ private struct NavigationControls: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if !hiddenMachines.contains(state.remote) {
-                            NavigationHeader(title: state.machineName, symbol: state.machineSymbol,
-                                             collapsed: $collapsed, select: { collapsed.toggle() },
-                                             add: { send(.create) })
-                                .padding(.vertical, DesignTokens.Space.xs)
-                                .help(state.connectionLabel)
                             if !collapsed {
                                 ForEach(state.sessions) { session in
-                                    NavigationHeader(title: session.name, symbol: nil,
+                                    SessionHeader(title: session.name,
                                                      collapsed: membership(session.id, in: $folded),
                                                      select: { selectSession(session.id) },
                                                      add: { reveal(session.id); send(.split(session.id)) })
@@ -190,14 +186,23 @@ private struct NavigationControls: View {
                         let hosts = state.hosts.filter {
                             !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
                         }
-                        let hasMachine = !hiddenMachines.contains(state.remote)
                         if showLocal {
                             Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
-                                .padding(.top, hasMachine ? DesignTokens.Space.l : 0)
+                                .padding(.top, DesignTokens.Space.l)
                         }
                         ForEach(hosts, id: \.self) { host in
-                            hostButton(host)
-                                .padding(.top, hasMachine || showLocal || host != hosts.first ? DesignTokens.Space.l : 0)
+                            HostRow(
+                                host: host,
+                                status: state.connections[host],
+                                expanded: expandedHosts.contains(host),
+                                connect: { send(.connect(host)) },
+                                toggle: { toggleHost(host) }
+                            )
+                            .padding(.top, DesignTokens.Space.l)
+                            if expandedHosts.contains(host) {
+                                hostDetail(host)
+                                    .padding(.top, DesignTokens.Space.xs)
+                            }
                         }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
@@ -211,27 +216,45 @@ private struct NavigationControls: View {
                 }
             }
             HStack(spacing: DesignTokens.Space.xxs) {
-                Button { filter.toggle() } label: {
-                    HStack(spacing: DesignTokens.Space.s) {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                        if hoveringFilter || filter || onlineOnly || !hiddenMachines.isEmpty { Text("Filter") }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, DesignTokens.Space.m)
-                    .frame(height: DesignTokens.Height.settingsRow)
-                    .contentShape(Rectangle())
-                    .modifier(NavigationHover(active: filter, muted: true))
+                if !hiddenMachines.contains(state.remote) {
+                    machineButton
                 }
-                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                Button { filter.toggle() } label: {
+                    Image(systemName: onlineOnly || !hiddenMachines.isEmpty
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
+                        .contentShape(Circle())
+                        .modifier(NavigationHover(active: filter, muted: true))
+                }
                 .accessibilityLabel("Filter Hosts")
-                .onHover { hoveringFilter = $0 }
+                .help("Filter Hosts")
                 .popover(isPresented: $filter, arrowEdge: .top) { filters }
-                action("New Session", symbol: "rectangle.stack.badge.plus", action: .create)
                 action("Add Remote Host", symbol: "globe", action: .addHost)
             }
             .padding(.horizontal, DesignTokens.Settings.selectionInset)
             .padding(.vertical, DesignTokens.Space.m)
         }
+    }
+
+    private var machineButton: some View {
+        Button { collapsed.toggle() } label: {
+            HStack(spacing: DesignTokens.Space.s) {
+                Image(systemName: state.machineSymbol)
+                Text(verbatim: state.machineName)
+                    .truncationMode(.middle)
+                Image(systemName: collapsed ? "chevron.up" : "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1))
+            }
+            .font(Font(DesignTokens.Font.callout))
+            .padding(.horizontal, DesignTokens.Space.m)
+            .frame(height: DesignTokens.Height.row)
+            .contentShape(Rectangle())
+            .modifier(NavigationHover(muted: true))
+        }
+        .accessibilityValue(state.connectionLabel + (collapsed ? ", Collapsed" : ", Expanded"))
+        .accessibilityAction(named: "New Session") { send(.create) }
+        .help(state.connectionLabel)
     }
 
     private func selectSession(_ id: String) {
@@ -277,7 +300,6 @@ private struct NavigationControls: View {
                     .modifier(NavigationHover())
                 }
             }
-            Divider().padding(.vertical, DesignTokens.Space.xs)
             ScrollView {
                 VStack(spacing: 0) {
                     machineToggle(nil)
@@ -299,7 +321,7 @@ private struct NavigationControls: View {
         let visible = Binding(get: { !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 })
         return HStack(spacing: 0) {
             Button { visible.wrappedValue.toggle() } label: {
-                row(title, symbol: host == nil ? localMachineSymbol : "globe")
+                row(title, symbol: host?.sidebarSymbol ?? localMachineSymbol)
             }
             .accessibilityHidden(true)
             Toggle(title, isOn: visible)
@@ -314,31 +336,23 @@ private struct NavigationControls: View {
         .modifier(NavigationHover())
     }
 
-    private func hostButton(_ host: MachineHost) -> some View {
-        let status = state.connections[host]
-        let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
-        let detail = status?.label ?? "Offline"
-        return Button { send(.connect(host)) } label: {
-            HStack(spacing: DesignTokens.Space.m) {
-                Image(systemName: failed ? "exclamationmark.circle" : "globe")
-                    .font(Font(DesignTokens.Font.body))
-                    .foregroundStyle(failed ? Color.orange : Color.secondary)
-                    .frame(width: DesignTokens.Height.paneControl)
-                Text(verbatim: host.rawValue)
-                    .font(Font(DesignTokens.Font.callout))
-                    .fontWeight(.regular)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                if status?.isReconnecting == true { ProgressView().controlSize(.small) }
-            }
-            .padding(.horizontal, DesignTokens.Settings.selectionInset)
-            .frame(height: DesignTokens.Height.settingsRow)
-            .contentShape(Rectangle())
-            .modifier(NavigationHover())
+    private func hostDetail(_ host: MachineHost) -> some View {
+        let detail = state.connections[host]?.label ?? "Offline"
+        return Text(verbatim: detail)
+            .font(Font(DesignTokens.Font.caption1))
+            .foregroundStyle(.secondary)
+            .padding(.leading, DesignTokens.Settings.selectionInset
+                + DesignTokens.Height.paneControl + DesignTokens.Space.m)
+            .padding(.trailing, DesignTokens.Settings.selectionInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toggleHost(_ host: MachineHost) {
+        if expandedHosts.contains(host) {
+            expandedHosts.remove(host)
+        } else {
+            expandedHosts.insert(host)
         }
-        .accessibilityValue(detail)
-        .help(host.rawValue + " · " + detail + (failed ? " · Retry SSH Connection" : ""))
     }
 
     private func row(_ title: String, symbol: String?) -> some View {
@@ -356,11 +370,10 @@ private struct NavigationControls: View {
 
     private var actions: some View {
         HStack(spacing: DesignTokens.Space.xxs) {
+            action("New Session", symbol: "rectangle.stack.badge.plus", action: .create)
             action("Command Palette", symbol: "command", action: .commands)
             if let current {
                 action("Split Right", symbol: "plus", action: .split(current.id))
-            } else {
-                action("New Session", symbol: "plus", action: .create)
             }
         }
     }
@@ -435,7 +448,7 @@ private struct NavigationPane: View {
                 .accessibilityLabel("Close Pane")
             }
         }
-        .foregroundStyle(focused ? Color.primary : Color.secondary)
+        .foregroundStyle(focused ? Color(nsColor: .labelColor) : Color.secondary)
         .contentShape(Rectangle())
         .modifier(PaneSelection(focused: focused))
         .onHover { hovered = $0 }
@@ -461,64 +474,105 @@ private struct NavigationHover: ViewModifier {
     }
 }
 
-/// Hover reveals the actions without changing the label tone. Keep the
-/// same contrast on press, including in inactive windows.
-private struct NavigationHeaderStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(.secondary)
-    }
-}
-
-private struct NavigationHeader: View {
+private struct SessionHeader: View {
     let title: String
-    let symbol: String?
     @Binding var collapsed: Bool
     let select: () -> Void
     let add: () -> Void
     @State private var hovered = false
-
     var body: some View {
         HStack(spacing: DesignTokens.Space.xs) {
             Button(action: select) {
-                HStack(spacing: DesignTokens.Space.m) {
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(Font(DesignTokens.Font.callout))
-                            .frame(width: DesignTokens.Height.paneControl)
-                    }
-                    Text(verbatim: title)
-                        .font(Font(symbol == nil ? DesignTokens.Font.caption1 : DesignTokens.Font.callout))
-                        .fontWeight(.regular)
-                }
-                .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
-                .contentShape(Rectangle())
+                Text(verbatim: title)
+                    .font(Font(DesignTokens.Font.caption1))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .accessibilityAction(named: collapsed ? "Expand" : "Collapse") { collapsed.toggle() }
-            .accessibilityAction(named: symbol == nil ? "Split Right" : "New Session", add)
+            .accessibilityAction(named: "Split Right", add)
             Button(action: add) {
-                Image(systemName: symbol == nil ? "plus.circle" : "rectangle.stack.badge.plus")
+                Image(systemName: "plus.circle")
+                    .font(Font(DesignTokens.Font.callout))
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
                     .contentShape(Circle())
+                    .modifier(NavigationHover(muted: true))
             }
-            .accessibilityLabel(symbol == nil ? "Split Right" : "New Session")
-            .font(Font(DesignTokens.Font.callout))
+            .accessibilityLabel("Split Right")
+            .help("Split Right")
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(hovered)
             Button { collapsed.toggle() } label: {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
                     .contentShape(Circle())
+                    .modifier(NavigationHover(muted: true))
             }
             .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
-            .font(Font(DesignTokens.Font.caption1).weight(.medium))
             .opacity(hovered || collapsed ? 1 : 0)
             .allowsHitTesting(hovered || collapsed)
         }
-        .buttonStyle(NavigationHeaderStyle())
         .padding(.leading, DesignTokens.Settings.selectionInset)
         .padding(.trailing, DesignTokens.Space.xs)
-        .frame(height: symbol == nil ? DesignTokens.Height.settingsRow : DesignTokens.Height.paneControl)
+        .frame(height: DesignTokens.Height.settingsRow)
         .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+}
+
+/// One saved SSH machine: the row connects, and the trailing disclosure opens
+/// its connection status underneath. The chevron sits at the same edge as the
+/// session disclosures.
+private struct HostRow: View {
+    let host: MachineHost
+    let status: MachineConnectionState?
+    let expanded: Bool
+    let connect: () -> Void
+    let toggle: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
+        let detail = status?.label ?? "Offline"
+        HStack(spacing: 0) {
+            Button(action: connect) {
+                HStack(spacing: DesignTokens.Space.m) {
+                    Image(systemName: failed ? "exclamationmark.circle" : host.sidebarSymbol)
+                        .font(Font(DesignTokens.Font.body))
+                        .foregroundStyle(failed ? Color.orange : Color.secondary)
+                        .frame(width: DesignTokens.Height.paneControl)
+                    Text(verbatim: host.rawValue)
+                        .font(Font(DesignTokens.Font.callout))
+                        .fontWeight(.regular)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if status?.isReconnecting == true {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .frame(height: DesignTokens.Height.settingsRow)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(detail)
+            .accessibilityAction(named: expanded ? "Collapse Machine" : "Expand Machine", toggle)
+            .help(host.rawValue + " · " + detail + (failed ? " · Retry SSH Connection" : ""))
+            Button(action: toggle) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
+                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel((expanded ? "Collapse " : "Expand ") + host.rawValue)
+            .padding(.trailing, DesignTokens.Space.xs)
+        }
+        .padding(.leading, DesignTokens.Settings.selectionInset)
+        .frame(height: DesignTokens.Height.settingsRow)
+        .contentShape(Rectangle())
+        .background(hovered ? Color(nsColor: DesignTokens.Fill.hover) : .clear, in: Capsule())
         .onHover { hovered = $0 }
     }
 }

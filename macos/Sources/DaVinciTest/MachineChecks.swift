@@ -6,6 +6,21 @@ import Foundation
 enum MachineChecks {
     static func run(_ check: (String, Bool) -> Void) {
         hostChecks(check)
+        for (destination, symbol) in [
+            ("dev@instabox-hh:2222", "cloud"), ("VM.EU.CLOUDAPP.AZURE.COM.", "cloud"),
+            ("build.amazonaws.com", "cloud"), ("aws@build.example", "globe"),
+            ("notamazonaws.com", "globe"), ("build.amazonaws.com.example", "globe"),
+            ("cloudy", "globe"), ("[2001:db8::1]:22", "globe"), ("[::1]", "macbook.gen2"),
+            ("home-nas.local", "externaldrive"), ("lab.local", "network"),
+            ("macbook-pro.local", "laptopcomputer"), ("macmini", "macmini"),
+            ("workstation", "desktopcomputer"), ("iphone", "iphone"), ("ipad", "ipad"),
+            ("router.lan", "wifi.router"), ("raspberrypi", "cpu"), ("docker", "shippingbox"),
+            ("lab-vm", "square.stack.3d.up"), ("server", "server.rack")
+        ] {
+            check("SSH symbol for " + destination,
+                  MachineHost(rawValue: destination)?.sidebarSymbol == symbol
+                    && NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil)
+        }
         stateChecks(check)
         sessionChecks(check)
         workspaceChecks(check)

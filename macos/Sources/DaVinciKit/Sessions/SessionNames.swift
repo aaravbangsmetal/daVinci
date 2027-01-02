@@ -4,8 +4,9 @@ import Foundation
 ///
 /// A session is a daemon tab. Its name is chosen once from a fixed word list
 /// and stored against the daemon tab id, so the same session keeps its name
-/// across relaunches. Names are unique within the app, one lowercase word and
-/// letters only, which also makes them safe to show without quoting.
+/// across relaunches. Names are unique within the app, lowercase ASCII letters
+/// with single hyphens between words, which also makes them safe to show
+/// without quoting.
 public enum SessionNames {
     public static let candidates: [String] = [
         "andromeda", "orion", "lyra", "vega", "altair",
@@ -16,6 +17,40 @@ public enum SessionNames {
         "pavo", "pictor", "sagitta", "scorpius", "serpens",
         "taurus", "tucana", "vela", "virgo", "volans",
         "vulpecula", "aquila", "aries", "bootes", "cancer",
+        "antlia", "apus", "ara", "caelum", "camelopardalis",
+        "capricornus", "cassiopeia", "centaurus", "cepheus", "cetus",
+        "chamaeleon", "circinus", "columba", "crater", "crux",
+        "delphinus", "equuleus", "fornax", "grus", "horologium",
+        "lacerta", "lepus", "lynx", "microscopium", "monoceros",
+        "musca", "ophiuchus", "puppis", "pyxis", "reticulum",
+        "sculptor", "scutum", "sextans", "telescopium", "triangulum",
+        "aquarius", "sagittarius", "achernar", "acrux", "adhara",
+        "aldebaran", "algol", "alnilam", "alnitak", "alphard",
+        "alphecca", "alpheratz", "antares", "arcturus", "bellatrix",
+        "betelgeuse", "canopus", "capella", "castor", "deneb",
+        "denebola", "dubhe", "electra", "fomalhaut", "hadar",
+        "hamal", "markab", "menkar", "mintaka", "mirach",
+        "mirfak", "mizar", "polaris", "pollux", "procyon",
+        "proxima", "rasalgethi", "rasalhague", "regulus", "sadr",
+        "saiph", "schedar", "shaula", "sheliak", "spica",
+        "tarazed", "taygeta", "thuban", "unukalhai", "vindemiatrix",
+        "wasat", "wezen", "zubenelgenubi", "zubeneschamali", "maia",
+        "merope", "alcyone", "pleione", "asterope", "celaeno",
+        "alcor", "mira", "algieba", "algenib", "aludra",
+        "ankaa", "titan", "triton", "charon", "phobos",
+        "deimos", "europa", "ganymede", "callisto", "enceladus",
+        "mimas", "tethys", "dione", "rhea", "iapetus",
+        "phoebe", "ariel", "umbriel", "titania", "oberon",
+        "miranda", "proteus", "nereid", "chiron", "ceres",
+        "eris", "haumea", "makemake", "sedna", "orcus",
+        "quaoar", "varuna", "ixion", "salacia", "pluto",
+        "mercury", "venus", "mars", "jupiter", "saturn",
+        "uranus", "neptune", "luna", "helios", "selene",
+        "eos", "nyx", "vesta", "pallas", "juno",
+        "hygiea", "eunomia", "iris", "flora", "metis",
+        "themis", "daphne", "camilla", "urania", "calliope",
+        "clio", "erato", "euterpe", "melpomene", "polyhymnia",
+        "terpsichore", "thalia",
     ]
 
     public enum NameError: Error, Equatable {
@@ -37,23 +72,40 @@ public enum SessionNames {
             case .notLowercase:
                 return "Use lowercase letters only."
             case .notLetters:
-                return "Use letters only, with no numbers or punctuation."
+                return "Use lowercase letters and single hyphens only."
             case .notUnique:
                 return "That name is already in use."
             }
         }
     }
 
-    /// The name saved for this daemon tab, if it is still valid.
+    /// The first 40 candidates are the original list. Keep them first so a
+    /// legacy suffixed name from an older build can still be recognized.
+    private static let legacyCandidateCount = 40
+
+    /// The name saved for this daemon tab, if it is still valid. Legacy names
+    /// that grew a single-letter suffix (`andromedak`) return nil so the next
+    /// resolution stores one of the newer names instead.
     public static func storedName(for tabID: String) -> String? {
         guard let value = UserDefaults.standard.string(forKey: key(for: tabID)),
-              case .success(let name) = validate(value, taken: [])
+              case .success(let name) = validate(value, taken: []),
+              !isLegacySuffixedName(name)
         else { return nil }
         return name
     }
 
+    private static func isLegacySuffixedName(_ name: String) -> Bool {
+        guard !candidates.contains(name),
+              let suffix = name.last,
+              suffix.isASCII, suffix.isLetter, suffix.isLowercase
+        else { return false }
+        let prefix = String(name.dropLast())
+        return candidates.prefix(legacyCandidateCount).contains(prefix)
+    }
+
     /// The stored name when it is free, otherwise the first unused candidate.
-    /// The chosen value is persisted for this tab.
+    /// Once every single name is in use, pairs of names joined by a hyphen
+    /// are tried before any suffix. The chosen value is persisted for this tab.
     public static func name(for tabID: String, taken: Set<String>) -> String {
         if let stored = storedName(for: tabID), !taken.contains(stored) {
             return stored
@@ -86,7 +138,7 @@ public enum SessionNames {
         guard !name.isEmpty else { return .failure(.empty) }
         guard !name.contains(where: \.isWhitespace) else { return .failure(.notOneWord) }
         guard name == name.lowercased() else { return .failure(.notLowercase) }
-        guard name.allSatisfy(isLowercaseASCII) else { return .failure(.notLetters) }
+        guard isLowercaseName(name) else { return .failure(.notLetters) }
         guard !taken.contains(name) else { return .failure(.notUnique) }
         return .success(name)
     }
@@ -103,17 +155,25 @@ public enum SessionNames {
         if let name = candidates.first(where: { !taken.contains($0) }) {
             return name
         }
-        // More sessions than names is unlikely, but a name must still be
-        // unique and letters only. Suffix the words with a letter.
-        let suffixes = (UnicodeScalar("a").value...UnicodeScalar("z").value)
-            .compactMap(UnicodeScalar.init)
-        for word in candidates {
-            for suffix in suffixes {
-                let name = word + String(Character(suffix))
+        // Every single name is in use. Pair two names with a hyphen instead
+        // of growing one name into a train of suffix letters.
+        for first in candidates {
+            for second in candidates where second != first {
+                let name = "\(first)-\(second)"
                 if !taken.contains(name) { return name }
             }
         }
+        // More sessions than pairs is practically impossible; still keep a
+        // deterministic fallback for the caller.
         return "session"
+    }
+
+    private static func isLowercaseName(_ name: String) -> Bool {
+        let words = name.split(separator: "-", omittingEmptySubsequences: false)
+        guard !words.isEmpty else { return false }
+        return words.allSatisfy { word in
+            !word.isEmpty && word.allSatisfy(isLowercaseASCII)
+        }
     }
 
     private static func isLowercaseASCII(_ character: Character) -> Bool {

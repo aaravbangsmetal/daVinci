@@ -95,3 +95,51 @@ public struct MachineHost: Hashable, Sendable, Comparable, CustomStringConvertib
         return MachineHost(rawValue: trimmed)
     }
 }
+
+extension MachineHost {
+    /// A display hint only. SSH aliases may hide the real destination, so
+    /// never use this for routing, connection status, or trust decisions.
+    public var sidebarSymbol: String {
+        let host = address.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host == "localhost" || host == "::1" || host == "127.0.0.1" { return "macbook.gen2" }
+
+        // Match complete DNS labels, not lookalikes or names in the login.
+        if Self.cloudDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            return "cloud"
+        }
+
+        let name = host.prefix { $0 != "." && $0 != "%" }
+        let words = name.split { $0 == "-" || $0 == "_" }
+        for word in words {
+            switch word {
+            case "instabox", "cloud", "vps", "ec2", "aws", "azure", "gcp", "droplet",
+                 "digitalocean", "linode", "hetzner", "vultr", "codespaces", "gitpod":
+                return "cloud"
+            case "macbook", "macbookpro", "macbookair", "laptop", "notebook":
+                return "laptopcomputer"
+            case "macmini": return "macmini"
+            case "imac", "desktop", "workstation": return "desktopcomputer"
+            case "iphone": return "iphone"
+            case "ipad": return "ipad"
+            case "nas", "synology", "qnap", "truenas": return "externaldrive"
+            case "router", "openwrt", "gateway": return "wifi.router"
+            case "raspberrypi", "rpi": return "cpu"
+            case "docker", "container", "podman": return "shippingbox"
+            case "vm", "vagrant", "multipass": return "square.stack.3d.up"
+            case "server", "srv", "proxmox": return "server.rack"
+            default: continue
+            }
+        }
+        if host.hasSuffix(".local") || host.hasSuffix(".lan") || host.hasSuffix(".ts.net") {
+            return "network"
+        }
+        return "globe"
+    }
+
+    private static let cloudDomains = [
+        "amazonaws.com", "amazonaws.com.cn", "cloudapp.azure.com", "cloudapp.net",
+        "googleusercontent.com", "cloudworkstations.dev", "github.dev", "gitpod.io",
+        "gitpod.cloud", "digitalocean.com", "linodeusercontent.com", "vultrusercontent.com",
+        "hetzner.cloud", "fly.dev", "runpod.io", "vast.ai", "oraclecloud.com"
+    ]
+}

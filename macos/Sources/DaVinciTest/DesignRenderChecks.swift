@@ -617,13 +617,11 @@ enum DesignRenderChecks {
             }
             report("workspace navigation \(placement)", valid ? [] : ["Incorrect pane area"])
         }
-        for gap in [DesignTokens.Space.paneGapCompact, DesignTokens.Space.paneGap] {
-            let left = navigation.arrange(in: bounds, placement: .sidebar, paneGap: gap)
-            report("left sidebar covers gutter \(gap)", navigation.frame.maxX == left.minX + gap
-                && left.minX == DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
-            let right = navigation.arrange(in: bounds, placement: .right, paneGap: gap)
-            report("right sidebar covers gutter \(gap)", navigation.frame.minX == right.maxX - gap
-                && right.maxX == bounds.maxX - DesignTokens.Size.navigationSidebar ? [] : ["Exposed sidebar gutter"])
+        for placement in [TabPlacement.sidebar, .right] {
+            let area = navigation.arrange(in: bounds, placement: placement)
+            report("continuous backdrop \(placement)", navigation.frame == bounds
+                && area.width == bounds.width - DesignTokens.Size.navigationSidebar
+                ? [] : ["Sidebar backdrop stops at the pane column"])
         }
         let panel = surface(
             NSRect(x: 0, y: 0, width: DesignTokens.Size.navigationSidebar, height: bounds.height),
@@ -2036,6 +2034,37 @@ enum DesignRenderChecks {
 
         let glassCard = card(id: 95)
         if let effect = glassCard.paneSurfaceViewForChecks as? NSVisualEffectView {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
+                let glass = glassCard.subviews.compactMap { $0 as? NSGlassEffectView }.first
+                if glassCard.layer?.masksToBounds != false || glassCard.clipsToBounds {
+                    problems.append("the card clips the system glass edge")
+                }
+                let edge = DesignTokens.Line.paneEdge
+                if glass?.style != .regular || glass?.frame != effect.bounds.insetBy(dx: edge, dy: edge)
+                    || glass?.alphaValue != DesignTokens.Surface.paneHighlightAlpha
+                    || glass?.cornerRadius != effect.layer?.cornerRadius {
+                    problems.append("native pane glass does not follow the material bounds and corners")
+                }
+                let shared = card(id: 94)
+                let reflection = shared.subviews.compactMap { $0 as? NSGlassEffectView }.first
+                shared.sharesSidebarBackdrop = true
+                shared.layoutSubtreeIfNeeded()
+                let expectedEdge = appearance == .light ? 0 : DesignTokens.Line.paneEdge
+                if reflection?.frame != shared.bounds.insetBy(dx: edge, dy: edge)
+                    || !shared.paperCoversCard || reflection?.alphaValue != 1
+                    || edgeWidth(shared) != expectedEdge || shared.clipsToBounds {
+                    problems.append("sidebar glass rim must stay under the full pane paper")
+                }
+                shared.sharesSidebarBackdrop = false
+                shared.layoutSubtreeIfNeeded()
+                if reflection?.superview !== shared
+                    || reflection?.alphaValue != DesignTokens.Surface.paneHighlightAlpha
+                    || edgeWidth(shared) != edgeWidth(glassCard) {
+                    problems.append("hiding the sidebar did not restore the standalone pane")
+                }
+            }
+            #endif
             if effect.material != DesignTokens.Glass.paneSurfaceMaterial {
                 problems.append("the glass pane material is \(effect.material.rawValue), not the pane token")
             }
@@ -2083,7 +2112,7 @@ enum DesignRenderChecks {
         if !glassCard.paperCoversCard {
             problems.append("the glass card paper does not cover the card")
         }
-        if glassCard.layer?.masksToBounds != true {
+        if glassCard.paneSurfaceViewForChecks?.layer?.masksToBounds != true {
             problems.append("the glass card does not clip its rounded shape")
         }
         if let layer = glassCard.layer, drawsGradientLayer(layer) {

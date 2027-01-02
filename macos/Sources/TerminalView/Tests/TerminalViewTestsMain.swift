@@ -733,7 +733,7 @@ struct TerminalViewTestsMain {
             width: 2 * renderer.metrics.cellWidth,
             height: renderer.metrics.cellHeight
         )
-        let color = TerminalColor.rgb(r: 10, g: 20, b: 30)
+        let color = TerminalColor.rgb(r: 250, g: 180, b: 60)
         let frame = makeFrame(
             TerminalRow.blank(columns: 2),
             columns: 2,

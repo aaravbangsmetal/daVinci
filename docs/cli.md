@@ -191,7 +191,7 @@ davinci tab close 1a2b3c4d
 | `tab new` | Add a tab, with the options below. |
 | `tab close <id>` | The same as `davinci close --tab <id>`; `davinci undo` restores it. |
 | `tab select <id>` | Bring the tab and its window to the front. |
-| `tab rename <id> <name>` | Set the session name, and switch its window to that tab. The app takes one word of lowercase letters that no other session uses. |
+| `tab rename <id> <name>` | Set the session name, and switch its window to that tab. The app takes lowercase letters, optionally joined by single hyphens, and no other session uses that name. |
 | `tab move <id> <index>` | Move the tab to a position, counted from 0. `--window <id>` moves it to another window. |
 
 Commands that take a tab `<id>` accept `--pane <id>` instead, for the tab that
