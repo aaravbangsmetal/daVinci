@@ -118,6 +118,11 @@ enum FullScreenTitlebarChecks {
             return
         }
 
+        if let screen = window.screen, let display = displayBounds(for: screen) {
+            movePointer(to: CGPoint(x: display.midX, y: display.midY))
+            pump(0.3)
+        }
+
         // The system fades the detached title bar in and out rather than
         // changing its frame, so its CGWindow alpha is the hidden state.
         _ = wait(3, until: { titlebarAlpha(window) == 0 })
@@ -136,26 +141,31 @@ enum FullScreenTitlebarChecks {
             pump(0.1)
             movePointer(to: CGPoint(x: display.midX, y: display.minY + 40))
             pump(0.1)
-            movePointer(to: CGPoint(x: display.midX, y: display.minY + 5))
+            let target = CGPoint(x: display.midX, y: display.minY + 5)
+            movePointer(to: target)
             let revealed = wait(5, until: { (titlebarAlpha(window) ?? 0) >= 0.99 })
-            check("fullscreen: a pointer at the top edge reveals the window buttons", revealed)
-            check("fullscreen: the window stays key while the buttons show", window.isKeyWindow)
+            if !revealed, let reason = interference(window, pointer: target) {
+                print("skip: fullscreen: pointer reveal not tested, \(reason)")
+            } else {
+                check("fullscreen: a pointer at the top edge reveals the window buttons", revealed)
+                check("fullscreen: the window stays key while the buttons show", window.isKeyWindow)
 
-            let shownFrame = card.map { $0.convert($0.bounds, to: workspace) }
-            let shownHeader = card?.headerFrame.height
-            check(
-                "fullscreen: the pane layout does not move when the buttons show",
-                restFrame != nil && restFrame == shownFrame && restHeader == shownHeader
-            )
-            if revealed, let restFrame, let shownFrame, restFrame != shownFrame {
-                print("fullscreen: card moved from \(restFrame) to \(shownFrame)")
+                let shownFrame = card.map { $0.convert($0.bounds, to: workspace) }
+                let shownHeader = card?.headerFrame.height
+                check(
+                    "fullscreen: the pane layout does not move when the buttons show",
+                    restFrame != nil && restFrame == shownFrame && restHeader == shownHeader
+                )
+                if revealed, let restFrame, let shownFrame, restFrame != shownFrame {
+                    print("fullscreen: card moved from \(restFrame) to \(shownFrame)")
+                }
+
+                movePointer(to: CGPoint(x: display.midX, y: display.midY))
+                pump(0.1)
+                movePointer(to: CGPoint(x: display.midX, y: display.midY + 1))
+                let hidden = wait(5, until: { titlebarAlpha(window) == 0 })
+                check("fullscreen: the window buttons hide after the pointer leaves", hidden)
             }
-
-            movePointer(to: CGPoint(x: display.midX, y: display.midY))
-            pump(0.1)
-            movePointer(to: CGPoint(x: display.midX, y: display.midY + 1))
-            let hidden = wait(5, until: { titlebarAlpha(window) == 0 })
-            check("fullscreen: the window buttons hide after the pointer leaves", hidden)
         } else {
             check("fullscreen: the window has a display to reveal on", false)
         }
@@ -166,6 +176,18 @@ enum FullScreenTitlebarChecks {
         window.orderOut(nil)
         window.close()
         NSApp.setActivationPolicy(previousPolicy)
+    }
+
+    private static func interference(_ window: NSWindow, pointer target: CGPoint) -> String? {
+        if !NSApp.isActive { return "the test app is not the active app" }
+        if !window.isKeyWindow { return "the test window is not key" }
+        guard let location = CGEvent(source: nil)?.location else {
+            return "the pointer location is unavailable"
+        }
+        if abs(location.x - target.x) > 2 || abs(location.y - target.y) > 2 {
+            return "the pointer is not at the top edge (moved by someone, or events are blocked)"
+        }
+        return nil
     }
 
     /// The alpha WindowServer composites for the detached full-screen title
