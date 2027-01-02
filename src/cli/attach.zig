@@ -91,8 +91,12 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
     defer render_state.deinit();
     var renderer = screen.Renderer.init(allocator);
     defer renderer.deinit();
-    var encoded = std.ArrayList(u8).empty;
-    defer encoded.deinit(allocator);
+    // Rendering writes ANSI sequences for the outer terminal; input is sent
+    // to the daemon's PTY. The two byte streams must never share a buffer.
+    var screen_bytes = std.ArrayList(u8).empty;
+    defer screen_bytes.deinit(allocator);
+    var input_bytes = std.ArrayList(u8).empty;
+    defer input_bytes.deinit(allocator);
 
     var input_pending = false;
     var dirty = true;
@@ -113,12 +117,12 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
             .attach_failed => return .{ .reason = .daemon_lost, .code = exit_not_found },
             .disconnected, .closed => {
                 if (connection.mirror() != null) {
-                    draw(allocator, &connection, render_state, &renderer, &encoded, options.output_fd) catch {};
+                    draw(allocator, &connection, render_state, &renderer, &screen_bytes, options.output_fd) catch {};
                 }
                 return .{ .reason = .daemon_lost, .code = exit_error };
             },
             .exited => {
-                draw(allocator, &connection, render_state, &renderer, &encoded, options.output_fd) catch {};
+                draw(allocator, &connection, render_state, &renderer, &screen_bytes, options.output_fd) catch {};
                 return .{ .reason = .exited, .code = exit_ok };
             },
             .attached, .mirror_ready, .gap => dirty = true,
@@ -126,7 +130,7 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
         };
 
         if (dirty and connection.mirror() != null) {
-            draw(allocator, &connection, render_state, &renderer, &encoded, options.output_fd) catch
+            draw(allocator, &connection, render_state, &renderer, &screen_bytes, options.output_fd) catch
                 return .{ .reason = .daemon_lost, .code = exit_error };
             dirty = false;
         }
@@ -162,12 +166,12 @@ pub fn runInner(allocator: std.mem.Allocator, transport: client.transport.Transp
                     var buffer: [4096]u8 = undefined;
                     const length = std.posix.read(options.input_fd, &buffer) catch 0;
                     if (length == 0) return .{ .reason = .detached, .code = exit_ok };
-                    const translated = chord.feed(&input_pending, buffer[0..length], &encoded, allocator) catch
+                    input_bytes.clearRetainingCapacity();
+                    const translated = chord.feed(&input_pending, buffer[0..length], &input_bytes, allocator) catch
                         return .{ .reason = .daemon_lost, .code = exit_error };
                     if (translated.detach) return .{ .reason = .detached, .code = exit_ok };
-                    if (encoded.items.len != 0) {
-                        connection.sendInput(encoded.items) catch {};
-                        encoded.clearRetainingCapacity();
+                    if (input_bytes.items.len != 0) {
+                        connection.sendInput(input_bytes.items) catch {};
                     }
                 },
                 .read => {
