@@ -27,7 +27,7 @@ enum McpChecks {
             "app.sync", "pane.focus", "pane.resize", "pane.zoom", "pane.equalize",
             "pane.swap", "pane.move", "session.select", "session.rename", "tab.close",
             "window.new", "window.select", "window.close", "window.rename",
-            "machine.list", "machine.add", "machine.remove", "machine.connect",
+            "machine.list", "machine.cloud_list", "machine.add", "machine.remove", "machine.connect",
             "machine.disconnect", "machine.open",
         ]
         check(

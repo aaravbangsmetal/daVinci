@@ -6,6 +6,7 @@ enum AgentMachineHandlers {
     @MainActor
     static func register(into router: AgentRouter) {
         router.register(MachineListHandler())
+        router.register(CloudMachineListHandler())
         router.register(MachineAddHandler())
         router.register(MachineRemoveHandler())
         router.register(MachineConnectHandler())
@@ -78,6 +79,31 @@ enum AgentMachineAccess {
             "machines": .array(controller.machinesInOrder.map(machineJSON)),
         ])
     }
+
+    static func cloudCatalogJSON(_ instances: [CloudInstance]) -> JSONValue {
+        var cloudValues: [JSONValue] = []
+        for instance in instances {
+            var object: [String: JSONValue] = [
+                "provider": .string(instance.provider.rawValue),
+                "id": .string(instance.id),
+                "name": .string(instance.name),
+            ]
+            if let address = instance.address { object["address"] = .string(address) }
+            if let zone = instance.zone { object["zone"] = .string(zone) }
+            if let status = instance.status { object["status"] = .string(status) }
+            cloudValues.append(.object(object))
+        }
+        let providers = CloudMachineCatalog.discover().map { cli in
+            JSONValue.object([
+                "provider": .string(cli.provider.rawValue),
+                "executable": .string(cli.executableURL.path),
+            ])
+        }
+        return .object([
+            "instances": .array(cloudValues),
+            "providers": .array(providers),
+        ])
+    }
 }
 
 @MainActor
@@ -117,6 +143,20 @@ private struct MachineListHandler: AgentHandler {
 }
 
 @MainActor
+private struct CloudMachineListHandler: AgentHandler {
+    let method = "machine.cloud_list"
+    let effect: AgentEffect = .read
+
+    func handle(_ params: JSONValue, _ context: AgentCallContext) async throws -> JSONValue {
+        _ = try AgentPaneTabAccess.object(params)
+        let instances = await Task.detached(priority: .utility) {
+            CloudMachineCatalog.list()
+        }.value
+        return AgentMachineAccess.cloudCatalogJSON(instances)
+    }
+}
+
+@MainActor
 private struct MachineAddHandler: AgentHandler {
     let method = "machine.add"
     let effect: AgentEffect = .change
@@ -124,7 +164,28 @@ private struct MachineAddHandler: AgentHandler {
     func handle(_ params: JSONValue, _ context: AgentCallContext) async throws -> JSONValue {
         let object = try AgentPaneTabAccess.object(params)
         var machine: SavedMachine?
-        if object["host"] != nil {
+        if let providerName = object["provider"]?.stringValue,
+           let provider = CloudProvider(rawValue: providerName),
+           let instanceID = object["instance_id"]?.stringValue ?? object["id"]?.stringValue
+        {
+            let instance = await Task.detached(priority: .utility) {
+                let providers = CloudMachineCatalog.discover().filter { $0.provider == provider }
+                return CloudMachineCatalog.list(providers: providers).first(where: {
+                    $0.provider == provider && $0.id == instanceID
+                })
+            }.value
+            guard let address = instance?.address else {
+                throw AgentError(
+                    code: "not_found",
+                    message: "the cloud instance was not found or has no public address"
+                )
+            }
+            let user = object["user"]?.stringValue ?? ""
+            let port = object["port"]?.stringValue ?? ""
+            let identity = object["identity"]?.stringValue ?? ""
+            machine = SavedMachine.make(address: address, user: user, port: port,
+                                        identityFile: identity)
+        } else if object["host"] != nil {
             guard let raw = object["host"]?.stringValue,
                   let parsed = QuickConnectPanel.machine(fromDestination: raw)
             else {
