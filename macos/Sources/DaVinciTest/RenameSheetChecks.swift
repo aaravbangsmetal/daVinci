@@ -204,6 +204,32 @@ enum RenameSheetChecks {
         return window
     }
 
+    // A background launch can deliver the field editor after present returns.
+    // Observe the panel's own focus request without selecting text for it.
+    private static func waitForPanelEditor(_ panel: RenameSessionPanel) -> Bool {
+        guard let window = panel.window else {
+            print("rename focus: presentation did not create a panel window")
+            return false
+        }
+        if !window.isKeyWindow { window.makeKey() }
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        while true {
+            let editor = panel.fieldForChecks.currentEditor()
+            let focused = editor.map { window.firstResponder === $0 } ?? false
+            if window.isVisible && focused { return true }
+
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                print(
+                    "rename focus: timed out (visible \(window.isVisible), key \(window.isKeyWindow), "
+                        + "editor \(editor != nil), focused \(focused), active \(NSApp.isActive))"
+                )
+                return false
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(min(0.01, remaining)))
+        }
+    }
+
     private static func panelChecks(_ check: (String, Bool) -> Void) {
         let parent = panelParent()
         var confirmed: [String] = []
@@ -212,6 +238,7 @@ enum RenameSheetChecks {
             return nil
         }
         panel.present(from: parent)
+        check("rename panel: the field editor receives focus after presentation", waitForPanelEditor(panel))
         let prompt = panel.window
         defer {
             panel.dismiss()
@@ -335,6 +362,7 @@ enum RenameSheetChecks {
             return name == "taken" ? "That name is already in use." : nil
         }
         panel.present(from: parent)
+        check("rename refusal: the field editor receives focus", waitForPanelEditor(panel))
         let prompt = panel.window
         defer {
             panel.dismiss()
