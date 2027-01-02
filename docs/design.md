@@ -2090,11 +2090,13 @@ groups New Session, Command Palette and Split Right. Sessions start below
 the title bar with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
-trailing edge. The footer groups the current machine with Filter Hosts
+trailing edge. Session disclosures and Split Right sit at the trailing
+edge. The footer groups the current machine with Filter Hosts
 and Add Remote Host. The machine button folds the session list and
 exposes connection details in its tooltip and accessibility value.
 Saved hosts stay listed in the sidebar below the sessions, with a
-warning symbol and tooltip when an SSH connection fails.
+trailing disclosure that reveals their connection status and a warning
+symbol and tooltip when an SSH connection fails.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves

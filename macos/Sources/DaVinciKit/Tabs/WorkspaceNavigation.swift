@@ -152,6 +152,7 @@ private struct NavigationControls: View {
     @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
     @State private var collapsed = false
+    @State private var expandedHosts = Set<MachineHost>()
 
     private var sidebar: some View {
         VStack(spacing: 0) {
@@ -194,8 +195,18 @@ private struct NavigationControls: View {
                                 .padding(.top, DesignTokens.Space.l)
                         }
                         ForEach(hosts, id: \.self) { host in
-                            hostButton(host)
-                                .padding(.top, DesignTokens.Space.l)
+                            HostRow(
+                                host: host,
+                                status: state.connections[host],
+                                expanded: expandedHosts.contains(host),
+                                connect: { send(.connect(host)) },
+                                toggle: { toggleHost(host) }
+                            )
+                            .padding(.top, DesignTokens.Space.l)
+                            if expandedHosts.contains(host) {
+                                hostDetail(host)
+                                    .padding(.top, DesignTokens.Space.xs)
+                            }
                         }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
@@ -329,31 +340,23 @@ private struct NavigationControls: View {
         .modifier(NavigationHover())
     }
 
-    private func hostButton(_ host: MachineHost) -> some View {
-        let status = state.connections[host]
-        let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
-        let detail = status?.label ?? "Offline"
-        return Button { send(.connect(host)) } label: {
-            HStack(spacing: DesignTokens.Space.m) {
-                Image(systemName: failed ? "exclamationmark.circle" : "globe")
-                    .font(Font(DesignTokens.Font.body))
-                    .foregroundStyle(failed ? Color.orange : Color.secondary)
-                    .frame(width: DesignTokens.Height.paneControl)
-                Text(verbatim: host.rawValue)
-                    .font(Font(DesignTokens.Font.callout))
-                    .fontWeight(.regular)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                if status?.isReconnecting == true { ProgressView().controlSize(.small) }
-            }
-            .padding(.horizontal, DesignTokens.Settings.selectionInset)
-            .frame(height: DesignTokens.Height.settingsRow)
-            .contentShape(Rectangle())
-            .modifier(NavigationHover())
+    private func hostDetail(_ host: MachineHost) -> some View {
+        let detail = state.connections[host]?.label ?? "Offline"
+        return Text(verbatim: detail)
+            .font(Font(DesignTokens.Font.caption1))
+            .foregroundStyle(.secondary)
+            .padding(.leading, DesignTokens.Settings.selectionInset
+                + DesignTokens.Height.paneControl + DesignTokens.Space.m)
+            .padding(.trailing, DesignTokens.Settings.selectionInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toggleHost(_ host: MachineHost) {
+        if expandedHosts.contains(host) {
+            expandedHosts.remove(host)
+        } else {
+            expandedHosts.insert(host)
         }
-        .accessibilityValue(detail)
-        .help(host.rawValue + " · " + detail + (failed ? " · Retry SSH Connection" : ""))
     }
 
     private func row(_ title: String, symbol: String?) -> some View {
@@ -483,14 +486,6 @@ private struct SessionHeader: View {
     @State private var hovered = false
     var body: some View {
         HStack(spacing: DesignTokens.Space.xs) {
-            Button { collapsed.toggle() } label: {
-                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
-                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
-                    .contentShape(Circle())
-                    .modifier(NavigationHover(muted: true))
-            }
-            .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
             Button(action: select) {
                 Text(verbatim: title)
                     .font(Font(DesignTokens.Font.caption1))
@@ -510,10 +505,78 @@ private struct SessionHeader: View {
             .help("Split Right")
             .opacity(hovered ? 1 : 0)
             .allowsHitTesting(hovered)
+            Button { collapsed.toggle() } label: {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
+                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
+                    .contentShape(Circle())
+                    .modifier(NavigationHover(muted: true))
+            }
+            .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
+            .opacity(hovered || collapsed ? 1 : 0)
+            .allowsHitTesting(hovered || collapsed)
         }
+        .padding(.leading, DesignTokens.Settings.selectionInset)
         .padding(.trailing, DesignTokens.Space.xs)
         .frame(height: DesignTokens.Height.settingsRow)
         .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+    }
+}
+
+/// One saved SSH machine: the row connects, and the trailing disclosure opens
+/// its connection status underneath. The chevron sits at the same edge as the
+/// session disclosures.
+private struct HostRow: View {
+    let host: MachineHost
+    let status: MachineConnectionState?
+    let expanded: Bool
+    let connect: () -> Void
+    let toggle: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let failed = status.map { !$0.acceptsInput && !$0.isReconnecting } ?? false
+        let detail = status?.label ?? "Offline"
+        HStack(spacing: 0) {
+            Button(action: connect) {
+                HStack(spacing: DesignTokens.Space.m) {
+                    Image(systemName: failed ? "exclamationmark.circle" : "globe")
+                        .font(Font(DesignTokens.Font.body))
+                        .foregroundStyle(failed ? Color.orange : Color.secondary)
+                        .frame(width: DesignTokens.Height.paneControl)
+                    Text(verbatim: host.rawValue)
+                        .font(Font(DesignTokens.Font.callout))
+                        .fontWeight(.regular)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if status?.isReconnecting == true {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .frame(height: DesignTokens.Height.settingsRow)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(detail)
+            .accessibilityAction(named: expanded ? "Collapse Machine" : "Expand Machine", toggle)
+            .help(host.rawValue + " · " + detail + (failed ? " · Retry SSH Connection" : ""))
+            Button(action: toggle) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
+                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel((expanded ? "Collapse " : "Expand ") + host.rawValue)
+            .padding(.trailing, DesignTokens.Space.xs)
+        }
+        .padding(.leading, DesignTokens.Settings.selectionInset)
+        .frame(height: DesignTokens.Height.settingsRow)
+        .contentShape(Rectangle())
+        .background(hovered ? Color(nsColor: DesignTokens.Fill.hover) : .clear, in: Capsule())
         .onHover { hovered = $0 }
     }
 }
