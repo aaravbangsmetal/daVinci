@@ -54,8 +54,9 @@ firewall setting is never the cause.
 
 ## Attach
 
-- Detach with **Control-\** then **d**. If another multiplexer is running in the
-  same terminal, its own prefix may consume the chord; use one layer at a time.
+- Detach with **Control** + **backslash** then **d**. If another multiplexer is
+  running in the same terminal, its own prefix may consume the chord; use one
+  layer at a time.
 - The attach view draws the daemon's mirror, not the program's raw bytes, so a
   program query is answered once. If the screen looks wrong, detach and attach
   again to request a fresh snapshot.

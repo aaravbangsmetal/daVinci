@@ -130,10 +130,10 @@ Attach the current terminal to a pane and draw its live screen.
 davinci attach 1a2b3c4d
 ```
 
-Detach with **Control-\** followed by **d**. The chord is handled locally and
-is not sent to the program. The CLI mirrors the daemon's terminal state and
-draws screens as diffs; it never forwards program bytes to the outer terminal,
-so terminal queries are answered once, by the daemon.
+Detach with **Control** + **backslash** followed by **d**. The chord is handled
+locally and is not sent to the program. The CLI mirrors the daemon's terminal
+state and draws screens as diffs; it never forwards program bytes to the outer
+terminal, so terminal queries are answered once, by the daemon.
 
 The view that last sent a key, click or paste sets the pane size. Focus alone
 does not. If another view is active, this one letterboxes.
