@@ -175,8 +175,10 @@ fn waitFor(socket: c.fd_t, events: i16, deadline: i64) ?c.E {
     var pollfds = [_]c.pollfd{.{ .fd = socket, .events = events, .revents = 0 }};
     while (true) {
         const now = monotonicMs() orelse return pty.lastErrno();
-        if (now >= deadline) return .TIMEDOUT;
-        const rc = c.poll(&pollfds, 1, @intCast(deadline - now));
+        // Look at the socket even when the deadline has passed. A busy machine
+        // can delay this process after the launcher has already answered, and
+        // the clock alone would then fail a launch that succeeded.
+        const rc = c.poll(&pollfds, 1, @intCast(@max(deadline - now, 0)));
         if (rc > 0) return null;
         if (rc == 0) return .TIMEDOUT;
         const errno = pty.lastErrno();
@@ -188,4 +190,22 @@ fn monotonicMs() ?i64 {
     var now: c.timespec = undefined;
     if (c.clock_gettime(.MONOTONIC, &now) != 0) return null;
     return now.sec * 1000 + @divTrunc(now.nsec, 1_000_000);
+}
+
+test "launch deadline: an answer already waiting is read after the deadline" {
+    var sockets: [2]c.fd_t = undefined;
+    try std.testing.expectEqual(0, c.socketpair(c.AF.LOCAL, c.SOCK.STREAM, 0, &sockets));
+    defer _ = c.close(sockets[0]);
+    const expired = monotonicMs().? - 1;
+
+    // Nothing to read yet: an expired deadline still times out at once.
+    try std.testing.expectEqual(c.E.TIMEDOUT, waitFor(sockets[0], c.POLL.IN, expired).?);
+
+    // A report, then the close-on-exec end of file, are both still delivered.
+    try std.testing.expectEqual(1, c.write(sockets[1], "r", 1));
+    try std.testing.expectEqual(null, waitFor(sockets[0], c.POLL.IN, expired));
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(1, c.read(sockets[0], &byte, 1));
+    _ = c.close(sockets[1]);
+    try std.testing.expectEqual(null, waitFor(sockets[0], c.POLL.IN, expired));
 }
