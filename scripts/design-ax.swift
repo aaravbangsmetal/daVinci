@@ -1082,7 +1082,7 @@ func checkSessionsMenu(
         }
         pressKey(53)
         _ = waitFor({
-            firstElement(withIdentifier: "quick-connect.field", in: application) == nil
+            quickConnectElement("quick-connect.field", in: application) == nil
         }, seconds: 2)
     } else {
         report.fail("sessions.addHost", "the menu has no Add Remote Host… item")
@@ -1117,14 +1117,26 @@ func pressKey(_ keyCode: CGKeyCode) {
     usleep(200_000)
 }
 
+func quickConnectElement(
+    _ wanted: String,
+    in application: AXUIElement
+) -> AXUIElement? {
+    for window in allWindows(application) {
+        if let element = firstElement(withIdentifier: wanted, in: window) {
+            return element
+        }
+    }
+    return nil
+}
+
 func waitForElement(
     _ wanted: String,
-    in root: AXUIElement,
+    in application: AXUIElement,
     seconds: Double
 ) -> AXUIElement? {
     var found: AXUIElement?
     _ = waitFor({
-        found = firstElement(withIdentifier: wanted, in: root)
+        found = quickConnectElement(wanted, in: application)
         return found != nil
     }, seconds: seconds)
     return found
@@ -1139,10 +1151,14 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
     }
     // Open the menu so its items can dispatch, then press the item.
     _ = AXUIElementPerformAction(file, kAXPressAction as CFString)
-    usleep(300_000)
-    guard let add = menuItems(of: file).first(where: {
-        title($0).hasPrefix("Add Remote Host")
-    }) else {
+    var add: AXUIElement?
+    let menuOpened = waitFor({
+        add = menuItems(of: file).first(where: {
+            title($0).hasPrefix("Add Remote Host")
+        })
+        return add != nil
+    }, seconds: 2)
+    guard menuOpened, let add else {
         pressKey(53)
         report.fail("quick.connect.open", "missing Add Remote Host… in the File menu")
         return
@@ -1193,7 +1209,7 @@ func checkQuickConnect(_ report: inout Report, application: AXUIElement) {
 
     pressKey(53)
     let dismissed = waitFor({
-        firstElement(withIdentifier: "quick-connect.field", in: application) == nil
+        quickConnectElement("quick-connect.field", in: application) == nil
     }, seconds: 3)
     if dismissed {
         report.pass("quick.connect.dismiss")
