@@ -11,6 +11,7 @@ comptime {
 }
 
 const min_macos: std.SemanticVersion = .{ .major = 14, .minor = 0, .patch = 0 };
+const min_ios: std.SemanticVersion = .{ .major = 17, .minor = 0, .patch = 0 };
 
 const Version = struct {
     version: []const u8,
@@ -52,14 +53,14 @@ pub fn build(b: *std.Build) void {
 
     // The engine's C API is private to `terminal`.
     const engine = b.dependency("ghostty_vt", .{});
-    const macos_slice = "macos-arm64_x86_64";
-    const engine_archive = engine.path(macos_slice ++ "/libghostty-vt.a");
+    const slice = engineSlice(target.result);
+    const engine_archive = engine.path(b.pathJoin(&.{ slice.dir, slice.archive }));
     const engine_c = b.addTranslateC(.{
         .root_source_file = b.path("src/terminal/engine.h"),
         .target = target,
         .optimize = optimize,
     });
-    engine_c.addIncludePath(engine.path(macos_slice ++ "/Headers"));
+    engine_c.addIncludePath(engine.path(b.pathJoin(&.{ slice.dir, "Headers" })));
     terminal.addImport("engine_c", engine_c.createModule());
     terminal.addObjectFile(engine_archive);
 
@@ -91,6 +92,33 @@ pub fn build(b: *std.Build) void {
     });
     // The C ABI header is the contract the Swift app includes.
     client.addIncludePath(b.path("include"));
+
+    // libdavinci_client.a, linked by the app through a C target (P0.3).
+    const client_lib = b.addLibrary(.{
+        .name = "davinci_client",
+        .linkage = .static,
+        .root_module = client,
+    });
+    // Zig leaves dependent archives out of static libraries. Flatten the
+    // selected engine slice into the installed C client archive for the app.
+    const client_archive = b.addSystemCommand(&.{
+        "xcrun",                                                                               "libtool", "-static", "-arch_only",
+        if (target.result.cpu.arch == .aarch64) "arm64" else @tagName(target.result.cpu.arch), "-o",
+    });
+    const bundled_client = client_archive.addOutputFileArg("libdavinci_client.a");
+    client_archive.addFileArg(client_lib.getEmittedBin());
+    client_archive.addFileArg(engine_archive);
+    b.getInstallStep().dependOn(&b.addInstallLibFile(bundled_client, "libdavinci_client.a").step);
+
+    const test_step = b.step("test", "Run unit tests for every module");
+    const client_test = b.addTest(.{ .name = "client", .root_module = client });
+    test_step.dependOn(&b.addRunArtifact(client_test).step);
+    // scripts/ios-client-test runs this binary in the simulator.
+    const client_test_install = b.addInstallArtifact(client_test, .{ .dest_sub_path = "client-test" });
+    b.step("client-test-bin", "Install the client unit tests as zig-out/bin/client-test").dependOn(&client_test_install.step);
+
+    // iOS builds only the client core; the daemon and CLI are macOS-only.
+    if (target.result.os.tag == .ios) return;
 
     // The architecture lists cli → protocol. cli also gets client because
     // `davinci attach` (P6.4) renders through the client's mirror terminal
@@ -126,24 +154,8 @@ pub fn build(b: *std.Build) void {
 
     const davincid = b.addExecutable(.{ .name = "davincid", .root_module = davincid_main });
     const davinci = b.addExecutable(.{ .name = "davinci", .root_module = davinci_main });
-    // libdavinci_client.a, linked by the app through a C target (P0.3).
-    const client_lib = b.addLibrary(.{
-        .name = "davinci_client",
-        .linkage = .static,
-        .root_module = client,
-    });
     b.installArtifact(davincid);
     b.installArtifact(davinci);
-    // Zig leaves dependent archives out of static libraries. Flatten the
-    // selected engine slice into the installed C client archive for AppKit.
-    const client_archive = b.addSystemCommand(&.{
-        "xcrun",                                                                               "libtool", "-static", "-arch_only",
-        if (target.result.cpu.arch == .aarch64) "arm64" else @tagName(target.result.cpu.arch), "-o",
-    });
-    const bundled_client = client_archive.addOutputFileArg("libdavinci_client.a");
-    client_archive.addFileArg(client_lib.getEmittedBin());
-    client_archive.addFileArg(engine_archive);
-    b.getInstallStep().dependOn(&b.addInstallLibFile(bundled_client, "libdavinci_client.a").step);
 
     // PTY tests exercise the real launcher entry point. Keep its build
     // output path on the test module to avoid a dependency cycle.
@@ -157,7 +169,6 @@ pub fn build(b: *std.Build) void {
     pty_test_options.addOptionPath("launcher_path", davincid.getEmittedBin());
     pty_test.addOptions("pty_test_options", pty_test_options);
 
-    const test_step = b.step("test", "Run unit tests for every module");
     const tested = [_]struct { []const u8, *std.Build.Module }{
         .{ "pty", pty_test },
         .{ "model", model },
@@ -165,7 +176,6 @@ pub fn build(b: *std.Build) void {
         .{ "terminal", terminal },
         .{ "protocol", protocol },
         .{ "daemon", daemon },
-        .{ "client", client },
         .{ "cli", cli },
         .{ "davincid-main", davincid_main },
         .{ "davinci-main", davinci_main },
@@ -289,25 +299,56 @@ fn addLeaf(
     });
 }
 
-/// macOS only, never older than 14. A target given without a version
-/// (`-Dtarget=x86_64-macos`) gets 14.0 rather than Zig's older default.
+/// macOS 14 or later, or the client core alone for iOS 17 or later on arm64
+/// devices and simulators. A target given without a version
+/// (`-Dtarget=x86_64-macos`) gets the minimum rather than Zig's older default.
 fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
     var query = b.standardTargetOptionsQueryOnly(.{
         .default_target = .{ .os_tag = .macos },
     });
     const os_tag = query.os_tag orelse builtin.os.tag;
-    if (os_tag != .macos) {
-        std.debug.print("error: daVinci only targets macOS; got -Dtarget os {t}\n", .{os_tag});
-        std.process.exit(1);
-    }
+    const os_name: []const u8, const minimum: std.SemanticVersion = switch (os_tag) {
+        .macos => .{ "macOS", min_macos },
+        .ios => ios: {
+            const arch = query.cpu_arch orelse builtin.cpu.arch;
+            const abi = query.abi orelse .none;
+            // The engine ships arm64 slices only.
+            if (arch != .aarch64 or (abi != .none and abi != .simulator)) {
+                std.debug.print("error: iOS targets are aarch64-ios and aarch64-ios-simulator; got -Dtarget {t}-ios-{t}\n", .{ arch, abi });
+                std.process.exit(1);
+            }
+            break :ios .{ "iOS", min_ios };
+        },
+        else => {
+            std.debug.print("error: daVinci only targets macOS, and iOS for the client core; got -Dtarget os {t}\n", .{os_tag});
+            std.process.exit(1);
+        },
+    };
     if (query.os_version_min) |requested| switch (requested) {
-        .semver => |v| if (v.order(min_macos) == .lt) {
-            std.debug.print("error: minimum macOS is 14.0\n", .{});
+        .semver => |v| if (v.order(minimum) == .lt) {
+            std.debug.print("error: minimum {s} is {d}.{d}\n", .{ os_name, minimum.major, minimum.minor });
             std.process.exit(1);
         },
         else => {},
     } else {
-        query.os_version_min = .{ .semver = min_macos };
+        query.os_version_min = .{ .semver = minimum };
     }
     return b.resolveTargetQuery(query);
+}
+
+const EngineSlice = struct {
+    dir: []const u8,
+    archive: []const u8,
+};
+
+/// The libghostty-vt xcframework slice for a target accepted by `resolveTarget`.
+fn engineSlice(target: std.Target) EngineSlice {
+    return switch (target.os.tag) {
+        .macos => .{ .dir = "macos-arm64_x86_64", .archive = "libghostty-vt.a" },
+        .ios => switch (target.abi) {
+            .simulator => .{ .dir = "ios-arm64-simulator", .archive = "libghostty-vt-fat.a" },
+            else => .{ .dir = "ios-arm64", .archive = "libghostty-vt-fat.a" },
+        },
+        else => unreachable,
+    };
 }

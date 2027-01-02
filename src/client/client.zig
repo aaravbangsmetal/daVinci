@@ -11,6 +11,7 @@ const control_mod = @import("control.zig");
 const attach_mod = @import("attach.zig");
 const connection_mod = @import("connection.zig");
 const transport_mod = @import("transport.zig");
+const platform = @import("platform.zig");
 const ssh = @import("ssh.zig");
 const Mutex = @import("mutex.zig").Mutex;
 
@@ -242,6 +243,7 @@ pub const Client = struct {
         if (self.connection != null) return error.AlreadyConnected;
         if (options.destination.len == 0) return error.InvalidArgument;
         ssh.validate(options) catch return error.InvalidArgument;
+        if (!platform.has_ssh_process) return error.Unavailable;
 
         const destination = try self.allocator.dupeSentinel(u8, options.destination, 0);
         const context = self.allocator.create(RemoteContext) catch |err| {
