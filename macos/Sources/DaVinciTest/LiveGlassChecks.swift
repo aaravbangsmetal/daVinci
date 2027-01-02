@@ -114,6 +114,7 @@ enum LiveGlassChecks {
     static func runWorker(arguments: [String]) -> Int {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
         guard let flag = arguments.firstIndex(of: "--live-glass-worker"),
               arguments.indices.contains(flag + 2)
         else { return 1 }
@@ -973,17 +974,10 @@ enum LiveGlassChecks {
             }
             return nil
         }
-        NSApp.deactivate()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        if window.isKeyWindow || window.isMainWindow {
-            let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
-            _ = finder?.activate(options: [.activateAllWindows])
-            RunLoop.main.run(until: Date().addingTimeInterval(1.2))
-        }
         var stealerWindow: KeyStealerWindow?
         if window.isKeyWindow || window.isMainWindow {
             guard let stealer = makeKeyStealer() else {
-                return .skipped("the workspace window could not resign key and main status")
+                return .skipped("the workspace window could not create a same-app key stealer")
             }
             stealerWindow = stealer
             stealer.orderFrontRegardless()
