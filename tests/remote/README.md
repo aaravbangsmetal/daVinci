@@ -51,3 +51,22 @@ then reconnects and requires READY with the expected screen. Input queued on a
 dead connection is reported incomplete and must not appear on the next one.
 The run is seeded, so a failure reproduces. The manual two-Mac guest-account
 run is in [`docs/remote.md`](../../docs/remote.md#proof).
+
+## Live bridge disconnect
+
+```sh
+tests/remote/reconnect
+```
+
+This starts a private daemon and real terminal pane on one Mac. The client uses
+its usual remote subprocess and pipe handling, with a test shim that runs
+`davincid bridge` locally in place of SSH. The test stops that bridge, keeps
+its replacement waiting and confirms that a second viewer can still use the
+pane. The original client then reconnects through the replacement bridge. Its
+existing pane handle must show the output generated during the outage, accept
+new input once and omit the input queued while disconnected.
+
+The existing seeded client test covers interruptions at arbitrary frame
+boundaries. This run covers one complete bridge outage against live processes.
+The two-Mac SSH, sleep and network-change check is still in
+[the manual proof procedure](../../docs/remote.md#proof).
