@@ -650,6 +650,31 @@ enum TerminalPaneChecks {
         check("pane: C frame converts to renderer text", text == "hello")
         check("pane: C frame carries the cursor", converted.cursor?.column == 4)
 
+        for (mode, sgr, reports) in [
+            (UInt32(0), false, false),
+            (UInt32(1), false, true),
+            (UInt32(2), false, true),
+            (UInt32(3), false, true),
+            (UInt32(4), false, true),
+            (UInt32(0), true, true),
+        ] {
+            frame.mouse_tracking_mode = mode
+            frame.mouse_sgr_enabled = sgr ? 1 : 0
+            let mouseFrame = TerminalFrame.from(davinciFrame: &frame)
+            check(
+                "pane: frame mouse mode \(mode)/SGR \(sgr) controls reporting",
+                mouseFrame.mouseTrackingMode == mode
+                    && mouseFrame.mouseSGREnabled == sgr
+                    && mouseFrame.mouseReportingEnabled == reports
+            )
+            let pointerView = TerminalView(frame: .zero)
+            pointerView.mouseReportingEnabled = mouseFrame.mouseReportingEnabled
+            check(
+                "pane: frame mouse mode \(mode)/SGR \(sgr) updates pointer",
+                pointerView.cursorRegions().first?.cursor == (reports ? .arrow : .iBeam)
+            )
+        }
+
         let renderer = CoreTextTerminalRenderer()
         let plan = renderer.plan(converted, in: CGRect(x: 0, y: 0, width: 120, height: 24))
         check("pane: converted frame draws the prompt row", plan.textRows.first?.hasPrefix("hello") == true)

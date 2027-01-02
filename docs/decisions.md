@@ -2752,3 +2752,15 @@ built. If it is added later:
 - **Generation.** `scripts/gen-app-icon` draws the mark with Core Graphics into the committed Icon Composer document, compiles `brand/Assets.car` and `brand/AppIcon.icns` with `actool`, writes the 1024 master, and writes the site favicon. Xcode 26 or later is needed only to regenerate.
 - **Where.** Every release and development bundle, so the Dock, About, first run, Settings and the site favicon show the new icon. `brand/daVinci-logo.svg` stays the source for the site wordmark and product illustration.
 - **Revisit when.** The owner supplies new icon artwork or a release rename changes the brand mark.
+
+## D107 — Mouse modes travel with each client frame
+
+**Proposed for contract review.**
+- Append `mouse_tracking_mode` and `mouse_sgr_enabled` as `uint32_t` fields at byte offsets 160 and 164 in `davinci_frame`. The existing 160-byte prefix is unchanged, the full frame is 168 bytes, and `DAVINCI_CLIENT_ABI_VERSION` stays 1. Existing consumers can ignore the tail; new consumers check `frame->size` before reading it.
+- Tracking reports the most capable active mode: 0 none, 1 X10 (DECSET 9), 2 normal (1000), 3 button (1002), or 4 any (1003). SGR 1006 is a separate 0/1 value.
+- The client samples both values from its terminal mirror while holding the same lock used to acquire the immutable render frame. The pane derives its mouse and pointer state from that frame, not from stale local controller state. Per issue #339, either a tracking mode or SGR 1006 selects the arrow pointer.
+- Terminal output is untrusted and interpreted only by libghostty-vt. The mirror reports state; only the daemon encodes mouse input or performs terminal side effects. This changes no socket messages, retries, or ordering rules.
+
+**Reason.** The pane needs mode state from the mirror that follows terminal output, including mode changes when screen content is otherwise unchanged.
+
+**Revisit** if the client ABI versioning policy changes or pointer behavior is revised.

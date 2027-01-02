@@ -10,7 +10,12 @@ extension TerminalFrame {
         let columns = Int(value.cols)
         let rows = Int(value.row_count)
         guard columns > 0, rows > 0, value.cells != nil else {
-            return TerminalFrame(columns: max(0, columns), rows: max(0, rows))
+            return TerminalFrame(
+                columns: max(0, columns),
+                rows: max(0, rows),
+                mouseTrackingMode: value.mouse_tracking_mode,
+                mouseSGREnabled: value.mouse_sgr_enabled != 0
+            )
         }
 
         var clusters: [UInt32: (offset: UInt32, length: UInt32)] = [:]
@@ -68,7 +73,9 @@ extension TerminalFrame {
             scrollbackOffset: 0,
             cursor: cursor,
             defaultForeground: Self.color(value.default_fg, isBackground: false),
-            defaultBackground: Self.color(value.default_bg, isBackground: true)
+            defaultBackground: Self.color(value.default_bg, isBackground: true),
+            mouseTrackingMode: value.mouse_tracking_mode,
+            mouseSGREnabled: value.mouse_sgr_enabled != 0
         )
     }
 

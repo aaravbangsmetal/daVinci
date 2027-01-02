@@ -241,6 +241,10 @@ struct davinci_frame {
     const davinci_image *images;
     size_t image_bytes;
     const uint8_t *image_data;
+    /* Append-only tail: tracking is 0 none, 1 X10 (DECSET 9), 2 normal
+     * (1000), 3 button (1002), or 4 any (1003). SGR (1006) is independent. */
+    uint32_t mouse_tracking_mode;
+    uint32_t mouse_sgr_enabled;   /* 0 off, 1 on (DECSET 1006) */
 };
 
 davinci_status davinci_client_acquire_frame(davinci_client *client,
