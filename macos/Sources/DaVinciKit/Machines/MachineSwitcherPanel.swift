@@ -71,6 +71,7 @@ public final class MachineSwitcherPanel: NSWindowController {
 
     public static func present(
         from parent: NSWindow?,
+        placement: TabPlacement = .sidebar,
         entries: [MachineSwitcherEntry],
         onChoose: @escaping (MachineSwitcherChoice) -> Void
     ) {
@@ -78,7 +79,7 @@ public final class MachineSwitcherPanel: NSWindowController {
         let panel = MachineSwitcherPanel(entries: entries)
         panel.onChoose = onChoose
         active = panel
-        panel.present(from: parent)
+        panel.present(from: parent, placement: placement)
     }
 
     /// Builds the rows in the order the panel shows them: This Mac first, the
@@ -152,10 +153,10 @@ public final class MachineSwitcherPanel: NSWindowController {
 
     // MARK: Presentation and query
 
-    public func present(from parent: NSWindow?) {
+    public func present(from parent: NSWindow?, placement: TabPlacement = .sidebar) {
         guard let window else { return }
         if let anchor = parent ?? NSApp.keyWindow, anchor !== window {
-            window.setFrameOrigin(Self.origin(for: window.frame.size, below: anchor))
+            window.setFrameOrigin(Self.origin(for: window.frame.size, in: anchor, placement: placement))
         } else {
             window.center()
         }
@@ -175,12 +176,17 @@ public final class MachineSwitcherPanel: NSWindowController {
         if Self.active === self { Self.active = nil }
     }
 
-    static func origin(for size: NSSize, below anchor: NSWindow) -> NSPoint {
-        GlassModal.origin(
-            for: size,
-            below: anchor,
-            topOffset: DesignTokens.MachineSwitcher.topOffset
-        )
+    /// Just below the sidebar's machine row, touching the sidebar's edge.
+    /// The window's top is the same reference in windowed and full screen, so
+    /// the panel hangs in the same place in both.
+    static func origin(for size: NSSize, in anchor: NSWindow, placement: TabPlacement) -> NSPoint {
+        let frame = anchor.frame
+        let inset = DesignTokens.Settings.selectionInset
+        let x = placement == .right
+            ? frame.maxX - inset - size.width
+            : frame.minX + inset
+        let top = frame.maxY - DesignTokens.MachineSwitcher.topOffset
+        return NSPoint(x: x.rounded(), y: (top - size.height).rounded())
     }
 
     /// Exposed for tests and for the design render: types as the user would.

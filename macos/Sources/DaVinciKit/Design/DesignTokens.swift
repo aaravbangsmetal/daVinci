@@ -748,11 +748,12 @@ public enum DesignTokens {
 
     // MARK: Machine switcher
 
-    /// The sidebar's searchable machine panel. It borrows the list modal's
-    /// width and shows the same eight-row window as the command palette.
+    /// The sidebar's searchable machine panel. It hangs below the sidebar's
+    /// machine row, aligned to that sidebar's edge, and shows at most eight
+    /// rows before scrolling.
     public enum MachineSwitcher {
-        public static let width: CGFloat = Modal.width
-        public static let topOffset: CGFloat = Modal.topOffset
+        public static let width: CGFloat = 360
+        public static let topOffset: CGFloat = 84
         public static let visibleRows = Palette.visibleRows
     }
 

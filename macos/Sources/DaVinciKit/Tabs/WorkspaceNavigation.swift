@@ -95,7 +95,11 @@ final class WorkspaceNavigation: NSVisualEffectView {
             hosts: displayed.hosts,
             connections: displayed.connections
         )
-        MachineSwitcherPanel.present(from: window, entries: entries) { [weak self] choice in
+        MachineSwitcherPanel.present(
+            from: window,
+            placement: displayed.placement,
+            entries: entries
+        ) { [weak self] choice in
             switch choice {
             case .local: self?.send(.local)
             case .host(let host): self?.send(.connect(host))
@@ -234,7 +238,6 @@ private struct NavigationControls: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Switch Machine · " + state.connectionLabel)
         .accessibilityLabel(state.machineName)
         .accessibilityValue(state.connectionLabel)
         .accessibilityHint("Opens the machine switcher")

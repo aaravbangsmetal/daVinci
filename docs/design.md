@@ -907,8 +907,8 @@ panel, the field capsule and the selected row stay concentric.
 |---|---|---|
 | `QuickConnect.width` | `Modal.width` | panel width |
 | `QuickConnect.topOffset` | `Modal.topOffset` | gap below the key window's titlebar |
-| `MachineSwitcher.width` | `Modal.width` | the sidebar machine switcher's width |
-| `MachineSwitcher.topOffset` | `Modal.topOffset` | gap below the key window's titlebar |
+| `MachineSwitcher.width` | 360 | the sidebar machine switcher's width |
+| `MachineSwitcher.topOffset` | 84 | distance from the window top to the machine switcher's top edge, below the sidebar machine row |
 | `MachineSwitcher.visibleRows` | 8 | the most machine rows shown before the list scrolls |
 | `Height.quickConnectRow` | `modalRow` | a result row |
 | `Height.quickConnectField` | `modalField` | the search field row |
@@ -2094,11 +2094,11 @@ the active machine with a leading disclosure and a split button on hover.
 Each pane is indented 16 pt and shows its program icon in a 22 pt column.
 Session and pane rows are 32 pt high. Hover reveals Close Pane at the
 trailing edge. The machine selector above the list identifies the owner
-of every visible session. It opens the searchable Machine Switcher panel:
-This Mac, the active remote machine, sorted saved hosts with their
-connection status, and a fixed Add Remote Host row. The list shows at
-most eight rows before scrolling, so a long host list never becomes one
-giant menu.
+of every visible session. It opens the searchable Machine Switcher panel
+directly below the session sidebar: This Mac, the active remote machine,
+sorted saved hosts with their connection status, and a fixed Add Remote
+Host row. The list shows at most eight rows before scrolling, so a long
+host list never becomes one giant menu.
 
 Hiding the sidebar leaves a window-local disclosure beside the traffic
 lights and preserves the configured edge. The None setting reserves
