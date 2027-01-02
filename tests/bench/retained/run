@@ -1,0 +1,22 @@
+#!/bin/sh
+# Compare the base and current merge implementations without changing branches.
+set -eu
+cd "$(dirname "$0")/../../.."
+base=$(git rev-parse --verify "${1:?supply the base commit}^{commit}")
+kit=macos/Sources/DaVinciKit
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/davinci-retained.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+set -- "$kit/Interaction/TerminalContent.swift" "$kit/Interaction/Selection.swift" \
+    "$kit/TerminalPane/TerminalRetainedContent.swift"
+for file do
+    git show "$base:$file" > "$tmp/${file##*/}"
+done
+sw_vers
+sysctl -n hw.model
+swiftc --version
+swiftc -swift-version 6 -O "$tmp"/*.swift tests/bench/retained/main.swift -o "$tmp/base"
+swiftc -swift-version 6 -O "$@" tests/bench/retained/main.swift -o "$tmp/head"
+echo "Base $base"
+"$tmp/base"
+echo "Working tree on $(git rev-parse HEAD)"
+"$tmp/head"

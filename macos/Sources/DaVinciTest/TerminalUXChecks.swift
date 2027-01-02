@@ -182,6 +182,25 @@ enum TerminalUXChecks {
         )
         check("terminal ux: repeating the edited viewport is unchanged", !large.merge(viewport))
 
+        // An edit to a shared cache must leave the older snapshot intact.
+        let snapshot = large
+        viewport[0] = line(UInt64(start), "first visible row")
+        check(
+            "terminal ux: editing the first visible row preserves a shared snapshot",
+            large.merge(viewport) && large.lines[start] == viewport[0]
+                && snapshot.lines[start] == history[start]
+        )
+
+        // Matching endpoints do not prove that the whole viewport is stable.
+        var shifted = TerminalRetainedContent(lines: [
+            line(1, "a"), line(2, "b"), line(3, "c"), line(4, "d"),
+        ])
+        let moved = [line(1, "a"), line(2, "b"), line(5, "e"), line(4, "d")]
+        check(
+            "terminal ux: an interior ID change preserves displaced history",
+            shifted.merge(moved) && shifted.lines == moved + [line(3, "c")]
+        )
+
         // A suffix match alone is not sufficient if an older row repeats an
         // incoming ID. Preserve the pre-existing first-anchor merge rule.
         var duplicates = TerminalRetainedContent(
