@@ -287,6 +287,29 @@ if [[ -r /etc/zshrc ]] && grep -q 'HISTFILE=.*ZDOTDIR' /etc/zshrc; then
   assert_eq "$(find "$work/zsh" -name '.zsh_history' -print -quit)" "" "bundled pane writes no history into the wrapper directory"
 fi
 
+# 4b continued. The bundled CLI is a fallback, even if the login PATH already contains
+# it or the user reconstructs PATH in .zshrc. Use a bundle path with spaces
+# and glob characters to exercise literal matching.
+work=$tmp/bundled-pane
+bundled_bin="$work/App [Dev]/bin"
+personal_bin="$work/personal/bin"
+mkdir -p "$bundled_bin" "$personal_bin"
+printf '#!/bin/sh\necho bundled\n' > "$bundled_bin/davinci"
+printf '#!/bin/sh\necho personal\n' > "$personal_bin/davinci"
+chmod +x "$bundled_bin/davinci" "$personal_bin/davinci"
+printf 'path=("$TEST_BUNDLE" "$TEST_PERSONAL" /usr/bin /bin "$TEST_BUNDLE")\n' > "$work/home/.zshrc"
+out=$(HOME="$work/home" ZDOTDIR="$work/zsh" DAVINCI_CLI="$bundled_bin/davinci" \
+  TEST_BUNDLE="$bundled_bin" TEST_PERSONAL="$personal_bin" \
+  "$shell" -l -i -c 'davinci; print -r -- "PATH=$PATH"; print -r -- "EXPLICIT=$("$DAVINCI_CLI")"' 2>&1)
+assert_contains "$out" $'personal\n' "a user-installed davinci wins on the final shell PATH"
+assert_contains "$out" "PATH=$personal_bin:/usr/bin:/bin:$bundled_bin" "the bundle is appended once"
+assert_contains "$out" "EXPLICIT=bundled" "DAVINCI_CLI still invokes the bundled binary explicitly"
+
+printf 'path=(/usr/bin /bin)\n' > "$work/home/.zlogin"
+out=$(HOME="$work/home" ZDOTDIR="$work/zsh" DAVINCI_CLI="$bundled_bin/davinci" \
+  "$shell" -l -i -c davinci 2>&1)
+assert_eq "$out" "bundled" "the bundled CLI remains callable after .zlogin resets PATH"
+
 # 4c. OSC 7 encodes every byte of a multi-byte path.
 work=$tmp/utf8
 mkdir -p "$work/home" "$work/runtime" "$work/dir é"

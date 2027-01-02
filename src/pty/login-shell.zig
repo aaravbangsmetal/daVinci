@@ -21,7 +21,7 @@ pub const Options = struct {
     zsh_integration_root: ?[:0]const u8 = null,
     /// Bundled CLI override for tests; production discovers it beside
     /// davincid. The CLI path is exported as DAVINCI_CLI and its directory is
-    /// put first on PATH.
+    /// used as a fallback on PATH.
     cli_path: ?[:0]const u8 = null,
     size: pty.Size,
 };
@@ -196,7 +196,7 @@ fn prepareBase(
     });
     if (cli_path) |path| {
         if (std.fs.path.dirname(path)) |dir| {
-            try env.append(allocator, try allocator.printSentinel("PATH={s}:" ++ default_path, .{dir}, 0));
+            try env.append(allocator, try allocator.printSentinel("PATH=" ++ default_path ++ ":{s}", .{dir}, 0));
         } else {
             try env.append(allocator, "PATH=" ++ default_path);
         }
@@ -540,7 +540,7 @@ test "login shell: finds the bundled CLI beside the daemon" {
     try testing.expectEqualStrings(expected_sibling, worktree_cli.?);
 }
 
-test "login shell: exports DAVINCI_CLI and puts its directory first on PATH" {
+test "login shell: exports DAVINCI_CLI and adds its directory as a PATH fallback" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var options = test_options;
@@ -549,7 +549,7 @@ test "login shell: exports DAVINCI_CLI and puts its directory first on PATH" {
     try testing.expect(hasEnv(launch.env, "DAVINCI_CLI=/Applications/daVinci.app/Contents/Resources/bin/davinci"));
     try testing.expect(hasEnv(
         launch.env,
-        "PATH=/Applications/daVinci.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/Applications/daVinci.app/Contents/Resources/bin",
     ));
 
     options.cli_path = "relative/davinci";

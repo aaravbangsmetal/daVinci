@@ -185,9 +185,10 @@ All of this is composed in the CLI from existing daemon methods and `git`, so th
   `scripts/skill-reference`.
 
 Panes export `DAVINCI_CLI`, the absolute path of the CLI inside the running app
-bundle, and put its directory first on `PATH`. The bundled zsh integration adds
-the directory again after the person's startup files, and the recipes use
-`"${DAVINCI_CLI:-davinci}"`, so they work in any shell.
+bundle, and add its directory as a fallback on `PATH`. The bundled zsh integration
+places it last after startup files, so a personal installation earlier on
+`PATH` wins for bare `davinci`. The recipes use `"${DAVINCI_CLI:-davinci}"` to
+call the matching bundle directly, even if another shell rebuilds `PATH`.
 
 `davinci setup claude|codex|opencode` prints, or with `--apply` performs, the
 steps that add the MCP server and the skill to a harness:
