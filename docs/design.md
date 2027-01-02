@@ -37,8 +37,8 @@ The reasons are recorded in [decisions](decisions.md) D34–D38, D45, D47, D78�
    Glass keeps its quiet line at `Line.paneEdgeGlassWidth` (1 pt, two device
    pixels at 2×) in `Line.paneEdgeGlassColor` (the opaque `Surface.window` tone
    blended toward black by `Line.paneEdgeGlassLightBlend` 0.04). AppKit draws
-   the material; the card adds no gradient, inner rim, glow, highlight or
-   second line (the light inner rim is a tracked follow-up). The paper stays
+   a clear glass reflection beneath the paper on macOS 26 and later. The
+   card adds no custom highlights or second line. The paper stays
    flat to within 2 levels up to the border, and the pane and gap shift 3–8
    levels over a black and a white backdrop (D87, D93, D94, D100).
    **Paper** is the opaque alternative. In Paper, Reduce Transparency and
@@ -131,6 +131,7 @@ the accent and key-window state apply without a token per appearance.
 | `Surface.navigationDarkAlpha` | 0.90 | the dark sidebar's `Surface.window` tint over the native sidebar material; keeps the column a few levels lighter than the pane paper while the blur shows |
 | `Surface.pane` | light: `NSColor.textBackgroundColor`; dark: `NSColor.underPageBackgroundColor` stepped 50% toward black (`Tone.panePaper`) | a pane card's paper and the terminal paper |
 | `Surface.paneFocused` | dark: `Surface.pane` shaded toward black by `Focus.shadeDark`; light: the clean `NSColor.textBackgroundColor` | the focused pane's paper; the other panes keep the plain paper and, in light, the unfocused veil |
+| `Surface.paneHighlightAlpha` | 0.22 | contribution of the native clear glass reflection under comfortable pane paper on macOS 26 and later |
 | `Surface.paneGlassTint` | 0.92 | the paper alpha over the behind-window pane material on every release; keeps the desktop to a 3–8 level shift and keeps glyphs opaque |
 | `Surface.overlay` | `NSColor.windowBackgroundColor`, `Tone.darkened` | popover/panel base |
 
@@ -215,15 +216,12 @@ material; in dark the card draws the shared dimmer border at `Line.paneEdge`
 Paper, and in light Glass keeps its quiet line at `Line.paneEdgeGlassWidth`
 (1 pt, two device pixels at 2×) in `Line.paneEdgeGlassColor` while Paper keeps
 `separatorColor` at `Line.paneEdge`. It adds no gradient, rim, glow, highlight
-or second line. The measured alternatives for the card on macOS 26 and later
-are the system `NSGlassEffectView`: its clear glass drew a bright rim inside
-the card only on the top and bottom edges, no side rim, and widened the side
-and stacked gap bands from 12 px to 19 and 15 px; in light its near-opaque
-white body also passed only about a sixth of the window's backdrop, and
-`.regular` glass measured the same dark rim with an extra light halo. The
-behind-window material has no edge, keeps the six equal bands and passes the
-leak band, so the comfortable card uses it with the shared border (D87, D94,
-D100).
+or second line. Replacing the entire surface with clear glass previously
+widened the gaps and reduced light-mode translucency (D87, D94, D100).
+On macOS 26 and later, a clear, noninteractive `NSGlassEffectView` sits
+inside the existing blur at `Surface.paneHighlightAlpha`. It follows the
+card’s bounds and corner radius. The paper, terminal and header remain
+above it, so the glass never refracts text or input controls.
 
 The live composite on macOS 27.2 at 2× measures, key and non-key identical:
 dark unfocused 19, focused 17 (a 2-level step), gap and window edge 20, and the
@@ -1044,8 +1042,7 @@ settles in about 0.4 s; the token is the pace people perceive.
   surface is the system behind-window `NSVisualEffectView` through
   `GlassSurface`: `Glass.paneSurfaceMaterial`, blending `.behindWindow` and
   pinned `.active`, with the card's header and body above one paper layer at
-  `Surface.paneGlassTint` (0.92). The material has no edge of its own; the
-  paper carries the card's tone and stays flat to within 2 levels up to the
+  `Surface.paneGlassTint` (0.92). The paper carries the card's tone and stays flat to within 2 levels up to the
   shared border. Over a black and a white backdrop the pane shifts 3–4 levels
   in dark and 3–4 in light (inside the 3–8 band), the gap shifts 5 in both,
   the default text keeps at least 13.0:1 dark and 11.2:1 light over both, and a
@@ -1087,7 +1084,7 @@ settles in about 0.4 s; the token is the pace people perceive.
   `Line.paneEdgeIncreaseContrastColor`. Compact cards draw no edge of their
   own, including with Increase Contrast, so the split view's one divider line
   is never doubled. There is no accent focus edge and no gradient, rim or
-  second line on any card; the faint light inner rim is a tracked follow-up.
+  second line drawn by the app. AppKit provides the glass reflection.
 - Corners follow rule 5, with continuous curve. Compact cards are square
   (radius 0) so the inner corners meet the line edge to edge, and the
   window's own corner clips the square outer corners concentrically.

@@ -89,6 +89,8 @@ public enum DesignTokens {
         /// legible. It keeps default text above 7:1 over both backdrops; the
         /// measurement is in `docs/design.md`.
         public static let paneGlassTint: CGFloat = 0.92
+        /// Keep native reflections subordinate to the behind-window blur.
+        public static let paneHighlightAlpha: CGFloat = 0.22
     }
 
     /// Glass is the functional layer. A comfortable pane card is the system

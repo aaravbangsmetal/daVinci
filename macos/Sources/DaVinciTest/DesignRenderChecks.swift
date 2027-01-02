@@ -2036,6 +2036,16 @@ enum DesignRenderChecks {
 
         let glassCard = card(id: 95)
         if let effect = glassCard.paneSurfaceViewForChecks as? NSVisualEffectView {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), !GlassSurface.forcesFallback {
+                let glass = effect.subviews.compactMap { $0 as? NSGlassEffectView }.first
+                if glass?.style != .clear || glass?.frame != effect.bounds
+                    || glass?.alphaValue != DesignTokens.Surface.paneHighlightAlpha
+                    || glass?.cornerRadius != effect.layer?.cornerRadius {
+                    problems.append("native pane glass does not follow the material bounds and corners")
+                }
+            }
+            #endif
             if effect.material != DesignTokens.Glass.paneSurfaceMaterial {
                 problems.append("the glass pane material is \(effect.material.rawValue), not the pane token")
             }

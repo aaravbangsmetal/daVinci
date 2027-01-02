@@ -40,21 +40,8 @@ public enum GlassSurface {
         )
     }
 
-    /// A pane card's surface: the system behind-window material, pinned active
-    /// so the card keeps its tone when the window resigns key. The card puts
-    /// its paper over the material and draws its one quiet hairline border.
-    ///
-    /// The comfortable card was an `NSGlassEffectView` through D86. Its clear
-    /// glass draws a bright edge rim inside the card and, in light, its own
-    /// near-opaque white body passes only about a sixth of the window's
-    /// backdrop; keeping the paper opaque enough to flatten that rim also
-    /// closed the backdrop to 0 levels. Re-measured for D94, clear glass lit
-    /// the top and bottom edges only and widened the side and stacked gap
-    /// bands, so it still does not match the six equal bands or the side
-    /// profile. The behind-window material has no edge of its own, carries the
-    /// measured tones and passes the 3–8 level leak at `Surface.paneGlassTint`
-    /// (D87, D94). Compact cards are square and share the split view's one
-    /// divider, so they keep the same material with no edge of their own.
+    /// Keep the blur behind the window and the system highlights below the
+    /// paper. The terminal and its text never enter the refracted surface.
     public static func makePane(cornerRadius: CGFloat) -> WorkspacePaneSurface {
         let material = NSVisualEffectView()
         material.material = DesignRules.paneSurfaceMaterial
@@ -67,6 +54,23 @@ public enum GlassSurface {
         material.layer?.cornerCurve = .continuous
         material.layer?.masksToBounds = cornerRadius > 0
         material.setAccessibilityElement(false)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !forcesFallback, cornerRadius > 0 {
+            let glass = NSGlassEffectView(frame: material.bounds)
+            glass.style = .clear
+            glass.alphaValue = DesignTokens.Surface.paneHighlightAlpha
+            glass.cornerRadius = cornerRadius
+            glass.autoresizingMask = [.width, .height]
+            glass.setAccessibilityElement(false)
+            material.addSubview(glass)
+            return WorkspacePaneSurface(view: material, updateCornerRadius: { [weak material, weak glass] radius in
+                material?.layer?.cornerRadius = radius
+                material?.layer?.masksToBounds = radius > 0
+                glass?.cornerRadius = radius
+                glass?.isHidden = radius == 0
+            })
+        }
+        #endif
         return WorkspacePaneSurface(view: material, updateCornerRadius: { [weak material] radius in
             material?.layer?.cornerRadius = radius
             material?.layer?.masksToBounds = radius > 0
