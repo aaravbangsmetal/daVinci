@@ -207,18 +207,27 @@ enum RenameSheetChecks {
     // A background launch can deliver the field editor after present returns.
     // Observe the panel's own focus request without selecting text for it.
     private static func waitForPanelEditor(_ panel: RenameSessionPanel) -> Bool {
-        guard let window = panel.window else { return false }
+        guard let window = panel.window else {
+            print("rename focus: presentation did not create a panel window")
+            return false
+        }
         if !window.isKeyWindow { window.makeKey() }
         let deadline = ProcessInfo.processInfo.systemUptime + 1
-        repeat {
-            if window.isVisible,
-               let editor = panel.fieldForChecks.currentEditor(),
-               window.firstResponder === editor {
-                return true
+        while true {
+            let editor = panel.fieldForChecks.currentEditor()
+            let focused = editor.map { window.firstResponder === $0 } ?? false
+            if window.isVisible && focused { return true }
+
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                print(
+                    "rename focus: timed out (visible \(window.isVisible), key \(window.isKeyWindow), "
+                        + "editor \(editor != nil), focused \(focused), active \(NSApp.isActive))"
+                )
+                return false
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        } while ProcessInfo.processInfo.systemUptime < deadline
-        return false
+            RunLoop.main.run(until: Date().addingTimeInterval(min(0.01, remaining)))
+        }
     }
 
     private static func panelChecks(_ check: (String, Bool) -> Void) {

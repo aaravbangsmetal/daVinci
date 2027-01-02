@@ -470,8 +470,14 @@ enum LiveGlassChecks {
             }
         }
 
-        // The worker can own the key window before it becomes main or appears
-        // in the window server list. Retry the actual capture preconditions.
+        // The helper can stay active while another window takes key status.
+        // Check the workspace window itself for both halves of the comparison.
+        func readyForCapture(key: Bool) -> Bool {
+            guard window.isVisible, window.isKeyWindow == key, window.isMainWindow == key,
+                  (NSApp.keyWindow === window) == key else { return false }
+            return isOnScreen()
+        }
+
         func bringToKey() -> Bool {
             for attempt in 0..<10 {
                 if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
@@ -480,8 +486,7 @@ enum LiveGlassChecks {
                 showBackdrop(.neutral)
                 window.displayIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(attempt == 0 ? 0.5 : 0.35))
-                if window.isKeyWindow, window.isMainWindow,
-                   NSApp.keyWindow === window, isOnScreen() {
+                if readyForCapture(key: true) {
                     return true
                 }
             }
@@ -541,9 +546,24 @@ enum LiveGlassChecks {
             ("horizontal", horizontalGapPoint),
         ]
 
-        func captureState(savesBackdrops: Bool) -> StateMeasurement? {
+        var captureFailure: String?
+        func captureState(key: Bool) -> StateMeasurement? {
+            // Backdrop changes run the event loop. Reject a mixed sequence even
+            // when the window regains its original state before the last shot.
+            func captureFrame() -> CGImage? {
+                guard captureFailure == nil else { return nil }
+                guard readyForCapture(key: key) else {
+                    captureFailure = "lost \(key ? "key" : "non-key") capture state "
+                        + "(key \(window.isKeyWindow), main \(window.isMainWindow), "
+                        + "appKey \(NSApp.keyWindow === window), onScreen \(isOnScreen()))"
+                    return nil
+                }
+                return captureCompositedWindow(window)
+            }
+
+            let savesBackdrops = key
             window.displayIfNeeded()
-            guard let image = captureCompositedWindow(window) else { return nil }
+            guard let image = captureFrame() else { return nil }
             let shot = shot(from: image, appearance: appearance)
             let scale = CGFloat(shot.width) / max(1, window.frame.width)
             let windowHeight = window.frame.height
@@ -633,7 +653,7 @@ enum LiveGlassChecks {
                 showBackdrop(kind)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.25))
                 window.displayIfNeeded()
-                guard let captured = captureCompositedWindow(window) else { continue }
+                guard let captured = captureFrame() else { continue }
                 let backdropShot = LiveGlassChecks.shot(from: captured, appearance: appearance)
                 if savesBackdrops {
                     backdropShots.append((kind.rawValue, backdropShot))
@@ -808,7 +828,7 @@ enum LiveGlassChecks {
                 showBackdrop(.neutral)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.2))
                 window.displayIfNeeded()
-                if let captured = captureCompositedWindow(window) {
+                if let captured = captureFrame() {
                     let paperShot = LiveGlassChecks.shot(from: captured, appearance: appearance)
                     let paperScale = CGFloat(paperShot.width) / max(1, window.frame.width)
                     let measured = LiveGlassChecks.measureBands(
@@ -824,7 +844,7 @@ enum LiveGlassChecks {
                         showBackdrop(kind)
                         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
                         window.displayIfNeeded()
-                        guard let img = captureCompositedWindow(window) else { continue }
+                        guard let img = captureFrame() else { continue }
                         let s = LiveGlassChecks.shot(from: img, appearance: appearance)
                         if kind == .black { overBlack = s }
                         if kind == .white { overWhite = s }
@@ -874,12 +894,8 @@ enum LiveGlassChecks {
                 paperSummary,
             ]
             let frontmost = NSWorkspace.shared.frontmostApplication
-            let onScreen = (CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements],
-                kCGNullWindowID
-            ) as? [[String: Any]] ?? []).contains {
-                ($0[kCGWindowNumber as String] as? Int) == window.windowNumber
-            }
+            guard captureFailure == nil else { return nil }
+            let onScreen = isOnScreen()
             summary.append(
                 String(
                     format: "state active %@ key %@ main %@ currentActive %@ front %@ onScreen %@ scale %.1f",
@@ -922,8 +938,8 @@ enum LiveGlassChecks {
             )
         }
 
-        guard let keyState = captureState(savesBackdrops: true) else {
-            return .skipped("the window server did not return the key window image")
+        guard let keyState = captureState(key: true) else {
+            return .skipped(captureFailure ?? "the window server did not return the key window image")
         }
         func makeKeyStealer() -> KeyStealerWindow? {
             guard let screen = window.screen ?? NSScreen.main else { return nil }
@@ -976,11 +992,11 @@ enum LiveGlassChecks {
             stealerWindow?.orderOut(nil)
             stealerWindow?.close()
         }
-        guard !window.isKeyWindow, !window.isMainWindow, isOnScreen() else {
+        guard readyForCapture(key: false) else {
             return .skipped("the test window could not resign key and main status")
         }
-        guard let nonKeyState = captureState(savesBackdrops: false) else {
-            return .skipped("the window server did not return the non-key window image")
+        guard let nonKeyState = captureState(key: false) else {
+            return .skipped(captureFailure ?? "the window server did not return the non-key window image")
         }
         for _ in 0..<10 {
             NSApp.activate(ignoringOtherApps: true)
