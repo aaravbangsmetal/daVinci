@@ -10,17 +10,22 @@ public enum ConfigFile {
     public static func defaultURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
+        stateDirectory(environment: environment).appendingPathComponent(fileName)
+    }
+
+    /// The folder for every app state file. `DAVINCI_STATE_DIR` moves it, so
+    /// tests and isolated profiles never touch the person's own files.
+    public static func stateDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
         if let custom = environment["DAVINCI_STATE_DIR"], !custom.isEmpty {
             return URL(fileURLWithPath: custom, isDirectory: true)
-                .appendingPathComponent(fileName)
         }
         let support =
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return support
-            .appendingPathComponent("daVinci", isDirectory: true)
-            .appendingPathComponent(fileName)
+        return support.appendingPathComponent("daVinci", isDirectory: true)
     }
 
     /// `nil` data means the file is absent, which is not an error: it is the

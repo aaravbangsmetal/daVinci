@@ -95,6 +95,7 @@ These are specified in the [protocol](protocol.md#app-endpoint), which changed f
 | `session.select`, `session.rename`, `tab.close` | app | select, rename or close a tab (a session) |
 | `window.new`, `window.close`, `window.rename`, `window.select` | app | window lifecycle and the selected session's title |
 | `machine.list`, `machine.add`, `machine.remove`, `machine.connect`, `machine.disconnect`, `machine.open` | app | SSH machines: saved hosts, connections, and panes or windows on a machine |
+| `browser.profile.list`, `browser.profile.create`, `browser.profile.rename`, `browser.profile.remove` | app | named browser profiles: list them, create one, rename it, or remove it and delete its website data. Removal is confirmed by the person. Names are 1 to 256 bytes with no control, invisible or line-break characters, unique without regard to case, and at most 64 profiles exist |
 | `model.subscribe` | daemon | window, tab and pane created, closed, moved, focused and retitled |
 
 Every pane kind has its own `pane.read` and `pane.act` handler in the app endpoint. The pane kind list is mirrored from `WorkspacePaneKind`; the compiler rejects a new kind until it has an agent kind, and the parity check rejects one without a handler or an MCP path. D105 adds `files`, `screen` and `preview` when their panes land; until then `pane.read` and `pane.act` cover `terminal` and `browser`.
@@ -134,6 +135,7 @@ It offers a small set of tools rather than one per action, because a long tool l
 | `davinci_tab` | `{op: new\|close\|rename\|select\|move\|list, tab_id?, pane?, window_id?, index?, title?, name?, cwd?, command?, count?, direction?, host?, machine?}` | tabs and sessions: create, close, rename, select, move, list |
 | `davinci_window` | `{op: new\|close\|rename\|select\|list, window_id?, title?, name?}` | windows: create, close, rename, select, list |
 | `davinci_machine` | `{op: list\|add\|remove\|connect\|disconnect\|open, host?, machine_id?, address?, user?, port?, identity?, kind?, count?, direction?, cwd?, command?, title?, pane?}` | SSH machines: list, add or remove a saved host, connect, disconnect, open a pane or window |
+| `davinci_profile` | `{op: list\|create\|rename\|remove, id?, name?}` | named browser profiles: list, create, rename, or remove one and delete its website data |
 | `davinci_send` | `{pane, text?, key?, submit?}` | terminal input; `submit` adds Enter |
 | `davinci_read` | `{pane, source: screen\|history, limit?}` | terminal text shortcut; use `davinci_pane` with `read` for other pane kinds |
 | `davinci_wait` | `{pane, kind: prompt\|text\|exit\|quiet, text?, timeout_ms}` | waits for a prompt, text, exit or quiet output |
@@ -228,7 +230,7 @@ Every call has an effect class. The gate is applied where calls arrive: in the a
 | `change` | new, split, rename, move, open, `config.set` | free and undoable; a setting change keeps its previous value for undo |
 | `input` | `pane.send` | free into panes the agent created in this session; any other pane needs one approval per pane per session, because typing runs programs |
 | `destructive` | close a pane whose program isn't a shell at its prompt | allowed with the normal 30-second undo, and the toast names the agent |
-| needs a person | Stop Everything (`server.stop`), quit, connect to or open a pane on a remote machine, change what history is saved | always confirmed by a click or ⌘Return. Saving or removing a host entry is an undoable change |
+| needs a person | Stop Everything (`server.stop`), quit, connect to or open a pane on a remote machine, change what history is saved, delete a browser profile's website data (`browser.profile.remove`) | always confirmed by a click or ⌘Return. Saving or removing a host entry is an undoable change |
 
 - **Visible.** While an agent acts, the window shows which agent it is and what it's doing, highlights the pane it targets, and offers Stop. Stop cancels pending calls and the agent's current turn.
 - **Recorded, without content.** A bounded local log keeps the action, its target IDs, the result and timings. It never holds terminal text, typed input, environment values or tokens (rule 9).

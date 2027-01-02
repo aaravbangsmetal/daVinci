@@ -167,6 +167,23 @@ public final class AgentConsentGate {
                 context: context
             )
             return result == .allowed ? nil : refuse(result, reason: "needs_person")
+        case "browser.profile.remove":
+            // An unknown or malformed ID is the handler's error to report.
+            guard let raw = params["id"]?.stringValue,
+                  let id = UUID(uuidString: raw),
+                  let profiles = try? await BrowserProfileAccess.store.list(),
+                  let profile = profiles.first(where: { $0.id == id })
+            else { return nil }
+            let label = Self.agentLabel(context)
+            let result = await ask(
+                Prompt(
+                    agent: label,
+                    message: "Allow \(label) to delete the website data of browser profile \"\(profile.name)\"?",
+                    pane: nil
+                ),
+                context: context
+            )
+            return result == .allowed ? nil : refuse(result, reason: "needs_person")
         case "ui.find", "pane.image", "pane.read":
             guard let target = params["pane"]?.stringValue, !target.isEmpty else { return nil }
             return await requireContentGrant(pane: target, context: context)

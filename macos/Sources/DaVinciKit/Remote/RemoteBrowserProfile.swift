@@ -41,20 +41,7 @@ public final class RemoteBrowserProfileStore {
     public static func defaultURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        let directory: URL
-        if let custom = environment["DAVINCI_STATE_DIR"], !custom.isEmpty {
-            directory = URL(fileURLWithPath: custom, isDirectory: true)
-        } else {
-            let support =
-                FileManager.default.urls(
-                    for: .applicationSupportDirectory,
-                    in: .userDomainMask
-                ).first
-                ?? URL(fileURLWithPath: NSHomeDirectory())
-                    .appendingPathComponent("Library/Application Support", isDirectory: true)
-            directory = support.appendingPathComponent("daVinci", isDirectory: true)
-        }
-        return directory.appendingPathComponent(fileName)
+        ConfigFile.stateDirectory(environment: environment).appendingPathComponent(fileName)
     }
 
     public var machineCount: Int {

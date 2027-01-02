@@ -194,6 +194,7 @@ require_text '"davinci_pane"'
 require_text '"davinci_tab"'
 require_text '"davinci_window"'
 require_text '"davinci_machine"'
+require_text '"davinci_profile"'
 
 # Wait for the first session to be ready; each attempt is a state call.
 ready=0
