@@ -729,6 +729,18 @@ final class WorkspacePaneCardView: NSView {
             updateFocusVeil(animated: false)
         }
     }
+    private var standaloneGlassAlpha: CGFloat = 1
+    var sharesSidebarBackdrop = false {
+        didSet {
+            guard oldValue != sharesSidebarBackdrop else { return }
+            surface?.glass?.alphaValue = sharesSidebarBackdrop ? 1 : standaloneGlassAlpha
+            needsLayout = true
+            updateEdge()
+        }
+    }
+
+    private var usesNativeRim: Bool { sharesSidebarBackdrop && surface?.glass != nil }
+
     /// The pane surface. Glass lets the system material show through the
     /// paper; Paper paints it opaque. Reduce Transparency and Increase
     /// Contrast force Paper.
@@ -872,7 +884,11 @@ final class WorkspacePaneCardView: NSView {
             // above it carries the card's tone.
             let built = WorkspaceChrome.current.makePaneSurface(style.cornerRadius)
             surface = built
-            if let glass = built.glass { addSubview(glass) }
+            if let glass = built.glass {
+                standaloneGlassAlpha = glass.alphaValue
+                if sharesSidebarBackdrop { glass.alphaValue = 1 }
+                addSubview(glass)
+            }
             addSubview(built.view)
             addSubview(paperHost)
             addSubview(contentHost)
@@ -983,10 +999,12 @@ final class WorkspacePaneCardView: NSView {
         // Keep AppKit's rim under the card's existing hairline.
         if let surface, let glass = surface.glass {
             let edge = min(surface.glassInset, bounds.width / 2, bounds.height / 2)
-            glass.frame = bounds.insetBy(dx: edge, dy: edge)
+            glass.frame = usesNativeRim ? bounds : bounds.insetBy(dx: edge, dy: edge)
         }
         contentHost.frame = bounds
-        paperHost.frame = bounds
+        // Leave the system reflection exposed without putting glass over text.
+        let rim = usesNativeRim ? min(surface?.glassInset ?? 0, bounds.width / 2, bounds.height / 2) : 0
+        paperHost.frame = bounds.insetBy(dx: rim, dy: rim)
         let headerSize = NSSize(
             width: max(0, contentHost.bounds.width),
             height: min(style.headerHeight, contentHost.bounds.height)
@@ -1281,7 +1299,7 @@ final class WorkspacePaneCardView: NSView {
     private func updateEdge() {
         WorkspaceChrome.current.applyEdge(
             self,
-            style.cornerRadius > 0,
+            style.cornerRadius > 0 && !usesNativeRim,
             WorkspaceMotion.increaseContrast,
             effectivePaneMaterial == .glass
         )

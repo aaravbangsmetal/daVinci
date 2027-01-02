@@ -88,19 +88,16 @@ final class WorkspaceNavigation: NSVisualEffectView {
     }
 
     func arrange(
-        in bounds: NSRect, placement: TabPlacement, paneGap: CGFloat = 0
+        in bounds: NSRect, placement: TabPlacement
     ) -> NSRect {
         isHidden = placement == .hidden
         guard !isHidden else { return bounds }
         let edge: CGRectEdge = placement == .right ? .maxXEdge : .minXEdge
         let parts = bounds.divided(atDistance: DesignTokens.Size.navigationSidebar, from: edge)
-        autoresizingMask = [.height, placement == .right ? .minXMargin : .maxXMargin]
-        // Paint through the outer pane gutter to avoid a material seam.
-        var surface = parts.slice
-        let gutter = min(max(0, paneGap), parts.remainder.width)
-        surface.size.width += gutter
-        if placement == .right { surface.origin.x -= gutter }
-        frame = surface
+        // A single material extends under every split. Only the controls
+        // reserve sidebar width, so there is no seam at the pane column.
+        autoresizingMask = [.width, .height]
+        frame = bounds
         host.frame = self.bounds
         return parts.remainder
     }

@@ -177,13 +177,16 @@ public final class SplitWorkspaceView: NSView {
     /// wallpaper tint and quiets itself when the window is inactive.
     private let material = NSVisualEffectView()
 
-    /// The sidebar supplies the backdrop under the adjacent pane edge.
-    /// Only inset the material so card geometry and hit testing stay fixed.
-    public var sidebarUnderlap: CGFloat = 0 {
+    /// The navigation material already fills the window in sidebar mode.
+    public var sharesSidebarBackdrop = false {
         didSet {
-            if sidebarUnderlap != oldValue { needsLayout = true }
+            guard oldValue != sharesSidebarBackdrop else { return }
+            material.isHidden = sharesSidebarBackdrop
+            clipsToBounds = !sharesSidebarBackdrop
+            for card in cards.values { card.sharesSidebarBackdrop = sharesSidebarBackdrop }
         }
     }
+
     /// The opaque `Surface.window` base laid over the full-window material.
     /// The material blurs the desktop; the base at `windowBaseAlpha` leaves
     /// only a faint 3–8 level shift of its light, never a sharp edge.
@@ -259,6 +262,7 @@ public final class SplitWorkspaceView: NSView {
         material.addSubview(windowTint)
         addSubview(material)
         updateWindowBaseTint()
+        zoomHost.clipsToBounds = false
         zoomHost.isHidden = true
         // The host is placed by frame; a generated autoresizing constraint
         // from a zero-size view would pin the window to its current size.
@@ -316,10 +320,7 @@ public final class SplitWorkspaceView: NSView {
 
     public override func layout() {
         super.layout()
-        let edge: CGRectEdge = sidebarUnderlap < 0 ? .maxXEdge : .minXEdge
-        material.frame = bounds.divided(
-            atDistance: min(bounds.width, abs(sidebarUnderlap)), from: edge
-        ).remainder
+        material.frame = bounds
         updateWindowBaseTint()
         updateFrames()
     }
@@ -659,6 +660,15 @@ public final class SplitWorkspaceView: NSView {
             for slot in slots.values {
                 slot.layoutSubtreeIfNeeded()
             }
+            // AppKit can install clipping backing layers when a split is
+            // attached, even on views whose clipsToBounds is false. Keep
+            // the content masks on the cards, never on a shared gutter.
+            if sharesSidebarBackdrop {
+                layer?.masksToBounds = false
+                zoomHost.layer?.masksToBounds = false
+                for split in splitViews.values { split.layer?.masksToBounds = false }
+                for slot in slots.values { slot.layer?.masksToBounds = false }
+            }
             if let start {
                 animateStructuralChange(start)
             }
@@ -858,6 +868,7 @@ public final class SplitWorkspaceView: NSView {
         card.dimsInactivePanes = dimsInactivePanes
         card.dimAmount = dimAmount
         card.paneMaterial = paneMaterial
+        card.sharesSidebarBackdrop = sharesSidebarBackdrop
         card.headerControlsAlways = headerControlsAlways
         let id = pane.id
         card.onActivate = { [weak self] in
@@ -1611,6 +1622,8 @@ private final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
         self.drawsDivider = drawsDivider
         self.backingScale = max(backingScale, 1)
         super.init(frame: .zero)
+        // A split is a layout boundary, not the end of a pane's shadow.
+        clipsToBounds = false
     }
 
     @available(*, unavailable)
@@ -1764,6 +1777,7 @@ private final class WorkspacePaneSlotView: NSView {
         self.card = card
         self.style = style
         super.init(frame: .zero)
+        clipsToBounds = false
         card.autoresizingMask = [.width, .height]
         addSubview(card)
         setAccessibilityElement(false)

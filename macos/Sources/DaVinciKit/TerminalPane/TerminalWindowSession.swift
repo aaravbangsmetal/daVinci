@@ -350,6 +350,7 @@ public final class TerminalWindowSession: NSObject {
         super.init()
 
         contentView.autoresizingMask = [.width, .height]
+        contentView.clipsToBounds = false
         containerView.addSubview(navigation)
         containerView.addSubview(contentView)
         containerView.addSubview(sidebarRestore)
@@ -543,8 +544,7 @@ public final class TerminalWindowSession: NSObject {
     private func updateWindowChromeLayout() {
         let buttons = chrome?.buttonsFrame(in: containerView)
         var area = navigation.arrange(
-            in: containerView.bounds, placement: sidebarHidden ? .hidden : placement,
-            paneGap: config?.paneSpacing.gap ?? DesignTokens.Space.paneGap
+            in: containerView.bounds, placement: sidebarHidden ? .hidden : placement
         )
         sidebarRestore.isHidden = !sidebarHidden
         if sidebarHidden {
@@ -559,9 +559,8 @@ public final class TerminalWindowSession: NSObject {
         }
         if contentView.frame != area { contentView.frame = area }
         refreshNavigation()
-        let overlap = navigation.isHidden ? 0 : navigation.frame.intersection(area).width
         for workspace in tabWorkspaces.values {
-            workspace.view.sidebarUnderlap = placement == .right ? -overlap : overlap
+            workspace.view.sharesSidebarBackdrop = !navigation.isHidden
             workspace.view.windowButtonsFrame = headerButtons(in: workspace.view)
         }
     }
@@ -1692,6 +1691,7 @@ public final class TerminalWindowSession: NSObject {
                 return nil
             }
         }
+        view.sharesSidebarBackdrop = !navigation.isHidden
         view.windowButtonsFrame = headerButtons(in: view)
         return workspace
     }
@@ -2609,6 +2609,7 @@ private final class TabSplitWorkspace {
 private final class PaneContentView: NSView {
     override func layout() {
         super.layout()
+        layer?.masksToBounds = false
         for subview in subviews {
             subview.frame = bounds
         }
