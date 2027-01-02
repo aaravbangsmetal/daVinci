@@ -139,7 +139,6 @@ private struct NavigationControls: View {
         .buttonStyle(.plain)
         .onChange(of: state.placement, initial: true) {
             filter = false
-            hoveringFilter = false
         }
     }
 
@@ -148,7 +147,6 @@ private struct NavigationControls: View {
     @State private var hiddenMachines = Set<MachineHost?>()
     @State private var folded = Set<String>()
     @State private var collapsed = false
-    @State private var hoveringFilter = false
 
     private var sidebar: some View {
         VStack(spacing: 0) {
@@ -162,18 +160,17 @@ private struct NavigationControls: View {
             .padding(.horizontal, DesignTokens.Space.m)
             .frame(height: state.headerHeight)
             .padding(.bottom, -DesignTokens.Space.xs)
+            if !hiddenMachines.contains(state.remote) {
+                machineHeader
+                Divider().padding(.horizontal, DesignTokens.Space.l)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if !hiddenMachines.contains(state.remote) {
-                            NavigationHeader(title: state.machineName, symbol: state.machineSymbol,
-                                             collapsed: $collapsed, select: { collapsed.toggle() },
-                                             add: { send(.create) })
-                                .padding(.vertical, DesignTokens.Space.xs)
-                                .help(state.connectionLabel)
                             if !collapsed {
                                 ForEach(state.sessions) { session in
-                                    NavigationHeader(title: session.name, symbol: nil,
+                                    SessionHeader(title: session.name,
                                                      collapsed: membership(session.id, in: $folded),
                                                      select: { selectSession(session.id) },
                                                      add: { reveal(session.id); send(.split(session.id)) })
@@ -181,6 +178,7 @@ private struct NavigationControls: View {
                                     if !folded.contains(session.id) {
                                         ForEach(session.panes) { pane in
                                             paneButton(pane)
+                                                .padding(.leading, DesignTokens.Space.xl)
                                         }
                                     }
                                 }
@@ -190,14 +188,20 @@ private struct NavigationControls: View {
                         let hosts = state.hosts.filter {
                             !hiddenMachines.contains($0) && (!onlineOnly || state.connections[$0]?.acceptsInput == true)
                         }
-                        let hasMachine = !hiddenMachines.contains(state.remote)
+                        if showLocal || !hosts.isEmpty {
+                            Text("Other Machines")
+                                .font(Font(DesignTokens.Font.caption1).weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, DesignTokens.Space.m)
+                                .padding(.top, DesignTokens.Space.l)
+                        }
                         if showLocal {
                             Button { send(.local) } label: { row("This Mac", symbol: localMachineSymbol) }
-                                .padding(.top, hasMachine ? DesignTokens.Space.l : 0)
+                                .padding(.top, DesignTokens.Space.xs)
                         }
                         ForEach(hosts, id: \.self) { host in
                             hostButton(host)
-                                .padding(.top, hasMachine || showLocal || host != hosts.first ? DesignTokens.Space.l : 0)
+                                .padding(.top, showLocal || host != hosts.first ? DesignTokens.Space.l : DesignTokens.Space.xs)
                         }
                     }
                     .padding(.leading, state.placement == .right ? DesignTokens.Space.xs : DesignTokens.Settings.selectionInset)
@@ -210,28 +214,51 @@ private struct NavigationControls: View {
                     if let id = state.focused { proxy.scrollTo(id) }
                 }
             }
-            HStack(spacing: DesignTokens.Space.xxs) {
-                Button { filter.toggle() } label: {
-                    HStack(spacing: DesignTokens.Space.s) {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                        if hoveringFilter || filter || onlineOnly || !hiddenMachines.isEmpty { Text("Filter") }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, DesignTokens.Space.m)
-                    .frame(height: DesignTokens.Height.settingsRow)
-                    .contentShape(Rectangle())
-                    .modifier(NavigationHover(active: filter, muted: true))
+            Divider().padding(.horizontal, DesignTokens.Space.l)
+            HStack(spacing: DesignTokens.Space.s) {
+                Button { send(.create) } label: {
+                    Label("New Session", systemImage: "rectangle.stack.badge.plus")
+                        .font(Font(DesignTokens.Font.callout))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DesignTokens.Space.m)
+                        .frame(height: DesignTokens.Height.settingsRow)
+                        .contentShape(Rectangle())
+                        .modifier(NavigationHover(muted: true))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Filter Hosts")
-                .onHover { hoveringFilter = $0 }
-                .popover(isPresented: $filter, arrowEdge: .top) { filters }
-                action("New Session", symbol: "rectangle.stack.badge.plus", action: .create)
                 action("Add Remote Host", symbol: "globe", action: .addHost)
             }
             .padding(.horizontal, DesignTokens.Settings.selectionInset)
             .padding(.vertical, DesignTokens.Space.m)
         }
+    }
+
+    private var machineHeader: some View {
+        Button { collapsed.toggle() } label: {
+            HStack(spacing: DesignTokens.Space.m) {
+                Image(systemName: state.machineSymbol)
+                    .font(Font(DesignTokens.Font.headline))
+                    .frame(width: DesignTokens.Height.paneControl)
+                VStack(alignment: .leading, spacing: DesignTokens.Space.xxs) {
+                    Text(verbatim: state.machineName)
+                        .font(Font(DesignTokens.Font.headline))
+                        .truncationMode(.middle)
+                    Text(verbatim: state.connectionLabel)
+                        .font(Font(DesignTokens.Font.caption1))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1))
+            }
+            .padding(DesignTokens.Space.m)
+            .contentShape(Rectangle())
+            .modifier(NavigationHover())
+        }
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityAction(named: "New Session") { send(.create) }
+        .padding(.horizontal, DesignTokens.Settings.selectionInset)
+        .padding(.vertical, DesignTokens.Space.xs)
+        .help(state.connectionLabel)
     }
 
     private func selectSession(_ id: String) {
@@ -356,11 +383,19 @@ private struct NavigationControls: View {
 
     private var actions: some View {
         HStack(spacing: DesignTokens.Space.xxs) {
+            Button { filter.toggle() } label: {
+                Image(systemName: onlineOnly || !hiddenMachines.isEmpty
+                      ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .frame(width: DesignTokens.Height.row, height: DesignTokens.Height.row)
+                    .contentShape(Circle())
+                    .modifier(NavigationHover(active: filter, muted: true))
+            }
+            .accessibilityLabel("Filter Hosts")
+            .help("Filter Hosts")
+            .popover(isPresented: $filter, arrowEdge: .bottom) { filters }
             action("Command Palette", symbol: "command", action: .commands)
             if let current {
                 action("Split Right", symbol: "plus", action: .split(current.id))
-            } else {
-                action("New Session", symbol: "plus", action: .create)
             }
         }
     }
@@ -461,65 +496,41 @@ private struct NavigationHover: ViewModifier {
     }
 }
 
-/// Hover reveals the actions without changing the label tone. Keep the
-/// same contrast on press, including in inactive windows.
-private struct NavigationHeaderStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(.secondary)
-    }
-}
-
-private struct NavigationHeader: View {
+private struct SessionHeader: View {
     let title: String
-    let symbol: String?
     @Binding var collapsed: Bool
     let select: () -> Void
     let add: () -> Void
-    @State private var hovered = false
-
     var body: some View {
         HStack(spacing: DesignTokens.Space.xs) {
-            Button(action: select) {
-                HStack(spacing: DesignTokens.Space.m) {
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(Font(DesignTokens.Font.callout))
-                            .frame(width: DesignTokens.Height.paneControl)
-                    }
-                    Text(verbatim: title)
-                        .font(Font(symbol == nil ? DesignTokens.Font.caption1 : DesignTokens.Font.callout))
-                        .fontWeight(.regular)
-                }
-                .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .accessibilityAction(named: collapsed ? "Expand" : "Collapse") { collapsed.toggle() }
-            .accessibilityAction(named: symbol == nil ? "Split Right" : "New Session", add)
-            Button(action: add) {
-                Image(systemName: symbol == nil ? "plus.circle" : "rectangle.stack.badge.plus")
-                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(symbol == nil ? "Split Right" : "New Session")
-            .font(Font(DesignTokens.Font.callout))
-            .opacity(hovered ? 1 : 0)
-            .allowsHitTesting(hovered)
             Button { collapsed.toggle() } label: {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(Font(DesignTokens.Font.caption1).weight(.medium))
                     .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
                     .contentShape(Circle())
+                    .modifier(NavigationHover(muted: true))
             }
             .accessibilityLabel((collapsed ? "Expand " : "Collapse ") + title)
-            .font(Font(DesignTokens.Font.caption1).weight(.medium))
-            .opacity(hovered || collapsed ? 1 : 0)
-            .allowsHitTesting(hovered || collapsed)
+            Button(action: select) {
+                Text(verbatim: title)
+                    .font(Font(DesignTokens.Font.callout).weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.Height.paneControl, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityAction(named: "Split Right", add)
+            Button(action: add) {
+                Image(systemName: "plus.circle")
+                    .font(Font(DesignTokens.Font.callout))
+                    .frame(width: DesignTokens.Height.paneControl, height: DesignTokens.Height.paneControl)
+                    .contentShape(Circle())
+                    .modifier(NavigationHover(muted: true))
+            }
+            .accessibilityLabel("Split Right")
+            .help("Split Right")
         }
-        .buttonStyle(NavigationHeaderStyle())
-        .padding(.leading, DesignTokens.Settings.selectionInset)
         .padding(.trailing, DesignTokens.Space.xs)
-        .frame(height: symbol == nil ? DesignTokens.Height.settingsRow : DesignTokens.Height.paneControl)
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
+        .frame(height: DesignTokens.Height.settingsRow)
     }
 }
 
