@@ -45,6 +45,7 @@ struct WorkspaceTestsMain {
 
         splitChecks(reporter)
         closeChecks(reporter)
+        reloadChecks(reporter)
         ratioAndEqualizeChecks(reporter)
         neighborChecks(reporter)
         geometryChecks(reporter)
@@ -264,6 +265,66 @@ struct WorkspaceTestsMain {
         reporter.check("maximum split depth is reachable", deep.depth(of: last) == WorkspaceLimits.maxSplitDepth)
         expectThrows("split past maximum depth is rejected", .splitTooDeep, reporter) {
             try deep.split(last, direction: .right, newPane: id(9_999), splitID: id(8_888))
+        }
+    }
+
+    @MainActor
+    private static func reloadChecks(_ reporter: Reporter) {
+        do {
+            let grid = try fourPaneFixture()
+            var before = grid.layout
+            try before.setRatio(grid.left, ratio: 0.3)
+            try before.setRatio(grid.right, ratio: 0.65)
+            let order = before.paneIDs
+            reporter.check(
+                "reload keeps an unchanged 2x2 tree",
+                before.reloaded(panes: order, beforeClose: nil) == before
+            )
+
+            var closed = before
+            try closed.close(grid.d)
+            reporter.check(
+                "external removal promotes the sibling without flattening",
+                before.reloaded(panes: closed.paneIDs, beforeClose: nil) == closed
+            )
+
+            try closed.setRatio(grid.left, ratio: 0.45)
+            var expected = before
+            try expected.setRatio(grid.left, ratio: 0.45)
+            reporter.check(
+                "undo keeps divider edits made after close",
+                closed.reloaded(panes: order, beforeClose: before) == expected
+            )
+
+            let other = [grid.a, grid.b, grid.c, id(5)]
+            let changed = closed.reloaded(panes: other, beforeClose: before)
+            reporter.check(
+                "a different fourth pane cannot revive the closed split",
+                changed?.paneIDs == other && changed?.splitNode(grid.right) == nil
+                    && changed?.splitNode(grid.left) == closed.splitNode(grid.left)
+                    && changed?.focus == closed.focus
+            )
+
+            try closed.split(grid.a, direction: .up, newPane: id(5), splitID: id(104))
+            try expected.split(grid.a, direction: .up, newPane: id(5), splitID: id(104))
+            try expected.focus(grid.d)
+            reporter.check(
+                "undo restores the original split after another branch splits",
+                closed.reloaded(panes: expected.paneIDs, beforeClose: before) == expected
+            )
+
+            var branch = SplitLayout(pane: grid.a)
+            try branch.split(grid.a, direction: .right, newPane: grid.c, splitID: id(101))
+            try branch.split(grid.c, direction: .down, newPane: grid.d, splitID: grid.right)
+            try branch.focus(grid.a)
+            var promoted = branch
+            try promoted.close(grid.a)
+            reporter.check(
+                "undo can wrap a promoted subtree on its original side",
+                promoted.reloaded(panes: branch.paneIDs, beforeClose: branch) == branch
+            )
+        } catch {
+            reporter.check("nested reload fixture", false, String(describing: error))
         }
     }
 
