@@ -146,6 +146,12 @@ public enum MainMenuBuilder {
             symbol: "person.2.wave.2",
             target: commandTarget
         )
+        let secureEntry = menu.addItem(
+            withTitle: "Secure Keyboard Entry",
+            action: #selector(AppDelegate.toggleSecureKeyboardEntry(_:)),
+            keyEquivalent: ""
+        )
+        secureEntry.target = commandTarget
         menu.addItem(.separator())
 
         let hide = menu.addItem(

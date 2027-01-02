@@ -7,6 +7,7 @@ import TerminalView
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate,
     ObservableObject
 {
+    private var secureEntry = SecureKeyboardEntry()
     private var window: NSWindow?
     private var settingsWindowController: SettingsWindowController?
     private var aboutWindowController: AboutWindowController?
@@ -42,8 +43,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     /// Construct the menu router around an existing window/session without
     /// starting app-wide services, as the menu integration checks do.
-    convenience init(window: NSWindow, terminalSession: TerminalWindowSession) {
+    convenience init(
+        window: NSWindow, terminalSession: TerminalWindowSession,
+        secureEntry: SecureKeyboardEntry = SecureKeyboardEntry()
+    ) {
         self.init()
+        self.secureEntry = secureEntry
         self.window = window
         self.terminalSession = terminalSession
     }
@@ -203,7 +208,37 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         false
     }
 
+    private func updateSecureEntry(requested: Bool) {
+        let window = NSApp.keyWindow
+        secureEntry.update(
+            requested: requested, active: NSApp.isActive,
+            terminalFocused: window?.attachedSheet == nil && window?.firstResponder is TerminalPaneView
+        )
+    }
+
+    // A browser or search field can take focus without changing the key window.
+    public func applicationDidUpdate(_ notification: Notification) {
+        if secureEntry.requested || secureEntry.held {
+            updateSecureEntry(requested: secureEntry.requested)
+        }
+    }
+
+    public func applicationDidResignActive(_ notification: Notification) {
+        secureEntry.deactivate()
+    }
+
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        updateSecureEntry(requested: secureEntry.requested)
+    }
+
+    @objc func toggleSecureKeyboardEntry(_ sender: NSMenuItem) {
+        updateSecureEntry(requested: !secureEntry.requested)
+        sender.title = secureEntry.title
+        sender.state = secureEntry.requested ? .on : .off
+    }
+
     public func applicationWillTerminate(_ notification: Notification) {
+        secureEntry.deactivate(terminating: true)
         restoration?.save()
         globalHotkeys?.stop()
     }
@@ -250,6 +285,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleSecureKeyboardEntry(_:)) {
+            menuItem.state = secureEntry.requested ? .on : .off
+            menuItem.title = secureEntry.title
+            return true
+        }
         guard let raw = menuItem.representedObject as? String,
               let command = MenuCommand(rawValue: raw)
         else { return true }

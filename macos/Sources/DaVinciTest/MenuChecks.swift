@@ -7,6 +7,7 @@ import Input
 enum MenuChecks {
     static func run(_ check: (String, Bool) -> Void) {
         structureChecks(check)
+        secureEntryChecks(check)
         findChecks(check)
         bindingChecks(check)
         liveMenuChecks(check)
@@ -14,6 +15,100 @@ enum MenuChecks {
         keyEquivalentChecks(check)
         symbolChecks(check)
         clipboardChecks(check)
+    }
+
+    private static func secureEntryChecks(_ check: (String, Bool) -> Void) {
+        var calls: [Bool] = []
+        var succeeds = true
+        var pending: [SecureKeyboardEntry.Retry] = []
+        var delays: [Double] = []
+        let entry = SecureKeyboardEntry(schedule: { delay, retry in
+            delays.append(delay)
+            pending.append(retry)
+        }) { enable in
+            calls.append(enable)
+            return succeeds
+        }
+        func focus(_ terminal: Bool, active: Bool = true, enabled: Bool = true) {
+            entry.update(requested: enabled, active: active, terminalFocused: terminal)
+        }
+        focus(true, enabled: false)
+        focus(false)
+        check("secure entry: waits for terminal focus", calls.isEmpty && !entry.held)
+        focus(true)
+        focus(true)
+        check("secure entry: duplicate updates keep one request", calls == [true] && entry.held)
+        focus(false)
+        focus(true)
+        focus(true, active: false)
+        check("secure entry: releases for browser and deactivation", calls == [true, false, true, false])
+        focus(true)
+        focus(true, enabled: false)
+        check("secure entry: disabling balances reactivation", calls == [true, false, true, false, true, false] && !entry.held)
+
+        calls.removeAll()
+        succeeds = false
+        focus(true)
+        focus(true)
+        check("secure entry: reports acquisition failure", entry.title == "Secure Keyboard Entry (Unavailable)")
+        focus(false)
+        check("secure entry: failed acquisition owes no release", calls == [true] && !entry.held)
+        succeeds = true
+        focus(true)
+        check("secure entry: recovers on refocus", entry.held && calls == [true, true])
+
+        succeeds = false
+        focus(false)
+        for _ in 0..<100 { focus(false) }
+        check("secure entry: failed release retains ownership", entry.held && calls == [true, true, false])
+        check("secure entry: reports failed release", entry.title == "Secure Keyboard Entry (Release Failed)")
+        for _ in 0..<3 {
+            guard pending.count == 1 else {
+                check("secure entry: only one retry is scheduled", false)
+                return
+            }
+            pending.removeFirst()()
+        }
+        focus(false)
+        check("secure entry: retries stop after backoff",
+              pending.isEmpty && delays == [0.1, 0.5, 2.0] && calls.count == 6 && entry.held)
+
+        calls.removeAll()
+        entry.deactivate()
+        check("secure entry: deactivation retries immediately", calls == [false] && pending.count == 1)
+        focus(true)
+        check("secure entry: refocus reuses ownership", calls == [false] && entry.held)
+        focus(false)
+        succeeds = true
+        guard pending.count == 2 else {
+            check("secure entry: separate release cycles", false)
+            return
+        }
+        pending.removeFirst()()
+        check("secure entry: stale retry ignored", calls == [false, false] && entry.held)
+        pending.removeFirst()()
+        check("secure entry: delayed release succeeds",
+              !entry.held && entry.title == "Secure Keyboard Entry (Paused)" && calls.count == 3)
+
+        calls.removeAll()
+        focus(true)
+        succeeds = false
+        focus(false)
+        focus(false, enabled: false)
+        check("secure entry: opt-out retries immediately", !entry.requested && entry.held && pending.count == 2)
+        entry.deactivate(terminating: true)
+        let deferred = pending
+        pending.removeAll()
+        for retry in deferred { retry() }
+        check("secure entry: shutdown makes one final attempt and cancels timers",
+              entry.held && calls == [true, false, false, false] && deferred.count == 2 && pending.isEmpty)
+
+        calls.removeAll()
+        let quitting = SecureKeyboardEntry(setInput: { calls.append($0); return true })
+        quitting.update(requested: true, active: true, terminalFocused: true)
+        quitting.deactivate(terminating: true)
+        check("secure entry: quit balances an active request",
+              calls == [true, false] && !quitting.held && !quitting.requested)
     }
 
     // MARK: - Structure
@@ -37,6 +132,7 @@ enum MenuChecks {
             itemTitles(menu.items[0].submenu) == [
                 "About daVinci", "Check for Updates\u{2026}", "Settings\u{2026}",
                 "Agents Settings\u{2026}",
+                "Secure Keyboard Entry",
                 "Services", "Hide daVinci", "Hide Others", "Show All", "Quit daVinci",
             ]
         )
@@ -326,7 +422,9 @@ enum MenuChecks {
         let window = AppWindow.make(version: "test")
         window.isReleasedWhenClosed = false
         session.attach(to: window)
-        let delegate = AppDelegate(window: window, terminalSession: session)
+        var secureCalls: [Bool] = []
+        let secure = SecureKeyboardEntry(setInput: { secureCalls.append($0); return true })
+        let delegate = AppDelegate(window: window, terminalSession: session, secureEntry: secure)
         defer {
             window.orderOut(nil)
             previousKey?.makeKeyAndOrderFront(nil)
@@ -388,12 +486,21 @@ enum MenuChecks {
         _ = ConfigWriter.write([], to: url)
         let settings = SettingsWindowController(model: SettingsModel(url: url, config: .default))
         defer { settings.window?.orderOut(nil) }
+        window.makeFirstResponder(session.selectedPaneView)
+        let toggle = NSMenuItem(title: "", action: #selector(AppDelegate.toggleSecureKeyboardEntry(_:)), keyEquivalent: "")
+        let update = Notification(name: NSApplication.didUpdateNotification)
+        delegate.toggleSecureKeyboardEntry(toggle)
+        check("secure entry: terminal enables protection", secureCalls == [true] && toggle.state == .on)
         settings.show()
         let settingsKey = waitUntil {
             settings.window != nil && NSApp.keyWindow === settings.window
         }
         check("menu: Settings takes key status", settingsKey)
         guard settingsKey else { return }
+        delegate.applicationDidUpdate(update)
+        _ = delegate.validateMenuItem(toggle)
+        check("secure entry: Settings pauses protection",
+              secureCalls == [true, false] && toggle.title == "Secure Keyboard Entry (Paused)")
 
         check(
             "menu: Settings disables every scoped session and pane command",
@@ -450,6 +557,13 @@ enum MenuChecks {
         let terminalKey = waitUntil { NSApp.keyWindow === window }
         check("menu: terminal regains key status", terminalKey)
         guard terminalKey else { return }
+        window.makeFirstResponder(session.selectedPaneView)
+        delegate.applicationDidUpdate(update)
+        _ = delegate.validateMenuItem(toggle)
+        check("secure entry: returning to terminal resumes protection",
+              secureCalls == [true, false, true] && toggle.title == "Secure Keyboard Entry")
+        delegate.toggleSecureKeyboardEntry(toggle)
+        check("secure entry: menu turns protection off", !secure.held && toggle.state == .off)
         check(
             "menu: returning to terminal re-enables scoped commands",
             scoped.allSatisfy { delegate.validateMenuItem(item($0)) }

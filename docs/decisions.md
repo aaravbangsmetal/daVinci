@@ -2752,3 +2752,14 @@ built. If it is added later:
 - **Generation.** `scripts/gen-app-icon` draws the mark with Core Graphics into the committed Icon Composer document, compiles `brand/Assets.car` and `brand/AppIcon.icns` with `actool`, writes the 1024 master, and writes the site favicon. Xcode 26 or later is needed only to regenerate.
 - **Where.** Every release and development bundle, so the Dock, About, first run, Settings and the site favicon show the new icon. `brand/daVinci-logo.svg` stays the source for the site wordmark and product illustration.
 - **Revisit when.** The owner supplies new icon artwork or a release rename changes the brand mark.
+
+## Secure Keyboard Entry (#471)
+
+Proposed. The app menu controls a session-only request. The checkmark records
+the user's choice. Paused means focus is outside an active terminal, and
+Unavailable means acquisition failed. This leaves persistent defaults undecided.
+
+One app-level controller balances successful Carbon requests across all windows.
+It releases its own request on focus loss, app deactivation, opt-out or quit.
+A global probe cannot establish ownership. This control stays person-only
+because an agent must not change the user's keyboard protection.
