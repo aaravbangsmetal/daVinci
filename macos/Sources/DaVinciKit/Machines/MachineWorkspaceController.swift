@@ -469,7 +469,7 @@ public final class MachineWorkspaceController: NSObject, FinderSource {
                 }
                 return false
             }
-        case .focusPane, .selectTab, .openDirectory:
+        case .focusPane, .selectTab, .openDirectory, .openURL:
             return false
         }
     }
