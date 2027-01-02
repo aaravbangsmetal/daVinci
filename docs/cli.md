@@ -18,7 +18,7 @@ daVinci controls sessions that keep running in the background.
 Usage: davinci [--json] [--on <host>] <command> [options]
 Commands:
   new                 Create a window, tab and terminal pane (--count, --direction, --command)
-  ls                  List windows, tabs and panes
+  ls, list            List windows, tabs and panes
   attach <pane>       Attach to a pane (detach: Ctrl-\\ then d)
   split <pane> [dir]  Split a pane (right, down, left, up; --count, --cwd, --command)
   close <id>          Close a pane (--tab, --window)
@@ -108,15 +108,17 @@ created the command fails, and the panes made before it stay open.
 With `--json` the result object has `window_id`, `tab_id` and `pane_id`, and
 with `--count` or `--command` also `pane_ids`.
 
-### `davinci ls`
+### `davinci ls` / `davinci list`
 
 List every live window, its tabs and their panes. Terminal panes print
 `terminal`; browser panes print `browser`.
 
 ```sh
-davinci ls
-davinci ls --json
+davinci list
+davinci list --json
 ```
+
+`ls` is an alias for `list`.
 
 The JSON result is `{"revision": n, "windows": [...]}`. Each window contains its
 full IDs, titles, tabs and panes. Use the short IDs from the human listing for
@@ -494,7 +496,7 @@ standard error and use the same exit codes; they are not wrapped in JSON.
 | Command | Result fields |
 |---|---|
 | `new` | `window_id`, `tab_id`, `pane_id`; with `--count` or `--command`, `pane_ids` |
-| `ls` | `revision`, `windows` |
+| `ls`, `list` | `revision`, `windows` |
 | `split` | `pane_id`; with `--count`, `--command` or `--cwd`, `pane_ids` |
 | `close` | The daemon's close result |
 | `undo` | `restored_id`, `kind` |

@@ -289,7 +289,7 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
         return .{ .command = .{ .new = options }, .json = json, .on = on };
     }
 
-    if (std.mem.eql(u8, command, "ls")) {
+    if (std.mem.eql(u8, command, "ls") or std.mem.eql(u8, command, "list")) {
         try onlyJson(&cursor, &json);
         return .{ .command = .ls, .json = json, .on = on };
     }
