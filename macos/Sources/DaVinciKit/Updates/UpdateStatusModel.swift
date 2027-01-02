@@ -25,23 +25,43 @@ public final class UpdateStatusModel: ObservableObject {
 
     private let defaults: UserDefaults
     private var controller: UpdateController?
+    private var presenter: ((UpdateController.State) -> Void)?
 
-    public init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+    public static let shared = UpdateStatusModel()
+
+    public convenience init(defaults: UserDefaults = .standard, bundle: Bundle = .main) {
+        self.init(
+            defaults: defaults,
+            version: Self.version(in: bundle),
+            configuration: UpdateConfiguration.current(bundle: bundle),
+            identity: try? UpdateBundleIdentity.read(from: bundle.bundleURL),
+            bundleURL: bundle.bundleURL,
+            transport: URLSessionUpdateTransport()
+        )
+    }
+
+    init(
+        defaults: UserDefaults,
+        version: String,
+        configuration: UpdateConfiguration?,
+        identity: UpdateBundleIdentity?,
+        bundleURL: URL,
+        transport: any UpdateTransport
+    ) {
         self.defaults = defaults
         self.lastCheckedAt = defaults.object(forKey: Self.lastCheckedKey) as? Date
-        self.currentVersion = Self.version(in: bundle)
+        self.currentVersion = version
 
-        guard let configuration = UpdateConfiguration.current(bundle: bundle),
-              let identity = try? UpdateBundleIdentity.read(from: bundle.bundleURL)
-        else {
+        guard let configuration, let identity else {
             isConfigured = false
             return
         }
         isConfigured = true
         let controller = UpdateController(
             configuration: configuration,
-            currentBundleURL: bundle.bundleURL,
-            current: identity
+            currentBundleURL: bundleURL,
+            current: identity,
+            transport: transport
         )
         controller.onStateChange = { [weak self] state in
             guard let self else { return }
@@ -49,6 +69,7 @@ public final class UpdateStatusModel: ObservableObject {
             if Self.completesCheck(state) {
                 self.recordCheck()
             }
+            self.presenter?(state)
         }
         self.controller = controller
     }
@@ -59,13 +80,15 @@ public final class UpdateStatusModel: ObservableObject {
         lastCheckedAt = defaults.object(forKey: Self.lastCheckedKey) as? Date
     }
 
-    public func check() {
+    public func check(presenting presenter: ((UpdateController.State) -> Void)? = nil) {
         guard isConfigured, let controller, !controller.isBusy else { return }
+        self.presenter = presenter
         controller.checkForUpdates()
     }
 
-    public func install() {
+    public func install(presenting presenter: ((UpdateController.State) -> Void)? = nil) {
         guard case let .available(manifest) = state else { return }
+        self.presenter = presenter
         controller?.downloadAndInstall(manifest)
     }
 

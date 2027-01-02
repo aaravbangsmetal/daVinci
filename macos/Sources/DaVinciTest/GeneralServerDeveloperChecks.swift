@@ -8,6 +8,7 @@ import Foundation
 enum GeneralServerDeveloperChecks {
     static func run(_ check: (String, Bool) -> Void) {
         updateChecks(check)
+        sharedUpdateChecks(check)
         loginItemChecks(check)
         serverChecks(check)
         developerChecks(check)
@@ -85,6 +86,57 @@ enum GeneralServerDeveloperChecks {
         } else {
             check("settings general: the last check date persists", false)
         }
+    }
+
+    private struct OfflineUpdateTransport: UpdateTransport {
+        func fetchFeed(from url: URL) async throws -> Data {
+            throw URLError(.notConnectedToInternet)
+        }
+
+        func downloadArtifact(
+            from url: URL,
+            expectedSize: Int,
+            into directory: URL
+        ) async throws -> URL {
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    private static func sharedUpdateChecks(_ check: (String, Bool) -> Void) {
+        let suite = "davinci.tests.update.menu.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("settings general: a menu check updates the pane state", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = UpdateStatusModel(
+            defaults: defaults,
+            version: "1.2.3",
+            configuration: UpdateConfiguration(
+                feedURL: URL(string: "https://example.com/feed.json")!,
+                publicKey: Data(repeating: 0, count: 32)
+            ),
+            identity: UpdateBundleIdentity(
+                bundleIdentifier: "com.example.davinci",
+                version: UpdateVersion("1.2.3")!,
+                build: 1,
+                executableName: "daVinci"
+            ),
+            bundleURL: URL(fileURLWithPath: "/tmp/daVinci.app"),
+            transport: OfflineUpdateTransport()
+        )
+        var presented: [UpdateController.State] = []
+        model.check(presenting: { presented.append($0) })
+        waitUntil { model.lastCheckedAt != nil }
+        check(
+            "settings general: a menu check updates the pane state",
+            model.badge == .failed && presented.last == model.state
+        )
+        check(
+            "settings general: a menu check persists the date",
+            defaults.object(forKey: UpdateStatusModel.lastCheckedKey) as? Date
+                == model.lastCheckedAt && model.lastCheckedAt != nil
+        )
     }
 
     private static func loginItemChecks(_ check: (String, Bool) -> Void) {
