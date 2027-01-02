@@ -230,6 +230,8 @@ private struct NavigationControls: View {
             .frame(height: DesignTokens.Height.row)
             .contentShape(Capsule())
             .modifier(NavigationHover(muted: true))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Switch Machine · " + state.connectionLabel)
