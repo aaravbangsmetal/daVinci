@@ -6,6 +6,7 @@ enum AgentEndpointHandlers {
         router.register(AgentPingHandler())
         router.register(PaneReadHandler())
         router.register(PaneActHandler())
+        AgentFilesHandlers.register(into: router)
     }
 }
 
