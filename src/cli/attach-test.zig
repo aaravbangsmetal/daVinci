@@ -266,3 +266,80 @@ test "attach returns on the detach chord" {
     try testing.expectEqual(attach.Reason.detached, outcome.reason);
     try testing.expectEqual(attach.exit_ok, outcome.code);
 }
+
+/// Types one key after a draw has reached the outer terminal and records the
+/// input frame the client sends for it.
+const TypingDaemon = struct {
+    transport: client.transport.Transport,
+    key_fd: std.posix.fd_t,
+    screen_fd: std.posix.fd_t,
+    received: [256]u8 = undefined,
+    received_len: usize = 0,
+
+    fn run(self: *TypingDaemon) void {
+        defer self.transport.close();
+        self.script() catch {};
+    }
+
+    fn script(self: *TypingDaemon) !void {
+        const allocator = std.heap.page_allocator;
+        var reader = Reader.init(allocator, self.transport);
+        defer reader.deinit();
+        try sendScript(&reader);
+
+        try self.waitForScreen(allocator, "world");
+        if (std.c.write(self.key_fd, "x".ptr, 1) != 1) return error.Write;
+
+        while (true) {
+            const frame = try reader.next(5000);
+            defer frame.deinit(allocator);
+            if (frame.header.message_type != .input) continue;
+            self.received_len = @min(frame.payload.len, self.received.len);
+            @memcpy(self.received[0..self.received_len], frame.payload[0..self.received_len]);
+            return;
+        }
+    }
+
+    fn waitForScreen(self: *TypingDaemon, allocator: std.mem.Allocator, text: []const u8) !void {
+        var seen = std.ArrayList(u8).empty;
+        defer seen.deinit(allocator);
+        while (std.mem.indexOf(u8, seen.items, text) == null) {
+            var polls = [_]std.posix.pollfd{.{ .fd = self.screen_fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            _ = try std.posix.poll(&polls, 5000);
+            if (polls[0].revents == 0) return error.Timeout;
+            var buffer: [4096]u8 = undefined;
+            const count = try std.posix.read(self.screen_fd, &buffer);
+            if (count == 0) return error.Closed;
+            try seen.appendSlice(allocator, buffer[0..count]);
+        }
+    }
+};
+
+test "a key typed after a draw reaches the pane without screen bytes" {
+    const pair = try client.transport.socketPair(testing.allocator);
+
+    var input: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.pipe(&input));
+    defer {
+        _ = std.c.close(input[0]);
+        _ = std.c.close(input[1]);
+    }
+    var output: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.pipe(&output));
+    defer {
+        _ = std.c.close(output[0]);
+        _ = std.c.close(output[1]);
+    }
+
+    var typing: TypingDaemon = .{ .transport = pair.b, .key_fd = input[1], .screen_fd = output[0] };
+    const thread = try std.Thread.spawn(.{}, TypingDaemon.run, .{&typing});
+    _ = attach.runInner(testing.allocator, pair.a, .{
+        .pane_id = 1,
+        .view_size = view,
+        .input_fd = input[0],
+        .output_fd = output[1],
+    });
+    thread.join();
+
+    try testing.expectEqualStrings("x", typing.received[0..typing.received_len]);
+}
