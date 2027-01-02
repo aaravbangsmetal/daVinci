@@ -146,6 +146,19 @@ exits 3. It exits 0 when no check fails and 1 when one does, printing one
 `PASS`, `FAIL` or `SKIP` line per check. It is not part of `scripts/check`
 because CI has no Accessibility permission.
 
+### iOS client core
+
+`scripts/ios-client-test` runs the client unit tests in the iOS simulator on
+the first available iPhone and the first available iPad with iOS 17 or later.
+It builds them with `zig build client-test-bin -Dtarget=aarch64-ios-simulator`
+in ReleaseSafe (`zig-out/bin/client-test`), boots each device that is not
+already running, and shuts down only the devices it booted. It also builds the
+iOS client archive as it ships (ReleaseFast) and fails if `nm -u` lists a call
+that starts or waits for a process, because iOS does not let an app start a
+child process. Tests that need the SSH child process skip on iOS and still run
+on macOS. It needs an Apple silicon Mac and Xcode with an iOS simulator
+runtime, and is not part of `scripts/check`.
+
 ### SDK gate
 
 `scripts/sdk-check` prints the SDK from `vtool -show-build` of

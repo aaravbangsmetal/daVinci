@@ -1,0 +1,86 @@
+#!/bin/sh
+# Run the client core's unit tests in the iOS simulator, on one iPhone and one
+# iPad, and check that the iOS client archive cannot start a child process
+# (P33.1).
+#
+# Usage: scripts/ios-client-test
+# Needs an Apple silicon Mac and Xcode with an iOS 17 or later simulator
+# runtime. Shuts down only the simulators it booted, also on failure or
+# interrupt.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+tests=$PWD/zig-out/bin/client-test
+work=$(mktemp -d "${TMPDIR:-/tmp}/davinci-ios.XXXXXX")
+booted=
+shut_down() {
+  [ -z "$booted" ] || xcrun simctl shutdown "$booted" >/dev/null 2>&1 || true
+  booted=
+}
+cleanup() {
+  shut_down
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+fail() {
+  echo "ios-client-test: $*" >&2
+  exit 1
+}
+
+# iOS does not let an app start a child process. The archive is built as it
+# ships (ReleaseFast): debug builds keep std's unused process code. Both the
+# client and the flattened engine objects are checked.
+archive_check() {
+  zig build -Doptimize=ReleaseFast -Dtarget=aarch64-ios --prefix "$work/ios"
+  archive=$work/ios/lib/libdavinci_client.a
+  defined=$(nm -gU "$archive") || fail "nm failed on $archive"
+  for symbol in _davinci_client_version _ghostty_terminal_new; do
+    printf '%s\n' "$defined" | grep -q " T $symbol\$" ||
+      fail "$archive does not define $symbol"
+  done
+  undefined=$(nm -u "$archive") || fail "nm failed on $archive"
+  bad=$(printf '%s\n' "$undefined" | grep -Ex '_(posix_spawnp?|v?fork|execvp?|execve|system|popen|waitpid|wait4|kill)' || true)
+  [ -z "$bad" ] || fail "the iOS client archive needs process calls:
+$bad"
+  echo "ios-client-test: archive ok"
+}
+
+devices=$(xcrun simctl list devices available)
+
+# Prints "<udid> <state>" for the first available device whose name starts
+# with $1, on an iOS 17 or later runtime.
+pick() {
+  printf '%s\n' "$devices" | awk -v kind="$1" '
+    /^-- / { ios = ($2 == "iOS" && $3 + 0 >= 17); next }
+    ios && $1 == kind && match($0, /\([0-9A-F-]+\) \([A-Za-z ]+\)/) {
+      split(substr($0, RSTART + 1, RLENGTH - 2), part, /\) \(/)
+      print part[1], part[2]
+      exit
+    }'
+}
+
+run_on() {
+  line=$(pick "$1")
+  [ -n "$line" ] || fail "no available $1 simulator with iOS 17 or later"
+  udid=${line%% *}
+  if [ "${line#* }" != Booted ]; then
+    # Record first, so an interrupt during boot still shuts it down.
+    booted=$udid
+  fi
+  echo "ios-client-test: $1 $udid"
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl spawn "$udid" "$tests"
+  shut_down
+}
+
+archive_check
+# ReleaseSafe keeps the safety checks; a debug build takes minutes per device.
+zig build client-test-bin -Doptimize=ReleaseSafe -Dtarget=aarch64-ios-simulator
+run_on iPhone
+run_on iPad
+echo "ios-client-test: all passed"
