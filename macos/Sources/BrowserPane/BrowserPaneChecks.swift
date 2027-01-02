@@ -25,6 +25,7 @@ public enum BrowserPaneChecks {
         popupChecks(check)
         authenticationChecks(check)
         limitsChecks(check)
+        BrowserPageAgentChecks.run(check)
         BrowserMemoryChecks.run(check)
     }
 
