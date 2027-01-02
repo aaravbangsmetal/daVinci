@@ -64,7 +64,7 @@ pub fn validParams(method: Method, params: Object) bool {
     return switch (method) {
         .@"server.status" => true,
         .@"theme.set" => validThemeParams(params),
-        .@"window.list" => fields(params, &.{optional("offset", .uint32)}),
+        .@"window.list" => fields(params, &.{ optional("offset", .uint32), optional("extended_panes", .boolean) }),
         .@"window.create" => fields(params, &.{ optional("title", .title), optional("tab_title", .title), new_pane }),
         .@"window.rename" => fields(params, &.{ window_id, required("title", .title) }),
         .@"window.close" => fields(params, &.{ window_id, expected_revision }),
@@ -166,11 +166,27 @@ fn validWindowPage(result: Object) bool {
             if (panes.len == 0 or panes.len > limits.panes_max - pane_count) return false;
             pane_count += panes.len;
             for (panes) |pane| {
-                if (pane != .object or !fields(pane.object, &.{ pane_id, required("kind", .pane_kind) })) return false;
+                if (!validPaneSummary(pane)) return false;
             }
         }
     }
     return true;
+}
+
+/// A pane can appear in the list before the daemon can create it.
+fn validPaneSummary(value: Value) bool {
+    if (value != .object) return false;
+    const object = value.object;
+    if (!fields(object, &.{ pane_id, required("kind", .text) })) return false;
+    const kind = object.get("kind").?;
+    if (matches(kind, .pane_kind)) return true;
+    if (oneOf(kind, &.{ "files", "preview" })) {
+        return fields(object, &.{required("path", .path)}) and object.get("path").?.string.len != 0;
+    }
+    if (oneOf(kind, &.{"screen"})) {
+        return fields(object, &.{ required("machine_id", .id), required("display", .uint32) });
+    }
+    return false;
 }
 
 fn validNewPane(value: Value) bool {
