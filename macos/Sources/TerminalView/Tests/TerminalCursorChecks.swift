@@ -363,6 +363,9 @@ enum TerminalCursorChecks {
         let (view, source) = view(renderer, frame: frame(text: "abcd"))
         view.cursorBlinkPeriods = { (0.25, 0.75) }
         view.windowIsKeyOverride = true
+        // Reduce Motion stops the blink, so pin it off: these checks must not
+        // depend on the machine's setting.
+        view.reduceMotionOverride = false
 
         draw(view)
         check(

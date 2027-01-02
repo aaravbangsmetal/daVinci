@@ -96,6 +96,10 @@ step release-tests tests/release/run
 step budgets tests/budgets/run
 # Banned UI patterns from docs/design.md, against a shrinking baseline.
 step design-lint ./scripts/design-lint
+# The app target leaves out the Metal renderer and planner, so their shape
+# goldens, atlas tests and Metal coverage golden only run here.
+step renderer-tests sh macos/Sources/Renderer/run-tests.sh
+step terminalview-tests sh macos/Sources/TerminalView/run-tests.sh
 
 # P19.9 parity gate: every action, Settings control and config key has its
 # actions.list, config.schema and MCP path.
