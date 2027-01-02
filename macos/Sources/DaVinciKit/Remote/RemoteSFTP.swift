@@ -74,6 +74,10 @@ public enum RemoteSFTPBatch {
         "-@rm \(try quote(path))\n"
     }
 
+    public static func removeDirectory(_ path: String) throws -> String {
+        "-@rmdir \(try quote(path))\n"
+    }
+
     public static func cleanup(files: [String]) throws -> String {
         try files.map { "-@rm \(try quote($0))\n" }.joined()
     }
@@ -121,7 +125,7 @@ public struct RemoteFolderListing: Equatable, Sendable {
     }
 }
 
-/// Parses the `ls -l` output of the system SFTP client.
+/// Parses the `ls -la` output of the system SFTP client.
 ///
 /// The server controls every line, so a line that does not have the long
 /// listing shape, or whose name is not one safe component, is skipped. The
