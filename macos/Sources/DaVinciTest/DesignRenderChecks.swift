@@ -2050,9 +2050,11 @@ enum DesignRenderChecks {
                 let reflection = shared.subviews.compactMap { $0 as? NSGlassEffectView }.first
                 shared.sharesSidebarBackdrop = true
                 shared.layoutSubtreeIfNeeded()
-                if reflection?.frame != shared.bounds || reflection?.alphaValue != 1
-                    || edgeWidth(shared) != 0 || shared.clipsToBounds {
-                    problems.append("sidebar glass does not expose a single native rim")
+                let expectedEdge = appearance == .light ? 0 : DesignTokens.Line.paneEdge
+                if reflection?.frame != shared.bounds.insetBy(dx: edge, dy: edge)
+                    || !shared.paperCoversCard || reflection?.alphaValue != 1
+                    || edgeWidth(shared) != expectedEdge || shared.clipsToBounds {
+                    problems.append("sidebar glass rim must stay under the full pane paper")
                 }
                 shared.sharesSidebarBackdrop = false
                 shared.layoutSubtreeIfNeeded()

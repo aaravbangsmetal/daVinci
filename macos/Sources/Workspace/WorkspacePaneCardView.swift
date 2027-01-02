@@ -734,12 +734,30 @@ final class WorkspacePaneCardView: NSView {
         didSet {
             guard oldValue != sharesSidebarBackdrop else { return }
             surface?.glass?.alphaValue = sharesSidebarBackdrop ? 1 : standaloneGlassAlpha
+            updatePaperLayer()
+            updateBodyPaper()
             needsLayout = true
             updateEdge()
         }
     }
 
-    private var usesNativeRim: Bool { sharesSidebarBackdrop && surface?.glass != nil }
+    private var usesSidebarGlass: Bool { sharesSidebarBackdrop && surface?.glass != nil }
+    private var usesLightGlass: Bool {
+        usesSidebarGlass && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+    }
+
+    // The system window background can be pure white. Use the softer system
+    // paper and the same selection tone as the inactive pane veil.
+    private static let lightGlassPaper = NSColor(name: nil) { [blend = WorkspaceChrome.current.focusDim] appearance in
+        var paper = NSColor.underPageBackgroundColor
+        appearance.performAsCurrentDrawingAppearance {
+            paper = paper.blended(
+                withFraction: blend,
+                of: .unemphasizedSelectedContentBackgroundColor
+            ) ?? paper
+        }
+        return paper
+    }
 
     /// The pane surface. Glass lets the system material show through the
     /// paper; Paper paints it opaque. Reduce Transparency and Increase
@@ -784,7 +802,8 @@ final class WorkspacePaneCardView: NSView {
     /// The card's paper. Both focus states use the same paper; focus is the
     /// veil over the other panes.
     var paperColor: NSColor {
-        isActive ? WorkspaceChrome.current.focusedPaper : WorkspaceChrome.current.panePaper
+        if usesLightGlass { return Self.lightGlassPaper }
+        return isActive ? WorkspaceChrome.current.focusedPaper : WorkspaceChrome.current.panePaper
     }
 
     private(set) var body: NSView?
@@ -907,6 +926,7 @@ final class WorkspacePaneCardView: NSView {
     private func updatePaperLayer() {
         // The controls blend their fill from the card's live paper, so a tone
         // or focus change reaches them without a second colour source.
+        veil.usesLightGlass = usesLightGlass
         if header.paperColor != paperColor {
             header.paperColor = paperColor
         }
@@ -996,15 +1016,14 @@ final class WorkspacePaneCardView: NSView {
 
     private func layoutChildren() {
         surface?.view.frame = bounds
-        // Keep AppKit's rim under the card's existing hairline.
+        // The native glass casts its shadow outside the card. Keep its
+        // high-contrast rim under the paper so it cannot draw a second line.
         if let surface, let glass = surface.glass {
             let edge = min(surface.glassInset, bounds.width / 2, bounds.height / 2)
-            glass.frame = usesNativeRim ? bounds : bounds.insetBy(dx: edge, dy: edge)
+            glass.frame = bounds.insetBy(dx: edge, dy: edge)
         }
         contentHost.frame = bounds
-        // Leave the system reflection exposed without putting glass over text.
-        let rim = usesNativeRim ? min(surface?.glassInset ?? 0, bounds.width / 2, bounds.height / 2) : 0
-        paperHost.frame = bounds.insetBy(dx: rim, dy: rim)
+        paperHost.frame = bounds
         let headerSize = NSSize(
             width: max(0, contentHost.bounds.width),
             height: min(style.headerHeight, contentHost.bounds.height)
@@ -1299,7 +1318,7 @@ final class WorkspacePaneCardView: NSView {
     private func updateEdge() {
         WorkspaceChrome.current.applyEdge(
             self,
-            style.cornerRadius > 0 && !usesNativeRim,
+            style.cornerRadius > 0 && !usesLightGlass,
             WorkspaceMotion.increaseContrast,
             effectivePaneMaterial == .glass
         )
@@ -1311,6 +1330,10 @@ final class WorkspacePaneCardView: NSView {
 /// drags and the I-beam pointer.
 @MainActor
 final class PaneFocusVeil: NSView {
+    var usesLightGlass = false {
+        didSet { if oldValue != usesLightGlass { needsDisplay = true } }
+    }
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true
@@ -1329,7 +1352,9 @@ final class PaneFocusVeil: NSView {
 
     override func updateLayer() {
         guard let layer else { return }
-        let veil = WorkspaceChrome.current.focusVeil
+        let veil = usesLightGlass
+            ? NSColor.unemphasizedSelectedContentBackgroundColor
+            : WorkspaceChrome.current.focusVeil
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer.backgroundColor = veil.cgColor
         }

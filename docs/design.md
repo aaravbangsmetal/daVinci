@@ -219,13 +219,20 @@ Paper, and in light Glass keeps its quiet line at `Line.paneEdgeGlassWidth`
 or second line. Replacing the entire surface with clear glass previously
 widened the gaps and reduced light-mode translucency (D87, D94, D100).
 On macOS 26 and later, a noninteractive regular `NSGlassEffectView` sits
-behind the existing blur. With the sidebar hidden its contribution is
-`Surface.paneHighlightAlpha` and its rim is inset by `Line.paneEdge`.
-With either sidebar visible, the sidebar material fills the window behind
-the split tree. Glass uses the full native effect in place of the card
-border, with the paper inset by `Line.paneEdge`. Split containers allow
-the native shadow to cross the gutters. The paper, terminal and header
-remain above the effect, so the glass never refracts text or controls.
+behind the existing blur. Its rim is inset by `Line.paneEdge` beneath the
+full pane paper. With the sidebar hidden its contribution is
+`Surface.paneHighlightAlpha`. With either sidebar visible, the sidebar
+material fills the window behind the split tree. Glass uses the full
+native effect. Light glass has no border, while dark glass keeps the
+standard dim hairline for separation. Split containers allow the
+native shadow to cross the gutters. The paper, terminal and header remain
+above the effect, so the glass never refracts text or controls.
+
+Light sidebar glass blends the system under-page background toward the
+unemphasized selection color by `Focus.inactiveDim`. The inactive veil uses
+that same selection color at the configured dim amount. This keeps the
+focused pane lighter than its neighbors without a white outline. Dark
+glass, Paper and accessibility fallback surfaces retain their usual tones.
 
 The standalone pane composite on macOS 27.2 at 2× measures:
 dark unfocused 19, focused 17 (a 2-level step), gap and window edge 20, and the
