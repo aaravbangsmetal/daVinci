@@ -238,9 +238,9 @@ private struct NavigationControls: View {
                     .padding(.horizontal, DesignTokens.Space.m)
                     .frame(height: DesignTokens.Height.settingsRow)
                     .contentShape(Rectangle())
-                    .modifier(NavigationHover(active: filter))
+                    .modifier(NavigationHover(active: filter, muted: true))
                 }
-                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Filter Hosts")
                 .onHover { hoveringFilter = $0 }
                 .popover(isPresented: $filter, arrowEdge: .top) { filters }
