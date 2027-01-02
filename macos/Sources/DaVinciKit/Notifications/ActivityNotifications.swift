@@ -52,11 +52,11 @@ public enum ToastPosition: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The activity daVinci can detect from the daemon's own reports. A program's
-/// OSC 9;4 progress report is the one live source: the daemon exposes it
-/// through `pane.info` while the reporting process group is in the foreground.
+/// Activity reported by the daemon through `pane.info`. Progress belongs to
+/// the foreground program. Bells and child exits belong to the pane.
 public enum ActivityState: String, CaseIterable, Identifiable, Sendable {
     case working
+    case needsAttention = "attention"
     case failed
     case done
 
@@ -65,6 +65,7 @@ public enum ActivityState: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .working: "Working"
+        case .needsAttention: "Needs attention"
         case .failed: "Failed"
         case .done: "Done"
         }
@@ -74,7 +75,8 @@ public enum ActivityState: String, CaseIterable, Identifiable, Sendable {
     public var detail: String {
         switch self {
         case .working: "A program reports progress in a pane."
-        case .failed: "A program reported an error with its progress."
+        case .needsAttention: "A background pane rang the terminal bell."
+        case .failed: "A program reported an error or the pane’s child exited unsuccessfully."
         case .done: "A program that reported progress finished."
         }
     }
@@ -82,6 +84,7 @@ public enum ActivityState: String, CaseIterable, Identifiable, Sendable {
     public var symbol: String {
         switch self {
         case .working: "ellipsis"
+        case .needsAttention: "bell.fill"
         case .failed: "exclamationmark.triangle.fill"
         case .done: "checkmark"
         }
@@ -188,6 +191,7 @@ public struct NotificationPreferences: Equatable, Sendable {
         self.volume = NotificationPreferences.clampedVolume(volume)
         var merged: [ActivityState: ActivityChannels] = [
             .working: ActivityChannels(),
+            .needsAttention: ActivityChannels(systemNotification: true, dockBadge: true),
             .failed: ActivityChannels(
                 systemNotification: true,
                 dockBadge: true,

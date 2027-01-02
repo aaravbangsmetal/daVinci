@@ -47,6 +47,7 @@ struct SettingsActivityGlyph: View {
     private var tone: NSColor {
         switch state {
         case .working: DesignTokens.Color.settingsTileBlue
+        case .needsAttention: DesignTokens.Color.settingsTileOrange
         case .failed: DesignTokens.Color.settingsTileRed
         case .done: DesignTokens.Color.settingsTileGreen
         }

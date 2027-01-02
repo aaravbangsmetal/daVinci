@@ -27,7 +27,7 @@ struct NotificationsPane: View {
         showsSystem || showsBadge || showsSounds || showsVolume
     }
     private var showsStates: Bool {
-        filter.showsRow(["working", "failed", "done", "state", "activity"])
+        filter.showsRow(["working", "needs attention", "failed", "done", "state", "activity"])
     }
 
     var body: some View {

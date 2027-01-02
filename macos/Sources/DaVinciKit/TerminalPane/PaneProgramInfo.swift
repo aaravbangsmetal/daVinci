@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import Workspace
 
@@ -11,6 +12,20 @@ public struct PaneProgramInfo: Equatable, Sendable {
     public var title: String?
     /// The program's own progress report, from OSC 9;4.
     public var progress: WorkspacePaneProgress?
+    var bellCount: UInt64?
+    var exit: ExitStatus?
+
+    struct ExitStatus: Equatable, Sendable {
+        enum Kind: String, Sendable {
+            case exit
+            case signal
+        }
+
+        let kind: Kind
+        let code: Int32
+
+        var failed: Bool { kind == .signal || code != 0 }
+    }
 
     /// True when the daemon actually described a foreground program. A title
     /// alone is not a program: an old daemon can keep one after its process
@@ -24,7 +39,11 @@ public struct PaneProgramInfo: Equatable, Sendable {
     /// A real foreground answer replaces them wholesale, so a program's own
     /// title and progress disappear when its shell returns.
     public func merged(with answer: PaneProgramInfo) -> PaneProgramInfo {
-        answer.hasProgramFacts ? answer : self
+        var result = answer.hasProgramFacts ? answer : self
+        result.bellCount = answer.bellCount
+        result.exit = answer.exit
+        if answer.exit != nil { result.progress = nil }
+        return result
     }
 
     public init(
@@ -49,6 +68,21 @@ public struct PaneProgramInfo: Equatable, Sendable {
             title: result["title"] as? String,
             progress: Self.progress(from: result["progress"])
         )
+        bellCount = Self.integer(result["bell_count"])
+        if let object = result["exit"] as? [String: Any],
+           let raw = object["kind"] as? String, let kind = ExitStatus.Kind(rawValue: raw),
+           let code: Int32 = Self.integer(object["code"]),
+           (kind == .exit && (0...255).contains(code)) || (kind == .signal && code > 0)
+        {
+            exit = ExitStatus(kind: kind, code: code)
+            progress = nil
+        }
+    }
+
+    private static func integer<T: FixedWidthInteger>(_ value: Any?) -> T? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { return nil }
+        return T(number.stringValue)
     }
 
     /// Unknown states, malformed percents and anything that is not an object

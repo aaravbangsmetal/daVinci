@@ -385,6 +385,38 @@
     },
     {
       "default" : true,
+      "description" : "Notify while a program reports attention activity.",
+      "key" : "notifications.attention.system",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : true,
+      "description" : "Badge the Dock while a program reports attention activity.",
+      "key" : "notifications.attention.badge",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : false,
+      "description" : "Play a sound while a program reports attention activity.",
+      "key" : "notifications.attention.sound",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "bool"
+    },
+    {
+      "default" : "Glass",
+      "description" : "Sound name for attention activity.",
+      "key" : "notifications.attention.soundName",
+      "live" : true,
+      "personOnly" : false,
+      "type" : "string"
+    },
+    {
+      "default" : true,
       "description" : "Notify while a program reports failed activity.",
       "key" : "notifications.failed.system",
       "live" : true,

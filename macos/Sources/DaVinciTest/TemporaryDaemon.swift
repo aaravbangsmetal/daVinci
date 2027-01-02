@@ -36,8 +36,39 @@ final class TemporaryDaemon: @unchecked Sendable {
     private var attachedPanes: Set<String> = []
     private var attachSizesByPane: [String: [(cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)]] = [:]
     private var focusCalls = 0
+    private let initialPaneInfo: String?
+    private var paneInfoReplies: [String: String] = [:]
+    private var paneInfoGate: (paneID: String, gate: DispatchSemaphore)?
+    private var pollsAtCreation: [String: Int] = [:]
+    private var paneInfoPolls: [String: Int] = [:]
 
-    init() throws {
+    func setPaneInfo(_ json: String, for paneID: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        paneInfoReplies[paneID] = json
+    }
+
+    func paneInfoPollCount(for paneID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return paneInfoPolls[paneID, default: 0]
+    }
+
+    /// Hold one reply so a tab request can queue while a poll is in flight.
+    func pauseNextPaneInfo(for paneID: String) -> (DispatchSemaphore, Int) {
+        lock.withLock {
+            let gate = DispatchSemaphore(value: 0)
+            paneInfoGate = (paneID, gate)
+            return (gate, paneInfoPolls[paneID, default: 0])
+        }
+    }
+
+    func pollsBeforeLastTabCreation(for paneID: String) -> Int {
+        lock.withLock { pollsAtCreation[paneID, default: 0] }
+    }
+
+    init(initialPaneInfo: String? = nil) throws {
+        self.initialPaneInfo = initialPaneInfo
         let name = "davinci-app-test-\(getpid())-\(UInt32.random(in: 1...UInt32.max)).sock"
         path = NSTemporaryDirectory() + name
         listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -207,6 +238,17 @@ final class TemporaryDaemon: @unchecked Sendable {
             return splitPane(params)
         case "pane.focus":
             return focusPane(params)
+        case "pane.info":
+            guard let paneID = params["pane_id"] as? String else { return (nil, "invalid_params") }
+            guard let initialPaneInfo else { return (nil, "unsupported") }
+            let (reply, gate) = lock.withLock {
+                paneInfoPolls[paneID, default: 0] += 1
+                let gate = paneInfoGate?.paneID == paneID ? paneInfoGate?.gate : nil
+                if gate != nil { paneInfoGate = nil }
+                return (paneInfoReplies[paneID] ?? initialPaneInfo, gate)
+            }
+            _ = gate?.wait(timeout: .now() + 5)
+            return (reply, nil)
         case "pane.resize":
             return ("{}", nil)
         case "pane.attach":
@@ -269,6 +311,7 @@ final class TemporaryDaemon: @unchecked Sendable {
         let tabID = makeIdentifier()
         let paneID = makeIdentifier()
         let title = params["title"] as? String ?? "Terminal"
+        pollsAtCreation = paneInfoPolls
         let insertion = insertionIndex(params["index"], count: windows[index].tabs.count)
         windows[index].tabs.insert(
             TabState(id: tabID, paneIDs: [paneID], title: title),

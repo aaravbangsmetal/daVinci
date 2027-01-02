@@ -3,10 +3,9 @@ import Foundation
 import Workspace
 
 /// Routes the activity daVinci can detect into its channels: a system
-/// notification, the Dock badge and a sound. The daemon reports a program's
-/// OSC 9;4 progress through `pane.info`; that is the one live source, so the
-/// state is Working while the report is present, Failed while it reports an
-/// error, and Done when a report that lasted the command threshold clears.
+/// notification, the Dock badge and a sound. Progress, bells and child exit
+/// status come from `pane.info`. A background bell needs attention. A child
+/// that exits unsuccessfully produces a failure even without a progress report.
 ///
 /// The centre owns the per-pane state, so every channel reads one table and
 /// the badge count is the number of panes in a badged state. It is
@@ -38,8 +37,11 @@ public final class ActivityNotificationCenter {
 
     private var samples: [PaneID: Sample] = [:]
     private var titles: [PaneID: String] = [:]
+    private var bellCounts: [PaneID: UInt64] = [:]
+    private var observedExits: Set<PaneID> = []
+    private var closedExits: [PaneID: Date] = [:]
     /// The panes currently counted in each state. Working is live membership;
-    /// Failed and Done stay until the user views the app.
+    /// Attention, Failed and Done stay until the user views the app.
     private var pending: [ActivityState: Set<PaneID>] = [:]
 
     private init(observesActivation: Bool) {
@@ -111,6 +113,48 @@ public final class ActivityNotificationCenter {
 
     // MARK: - Pane activity
 
+    /// Undo restores the original child. Restore its exit marker as soon as
+    /// the layout arrives, even if the next remote poll is still seconds away.
+    func restorePane(_ pane: PaneID) {
+        if let deadline = closedExits.removeValue(forKey: pane), deadline > now() {
+            observedExits.insert(pane)
+        }
+    }
+
+    /// A newly created pane starts at zero. An existing pane may have rung
+    /// before we attached, so only subsequent changes count there.
+    func notePaneActivity(
+        pane: PaneID,
+        isNewPane: Bool = false,
+        bellCount: UInt64?,
+        exit: PaneProgramInfo.ExitStatus?,
+        isForeground: Bool
+    ) {
+        if let bellCount {
+            let previous = bellCounts.updateValue(bellCount, forKey: pane) ?? (isNewPane ? 0 : nil)
+            if let previous, bellCount > previous, !isForeground {
+                pending[.needsAttention, default: []].insert(pane)
+                fire(.needsAttention, pane: pane, title: "A background pane")
+                refreshBadge()
+            }
+        }
+        guard let exit, observedExits.insert(pane).inserted else { return }
+        if exit.failed {
+            samples[pane] = nil
+            pending[.working]?.remove(pane)
+            pending[.done]?.remove(pane)
+            pending[.failed, default: []].insert(pane)
+            let reason = exit.kind == .signal
+                ? "was terminated by signal \(exit.code)."
+                : "exited with status \(exit.code)."
+            // Foreground facts describe a process group, not necessarily the child.
+            fire(.failed, pane: pane, title: "The pane’s child process", failureReason: reason)
+            refreshBadge()
+        } else {
+            finish(pane: pane, at: now())
+        }
+    }
+
     /// One poll answer for one pane. A nil progress is a pane that no longer
     /// reports activity. Repeated answers for the same state do nothing, so a
     /// half-second poll never repeats a sound or a banner.
@@ -145,6 +189,7 @@ public final class ActivityNotificationCenter {
                 pending[.working, default: []].insert(pane)
             } else {
                 pending[.working, default: []].remove(pane)
+                pending[.failed, default: []].insert(pane)
             }
             fire(state, pane: pane, title: title)
         } else if state == .working {
@@ -175,15 +220,19 @@ public final class ActivityNotificationCenter {
     public func forget(_ pane: PaneID) {
         samples[pane] = nil
         titles[pane] = nil
+        bellCounts[pane] = nil
+        if observedExits.remove(pane) != nil {
+            let date = now()
+            closedExits = closedExits.filter { $0.value > date }
+            closedExits[pane] = date.addingTimeInterval(ClosedItem.graceSeconds)
+        }
         for state in pending.keys {
             pending[state]?.remove(pane)
         }
         refreshBadge()
     }
 
-    /// The user is looking at the app. Failed and Done leave the badge; a
-    /// working program adds itself back on the next poll because it is still
-    /// working.
+    /// Clear the badge when the user returns to the app.
     public func viewed() {
         pending.removeAll()
         refreshBadge()
@@ -196,20 +245,19 @@ public final class ActivityNotificationCenter {
 
     /// The live badge number before it becomes a label.
     public var badgeCount: Int {
-        pending.reduce(0) { total, entry in
-            ActivityRouting.delivery(for: entry.key, preferences: preferences)
-                .contains(.dockBadge)
-                ? total + entry.value.count
-                : total
-        }
+        pending.reduce(into: Set<PaneID>()) { panes, entry in
+            if ActivityRouting.delivery(for: entry.key, preferences: preferences).contains(.dockBadge) {
+                panes.formUnion(entry.value)
+            }
+        }.count
     }
 
     // MARK: - Delivery
 
-    private func fire(_ state: ActivityState, pane: PaneID, title: String) {
+    private func fire(_ state: ActivityState, pane: PaneID, title: String, failureReason: String? = nil) {
         let delivery = ActivityRouting.delivery(for: state, preferences: preferences)
         if delivery.contains(.systemNotification), !isAppActive() {
-            deliver?(notice(for: state, pane: pane, title: title))
+            deliver?(notice(for: state, pane: pane, title: title, failureReason: failureReason))
         }
         if delivery.contains(.sound) {
             let channels = preferences.channels(for: state)
@@ -220,14 +268,18 @@ public final class ActivityNotificationCenter {
     private func notice(
         for state: ActivityState,
         pane: PaneID,
-        title: String
+        title: String,
+        failureReason: String?
     ) -> FinishedNotice {
         let name = title.isEmpty ? "A program" : title
         switch state {
         case .working:
             return FinishedNotice(pane: pane, title: "Working", body: "\(name) reports progress.")
+        case .needsAttention:
+            return FinishedNotice(pane: pane, title: state.title, body: "\(name) rang the terminal bell.")
         case .failed:
-            return FinishedNotice(pane: pane, title: "Failed", body: "\(name) reported an error.", isFailure: true)
+            let reason = failureReason ?? "reported an error."
+            return FinishedNotice(pane: pane, title: "Failed", body: "\(name) \(reason)", isFailure: true)
         case .done:
             return FinishedNotice(pane: pane, title: "Done", body: "\(name) finished.")
         }
